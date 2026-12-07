@@ -5,6 +5,9 @@
     → sample_color(스포이트) → classify_by_samples → mask_from_labels
     → postprocess(종자 기본값) → split_touching → measure_objects(mm)
     → category_ratios, mean_color
+    그리고 같은 사진을 한 함수로 묶은 흐름 plantimg.pipeline.analyze_image(분리 → 라벨별 구멍 처리 →
+    가장자리 제외 → 최소 면적, 10절)에도 넣어, 이 장면에서 두 흐름의 결과가 한 비트까지 같은지 봅니다.
+    두 흐름이 달라지는 장면(검증 보고 I-01, G-01)은 11절에 따로 둡니다.
 
 기대값의 출처는 둘뿐입니다. 구현의 출력에서 베낀 값은 없습니다.
     (가) 합성 영상을 만들 때 아는 정답(낟알 수, 픽셀 수, 색)
@@ -31,10 +34,12 @@ from plantimg.api import (
     write_image,
 )
 from plantimg.measure import label_objects, measure_labels
+from plantimg.pipeline import analyze_image, separate_objects
 from plantimg.ratio import category_ratios, mean_color
 from plantimg.scale import mm_per_px_from_dpi, read_dpi, read_resolution
 from plantimg.segment import (
     POSTPROCESS_DEFAULTS,
+    fill_holes,
     mask_from_labels,
     postprocess,
     sample_color,
@@ -583,7 +588,7 @@ def test_메모리_배치가_다른_입력도_같은_결과다(scene):
 
 
 # ---------------------------------------------------------------------------
-# 9. 알려진 결함(검증 보고의 I-01): 구멍 메우기가 낟알 사이에 갇힌 배경까지 메웁니다
+# 9. 세 알 묶음(검증 보고 I-01): 낟알 사이에 갇힌 배경
 # ---------------------------------------------------------------------------
 
 def _three_grain_cluster():
@@ -604,15 +609,97 @@ def test_세_알_묶음은_구멍_메우기를_끄면_셋으로_나뉜다():
         assert row["Area"] == pytest.approx(int(g1.sum()), rel=0.03)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="검증 보고 I-01: 종자 기본값의 구멍 메우기가 맞닿은 낟알 사이에 갇힌 배경(434 px)까지 "
-           "메워서, 붙은 물체 분리가 두 알을 한 물체(약 11800 px)로 남깁니다. 고치면 이 표시를 지워 주십시오.",
-)
 def test_세_알_묶음은_종자_기본값에서도_셋으로_나뉘어야_한다():
+    # 종자 기본값(구멍 메우기·가장자리 제외·최소 면적 켬)에 붙은 물체 분리를 켠 흐름.
+    # 분리를 먼저 하고 구멍은 라벨이 하나뿐일 때만 채우므로, 세 알 사이의 틈은 메워지지 않습니다.
     g1, g2, g3 = _three_grain_cluster()
-    mask = postprocess(g1 | g2 | g3, **POSTPROCESS_DEFAULTS["종자"])
-    rows = measure_objects(split_touching(mask) > 0)
+    gap = fill_holes(g1 | g2 | g3) & ~(g1 | g2 | g3)
+    assert gap.sum() > 0
+    seg = separate_objects(g1 | g2 | g3, "종자", {"split": True})
+    rows = measure_labels(seg["labels"])
     assert len(rows) == 3
     for row in rows:
         assert row["Area"] == pytest.approx(int(g1.sum()), rel=0.03)
+    assert not seg["labels"][gap].any()
+    assert rows == measure_objects(seg["labels"] > 0)
+
+
+def test_예전_순서_postprocess_뒤_split_은_세_알_사이의_틈을_메워_낟알을_합친다():
+    # 현상을 고정하는 시험입니다(검증 보고 I-01). postprocess 는 마스크 전체의 구멍을 메우므로
+    # 갇힌 틈이 물체가 되고, 분리는 그 덩어리를 셋으로 나누지 못합니다(이 시험을 쓸 때 2개).
+    # 분리를 할 때는 plantimg.pipeline 의 흐름을 쓰십시오. 이 동작이 바뀌면 이 시험과 README 를 함께 고칩니다.
+    g1, g2, g3 = _three_grain_cluster()
+    gap = fill_holes(g1 | g2 | g3) & ~(g1 | g2 | g3)
+    labels = split_touching(postprocess(g1 | g2 | g3, **POSTPROCESS_DEFAULTS["종자"]))
+    rows = measure_objects(labels > 0)
+    assert len(rows) < 3
+    assert (labels[gap] > 0).all(), "틈이 물체에 들어가 있어야 합니다(현상)"
+    assert max(row["Area"] for row in rows) > 1.5 * int(g1.sum())
+
+
+# ---------------------------------------------------------------------------
+# 10. 한 함수로 묶은 흐름(plantimg.pipeline.analyze_image)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def result_new(result):
+    """같은 영상·같은 표본·같은 축척으로 analyze_image(종자 기본값 + 분리 켬)를 돌립니다."""
+    return analyze_image(result["rgb"], result["samples"], mm_per_px=result["mm_per_px"],
+                         recipe="종자", settings={"split": True})
+
+
+def test_묶은_흐름은_이_장면에서_예전_흐름과_한_비트까지_같다(result, result_new):
+    # 이 장면에는 갇힌 틈도, 테두리 낟알과 맞닿은 안쪽 낟알도 없으므로 두 순서의 결과가 같아야 합니다.
+    assert np.array_equal(result_new["labels"], result["labels"])
+    assert result_new["rows"] == result["rows_mm"]
+    assert result_new["ratios"] == result["ratios"]
+    assert result_new["colors"] == result["colors"]
+    assert np.array_equal(result_new["category_labels"], result["cat"])
+    assert result_new["unit"] == "mm"
+
+
+def test_묶은_흐름의_주의_표시와_뺀_물체는_장면의_정답과_같다(scene, result_new):
+    labels = result_new["labels"]
+    split_names = {n for n, *_ in PAIR_SIDE + PAIR_END}
+    for name, *_ in ISOLATED + PAIR_SIDE + PAIR_END:
+        k = _label_of(labels, scene["grains"][name])
+        assert result_new["objects"][k - 1]["flags"] == (["split"] if name in split_names else []), name
+    for name, *_ in PAIR_SIDE + PAIR_END:
+        k = _label_of(labels, scene["grains"][name])
+        assert len(result_new["objects"][k - 1]["siblings"]) == 1
+    excluded = result_new["excluded"]
+    assert [e["reason"] for e in excluded] == ["edge", "edge"]
+    for e, (name, *_) in zip(sorted(excluded, key=lambda e: e["bbox"][0]), EDGE):
+        assert e["area_px"] == int(scene["grains"][name].sum()), name
+    counts = result_new["counts"]
+    assert counts["specks_removed"] == len(SPECKS)
+    assert counts["speck_px"] == int(scene["specks"].sum())
+    assert counts["holes_filled"] == 1 and counts["holes_filled_px"] == int(scene["hole"].sum())
+
+
+def test_묶은_흐름의_분석_조건(result, result_new):
+    import json
+    cond = json.loads(json.dumps(result_new["conditions"], ensure_ascii=False))
+    assert cond["scale"]["mm_per_px"] == result["mm_per_px"]
+    assert cond["objects"]["split"] is True and cond["objects"]["recipe"] == "종자"
+    assert cond["segmentation"]["samples"] == {
+        name: [list(c) for c in colors] for name, colors in result["samples"].items()
+    }
+
+
+# ---------------------------------------------------------------------------
+# 11. 두 순서가 달라지는 장면: 네 변의 밝은 띠(검증 보고 G-01)
+# ---------------------------------------------------------------------------
+
+def test_네_변에_밝은_띠가_있어도_묶은_흐름은_안쪽_낟알_10개를_그대로_낸다(scene):
+    rgb = scene["rgb"].copy()
+    w = 6
+    rgb[:w] = rgb[-w:] = (240, 240, 235)
+    rgb[:, :w] = rgb[:, -w:] = (240, 240, 235)
+    samples = {"배경": BG, "투명부": GRAIN, "백색부": CHALK}
+    framed = analyze_image(rgb, samples, recipe="종자", settings={"split": True})
+    plain = analyze_image(scene["rgb"], samples, recipe="종자", settings={"split": True})
+    assert len(framed["rows"]) == N_GRAINS_EXPECTED
+    assert np.array_equal(framed["labels"], plain["labels"])
+    assert np.array_equal(framed["labels"] > 0, plain["labels"] > 0)
+    assert all(e["reason"] == "edge" for e in framed["excluded"])
