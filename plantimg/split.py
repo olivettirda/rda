@@ -29,7 +29,19 @@ ImageJ 와 일부러 다르게 한 곳
    두 조각을 합친 모양의 볼록껍질에서 그 끝점까지의 깊이가 기준(_MIN_NOTCH_DEPTH 픽셀과, 두 조각
    가운데 가는 쪽 반폭의 _NOTCH_DEPTH_RATIO 배 중 큰 값)보다 얕으면 그 선은 되돌립니다. 맞닿은
    두 알은 선의 두 끝이 모두 깊게 파인 곳에 있으므로 그대로 나뉩니다. 가장자리의 작은 돌기가
-   떨어져 나온 부스러기(반폭 _MIN_PIECE_HALF_WIDTH 픽셀 미만)도 되돌립니다.
+   떨어져 나온 부스러기(반폭 _MIN_PIECE_HALF_WIDTH 픽셀 미만)는 이웃 한 조각에만 되돌려 붙입니다.
+   깊이를 잴 때 더 따지는 것(자세한 것은 _reject_cuts_without_notches):
+   · 선의 잴 끝이 모두 바깥 배경에 닿고 끝마다 가까이(_END_REACH 픽셀)에 셋째 조각이 있을 때만
+     그 조각까지 넣은 볼록껍질로 잽니다(세 알이 서로 겹친 덩어리에서 가운데 조각의 선처럼, 파인
+     곳의 벽이 셋째 알인 경우). 두 조각만으로 잴 끝이 하나라도 있거나 구멍에 닿은 끝은 두 조각만의
+     볼록껍질로 잽니다.
+   · 두 조각이 스스로 둘러싼 구멍 쪽 끝은 재지 않고, 두 조각이 그런 구멍 가에서만 만나면 합칩니다
+     (구멍이 여럿 남은 한 알).
+   · 영상 테두리 위에 놓인 볼록껍질의 변은 깊이에 넣지 않습니다(테두리 밖의 모양은 알 수 없음).
+     끝점 자체가 테두리 위에 있을 때만은 그 변도 넣습니다.
+   · 두 굵은 조각 사이에 낀 가는 조각(반폭이 양쪽의 1/_LINK_WIDTH_RATIO 이하)은 한 차례에 한쪽에만
+     합치고, 남은 선은 다음 차례에 다시 잽니다(양쪽에 다 붙어 두 알이 하나가 되지 않게).
+   · 합친 뒤 더 합칠 것이 없을 때까지 되풀이합니다. 이 단계는 조각을 합치기만 합니다.
  - 처리 단위: 8-연결 덩어리의 경계 상자마다 따로 계산합니다(결과는 영상 전체를 한 번에 한
    것과 같습니다. 8비트 단계의 눈금만은 ImageJ 처럼 영상 전체의 최대 거리로 정합니다).
 """
@@ -43,6 +55,27 @@ from skimage.morphology import reconstruction
 
 __all__ = ["split_touching", "split_touching_info"]
 
+
+def _quiet_known_skimage_warning():
+    """scikit-image 0.26 의 reconstruction 이 NumPy 2.5 이상에서 내는 내부 경고 하나만 가립니다.
+
+    경고 문구: 'Setting the shape on a NumPy array has been deprecated ...'(결과 배열의 shape 직접 설정).
+    계산 결과와는 관계가 없는 경고입니다. 예전에는 부를 때마다 warnings.catch_warnings 로 가렸는데,
+    그 방법은 프로세스 전체가 함께 쓰는 경고 필터를 저장했다가 되돌리므로 여러 스레드에서 동시에
+    부르면 필터가 바뀐 채 남거나 경고가 예외로 샐 수 있었습니다(검증 S-02). 그래서 모듈을 불러올
+    때 한 번만, 그 문구와 skimage 모듈에 한정한 필터를 겁니다. 다른 경고는 그대로 보입니다.
+    고정 판(NumPy 2.4.6)에서는 이 경고가 나지 않습니다.
+    """
+    warnings.filterwarnings(
+        "ignore",
+        message=r"Setting the shape on a NumPy array",
+        category=DeprecationWarning,
+        module=r"skimage(\.|$)",
+    )
+
+
+_quiet_known_skimage_warning()
+
 # MaximumFinder 의 상수(자바 float 그대로)
 _F32 = np.float32
 _SQRT2 = _F32(1.4142135624)
@@ -55,6 +88,8 @@ _ROW_CHUNK = 1 << 22            # 큰 라벨 영상을 훑을 때 한 번에 다
 _MIN_NOTCH_DEPTH = 2.0          # 픽셀. 매끈한 윤곽의 계단 무늬(1픽셀 미만)와 구별하기 위한 바닥값
 _NOTCH_DEPTH_RATIO = 0.10       # 두 조각 가운데 가는 쪽의 반폭(내접원 반지름)에 대한 비율
 _MIN_PIECE_HALF_WIDTH = 1.5     # 픽셀. 반폭이 이보다 작은 조각(폭 3픽셀 미만의 부스러기)은 따로 떼지 않습니다
+_END_REACH = 3                  # 픽셀. 선의 끝에서 이 거리 안의 다른 조각은 파인 곳의 벽으로 함께 봅니다
+_LINK_WIDTH_RATIO = 2.0         # 반폭이 양쪽 조각의 이 비율분의 1 이하인 조각은 두 조각을 잇는 다리로 봅니다
 _NEIGHBOUR_OFFSETS = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
 
 
@@ -95,6 +130,7 @@ def split_touching_info(mask):
             'split_labels'  : 분리로 생긴 라벨 번호 목록(화면에서 표시를 달 대상)
             'n_line_pixels' : 경계선으로 바뀌어 배경이 된 픽셀 수
             'n_rejected_cuts': ImageJ 규칙으로는 끊겼지만 끝이 파인 곳이 아니라서 되돌린 선의 수
+                               (이웃 조각에 되돌려 붙인 부스러기 수를 더한 값)
 
     예외
         ValueError : mask 가 2차원 배열이 아닐 때.
@@ -164,16 +200,10 @@ def _split(mask, check_cuts=True):
             continue                                     # 선이 생겼더라도 조각이 하나면 그대로 둡니다
         _restore_unneeded_line_pixels(pieces, blob)
         if check_cuts:
-            rejected = _reject_cuts_without_notches(pieces, blob, edm, n_pieces)
-            if rejected:
-                n_rejected_cuts += rejected
-                _restore_unneeded_line_pixels(pieces, blob)
-                n_pieces, pieces = cv2.connectedComponents(
-                    (pieces > 0).view(np.uint8), connectivity=8, ltype=cv2.CV_32S
-                )
-                n_pieces -= 1
-                if n_pieces <= 1:
-                    continue
+            n_pieces, pieces, rejected = _check_cuts(pieces, blob, edm, n_pieces)
+            n_rejected_cuts += rejected
+            if n_pieces <= 1:
+                continue
         if first_list is None:
             first_list = first.tolist()
         y0, x0 = window[0].start, window[1].start
@@ -292,11 +322,11 @@ def _apply_lut_in_place(labels, lut):
 # ---------------------------------------------------------------------------
 
 def _reconstruct(seed, cover):
-    """8-이웃 형태학적 재구성(팽창). 값의 순위만 쓰므로 float32 값이 그대로 보존됩니다."""
-    with warnings.catch_warnings():
-        # scikit-image 0.26 이 NumPy 2.5 에서 내는 내부 경고(배열 shape 직접 설정)를 가립니다.
-        warnings.simplefilter("ignore", DeprecationWarning)
-        return reconstruction(seed, cover, method="dilation", footprint=_EIGHT)
+    """8-이웃 형태학적 재구성(팽창). 값의 순위만 쓰므로 float32 값이 그대로 보존됩니다.
+
+    경고 필터는 여기서 건드리지 않습니다(모듈 머리의 _quiet_known_skimage_warning 참고).
+    """
+    return reconstruction(seed, cover, method="dilation", footprint=_EIGHT)
 
 
 def _exact_edm(blob):
@@ -508,118 +538,39 @@ def _restore_unneeded_line_pixels(pieces, blob):
     닿지 않습니다. 같은 차례에 이웃한 두 픽셀이 서로 다른 조각으로 가려고 하면 번호가 작은
     쪽만 돌려주고, 다른 쪽은 선으로 남깁니다.
     """
+    # 배경으로 바뀐 픽셀(선 픽셀)만 골라 그 8-이웃을 봅니다. 창 전체를 차례마다 훑지 않을 뿐,
+    # 차례마다 같은 규칙을 모든 선 픽셀에 한꺼번에 적용하는 것은 같습니다. 창 바깥 이웃은 0 입니다.
     big = np.iinfo(np.int32).max
-    removed = blob & (pieces == 0)
-    while removed.any():
-        padded = np.pad(pieces, 1)
-        low = np.full(pieces.shape, big, dtype=np.int32)
-        high = np.zeros(pieces.shape, dtype=np.int32)
-        for dy in range(3):
-            for dx in range(3):
-                if dy == 1 and dx == 1:
-                    continue
-                nb = padded[dy:dy + pieces.shape[0], dx:dx + pieces.shape[1]]
-                np.maximum(high, nb, out=high)
-                np.minimum(low, np.where(nb > 0, nb, big), out=low)
-        candidate = removed & (high > 0) & (low == high)
-        if not candidate.any():
+    ys, xs = np.nonzero(blob & (pieces == 0))
+    if ys.size == 0:
+        return
+    height, width = pieces.shape
+    ny = ys[:, None] + np.array([dy for dy, _ in _NEIGHBOUR_OFFSETS])[None, :]
+    nx = xs[:, None] + np.array([dx for _, dx in _NEIGHBOUR_OFFSETS])[None, :]
+    valid = (ny >= 0) & (ny < height) & (nx >= 0) & (nx < width)
+    ny[~valid] = 0
+    nx[~valid] = 0
+    target = None                                        # 이번 차례에 돌아갈 후보의 조각 번호(아니면 big)
+    while ys.size:
+        nb = np.where(valid, pieces[ny, nx], 0).astype(np.int32)
+        high = nb.max(axis=1)
+        low = np.where(nb > 0, nb, big).min(axis=1)
+        candidate = np.flatnonzero((high > 0) & (low == high))
+        if candidate.size == 0:
             break
-        target = np.where(candidate, high, big)
-        padded_target = np.pad(target, 1, constant_values=big)
-        rival = np.full(pieces.shape, big, dtype=np.int32)
-        for dy in range(3):
-            for dx in range(3):
-                if dy == 1 and dx == 1:
-                    continue
-                np.minimum(
-                    rival, padded_target[dy:dy + pieces.shape[0], dx:dx + pieces.shape[1]], out=rival
-                )
-        accept = candidate & (rival >= high)
-        pieces[accept] = high[accept]
-        removed &= ~accept
-
-
-def _reject_cuts_without_notches(pieces, blob, edm, n_pieces):
-    """끝이 파인 곳에 있지 않은 끊는 선의 양쪽 조각에 같은 번호를 줍니다(pieces 를 고칩니다).
-
-    돌려주는 값은 그렇게 물리친 선의 수입니다. 선 픽셀 자체는 여기서 채우지 않습니다.
-
-    선 픽셀을 '어느 두 조각 사이에 있는가'로 묶고, 묶음 안에서 8-연결로 이어진 것을 선 하나로 봅니다.
-    선이 물체 밖(배경이나 구멍)에 닿는 곳마다, 두 조각과 그 사이 선을 합친 모양의 볼록껍질 안쪽으로
-    얼마나 들어와 있는지(깊이)를 잽니다. 볼록한 윤곽 위의 점은 깊이가 0 에 가깝고, 두 알이 맞닿아
-    생긴 파인 곳이나 구멍 쪽 끝은 깊습니다. 닿는 곳 가운데 하나라도 기준보다 얕으면 그 선은
-    목을 지나는 선이 아니라고 보고, 두 조각을 다시 합칩니다. 두 조각 가운데 하나가 폭 3픽셀도
-    안 되는 부스러기일 때도 합칩니다(ImageJ 의 규칙은 가장자리의 1~5픽셀짜리 돌기도 떼어 냅니다).
-    """
-    line_y, line_x = np.nonzero(blob & (pieces == 0))
-    if line_y.size == 0:
-        return 0
-    padded = np.pad(pieces, 1)
-    # 배열 바깥은 영상 바깥(배경으로 치지 않음)이거나 덧댄 한 줄 바깥이므로 '물체 밖'으로 세지 않습니다.
-    inside = np.pad(blob, 1, constant_values=True)
-    neighbours = np.stack(
-        [padded[line_y + 1 + dy, line_x + 1 + dx] for dy, dx in _NEIGHBOUR_OFFSETS], axis=1
-    )
-    touches_outside = np.stack(
-        [~inside[line_y + 1 + dy, line_x + 1 + dx] for dy, dx in _NEIGHBOUR_OFFSETS], axis=1
-    ).any(axis=1)
-
-    by_pair = {}
-    for k, row in enumerate(neighbours.tolist()):
-        found = sorted(set(v for v in row if v > 0))
-        for a in range(len(found)):
-            for b in range(a + 1, len(found)):
-                by_pair.setdefault((found[a], found[b]), []).append(k)
-    if not by_pair:
-        return 0
-
-    half_width = ndimage.maximum(edm, labels=pieces, index=np.arange(1, n_pieces + 1))
-    boxes = ndimage.find_objects(pieces, max_label=n_pieces)
-    root = list(range(n_pieces + 1))
-
-    def find(v):
-        while root[v] != v:
-            root[v] = root[root[v]]
-            v = root[v]
-        return v
-
-    rejected = 0
-    for (first, second), members in by_pair.items():
-        thinner = float(min(half_width[first - 1], half_width[second - 1]))
-        need = max(_MIN_NOTCH_DEPTH, _NOTCH_DEPTH_RATIO * thinner)
-        hull = None
-        for segment in _connected_groups(members, line_y, line_x):
-            if thinner < _MIN_PIECE_HALF_WIDTH:
-                # 가장자리의 작은 돌기가 떨어져 나온 부스러기입니다. 알이 아니므로 되돌립니다.
-                rejected += 1
-                root[find(second)] = find(first)
-                continue
-            ends = _connected_groups(
-                [k for k in segment if touches_outside[k]], line_y, line_x
-            )
-            if not ends:
-                continue                                 # 물체 밖에 닿지 않는 선(다른 선과 만나는 선)
-            if hull is None:
-                hull = _hull_of_pair(pieces, boxes, first, second, members, line_y, line_x)
-            shallow = False
-            for end in ends:
-                depth = min(
-                    cv2.pointPolygonTest(hull, (float(line_x[k]), float(line_y[k])), True)
-                    for k in end
-                )
-                if depth < need:
-                    shallow = True
-                    break
-            if shallow:
-                rejected += 1
-                root[find(second)] = find(first)
-    if not rejected:
-        return 0
-    # 합칠 조각에 같은 번호를 줍니다. 그 사이의 선 픽셀은 이제 한 조각에만 닿으므로, 부른 쪽에서
-    # _restore_unneeded_line_pixels 를 다시 돌리면 채워집니다(다른 조각에도 닿은 픽셀은 선으로 남습니다).
-    lut = np.array([find(v) for v in range(n_pieces + 1)], dtype=pieces.dtype)
-    pieces[...] = lut[pieces]
-    return rejected
+        if target is None:
+            target = np.full(pieces.shape, big, dtype=np.int32)
+        cy, cx, ch = ys[candidate], xs[candidate], high[candidate]
+        target[cy, cx] = ch
+        rival = np.where(
+            valid[candidate], target[ny[candidate], nx[candidate]], big
+        ).min(axis=1)
+        target[cy, cx] = big
+        accept = rival >= ch
+        pieces[cy[accept], cx[accept]] = ch[accept]
+        keep = np.ones(ys.size, dtype=bool)
+        keep[candidate[accept]] = False
+        ys, xs, ny, nx, valid = ys[keep], xs[keep], ny[keep], nx[keep], valid[keep]
 
 
 def _connected_groups(members, ys, xs):
@@ -643,16 +594,370 @@ def _connected_groups(members, ys, xs):
     return groups
 
 
-def _hull_of_pair(pieces, boxes, first, second, members, line_y, line_x):
-    """두 조각과 그 사이 선 픽셀을 합친 모양의 볼록껍질(픽셀 중심 좌표, OpenCV 의 점 배열)."""
-    box_a, box_b = boxes[first - 1], boxes[second - 1]
+# ---------------------------------------------------------------------------
+# 내부 함수: 끊는 선 확인(ImageJ 에는 없는 단계)
+# ---------------------------------------------------------------------------
+
+def _check_cuts(pieces, blob, edm, n_pieces):
+    """끊는 선 확인 전체입니다. (조각 수, 조각 영상, 되돌린 선의 수)를 돌려줍니다.
+
+    pieces 는 덩어리 하나의 창(경계 상자에 배경 한 줄을 덧댄 것) 안의 조각 번호 영상이고, 선 픽셀
+    가운데 한 조각에만 닿은 것은 이미 돌려준 상태여야 합니다. 창은 영상 테두리 쪽으로는 덧대지
+    않으므로, 창의 맨 바깥 줄에 물체 픽셀이 있으면 그 줄은 영상 테두리입니다.
+
+    1) 부스러기(반폭 _MIN_PIECE_HALF_WIDTH 픽셀 미만의 조각)를 이웃 한 조각에만 붙입니다.
+       부스러기 하나가 두 이웃에 다 붙어 굵은 두 조각을 한 물체로 잇는 일은 없습니다.
+    2) 남은 조각 사이의 선마다 끝이 파인 곳에 있는지 보고(_reject_cuts_without_notches), 아니면
+       양쪽 조각을 합칩니다. 합치고 나면 어느 구멍을 어느 두 조각이 둘러싸는지가 달라지므로,
+       더 합칠 것이 없을 때까지 되풀이합니다. 합치기만 하므로 조각 수가 줄어들 때만 되풀이합니다.
+    """
+    total = 0
+    merged = False
+    while n_pieces > 1:
+        absorbed, n_pieces = _absorb_slivers(pieces, blob, edm, n_pieces)
+        if not absorbed:
+            break
+        _restore_unneeded_line_pixels(pieces, blob)
+        total += absorbed
+        merged = True
+    hole_cache = {}                                      # 덩어리의 구멍은 조각을 합쳐도 그대로이므로 한 번만 구합니다
+    while n_pieces > 1:
+        rejected, n_pieces = _reject_cuts_without_notches(pieces, blob, edm, n_pieces, hole_cache)
+        if not rejected:
+            break
+        _restore_unneeded_line_pixels(pieces, blob)
+        total += rejected
+        merged = True
+    if merged:
+        # 합친 번호는 픽셀이 이어지지 않은 채일 수 있습니다(세 조각이 만나는 선 픽셀은 채우지 않으므로).
+        # 서로 다른 조각은 8-이웃으로 닿지 않으므로, 이어진 덩어리마다 번호를 다시 매기면 됩니다.
+        n_pieces, pieces = cv2.connectedComponents(
+            (pieces > 0).view(np.uint8), connectivity=8, ltype=cv2.CV_32S
+        )
+        n_pieces -= 1
+    return n_pieces, pieces, total
+
+
+def _merge_labels(pieces, find, n_pieces):
+    """find 로 묶인 조각마다 1 부터 이어지는 새 번호를 줍니다(pieces 를 고칩니다). 새 조각 수를 돌려줍니다.
+
+    묶인 조각들의 픽셀이 아직 이어져 있지 않아도 같은 번호를 줍니다. 다음 차례의 판정은 그 조각들을
+    한 조각으로 봅니다.
+    """
+    lut = np.zeros(n_pieces + 1, dtype=pieces.dtype)
+    new_id = {}
+    for v in range(1, n_pieces + 1):
+        lut[v] = new_id.setdefault(find(v), len(new_id) + 1)
+    pieces[...] = lut[pieces]
+    return len(new_id)
+
+
+def _line_pixels(pieces, blob):
+    """선 픽셀(물체인데 조각 번호가 0 인 곳)의 위치와, 픽셀마다 닿은 조각 번호들(작은 것부터의 튜플)."""
+    line_y, line_x = np.nonzero(blob & (pieces == 0))
+    if line_y.size == 0:
+        return line_y, line_x, []
+    padded = np.pad(pieces, 1)
+    neighbours = np.stack(
+        [padded[line_y + 1 + dy, line_x + 1 + dx] for dy, dx in _NEIGHBOUR_OFFSETS], axis=1
+    )
+    neighbours.sort(axis=1)
+    touching = []
+    for row in neighbours.tolist():
+        found = []
+        for v in row:
+            if v > 0 and (not found or found[-1] != v):
+                found.append(v)
+        touching.append(tuple(found))
+    return line_y, line_x, touching
+
+
+def _absorb_slivers(pieces, blob, edm, n_pieces):
+    """부스러기 조각마다 이웃 한 조각의 번호를 줍니다(pieces 를 고칩니다). 번호를 바꾼 조각 수를 돌려줍니다.
+
+    부스러기는 반폭(조각 안의 최대 거리)이 _MIN_PIECE_HALF_WIDTH 픽셀 미만인 조각입니다. ImageJ 의
+    규칙은 가장자리의 1~5픽셀짜리 돌기도 떼어 내는데, 그런 것은 알이 아니므로 되돌립니다.
+
+    붙일 이웃은 '그 이웃과 부스러기 둘에만 닿은 선 픽셀'이 가장 많은 조각입니다(같으면 반폭이 큰
+    쪽, 그다음은 번호가 작은 쪽). 그런 픽셀이 있어야 선을 채웠을 때 두 조각이 실제로 이어집니다.
+    부스러기마다 이웃 하나만 고르므로, 한 무리로 묶이는 조각 가운데 굵은 조각은 많아야 하나입니다.
+    두 알 사이에 낀 부스러기는 한쪽 알에만 붙고, 다른 알과의 선은 남아서 다음 단계에서 판정됩니다.
+    선 픽셀 자체는 여기서 채우지 않습니다.
+    """
+    half_width = np.asarray(
+        ndimage.maximum(edm, labels=pieces, index=np.arange(1, n_pieces + 1)), dtype=np.float64
+    )
+    thin = half_width < _MIN_PIECE_HALF_WIDTH
+    if not thin.any():
+        return 0, n_pieces
+    touching = _line_pixels(pieces, blob)[2]
+    shared = {}                                          # (작은 번호, 큰 번호) -> 둘에만 닿은 선 픽셀 수
+    for found in touching:
+        if len(found) == 2:
+            shared[found] = shared.get(found, 0) + 1
+    choices = {}                                         # 부스러기 -> [(선 픽셀 수, 이웃의 반폭, -이웃 번호)]
+    for (first, second), count in shared.items():
+        if thin[first - 1]:
+            choices.setdefault(first, []).append((count, half_width[second - 1], -second))
+        if thin[second - 1]:
+            choices.setdefault(second, []).append((count, half_width[first - 1], -first))
+    if not choices:
+        return 0, n_pieces
+    root = list(range(n_pieces + 1))
+
+    def find(v):
+        while root[v] != v:
+            root[v] = root[root[v]]
+            v = root[v]
+        return v
+
+    absorbed = 0
+    for piece in sorted(choices):
+        mine, target = find(piece), find(-max(choices[piece])[2])
+        if mine != target:
+            root[mine] = target
+            absorbed += 1
+    if not absorbed:
+        return 0, n_pieces
+    return absorbed, _merge_labels(pieces, find, n_pieces)
+
+
+def _reject_cuts_without_notches(pieces, blob, edm, n_pieces, hole_cache=None):
+    """끝이 파인 곳에 있지 않은 끊는 선의 양쪽 조각에 같은 번호를 줍니다(pieces 를 고칩니다).
+
+    돌려주는 값은 그렇게 물리친 선의 수입니다. 선 픽셀 자체는 여기서 채우지 않습니다.
+    hole_cache 는 덩어리의 구멍(_hole_labels)을 담아 두는 dict 입니다(되풀이할 때 다시 구하지 않으려고).
+
+    선 픽셀을 '어느 두 조각 사이에 있는가'로 묶고, 묶음 안에서 8-연결로 이어진 것을 선 하나로 봅니다.
+    선이 물체 밖(배경이나 구멍)에 닿는 곳을 '끝'이라 하고, 끝마다 두 조각과 그 사이 선을 합친 모양의
+    볼록껍질 안쪽으로 얼마나 들어와 있는지(깊이)를 잽니다. 볼록한 윤곽 위의 점은 깊이가 0 에 가깝고,
+    두 알이 맞닿아 생긴 파인 곳은 깊습니다. 끝 가운데 하나라도 기준보다 얕으면 그 선은 목을 지나는
+    선이 아니라고 보고 두 조각을 다시 합칩니다.
+
+    끝을 볼 때 더 따지는 것
+     - 두 조각이 스스로 둘러싼 구멍(두 조각과 그 사이 선만으로 닫히는 배경)에 닿은 끝은 깊이를 재지
+       않습니다. 볼록껍질 안쪽이라 언제나 깊게 나오기 때문입니다. 두 조각 사이의 끝이 모두 그런
+       구멍에만 있으면, 두 조각은 바깥 윤곽에서 한 번도 만나지 않는 것이므로(구멍이 여럿 남은 한 알의
+       안쪽 조각) 합칩니다. 다른 조각까지 있어야 닫히는 틈(세 알 사이의 틈 등)은 여느 끝처럼 잽니다.
+     - 선(이어진 선 픽셀 묶음 하나)의 잴 끝이 모두 바깥 배경에 닿고, 끝마다 _END_REACH 픽셀 안에 다른
+       조각이 있으면, 끝마다 그 조각까지 넣은 볼록껍질로 잽니다. 세 알이 서로 겹친 덩어리에서는 가운데
+       조각의 선 끝이 다른 두 알 사이의 파인 곳에 놓이는데, 그 파인 곳의 벽은 셋째 조각이라서 두
+       조각만의 볼록껍질로는 깊이가 0 에 가깝게 나오기 때문입니다.
+       그 밖의 선은 모든 끝을 두 조각만의 볼록껍질로 잽니다. 셋째 조각까지 넣으면 파인 곳이 그 두
+       조각 사이가 아니라 한 조각과 셋째 조각 사이에 있어도 깊게 나와서, 한 알을 길이 방향으로 가른
+       선(다른 끝은 윤곽의 얕은 물결)이나 오목한 낟알 안의 작은 구멍에서 세 조각이 만나는 선이
+       통과하기 때문입니다(검증 V3-01, V3-02).
+     - 볼록껍질의 변 가운데 영상 테두리 위에 놓인 변까지의 거리는 깊이에 넣지 않습니다. 테두리 밖의
+       모양은 알 수 없는데, 테두리가 파인 곳을 가로질러 자르면 그 변 때문에 깊이가 얕게 나옵니다.
+    """
+    line_y, line_x, touching = _line_pixels(pieces, blob)
+    by_pair = {}
+    for k, found in enumerate(touching):
+        for a in range(len(found)):
+            for b in range(a + 1, len(found)):
+                by_pair.setdefault((found[a], found[b]), []).append(k)
+    if not by_pair:
+        return 0, n_pieces
+    # 배열 바깥은 영상 바깥(배경으로 치지 않음)이거나 덧댄 한 줄 바깥이므로 '물체 밖'으로 세지 않습니다.
+    inside = np.pad(blob, 1, constant_values=True)
+    touches_outside = np.stack(
+        [~inside[line_y + 1 + dy, line_x + 1 + dx] for dy, dx in _NEIGHBOUR_OFFSETS], axis=1
+    ).any(axis=1)
+
+    half_width = ndimage.maximum(edm, labels=pieces, index=np.arange(1, n_pieces + 1))
+    boxes = ndimage.find_objects(pieces, max_label=n_pieces)
+    near = np.pad(pieces, _END_REACH)
+    if hole_cache is None:
+        hole_cache = {}
+    holes = hole_cache.get("holes")                      # 덩어리의 구멍(_hole_labels, 처음 필요할 때 구합니다)
+    root = list(range(n_pieces + 1))
+
+    def find(v):
+        while root[v] != v:
+            root[v] = root[root[v]]
+            v = root[v]
+        return v
+
+    candidates = []                                      # (얕은 정도, 조각, 조각, 물리칠 선의 수)
+    for (first, second), members in by_pair.items():
+        thinner = float(min(half_width[first - 1], half_width[second - 1]))
+        if thinner < _MIN_PIECE_HALF_WIDTH:
+            # 이웃에 붙지 못한 부스러기입니다(그 이웃과만 닿은 선 픽셀이 없음). 붙이면 다른 조각과
+            # 닿게 되므로 따로 둡니다.
+            continue
+        need = max(_MIN_NOTCH_DEPTH, _NOTCH_DEPTH_RATIO * thinner)
+        hulls = {}                                       # 함께 넣은 다른 조각들 -> 볼록껍질의 변
+        enclosed = None                                  # 두 조각이 스스로 둘러싼 구멍 번호들
+        n_open = n_closed = n_shallow = 0
+        score = None
+        for segment in _connected_groups(members, line_y, line_x):
+            ends = _connected_groups([k for k in segment if touches_outside[k]], line_y, line_x)
+            shallow = closed_only = False
+            measured = []                                # 잴 끝마다 (끝, 가까운 다른 조각들)
+            for end in ends:
+                if holes is None:
+                    holes = hole_cache["holes"] = _hole_labels(blob)
+                touched = _background_touched(end, line_y, line_x, blob)
+                hole_ids = holes[0][touched[:, 0], touched[:, 1]]
+                if (hole_ids > 0).all():
+                    if enclosed is None:
+                        enclosed = _holes_enclosed_by(
+                            pieces, holes, (first, second), members, line_y, line_x, boxes
+                        )
+                    if np.isin(hole_ids, enclosed).all():
+                        closed_only = True
+                        continue                         # 두 조각이 둘러싼 구멍에만 닿은 끝
+                    n_open += 1
+                    measured.append((end, ()))           # 구멍에만 닿은 끝은 두 조각만으로 잽니다
+                    continue
+                n_open += 1
+                others = set(np.unique(np.concatenate([
+                    near[line_y[k]:line_y[k] + 2 * _END_REACH + 1,
+                         line_x[k]:line_x[k] + 2 * _END_REACH + 1].ravel()
+                    for k in end
+                ])).tolist()) - {0, first, second}
+                measured.append((end, tuple(sorted(others))))
+            # 셋째 조각까지 넣어 재는 것은 잴 끝이 모두 '바깥 배경에 닿고 셋째 조각이 가까운 끝'일 때뿐입니다.
+            # 두 조각만으로 잴 끝이 하나라도 있으면 이 선은 두 조각 사이의 선으로 보고 모든 끝을 두 조각만의
+            # 볼록껍질로 잽니다(검증 V3-01, V3-02).
+            if not all(key for _, key in measured):
+                measured = [(end, ()) for end, _ in measured]
+            for end, key in measured:
+                edges = hulls.get(key)
+                if edges is None:
+                    edges = hulls[key] = _hull_edges(
+                        pieces, boxes, (first, second) + key, members, line_y, line_x
+                    )
+                idx = np.asarray(end, dtype=np.int64)
+                points = np.stack([line_x[idx], line_y[idx]], axis=1).astype(np.float64)
+                depth = float(_depth_inside(edges, points, blob.shape).min())
+                if depth < need:
+                    shallow = True
+                    score = depth / need if score is None else min(score, depth / need)
+                    break
+            if shallow:
+                n_shallow += 1
+            elif closed_only:
+                n_closed += 1
+        if n_shallow:
+            candidates.append((score, first, second, n_shallow))
+        elif n_closed and not n_open:
+            # 두 조각은 둘이서 둘러싼 구멍 가에서만 만납니다. 바깥 윤곽의 파인 곳이 없으므로 합칩니다.
+            candidates.append((-1.0, first, second, n_closed))
+    # 두 굵은 조각 사이에 낀 가는 조각(반폭이 양쪽 조각의 1/_LINK_WIDTH_RATIO 이하)은 어느 쪽과 따로
+    # 보아도 '돌기'처럼 얕게 나옵니다. 둘 다 합치면 두 알이 하나가 되므로, 이번 차례에는 가장 얕은
+    # 쪽에만 합치고, 남은 선은 다음 차례에 커진 조각의 볼록껍질로 다시 잽니다.
+    thick_partners = {}                                  # 가는 조각 -> [(얕은 정도, 굵은 상대)]
+    for score, first, second, count in candidates:
+        if score < 0:
+            continue                                     # 구멍 가에서만 만나는 두 조각은 늘 합칩니다
+        for piece, partner in ((first, second), (second, first)):
+            if half_width[partner - 1] >= _LINK_WIDTH_RATIO * half_width[piece - 1]:
+                thick_partners.setdefault(piece, []).append((score, partner))
+    postponed = set()
+    for piece, options in thick_partners.items():
+        if len(options) >= 2:
+            best = min(options)[1]
+            postponed.update((min(piece, partner), max(piece, partner))
+                             for _, partner in options if partner != best)
+    rejected = 0
+    for score, first, second, count in candidates:
+        if (first, second) in postponed:
+            continue
+        rejected += count
+        root[find(second)] = find(first)
+    if not rejected:
+        return 0, n_pieces
+    # 합칠 조각에 같은 번호를 줍니다. 그 사이의 선 픽셀은 이제 한 조각에만 닿으므로, 부른 쪽에서
+    # _restore_unneeded_line_pixels 를 다시 돌리면 채워집니다(다른 조각에도 닿은 픽셀은 선으로 남습니다).
+    return rejected, _merge_labels(pieces, find, n_pieces)
+
+
+def _background_touched(end, line_y, line_x, blob):
+    """끝(선 픽셀 번호 목록)의 8-이웃 가운데 배경 픽셀의 (y, x) 배열. 배열 바깥은 넣지 않습니다."""
+    height, width = blob.shape
+    idx = np.asarray(end, dtype=np.int64)
+    ys = (line_y[idx][:, None] + np.array([dy for dy, _ in _NEIGHBOUR_OFFSETS])[None, :]).ravel()
+    xs = (line_x[idx][:, None] + np.array([dx for _, dx in _NEIGHBOUR_OFFSETS])[None, :]).ravel()
+    ok = (ys >= 0) & (ys < height) & (xs >= 0) & (xs < width)
+    ys, xs = ys[ok], xs[ok]
+    ok = ~blob[ys, xs]
+    return np.stack([ys[ok], xs[ok]], axis=1)
+
+
+def _enclosed_background(solid):
+    """solid(bool 영상)가 아닌 곳을 4-이웃으로 묶어, 배열 테두리에 닿지 않는 묶음(구멍)에 1 부터 번호를 줍니다.
+
+    돌려주는 값은 (번호 영상, 묶음 번호 -> 구멍이면 True 인 bool 배열)입니다. 번호 영상의 0 은 solid 입니다.
+    창의 테두리는 덧댄 배경 한 줄이거나 영상 테두리이므로, 영상 테두리와 함께라야 닫히는 곳은
+    구멍으로 치지 않습니다.
+    """
+    n, comp = cv2.connectedComponents(
+        np.logical_not(solid).view(np.uint8), connectivity=4, ltype=cv2.CV_32S
+    )
+    is_hole = np.ones(n, dtype=bool)
+    for edge in (comp[0], comp[-1], comp[:, 0], comp[:, -1]):
+        is_hole[edge] = False
+    is_hole[0] = False
+    return comp, is_hole
+
+
+def _hole_labels(blob):
+    """덩어리의 구멍마다 번호를 매깁니다. (번호 영상, 구멍 번호들, 구멍마다 픽셀 하나의 y, x)를 돌려줍니다.
+
+    번호 영상은 구멍이 아닌 곳(물체와 바깥 배경)이 0 입니다.
+    """
+    comp, is_hole = _enclosed_background(blob)
+    image = np.where(is_hole, np.arange(is_hole.size), 0).astype(np.int32)[comp]
+    ids = np.flatnonzero(is_hole)
+    first = _first_pixel_index(comp, is_hole.size - 1)[ids]
+    return image, ids, first // blob.shape[1], first % blob.shape[1]
+
+
+def _holes_enclosed_by(pieces, holes, labels, members, line_y, line_x, boxes):
+    """덩어리의 구멍 가운데, labels 의 조각들과 선 픽셀 members 만으로 둘러싸인 것의 번호 배열.
+
+    holes 는 _hole_labels 가 돌려준 값입니다. 둘러싸인 구멍은 그 조각들의 경계 상자 안에 있으므로,
+    경계 상자에 한 줄을 덧댄 부분만 봅니다(덧댄 줄에 닿는 배경은 바깥으로 이어진 것입니다).
+    """
+    _, ids, sample_y, sample_x = holes
+    if ids.size == 0:
+        return ids
     idx = np.asarray(members, dtype=np.int64)
-    y0 = min(box_a[0].start, box_b[0].start, int(line_y[idx].min()))
-    y1 = max(box_a[0].stop, box_b[0].stop, int(line_y[idx].max()) + 1)
-    x0 = min(box_a[1].start, box_b[1].start, int(line_x[idx].min()))
-    x1 = max(box_a[1].stop, box_b[1].stop, int(line_x[idx].max()) + 1)
+    y0, y1 = int(line_y[idx].min()), int(line_y[idx].max()) + 1
+    x0, x1 = int(line_x[idx].min()), int(line_x[idx].max()) + 1
+    for label in labels:
+        box = boxes[label - 1]
+        y0, y1 = min(y0, box[0].start), max(y1, box[0].stop)
+        x0, x1 = min(x0, box[1].start), max(x1, box[1].stop)
+    y0, x0 = max(y0 - 1, 0), max(x0 - 1, 0)
+    y1, x1 = min(y1 + 1, pieces.shape[0]), min(x1 + 1, pieces.shape[1])
+    solid = np.isin(pieces[y0:y1, x0:x1], labels)
+    solid[line_y[idx] - y0, line_x[idx] - x0] = True
+    comp, is_hole = _enclosed_background(solid)
+    inside = (sample_y >= y0) & (sample_y < y1) & (sample_x >= x0) & (sample_x < x1)
+    enclosed = np.zeros(ids.size, dtype=bool)
+    # 구멍 하나는 한 묶음 안에 있으므로, 구멍의 픽셀 하나가 든 묶음이 닫혀 있는지만 보면 됩니다.
+    enclosed[inside] = is_hole[comp[sample_y[inside] - y0, sample_x[inside] - x0]]
+    return ids[enclosed]
+
+
+def _hull_edges(pieces, boxes, labels, members, line_y, line_x):
+    """labels 의 조각들과 선 픽셀 members 를 합친 모양의 볼록껍질의 변(픽셀 중심 좌표).
+
+    돌려주는 값은 (시작점, 끝점, 테두리 위의 변인지) 세 배열입니다. 시작점·끝점은 (변의 수, 2) 의
+    x·y 좌표(float64)이고, 셋째는 변이 창의 맨 바깥 줄(영상 테두리) 위에 놓였으면 True 인 bool 배열입니다.
+    꼭짓점이 셋보다 적으면(선 모양) None 입니다.
+    """
+    idx = np.asarray(members, dtype=np.int64)
+    y0, y1 = int(line_y[idx].min()), int(line_y[idx].max()) + 1
+    x0, x1 = int(line_x[idx].min()), int(line_x[idx].max()) + 1
+    for label in labels:
+        box = boxes[label - 1]
+        y0, y1 = min(y0, box[0].start), max(y1, box[0].stop)
+        x0, x1 = min(x0, box[1].start), max(x1, box[1].stop)
     part = pieces[y0:y1, x0:x1]
-    union = (part == first) | (part == second)
+    union = np.isin(part, labels)
     union[line_y[idx] - y0, line_x[idx] - x0] = True
     rows = np.flatnonzero(union.any(axis=1))
     sub = union[rows]
@@ -663,7 +968,42 @@ def _hull_of_pair(pieces, boxes, first, second, members, line_y, line_x):
         np.stack([left + x0, rows + y0], axis=1),
         np.stack([right + x0, rows + y0], axis=1),
     ]).astype(np.int32)
-    return cv2.convexHull(points)
+    hull = cv2.convexHull(points).reshape(-1, 2).astype(np.float64)
+    if len(hull) < 3:
+        return None
+    start, stop = hull, np.roll(hull, -1, axis=0)
+    height, width = pieces.shape
+    on_border = np.zeros(len(hull), dtype=bool)
+    for axis, value in ((0, 0), (0, width - 1), (1, 0), (1, height - 1)):
+        on_border |= (start[:, axis] == value) & (stop[:, axis] == value)
+    return start, stop, on_border
+
+
+def _depth_inside(edges, points, shape=None):
+    """볼록껍질 안의 점들(x·y)에서 볼록껍질의 변까지의 가장 짧은 거리(점마다). 볼록껍질 안쪽 깊이입니다.
+
+    edges 는 (시작점, 끝점) 또는 _hull_edges 가 돌려준 (시작점, 끝점, 테두리 위의 변인지)입니다.
+    셋째가 있으면, 영상 테두리 위에 있지 않은 점에서는 테두리 위의 변까지의 거리를 넣지 않습니다
+    (shape = 창의 (높이, 너비)). 테두리 밖의 모양은 알 수 없는데, 테두리가 파인 곳 바로 아래를 지나면
+    그 변 때문에 깊이가 얕게 나오기 때문입니다. 점 자체가 테두리 위에 있으면 파인 곳이 통째로 영상
+    밖에 있어 보이는 것이 없으므로, 수정 전처럼 모든 변까지의 거리로 잽니다.
+    남는 변이 없으면 무한대, edges 가 None(선 모양)이면 0 입니다.
+    """
+    if edges is None:
+        return np.zeros(len(points))
+    start, stop = edges[0], edges[1]
+    seg = stop - start                                   # (변, 2)
+    rel = points[:, None, :] - start[None, :, :]         # (점, 변, 2)
+    length2 = (seg ** 2).sum(axis=1)
+    t = np.clip((rel * seg[None]).sum(axis=2) / np.where(length2 > 0, length2, 1.0), 0.0, 1.0)
+    nearest = rel - t[:, :, None] * seg[None]
+    dist = np.sqrt((nearest ** 2).sum(axis=2))
+    if len(edges) == 3 and edges[2].any():
+        height, width = shape
+        x, y = points[:, 0], points[:, 1]
+        inner = ~((x == 0) | (x == width - 1) | (y == 0) | (y == height - 1))
+        dist[np.ix_(inner, edges[2])] = np.inf
+    return dist.min(axis=1)
 
 
 def _imagej_segmented(mask):
