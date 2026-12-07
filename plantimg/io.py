@@ -26,6 +26,9 @@
       회색조 TIFF 는 256 으로 나눈 몫(v // 256), 16비트 RGB TIFF 는 257 로 나눠 반올림한 값이
       나옵니다(0~65535 전체 값으로 확인). 그래서 IMREAD_UNCHANGED 로 16비트 값을 받은 뒤
       여기서 한 가지 규칙(v // 256)으로 직접 줄입니다.
+    - '0 이 흰색'(PhotometricInterpretation = 0) 회색조 TIFF 는 cv2.imdecode 가 8비트·1비트일 때만
+      뒤집어(255 - v) 돌려주고, 16비트는 저장값 그대로 돌려줍니다(압축 없음·Deflate, 두 바이트 순서,
+      BigTIFF, 줄 묶음 여러 개로 확인). 비트 수와 무관하게 같은 규칙이 되도록 16비트는 여기서 뒤집습니다.
     - PNG 의 gAMA(감마) 청크는 cv2.imdecode 가 적용하지 않습니다(저장된 값 그대로).
     - 원본 파일은 읽기만 합니다. 위의 태그 바꾸기는 메모리 사본에만 합니다.
 """
@@ -554,11 +557,19 @@ def read_image_with_info(path):
         value_range = (int(color.min()), int(color.max()))
         np.right_shift(arr, 8, out=arr)
         arr = arr.astype(np.uint8)
+        if meta["white_is_zero"]:
+            # 디코더(OpenCV)는 '0 이 흰색' TIFF 를 8비트·1비트일 때만 뒤집어 주고, 16비트는 저장값
+            # 그대로 줍니다. 비트 수와 무관하게 같은 규칙(보이는 밝기 = 최댓값 - 저장값)이 되도록
+            # 16비트는 여기서 뒤집습니다. (65535 - v) // 256 은 255 - (v // 256) 과 항상 같으므로
+            # 줄인 뒤에 뒤집어도 값이 같습니다. 알파 채널은 밝기가 아니므로 건드리지 않습니다.
+            color8 = arr[..., :-1] if has_alpha else arr
+            np.subtract(255, color8, out=color8)
         msg = ("16비트 값을 256 으로 나눈 몫(상위 8비트)으로 줄였습니다. "
                f"원본 값의 범위는 {value_range[0]}~{value_range[1]} 입니다.")
         if value_range[1] < 4096:
             msg += (" 최댓값이 4096 보다 작습니다. 10비트·12비트 자료를 16비트 파일에 담은 영상이면 "
-                    "매우 어둡게 읽힙니다.")
+                    + ("매우 밝게 읽힙니다('0 이 흰색' 저장 방식이라 작은 값이 밝습니다)."
+                       if meta["white_is_zero"] else "매우 어둡게 읽힙니다."))
         conversions.append(msg)
         value_changes.append(msg)
 
@@ -588,6 +599,7 @@ def read_image_with_info(path):
     if meta["one_bit"]:
         conversions.append("1비트(흑백 두 값) 영상을 0 과 255 로 바꿨습니다.")
     if meta["white_is_zero"]:
+        # 8비트·1비트는 디코더가, 16비트는 위에서 뒤집었습니다. 어느 쪽이든 실제로 뒤집힌 뒤입니다.
         conversions.append("TIFF 의 '0 이 흰색' 저장 방식을 화면에 보이는 밝기(0 = 검정)로 바꿨습니다.")
     if fmt == "TIFF" and meta["tiff_samples"] in (2, 4) and not has_alpha:
         notes.append("TIFF 의 추가 채널(알파 등)은 읽지 않았습니다. 색 값은 저장된 그대로입니다.")
@@ -629,6 +641,11 @@ def read_image(path):
         - 8비트 회색조: R = G = B = 회색 값.
         - 팔레트(색 번호) 영상: 팔레트에 적힌 색.
         - 1비트 영상: 0 과 255.
+        저장값을 뒤집어 읽는 것(경고는 내지 않고 read_image_with_info 의 conversions 에만 적습니다)
+        - '0 이 흰색'(WhiteIsZero)으로 저장된 회색조 TIFF: 비트 수(1·8·16)와 무관하게 화면에 보이는
+          밝기로 읽습니다. 8비트는 255 - 저장값, 16비트는 (65535 - 저장값) // 256 입니다.
+          ImageJ 1.54p 는 저장값을 그대로 두고 반전 표시(LUT)로만 보여 주므로(ij/io/TiffDecoder.java
+          423줄, ij/io/FileOpener.java 509~514줄) ImageJ 의 회색 값과는 뒤집힌 관계입니다.
         값이 달라지거나 정보가 줄어드는 것(ImageValueChangeWarning 경고를 냅니다)
         - 16비트(회색조·RGB): 256 으로 나눈 몫, 곧 상위 8비트만 남깁니다(v // 256).
           0~255 → 0, 256~511 → 1, …, 65280~65535 → 255. 영상 내용에 따라 달라지지 않는 고정 규칙입니다.

@@ -408,6 +408,135 @@ def test_tiff_white_is_zero_reads_displayed_brightness(kdir):
     assert len(info["conversions"]) == 2      # 밝기 해석 + 회색조 → 3채널
 
 
+# (65535 - v) // 256 을 손으로 계산한 값입니다. 예: 51200 → 14335 // 256 = 55, 65279 → 256 // 256 = 1.
+BOUNDARY_8_WHITE_IS_ZERO = [255, 255, 255, 254, 254, 254, 253, 128, 127, 55, 1, 0, 0]
+
+
+def make_gray16_tiff(pixels, photometric, byteorder="<"):
+    """struct 만으로 압축 없는 16비트 회색조 TIFF(줄 묶음 하나)를 조립합니다.
+
+    photometric: 0 은 '0 이 흰색'(WhiteIsZero), 1 은 '0 이 검정'(BlackIsZero).
+    """
+    h, w = pixels.shape
+    data = pixels.astype(byteorder + "u2").tobytes()
+    entries = [
+        (256, 3, w),             # ImageWidth
+        (257, 3, h),             # ImageLength
+        (258, 3, 16),            # BitsPerSample
+        (259, 3, 1),             # Compression = 없음
+        (262, 3, photometric),   # PhotometricInterpretation
+        (273, 4, None),          # StripOffsets (아래에서 채웁니다)
+        (277, 3, 1),             # SamplesPerPixel
+        (278, 3, h),             # RowsPerStrip
+        (279, 4, len(data)),     # StripByteCounts
+    ]
+    data_offset = 8 + 2 + 12 * len(entries) + 4
+    out = (b"II" if byteorder == "<" else b"MM") + struct.pack(byteorder + "HI", 42, 8)
+    out += struct.pack(byteorder + "H", len(entries))
+    for tag, typ, value in entries:
+        if value is None:
+            value = data_offset
+        if typ == 3:      # SHORT 는 값 칸 4바이트의 앞 2바이트에 놓입니다
+            out += struct.pack(byteorder + "HHIHH", tag, typ, 1, value, 0)
+        else:
+            out += struct.pack(byteorder + "HHII", tag, typ, 1, value)
+    out += struct.pack(byteorder + "I", 0)
+    assert len(out) == data_offset
+    return out + data
+
+
+def test_white_is_zero_boundary_table_is_inverted_floor_division():
+    assert [(65535 - v) // 256 for v in BOUNDARY_16] == BOUNDARY_8_WHITE_IS_ZERO
+    assert [255 - v for v in BOUNDARY_8] == BOUNDARY_8_WHITE_IS_ZERO
+
+
+@pytest.mark.parametrize("byteorder", ["<", ">"])
+def test_tiff_white_is_zero_16bit_reads_displayed_brightness(kdir, byteorder):
+    """16비트 '0 이 흰색' TIFF 도 8비트와 같은 규칙(보이는 밝기)으로 읽습니다: (65535 - v) // 256.
+
+    고치기 전에는 16비트만 뒤집히지 않은 채(v // 256) 읽히고, info 에는 바꿨다고 적혔습니다.
+    """
+    g16 = np.tile(np.array(BOUNDARY_16, np.uint16), (4, 1))
+    path = kdir / "0 이 흰색 (16비트).tif"
+    path.write_bytes(make_gray16_tiff(g16, photometric=0, byteorder=byteorder))
+    with pytest.warns(ImageValueChangeWarning):      # 16비트 축소 경고는 그대로 납니다
+        out = read_image(path)
+    assert out.shape == (4, len(BOUNDARY_16), 3) and out.dtype == np.uint8
+    for c in range(3):
+        for y in range(4):
+            assert out[y, :, c].tolist() == BOUNDARY_8_WHITE_IS_ZERO
+    _, info = read_image_with_info(path)
+    assert info["source_dtype"] == "uint16"
+    assert info["source_value_range"] == (0, 65535)      # 뒤집기 전, 파일에 저장된 값의 범위
+    assert sum("0 이 흰색" in c for c in info["conversions"]) == 1
+    assert len(info["value_changes"]) == 1               # 16비트 축소
+
+
+def test_tiff_black_is_zero_16bit_built_by_hand_is_not_inverted(kdir):
+    """같은 조립 함수로 만든 '0 이 검정' 파일은 뒤집지 않고, 뒤집었다는 문장도 없습니다."""
+    g16 = np.tile(np.array(BOUNDARY_16, np.uint16), (2, 1))
+    path = kdir / "0 이 검정 (16비트).tif"
+    path.write_bytes(make_gray16_tiff(g16, photometric=1))
+    out, info = read_image_with_info(path)
+    for c in range(3):
+        assert out[0, :, c].tolist() == BOUNDARY_8
+    assert not any("0 이 흰색" in c for c in info["conversions"])
+
+
+def test_tiff_white_is_zero_16bit_written_by_tifffile(kdir):
+    stored = _rng(31).integers(0, 65536, size=(21, 34), dtype=np.uint16)
+    path = kdir / "0 이 흰색 (16비트, tifffile).tif"
+    tifffile.imwrite(path, stored, photometric="miniswhite")
+    out, info = read_image_with_info(path)
+    expected = ((65535 - stored.astype(np.int64)) // 256).astype(np.uint8)
+    for c in range(3):
+        assert np.array_equal(out[..., c], expected)
+    assert info["source_value_range"] == (int(stored.min()), int(stored.max()))
+
+
+def test_tiff_white_is_zero_1bit_reads_displayed_brightness(kdir):
+    """1비트 '0 이 흰색': 저장된 0 은 흰색(255), 1 은 검정(0)입니다."""
+    bits = _rng(32).integers(0, 2, size=(11, 19)).astype(bool)
+    path = kdir / "0 이 흰색 (1비트).tif"
+    tifffile.imwrite(path, bits, photometric="miniswhite")
+    out = _no_warning_read(path)
+    expected = np.where(bits, 0, 255).astype(np.uint8)
+    for c in range(3):
+        assert np.array_equal(out[..., c], expected)
+    _, info = read_image_with_info(path)
+    assert sum("0 이 흰색" in c for c in info["conversions"]) == 1
+    assert info["value_changes"] == []
+
+
+def test_tiff_white_is_zero_same_rule_for_8bit_and_16bit(kdir):
+    """같은 그림을 8비트(s)와 16비트(s × 257)로 저장하면 읽은 결과가 같아야 합니다.
+
+    (65535 - 257 s) // 256 = (257 (255 - s)) // 256 = 255 - s 이므로 두 파일 모두 255 - s 입니다.
+    """
+    s = np.arange(256, dtype=np.uint8).reshape(16, 16)
+    path8 = kdir / "0 이 흰색 (같은 그림, 8비트).tif"
+    path16 = kdir / "0 이 흰색 (같은 그림, 16비트).tif"
+    tifffile.imwrite(path8, s, photometric="miniswhite")
+    tifffile.imwrite(path16, s.astype(np.uint16) * 257, photometric="miniswhite")
+    out8, _ = read_image_with_info(path8)
+    out16, _ = read_image_with_info(path16)
+    assert np.array_equal(out8[..., 0], 255 - s)
+    assert np.array_equal(out16, out8)
+
+
+def test_tiff_white_is_zero_twelve_bit_data_reads_bright_and_says_so(kdir):
+    """'0 이 흰색' 16비트 파일에 든 12비트 자료(최댓값 4095)는 240~255 로 밝게 읽힙니다."""
+    g12 = np.array([[0, 1000, 2047, 4095]], np.uint16)
+    path = kdir / "0 이 흰색 (12비트 자료).tif"
+    path.write_bytes(make_gray16_tiff(g12, photometric=0))
+    out, info = read_image_with_info(path)
+    # 65535//256=255, 64535//256=252, 63488//256=248, 61440//256=240
+    assert out[0, :, 0].tolist() == [255, 252, 248, 240]
+    assert info["source_value_range"] == (0, 4095)
+    msg = info["value_changes"][0]
+    assert "4096" in msg and "밝게" in msg and "어둡게" not in msg
+
+
 def test_multipage_tiff_reads_first_page_and_says_so(kdir):
     pages = _rng(19).integers(0, 256, size=(3, 12, 16, 3), dtype=np.uint8)
     path = kdir / "여러 쪽 (3쪽).tif"
