@@ -1,0 +1,618 @@
+"""코어 엔진 통합 시험: 합성 '스캔' 한 장을 처음부터 끝까지 흘려 보냅니다.
+
+흐름(docs/SPEC.md 3장)
+    한글·공백·괄호 경로의 600 dpi PNG → read_image → read_dpi → mm/px
+    → sample_color(스포이트) → classify_by_samples → mask_from_labels
+    → postprocess(종자 기본값) → split_touching → measure_objects(mm)
+    → category_ratios, mean_color
+
+기대값의 출처는 둘뿐입니다. 구현의 출력에서 베낀 값은 없습니다.
+    (가) 합성 영상을 만들 때 아는 정답(낟알 수, 픽셀 수, 색)
+    (나) 단계 사이의 약속(같은 순서·같은 픽셀·같은 비트)
+
+단위 시험이 함수 하나씩을 본다면, 여기서는 '앞 단계의 출력을 뒤 단계가 그대로 받아도
+값이 어긋나지 않는가'를 봅니다. 장면은 이 파일 안에서 만들고 plantimg 를 쓰지 않습니다.
+"""
+
+import math
+import os
+import struct
+import zlib
+
+import cv2
+import numpy as np
+import pytest
+
+from plantimg.api import (
+    classify_by_samples,
+    measure_objects,
+    read_image,
+    split_touching,
+    write_image,
+)
+from plantimg.measure import label_objects, measure_labels
+from plantimg.ratio import category_ratios, mean_color
+from plantimg.scale import mm_per_px_from_dpi, read_dpi, read_resolution
+from plantimg.segment import (
+    POSTPROCESS_DEFAULTS,
+    mask_from_labels,
+    postprocess,
+    sample_color,
+)
+from plantimg.split import split_touching_info
+
+# ---------------------------------------------------------------------------
+# 합성 '스캔' 장면(검정 배경 평판 스캐너, 600 dpi 현미를 흉내 냅니다)
+# ---------------------------------------------------------------------------
+
+HEIGHT, WIDTH = 900, 1300
+SEED = 20261207
+
+BG = (10, 10, 12)            # 검정 무광 배경
+GRAIN = (196, 160, 104)      # 현미(투명부)
+CHALK = (236, 232, 214)      # 백색부(심복백)
+NOISE = 3                    # 채널마다 ±3 단계의 고른 잡음
+
+A, B = 60, 30                # 낟알 타원의 반지름(px). 600 dpi 에서 약 5.1 × 2.5 mm
+
+# 혼자 떨어진 낟알 6개: (이름, 중심 x, 중심 y, 긴 반지름, 짧은 반지름, 기울기°)
+ISOLATED = [
+    ("g0", 150.0, 130.0, A, B, 0.0),
+    ("g30", 400.0, 130.0, A, B, 30.0),
+    ("g60", 650.0, 130.0, A + 6, B - 3, 60.0),
+    ("g90", 900.0, 130.0, A, B, 90.0),
+    ("g120", 1140.0, 130.0, A - 8, B + 2, 120.0),
+    ("g150", 150.0, 400.0, A, B, 150.0),
+]
+# 맞닿은 쌍 2개. 세로로 선 두 알이 옆구리로 3 px 겹치고, 가로로 누운 두 알이 끝으로 4 px 겹칩니다.
+PAIR_SIDE = [("ps_l", 420.0, 400.0, A, B, 90.0), ("ps_r", 420.0 + 2 * B - 3, 400.0, A, B, 90.0)]
+PAIR_END = [("pe_l", 720.0, 400.0, A, B, 0.0), ("pe_r", 720.0 + 2 * A - 4, 400.0, A, B, 0.0)]
+# 영상 테두리에 닿은 낟알 2개(왼쪽 변, 아래 변). '가장자리 물체 제외'로 빠져야 합니다.
+EDGE = [("e_left", 25.0, 680.0, A, B, 0.0), ("e_bottom", 500.0, HEIGHT - 20.0, A, B, 90.0)]
+# 반사광(어두운) 구멍: g30 안의 반지름 5 px 원을 배경색으로 칠합니다. '구멍 메우기'로 채워져야 합니다.
+HOLE = ("g30", 412.0, 136.0, 5.0)
+# 백색부: g150 안의 작은 타원을 CHALK 색으로 칠합니다(범주 비율의 정답).
+CHALK_SPOT = ("g150", 150.0, 400.0, 22.0, 11.0, 150.0)
+# 잡티: 낟알 색 조각들. 모두 최소 면적(50 px)보다 작습니다. (x0, y0, 너비, 높이)
+SPECKS = [(1000, 600, 3, 3), (1100, 650, 7, 7), (1050, 760, 2, 12), (880, 700, 1, 1)]
+
+N_GRAINS_EXPECTED = len(ISOLATED) + len(PAIR_SIDE) + len(PAIR_END)   # 10
+
+
+def _ellipse(cx, cy, a, b, deg, shape=(HEIGHT, WIDTH)):
+    """픽셀 중심이 타원 안(경계 포함)이면 True 인 bool 배열(기본 크기는 HEIGHT × WIDTH)."""
+    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+    x = xx + 0.5 - cx
+    y = yy + 0.5 - cy
+    t = math.radians(deg)
+    u = x * math.cos(t) + y * math.sin(t)
+    v = -x * math.sin(t) + y * math.cos(t)
+    return (u / a) ** 2 + (v / b) ** 2 <= 1.0
+
+
+def build_scene():
+    """합성 스캔과 정답을 만듭니다. 고정 시드라서 언제 만들어도 같은 영상입니다."""
+    grains = {}
+    for name, cx, cy, a, b, deg in ISOLATED + PAIR_SIDE + PAIR_END + EDGE:
+        grains[name] = _ellipse(cx, cy, a, b, deg)
+    hole = _ellipse(HOLE[1], HOLE[2], HOLE[3], HOLE[3], 0.0)
+    chalk = _ellipse(*CHALK_SPOT[1:])
+    assert not (hole & ~grains[HOLE[0]]).any(), "구멍이 낟알 밖으로 나갔습니다"
+    assert not (chalk & ~grains[CHALK_SPOT[0]]).any(), "백색부가 낟알 밖으로 나갔습니다"
+    specks = np.zeros((HEIGHT, WIDTH), dtype=bool)
+    for x0, y0, w, h in SPECKS:
+        specks[y0:y0 + h, x0:x0 + w] = True
+
+    any_grain = np.zeros((HEIGHT, WIDTH), dtype=bool)
+    for m in grains.values():
+        any_grain |= m
+    assert not (specks & any_grain).any()
+
+    base = np.empty((HEIGHT, WIDTH, 3), dtype=np.int16)
+    base[...] = BG
+    base[any_grain | specks] = GRAIN
+    base[chalk] = CHALK
+    base[hole] = BG
+    rng = np.random.default_rng(SEED)
+    noise = rng.integers(-NOISE, NOISE + 1, size=base.shape, dtype=np.int16)
+    rgb = np.clip(base + noise, 0, 255).astype(np.uint8)
+
+    interior = [n for n, *_ in ISOLATED + PAIR_SIDE + PAIR_END]
+    kept = np.zeros((HEIGHT, WIDTH), dtype=bool)        # 후처리(종자 기본값) 뒤에 남아야 하는 마스크
+    for n in interior:
+        kept |= grains[n]
+    return {
+        "rgb": rgb,
+        "grains": grains,
+        "hole": hole,
+        "chalk": chalk,
+        "specks": specks,
+        "raw_object": (any_grain | specks) & ~hole,     # 분류 직후(후처리 전)의 물체 마스크
+        "kept": kept,
+    }
+
+
+def _png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def add_png_dpi(path, dpi):
+    """PNG 파일에 해상도(pHYs) 청크를 끼워 넣습니다. 스캐너가 저장한 파일처럼 만들려는 것입니다.
+
+    write_image 는 해상도를 적지 않습니다. PNG 는 미터당 픽셀 수를 정수로 적으므로
+    600 dpi 는 round(600 / 0.0254) = 23622 px/m 가 됩니다.
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR"
+    end_of_ihdr = 8 + 8 + 13 + 4
+    ppm = int(round(dpi / 0.0254))
+    phys = _png_chunk(b"pHYs", struct.pack(">IIB", ppm, ppm, 1))
+    with open(path, "wb") as f:
+        f.write(data[:end_of_ihdr] + phys + data[end_of_ihdr:])
+    return ppm
+
+
+# 스포이트로 찍는 자리(x, y). 배경은 빈 곳, 투명부는 낟알 한가운데, 백색부는 백색부 한가운데입니다.
+PICKS = {
+    "배경": [(1200.0, 820.0)],
+    "투명부": [(150.0, 130.0), (900.0, 130.0)],      # 한 범주에 표본 둘(SPEC 5.1)
+    "백색부": [(150.0, 400.0)],
+}
+
+
+def run_pipeline(path, workers=None, chunk_rows=None):
+    """SPEC 3장의 흐름을 그대로 돌리고 단계별 결과를 dict 로 돌려줍니다."""
+    out = {}
+    rgb = read_image(path)
+    out["rgb"] = rgb
+    out["dpi"] = read_dpi(path)
+    mm = mm_per_px_from_dpi(out["dpi"])
+    out["mm_per_px"] = mm
+    samples = {name: [sample_color(rgb, x, y) for x, y in pts] for name, pts in PICKS.items()}
+    out["samples"] = samples
+    cat, names = classify_by_samples(rgb, samples, chunk_rows=chunk_rows, workers=workers)
+    out["cat"], out["names"] = cat, names
+    raw_mask = mask_from_labels(cat, names, background="배경")
+    out["raw_mask"] = raw_mask
+    mask = postprocess(raw_mask, **POSTPROCESS_DEFAULTS["종자"])
+    out["mask"] = mask
+    labels, info = split_touching_info(mask)
+    out["labels"], out["split_info"] = labels, info
+    out["rows_px"] = measure_objects(labels > 0)
+    out["rows_mm"] = measure_objects(labels > 0, mm_per_px=mm)
+    out["ratios"] = category_ratios(cat, names, labels)
+    out["colors"] = mean_color(rgb, labels)
+    return out
+
+
+@pytest.fixture(scope="module")
+def scene():
+    return build_scene()
+
+
+@pytest.fixture(scope="module")
+def scan_path(scene, tmp_path_factory):
+    """한글·공백·괄호가 든 폴더와 파일 이름으로 600 dpi PNG 를 저장합니다."""
+    folder = tmp_path_factory.mktemp("스캔 원본 (600dpi) 가나다")
+    path = os.path.join(str(folder), "현미 시료 (1)번 #2.png")
+    write_image(path, scene["rgb"])
+    add_png_dpi(path, 600)
+    return path
+
+
+@pytest.fixture(scope="module")
+def result(scan_path):
+    return run_pipeline(scan_path)
+
+
+def _label_of(labels, grain_mask):
+    """정답 낟알 마스크와 가장 많이 겹치는 라벨 번호."""
+    values = labels[grain_mask]
+    values = values[values > 0]
+    assert values.size, "이 낟알 자리에 라벨이 하나도 없습니다"
+    return int(np.bincount(values).argmax())
+
+
+# ---------------------------------------------------------------------------
+# 1. 읽기와 축척
+# ---------------------------------------------------------------------------
+
+def test_한글_경로의_PNG_를_읽으면_만든_영상과_완전히_같다(scene, scan_path, result):
+    assert result["rgb"].dtype == np.uint8 and result["rgb"].shape == (HEIGHT, WIDTH, 3)
+    assert np.array_equal(result["rgb"], scene["rgb"])
+
+
+def test_원본_폴더에는_원본_파일_하나만_있다(scan_path, result):
+    # 읽기·분석은 원본 폴더에 아무것도 쓰지 않아야 합니다(CLAUDE.md 함정, SPEC 11장).
+    assert os.listdir(os.path.dirname(scan_path)) == [os.path.basename(scan_path)]
+
+
+def test_600dpi_PNG_는_599_9988_로_읽히고_mm_per_px_차이는_백만분의_2(scan_path, result):
+    # (가) PNG 는 미터당 픽셀 수를 정수로 적습니다: round(600 / 0.0254) = 23622.
+    info = read_resolution(scan_path)
+    assert info["raw"] == (23622, 23622) and info["raw_unit"] == "px/m"
+    dpi_x, dpi_y = result["dpi"]
+    assert dpi_x == dpi_y == 23622 * 0.0254
+    assert dpi_x == pytest.approx(599.9988, abs=5e-5)
+    mm = result["mm_per_px"]
+    assert mm == 25.4 / (23622 * 0.0254)
+    nominal = 25.4 / 600.0
+    # 파일 값으로 낸 축척은 공칭 600 dpi 보다 길이 2.0e-6, 면적 4.0e-6 만큼 큽니다(상대값).
+    assert mm / nominal - 1.0 == pytest.approx(2.0e-6, rel=0.02)
+    assert (mm / nominal) ** 2 - 1.0 == pytest.approx(4.0e-6, rel=0.02)
+    assert nominal == pytest.approx(0.04233, abs=5e-6)      # SPEC 10장의 값
+
+
+# ---------------------------------------------------------------------------
+# 2. 스포이트 → 분류 → 마스크
+# ---------------------------------------------------------------------------
+
+def test_스포이트_표본은_칠한_색에서_잡음_폭_안이다(result):
+    truth = {"배경": BG, "투명부": GRAIN, "백색부": CHALK}
+    for name, colors in result["samples"].items():
+        for color in colors:
+            assert all(isinstance(v, int) for v in color)
+            assert max(abs(c - t) for c, t in zip(color, truth[name])) <= 1, (name, color)
+
+
+def test_분류_결과는_uint8_이고_names_는_넣은_순서다(result):
+    assert result["names"] == ["배경", "투명부", "백색부"]
+    assert result["cat"].dtype == np.uint8 and result["cat"].shape == (HEIGHT, WIDTH)
+
+
+def test_분류_직후의_범주별_픽셀이_정답과_완전히_같다(scene, result):
+    cat, names = result["cat"], result["names"]
+    chalk = cat == names.index("백색부")
+    grain = cat == names.index("투명부")
+    assert np.array_equal(chalk, scene["chalk"])
+    assert np.array_equal(grain, scene["raw_object"] & ~scene["chalk"])
+    assert np.array_equal(result["raw_mask"], scene["raw_object"])
+
+
+def test_uint8_범주_라벨을_뒤_단계에_그대로_넘겨도_int32_로_넘긴_것과_같다(result):
+    # classify_by_samples 의 labels 는 uint8 입니다. 뒤 단계가 이것으로 산술을 해서 값이
+    # 돌아가는(wrap) 곳이 없는지, 넉넉한 정수형으로 바꿔 넘긴 결과와 견줍니다.
+    cat8, names, labels = result["cat"], result["names"], result["labels"]
+    cat32 = cat8.astype(np.int32)
+    assert np.array_equal(mask_from_labels(cat8, names), mask_from_labels(cat32, names))
+    assert np.array_equal(mask_from_labels(cat8, names), cat8 != names.index("배경"))
+    assert category_ratios(cat8, names, labels) == category_ratios(cat32, names, labels)
+    # 물체 라벨이 uint8 이어도(물체가 255개 이하일 때) 같아야 합니다.
+    labels8 = labels.astype(np.uint8)
+    assert int(labels.max()) < 256
+    assert category_ratios(cat8, names, labels8) == result["ratios"]
+    assert mean_color(result["rgb"], labels8) == result["colors"]
+    assert measure_labels(labels8) == measure_labels(labels)
+    # 범주 라벨(uint8)을 마스크 자리에 그대로 넣으면 '0 이 아닌 곳'이 물체입니다.
+    assert np.array_equal(postprocess(cat8), cat8 != 0)
+    assert np.array_equal(split_touching(cat8), split_touching(cat8 != 0))
+    assert measure_objects(cat8) == measure_objects(cat8 != 0)
+
+
+# ---------------------------------------------------------------------------
+# 3. 후처리(종자 기본값): 잡티 제거, 구멍 메우기, 가장자리 물체 제외
+# ---------------------------------------------------------------------------
+
+def test_종자_기본값은_SPEC_5_3_표와_같다():
+    seed = POSTPROCESS_DEFAULTS["종자"]
+    assert seed["fill"] is True and seed["exclude_edges"] is True and seed["min_area"] > 0
+
+
+def test_후처리_뒤의_마스크가_정답과_완전히_같다(scene, result):
+    # 구멍은 메워지고, 잡티 4개와 테두리에 닿은 2알은 빠지고, 나머지 10알은 픽셀 그대로입니다.
+    mask = result["mask"]
+    assert mask.dtype == np.bool_
+    assert not (mask & scene["specks"]).any(), "잡티가 남았습니다"
+    for name, *_ in EDGE:
+        assert not (mask & scene["grains"][name]).any(), "테두리에 닿은 낟알이 남았습니다: " + name
+    assert mask[scene["hole"]].all(), "구멍이 메워지지 않았습니다"
+    assert np.array_equal(mask, scene["kept"])
+
+
+# ---------------------------------------------------------------------------
+# 4. 붙은 물체 분리와 계측의 연결
+# ---------------------------------------------------------------------------
+
+def test_낟알_수는_10(result):
+    info = result["split_info"]
+    assert info["n_parents"] == len(ISOLATED) + 2          # 맞닿은 쌍은 덩어리 하나씩
+    assert info["n_labels"] == N_GRAINS_EXPECTED
+    assert int(result["labels"].max()) == N_GRAINS_EXPECTED
+    assert len(result["rows_px"]) == N_GRAINS_EXPECTED
+    assert len(info["split_labels"]) == 4                  # 화면에서 표시를 달 대상(SPEC 5.4)
+
+
+def test_split_touching_의_라벨은_다시_번호를_붙인_것과_같은_순서_같은_픽셀이다(result):
+    labels = result["labels"]
+    assert labels.dtype == np.int32
+    assert np.array_equal(split_touching(result["mask"]), labels)
+    # measure_objects(labels > 0) 이 내부에서 붙이는 번호(label_objects)와 완전히 같아야 합니다.
+    assert np.array_equal(label_objects(labels > 0), labels)
+    # 그러므로 두 길로 잰 결과도 한 비트까지 같습니다.
+    assert measure_labels(labels) == result["rows_px"]
+    for i, row in enumerate(result["rows_px"], start=1):
+        assert row["Label"] == i
+        ys, xs = np.nonzero(labels == i)
+        assert row["Area"] == ys.size
+        assert (row["BX"], row["BY"]) == (xs.min(), ys.min())
+        assert (row["Width"], row["Height"]) == (xs.max() - xs.min() + 1, ys.max() - ys.min() + 1)
+        assert row["X"] == pytest.approx(xs.mean() + 0.5, abs=1e-9)
+        assert row["Y"] == pytest.approx(ys.mean() + 0.5, abs=1e-9)
+
+
+def test_혼자_있는_낟알의_넓이와_위치는_만들_때의_정답과_같다(scene, result):
+    labels, rows = result["labels"], result["rows_px"]
+    seen = set()
+    for name, cx, cy, a, b, deg in ISOLATED:
+        truth = scene["grains"][name]
+        k = _label_of(labels, truth)
+        seen.add(k)
+        assert np.array_equal(labels == k, truth), name     # 구멍이 있던 g30 도 메워져 온전합니다
+        row = rows[k - 1]
+        assert row["Area"] == int(truth.sum())
+        assert row["Area"] == pytest.approx(math.pi * a * b, rel=0.005)
+        assert row["X"] == pytest.approx(cx, abs=0.05) and row["Y"] == pytest.approx(cy, abs=0.05)
+        # 타원이므로 세 정의의 길이·폭이 모두 2a, 2b 근처입니다(픽셀 계단만큼의 차이).
+        assert row["Major"] == pytest.approx(2 * a, rel=0.01)
+        assert row["Minor"] == pytest.approx(2 * b, rel=0.01)
+        assert row["Feret"] == pytest.approx(2 * a, abs=2.0)
+        assert row["MinFeret"] == pytest.approx(2 * b, abs=2.0)
+        assert row["RectL"] == pytest.approx(2 * a, abs=2.0)
+        assert row["RectW"] == pytest.approx(2 * b, abs=2.0)
+        assert not result["split_info"]["is_split"][k]
+    assert len(seen) == len(ISOLATED)
+
+
+@pytest.mark.parametrize("pair", [PAIR_SIDE, PAIR_END], ids=["옆구리로_맞닿음", "끝으로_맞닿음"])
+def test_맞닿은_쌍은_둘로_나뉘고_넓이가_정답에서_2퍼센트_안이다(scene, result, pair):
+    labels, rows, info = result["labels"], result["rows_px"], result["split_info"]
+    (name_l, cx_l, *_), (name_r, cx_r, *_) = pair
+    left, right = scene["grains"][name_l], scene["grains"][name_r]
+    union = left | right
+    k_l, k_r = _label_of(labels, left & ~right), _label_of(labels, right & ~left)
+    assert k_l != k_r
+    assert info["is_split"][k_l] and info["is_split"][k_r]
+    assert info["parent"][k_l] == info["parent"][k_r]
+    # 덩어리 밖으로 새지 않고, 잃은 것은 1픽셀 폭의 경계선뿐입니다.
+    pieces = (labels == k_l) | (labels == k_r)
+    assert not (pieces & ~union).any()
+    line = union & ~pieces
+    assert 0 < int(line.sum()) <= 2 * max(A, B)
+    assert int((labels[union] == 0).sum()) == int(line.sum())
+    # 정답: 두 타원은 크기가 같고 좌우 대칭으로 놓였으므로 대칭축(x = 두 중심의 가운데)으로 가른 반쪽.
+    axis = (cx_l + cx_r) / 2.0
+    xx = np.arange(WIDTH)[None, :] + 0.5
+    half_l = int((union & (xx < axis)).sum())
+    half_r = int((union & (xx > axis)).sum())
+    assert rows[k_l - 1]["Area"] == pytest.approx(half_l, rel=0.02)
+    assert rows[k_r - 1]["Area"] == pytest.approx(half_r, rel=0.02)
+    assert rows[k_l - 1]["Area"] + rows[k_r - 1]["Area"] + int(line.sum()) == int(union.sum())
+
+
+# ---------------------------------------------------------------------------
+# 5. 축척(mm)
+# ---------------------------------------------------------------------------
+
+LENGTH_KEYS = ("Perim.", "Major", "Minor", "Feret", "MinFeret", "RectL", "RectW")
+RATIO_KEYS = ("Circ.", "AR", "Round", "Solidity")
+
+
+def test_mm_결과는_px_결과에_mm_per_px_를_곱한_것과_같다(result):
+    # SPEC 4.4: 길이 = px × (mm/px), 면적 = px × (mm/px)², 비율 지표는 단위가 없다.
+    s = result["mm_per_px"]
+    assert len(result["rows_mm"]) == len(result["rows_px"])
+    for px, mm in zip(result["rows_px"], result["rows_mm"]):
+        assert mm["Label"] == px["Label"]
+        for key in LENGTH_KEYS:
+            assert mm[key] == px[key] * s, key              # 곱셈 한 번이므로 한 비트까지 같습니다
+        for key in RATIO_KEYS:
+            assert mm[key] == px[key], key
+        # 면적은 곱하는 순서((A·s)·s 와 A·(s·s))에 따라 끝자리 한 눈금이 달라질 수 있습니다.
+        assert mm["Area"] == pytest.approx(px["Area"] * s ** 2, rel=1e-14)
+        assert mm["Area"] == pytest.approx(px["Area"] * (25.4 / 600) ** 2, rel=1e-5)
+
+
+def test_낟알_크기가_mm_로_맞게_나온다(scene, result):
+    # (가) 반지름 60 × 30 px 타원은 600 dpi 에서 약 5.08 × 2.54 mm, 넓이 π·60·30 px² ≈ 10.13 mm².
+    s = result["mm_per_px"]
+    k = _label_of(result["labels"], scene["grains"]["g0"])
+    row = result["rows_mm"][k - 1]
+    assert row["Major"] == pytest.approx(2 * A * 25.4 / 600, rel=0.01)
+    assert row["Minor"] == pytest.approx(2 * B * 25.4 / 600, rel=0.01)
+    assert row["Area"] == pytest.approx(int(scene["grains"]["g0"].sum()) * s * s, rel=1e-12)
+    assert row["Area"] == pytest.approx(math.pi * A * B * (25.4 / 600) ** 2, rel=0.005)
+
+
+# ---------------------------------------------------------------------------
+# 6. 범주 비율과 평균 색
+# ---------------------------------------------------------------------------
+
+def test_범주_비율의_분모는_계측한_면적과_같다(result):
+    ratios, rows = result["ratios"], result["rows_px"]
+    assert list(ratios) == [row["Label"] for row in rows]
+    for row in rows:
+        entry = ratios[row["Label"]]
+        assert entry["area_px"] == row["Area"]
+        assert sum(entry["counts"].values()) + entry["excluded_px"] == entry["area_px"]
+        assert list(entry["counts"]) == ["투명부", "백색부"]
+        for name, count in entry["counts"].items():
+            assert entry["ratios_pct"][name] == count / entry["area_px"] * 100.0
+
+
+def test_백색부_비율이_정답과_같다(scene, result):
+    truth = scene["grains"]["g150"]
+    k = _label_of(result["labels"], truth)
+    entry = result["ratios"][k]
+    n_chalk, n_all = int(scene["chalk"].sum()), int(truth.sum())
+    assert entry["counts"] == {"투명부": n_all - n_chalk, "백색부": n_chalk}
+    assert entry["ratios_pct"]["백색부"] == pytest.approx(100.0 * n_chalk / n_all, abs=1e-12)
+    assert entry["excluded_px"] == 0
+    for other, value in result["ratios"].items():
+        if other != k:
+            assert value["counts"]["백색부"] == 0
+
+
+def test_메운_구멍의_픽셀은_배경_범주로_남아_비율의_합이_100_보다_작다(scene, result):
+    # 구멍 메우기는 물체 마스크만 채웁니다. 그 픽셀의 색 범주는 여전히 '배경'이라서
+    # 분모(물체 면적)에는 들어가고 어느 범주의 분자에도 들어가지 않습니다(ratio.py 의 약속).
+    k = _label_of(result["labels"], scene["grains"]["g30"])
+    entry = result["ratios"][k]
+    n_hole = int(scene["hole"].sum())
+    assert n_hole > 0 and entry["excluded_px"] == n_hole
+    assert sum(entry["ratios_pct"].values()) == pytest.approx(100.0 * (1 - n_hole / entry["area_px"]))
+
+
+def test_평균_색은_칠한_색에서_잡음_평균만큼만_다르다(scene, result):
+    k = _label_of(result["labels"], scene["grains"]["g0"])
+    color = result["colors"][k]
+    assert color["area_px"] == int(scene["grains"]["g0"].sum())
+    for key, value in zip("RGB", GRAIN):
+        assert color[key] == pytest.approx(value, abs=0.2)
+    # 평균 색도 잰 그대로입니다: 영상에서 직접 낸 평균과 같습니다.
+    pixels = scene["rgb"][scene["grains"]["g0"]].astype(np.float64)
+    assert color["R"] == pytest.approx(pixels[:, 0].mean(), abs=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# 7. 다시 돌려도, 스레드 수를 바꿔도 한 비트까지 같다
+# ---------------------------------------------------------------------------
+
+def _same(a, b):
+    assert a["dpi"] == b["dpi"] and a["mm_per_px"] == b["mm_per_px"]
+    assert a["samples"] == b["samples"] and a["names"] == b["names"]
+    for key in ("rgb", "cat", "raw_mask", "mask", "labels"):
+        assert a[key].dtype == b[key].dtype and a[key].tobytes() == b[key].tobytes(), key
+    assert a["rows_px"] == b["rows_px"] and a["rows_mm"] == b["rows_mm"]
+    assert a["ratios"] == b["ratios"] and a["colors"] == b["colors"]
+    assert a["split_info"]["split_labels"] == b["split_info"]["split_labels"]
+
+
+def test_같은_입력을_두_번_돌리면_한_비트까지_같다(scan_path, result):
+    _same(result, run_pipeline(scan_path))
+
+
+@pytest.mark.parametrize("workers, chunk_rows", [(1, None), (4, 1), (3, 37), (8, 5000)])
+def test_스레드_수와_줄_묶음을_바꿔도_한_비트까지_같다(scan_path, result, workers, chunk_rows):
+    _same(result, run_pipeline(scan_path, workers=workers, chunk_rows=chunk_rows))
+
+
+def test_OpenCV_스레드_수를_바꿔도_한_비트까지_같다(scan_path, result):
+    before = cv2.getNumThreads()
+    try:
+        cv2.setNumThreads(1)
+        one = run_pipeline(scan_path)
+        cv2.setNumThreads(4)
+        four = run_pipeline(scan_path)
+    finally:
+        cv2.setNumThreads(before)
+    _same(result, one)
+    _same(result, four)
+
+
+# ---------------------------------------------------------------------------
+# 8. 분리를 켜고 끄는 것, 물체가 없는 영상, 메모리 배치가 다른 배열
+# ---------------------------------------------------------------------------
+
+def test_분리를_켜도_혼자_있는_낟알의_계측값은_한_비트도_바뀌지_않는다(scene, result):
+    # 분리를 끈 흐름(후처리한 마스크를 바로 계측)과 견줍니다. 'Label' 만 다를 수 있습니다.
+    plain = measure_objects(result["mask"])
+    assert len(plain) == len(ISOLATED) + 2
+    by_box = {(r["BX"], r["BY"], r["Width"], r["Height"]): r for r in plain}
+    for name, *_ in ISOLATED:
+        k = _label_of(result["labels"], scene["grains"][name])
+        row = dict(result["rows_px"][k - 1])
+        other = dict(by_box[(row["BX"], row["BY"], row["Width"], row["Height"])])
+        row.pop("Label")
+        other.pop("Label")
+        assert row == other, name
+
+
+def _flow(rgb, samples, **post):
+    cat, names = classify_by_samples(rgb, samples)
+    mask = postprocess(mask_from_labels(cat, names), **post)
+    labels = split_touching(mask)
+    return cat, names, labels, measure_objects(labels > 0, mm_per_px=25.4 / 600)
+
+
+def test_물체가_없는_영상은_끝까지_빈_결과로_흐른다():
+    black = np.zeros((60, 80, 3), dtype=np.uint8)
+    samples = {"배경": (0, 0, 0), "투명부": GRAIN}
+    cat, names, labels, rows = _flow(black, samples, **POSTPROCESS_DEFAULTS["종자"])
+    assert rows == [] and labels.shape == (60, 80) and not labels.any()
+    assert category_ratios(cat, names, labels) == {}
+    assert mean_color(black, labels) == {}
+
+
+def test_영상_전체가_물체이면_종자_기본값에서는_빠지고_가장자리_제외를_끄면_하나다():
+    full = np.empty((60, 80, 3), dtype=np.uint8)
+    full[...] = GRAIN
+    samples = {"배경": (0, 0, 0), "투명부": GRAIN}
+    assert _flow(full, samples, **POSTPROCESS_DEFAULTS["종자"])[3] == []
+    cat, names, labels, rows = _flow(full, samples, min_area=50, fill=True, exclude_edges=False)
+    assert len(rows) == 1
+    assert rows[0]["Area"] == pytest.approx(60 * 80 * (25.4 / 600) ** 2, rel=1e-12)
+    assert category_ratios(cat, names, labels)[1]["ratios_pct"] == {"투명부": 100.0}
+
+
+def test_배경_범주_이름이_없으면_영상_전체를_물체로_만들지_않고_예외를_낸다():
+    img = np.zeros((20, 20, 3), dtype=np.uint8)
+    cat, names = classify_by_samples(img, {"background": (0, 0, 0), "투명부": GRAIN})
+    with pytest.raises(ValueError):
+        mask_from_labels(cat, names)                       # 기본 배경 이름은 '배경'
+    assert not mask_from_labels(cat, names, background="background").any()
+
+
+def test_메모리_배치가_다른_입력도_같은_결과다(scene):
+    # 잘라 낸 뷰, 포트란 순서, 읽기 전용 배열을 흐름 전체에 넣어도 연속 배열과 같은 결과여야 합니다.
+    part = np.ascontiguousarray(scene["rgb"][60:500, 60:800])
+    samples = {"배경": BG, "투명부": GRAIN, "백색부": CHALK}
+    post = POSTPROCESS_DEFAULTS["종자"]
+    ref = _flow(part, samples, **post)
+    assert len(ref[3]) >= 5
+    view = scene["rgb"][60:500, 60:800]                    # 연속이 아닌 뷰
+    fortran = np.asfortranarray(part)
+    frozen = part.copy()
+    frozen.setflags(write=False)
+    for other in (view, fortran, frozen):
+        got = _flow(other, samples, **post)
+        assert got[0].tobytes() == ref[0].tobytes() and got[1] == ref[1]
+        assert got[2].tobytes() == ref[2].tobytes() and got[3] == ref[3]
+        assert mean_color(other, got[2]) == mean_color(part, ref[2])
+    assert np.array_equal(view, part), "입력 영상이 바뀌었습니다"
+
+
+# ---------------------------------------------------------------------------
+# 9. 알려진 결함(검증 보고의 I-01): 구멍 메우기가 낟알 사이에 갇힌 배경까지 메웁니다
+# ---------------------------------------------------------------------------
+
+def _three_grain_cluster():
+    """나란한 두 알과 그 끝을 가로지른 한 알. 세 알이 서로 맞닿아 가운데에 배경이 갇힙니다."""
+    shape = (400, 400)
+    g1 = _ellipse(200 - B + 2, 220, A, B, 90.0, shape)
+    g2 = _ellipse(200 + B - 2, 220, A, B, 90.0, shape)
+    g3 = _ellipse(200, 220 - A - B + 4, A, B, 0.0, shape)
+    return g1, g2, g3
+
+
+def test_세_알_묶음은_구멍_메우기를_끄면_셋으로_나뉜다():
+    g1, g2, g3 = _three_grain_cluster()
+    mask = postprocess(g1 | g2 | g3, min_area=50, fill=False, exclude_edges=True)
+    rows = measure_objects(split_touching(mask) > 0)
+    assert len(rows) == 3
+    for row in rows:
+        assert row["Area"] == pytest.approx(int(g1.sum()), rel=0.03)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="검증 보고 I-01: 종자 기본값의 구멍 메우기가 맞닿은 낟알 사이에 갇힌 배경(434 px)까지 "
+           "메워서, 붙은 물체 분리가 두 알을 한 물체(약 11800 px)로 남깁니다. 고치면 이 표시를 지워 주십시오.",
+)
+def test_세_알_묶음은_종자_기본값에서도_셋으로_나뉘어야_한다():
+    g1, g2, g3 = _three_grain_cluster()
+    mask = postprocess(g1 | g2 | g3, **POSTPROCESS_DEFAULTS["종자"])
+    rows = measure_objects(split_touching(mask) > 0)
+    assert len(rows) == 3
+    for row in rows:
+        assert row["Area"] == pytest.approx(int(g1.sum()), rel=0.03)
