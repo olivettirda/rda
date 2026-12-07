@@ -349,8 +349,8 @@ def test_한_영상의_여러_물체를_따로_잰_것과_같다(api):
 def rect_closed_form(w, h, x0, y0):
     """축에 나란한 w × h 직사각형(w ≥ h ≥ 2)의 ImageJ 정의값을 손으로 유도한 식입니다.
 
-    - 둘레: 픽셀 모서리를 따라간 길이 2(w + h) 에서 모서리 4개마다 (2 − √2) 를 뺍니다.
-    - 타원: 2차 중심모멘트는 (w² − 1)/12 + 1/12 = w²/12, h²/12 이므로 축의 비가 w : h 이고,
+    - 둘레: 픽셀 모서리를 따라간 길이 2(w + h) 에서 모서리 4개마다 (2 - √2) 를 뺍니다.
+    - 타원: 2차 중심모멘트는 (w² - 1)/12 + 1/12 = w²/12, h²/12 이므로 축의 비가 w : h 이고,
       넓이 π·(Major/2)·(Minor/2) = w·h 에서 Major = 2w/√π, Minor = 2h/√π 입니다.
     - Feret: 대각선 √(w² + h²). MinFeret: 짧은 변 h. 넓이 최소 사각형: 자기 자신(w, h).
     """
@@ -379,7 +379,7 @@ def rect_closed_form(w, h, x0, y0):
 def test_직사각형_400x150_닫힌_식(api):
     # 출처 (나): rect_closed_form 의 손유도. (다): SPEC 4.1 의 장폭비_타원 2.667, 타원 장축 451.3.
     expected = rect_closed_form(synth.RECT_W, synth.RECT_H, synth.RECT_X0, synth.RECT_Y0)
-    # 손계산 확인: 둘레 1100 − 4(2 − √2) = 1097.657, Major = 800/√π = 451.352, Minor = 300/√π = 169.257
+    # 손계산 확인: 둘레 1100 - 4(2 - √2) = 1097.657, Major = 800/√π = 451.352, Minor = 300/√π = 169.257
     assert expected["Perim."] == pytest.approx(1097.6569, abs=1e-4)
     assert expected["Major"] == pytest.approx(451.3517, abs=1e-4)
     assert expected["Minor"] == pytest.approx(169.2569, abs=1e-4)
@@ -393,9 +393,9 @@ def test_직사각형_400x150_닫힌_식(api):
 @pytest.mark.parametrize("side", [1, 2])
 def test_정사각형_1x1_과_2x2_닫힌_식(api, side):
     # 출처 (나) 손유도:
-    #   1×1: 둘레 4 − 2(2 − √2) = 2√2 (길이 1인 변이 이어지면 모서리를 하나 걸러 세므로 2개),
+    #   1×1: 둘레 4 - 2(2 - √2) = 2√2 (길이 1인 변이 이어지면 모서리를 하나 걸러 세므로 2개),
     #        Major = Minor = 2/√π, Feret = √2, MinFeret = 1, 원형도 4π/8 > 1 → 1
-    #   2×2: 둘레 8 − 4(2 − √2) = 4√2, Major = Minor = 4/√π, Feret = 2√2, MinFeret = 2,
+    #   2×2: 둘레 8 - 4(2 - √2) = 4√2, Major = Minor = 4/√π, Feret = 2√2, MinFeret = 2,
     #        원형도 16π/32 > 1 → 1
     m = np.zeros((7, 8), dtype=bool)
     m[3:3 + side, 4:4 + side] = True
@@ -612,7 +612,7 @@ def test_항등_관계(api, name):
 
 
 def test_원형도는_1을_넘지_않는다(api):
-    # 출처 (나): 3 × 3 정사각형은 둘레 12 − 4(2 − √2) = 9.657, 4π·9/9.657² = 1.213 → 1 로 자릅니다.
+    # 출처 (나): 3 × 3 정사각형은 둘레 12 - 4(2 - √2) = 9.657, 4π·9/9.657² = 1.213 → 1 로 자릅니다.
     m = np.zeros((9, 9), dtype=bool)
     m[3:6, 3:6] = True
     g = measure_one(api, m)

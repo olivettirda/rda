@@ -133,6 +133,52 @@ def test_떨어진_두_알은_각자_라벨을_받고_픽셀이_그대로다(api
     assert labels[e1][0] != labels[e2][0]
 
 
+# ---------------------------------------------------------------------------
+# 보강(검증 S-10): SPEC 5.4 의 '한 알(직사각형·오목한 낟알·고리 포함)은 나뉘지 않는다'를
+# 명세에 나온 크기로 더 엄격히 봅니다. 모양과 크기를 고른 까닭은 synth.py 와 README 에 적었습니다.
+#   - 기울인 400 × 150 직사각형 8가지 각도(SPEC 4.1 의 크기)
+#   - 오목부가 뚜렷한 낟알 6개(SPEC 4.1 의 F06 과 두 장폭비가 비슷한 것 3개, 폭의 22~25 % 깊이 3개)
+#   - 바깥 600 × 540 고리(SPEC 4.1 의 F09) 구멍 네 가지, 그중 하나는 기울여 한 번 더
+#   - 300 dpi 크기(약 59 × 35 px)의 한 알 8개와 맞닿은 쌍 6개
+# 가장자리가 거친 낟알과 깊게 파인 콩팥 모양은 명세가 직접 요구하지 않아 넣지 않았습니다(S-04).
+# ---------------------------------------------------------------------------
+
+STRICT_SINGLES = synth.strict_single_shapes()
+
+
+@pytest.mark.parametrize("name", list(STRICT_SINGLES))
+def test_명세_크기의_한_알은_나뉘지_않고_픽셀이_그대로다(api, name):
+    # 출처 (가): 생성기가 만든 한 알(8-연결 성분 1개, 생성기 점검에서 확인). SPEC 5.4.
+    mask = STRICT_SINGLES[name]()
+    labels = api.split_touching(mask)
+    check_label_image(labels, mask)
+    areas = label_areas(labels)
+    assert len(areas) == 1, "한 알(%s)이 %d개로 나뉘었습니다: %s" % (name, len(areas), sorted(areas.values()))
+    assert np.array_equal(labels != 0, mask), "한 알(%s)의 픽셀이 원래와 달라졌습니다." % name
+
+
+@pytest.mark.parametrize("kind,overlap,line_deg", synth.PAIRS_300DPI,
+                         ids=["%s_겹침%d_선%d도" % (k, o, d) for k, o, d in synth.PAIRS_300DPI])
+def test_300dpi_크기의_맞닿은_두_알은_둘로_나뉜다(api, kind, overlap, line_deg):
+    # 출처 (가): 거울 대칭으로 놓은 두 알이므로 정답은 대칭축으로 가른 두 쪽입니다(축 위에 중심이
+    # 놓인 픽셀은 어느 쪽에도 넣지 않았습니다). 허용오차는 SPEC 8장 test_03 의 넓이 2 %.
+    mask, side1, side2 = synth.mirror_pair_300dpi(kind, overlap, line_deg)
+    labels = api.split_touching(mask)
+    check_label_image(labels, mask)
+    areas = label_areas(labels)
+    assert len(areas) == 2, "라벨이 2개여야 하는데 %d개입니다: %s" % (len(areas), sorted(areas.values()))
+    sides = []
+    for lab, area in areas.items():
+        on1 = int(((labels == lab) & side1).sum())
+        on2 = int(((labels == lab) & side2).sum())
+        assert max(on1, on2) >= 0.98 * area, "한 라벨이 대칭축 양쪽에 걸쳐 있습니다: %d, %d" % (on1, on2)
+        truth = int(side1.sum()) if on1 > on2 else int(side2.sum())
+        assert abs(area - truth) / truth <= AREA_TOL, "넓이 %d, 정답 %d" % (area, truth)
+        sides.append(1 if on1 > on2 else 2)
+    assert sorted(sides) == [1, 2]
+    assert sum(areas.values()) >= 0.98 * int(mask.sum())
+
+
 def test_bool_과_uint8_마스크가_같은_결과(api):
     """[가정] 마스크는 bool 이거나 0/255 uint8 일 수 있습니다(명세에 자료형 없음)."""
     mask, _, _ = synth.touching_pair_symmetric()

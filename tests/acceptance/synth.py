@@ -213,6 +213,149 @@ def three_grains_one_pair():
 
 
 # ---------------------------------------------------------------------------
+# a03 보강(검증 S-10): SPEC 5.4 '한 알(직사각형·오목한 낟알·고리 포함)은 나뉘지 않는다'를
+# 명세에 나온 크기로 더 엄격히 확인하는 모양들입니다.
+# 가장자리가 거친 낟알, 긴 변 가운데를 깊게 판 콩팥 모양, 두께가 고르지 않은 고리처럼 명세가
+# 직접 요구하지 않는 모양은 넣지 않았습니다(분리 방식은 사용자 결정 사항 S-04).
+# ---------------------------------------------------------------------------
+
+# 기울인 400 × 150 직사각형(SPEC 4.1 의 크기)의 각도입니다. 20도는 SPEC 4.1 인용값에 맞춘 각도
+# (README 가정 6), 17.3도는 검증 S-10 이 든 각도이고, 나머지는 0~90도를 고르게 덮도록 골랐습니다.
+RECT_TILTS = (5.0, 10.0, 17.3, 20.0, 30.0, 45.0, 60.0, 73.0)
+
+
+def tilted_rect_400x150(angle_deg):
+    """angle_deg 만큼 기울인 400 × 150 직사각형입니다(픽셀 중심 규칙).
+
+    중심을 픽셀 격자에서 조금(0.3, -0.2) 비켜 두어 특별히 대칭인 래스터가 되지 않게 했습니다.
+    """
+    t = math.radians(angle_deg)
+    box_w = 400.0 * abs(math.cos(t)) + 150.0 * abs(math.sin(t))
+    box_h = 400.0 * abs(math.sin(t)) + 150.0 * abs(math.cos(t))
+    shape = (int(math.ceil(box_h)) + 24, int(math.ceil(box_w)) + 24)
+    return rotated_rect_mask(shape, shape[1] / 2.0 + 0.3, shape[0] / 2.0 - 0.2, 400.0, 150.0, angle_deg)
+
+
+# 오목부가 뚜렷한 낟알입니다. 오목부는 낟알 끝 쪽(타원 매개변수 각 30~40도, 현미의 배가 붙는
+# 자리)에 두고 깊이는 폭의 25 % 이하로 했습니다.
+# 'F06꼴'은 SPEC 4.1 의 F06(오목부가 있는 낟알, 장폭비 타원 2.281, Feret 2.327)과 두 장폭비가
+# 비슷해지도록(차이 0.02 이내, 생성기 점검에서 정의대로 계산해 출력) 오목부 깊이를 고른 것입니다.
+# 묶음의 F06 과 같은 모양이라는 뜻은 아닙니다.
+# (이름: 반장축 a, 반단축 b, 기울기, 오목부 위치 각, 오목부 원 반지름, 깊이)
+DISTINCT_CONCAVE = {
+    "F06꼴_0도": (116.25, 50.0, 0.0, 35.0, 30.0, 14.5),
+    "F06꼴_30도": (116.25, 50.0, 30.0, 35.0, 30.0, 14.5),
+    "F06꼴_77도": (116.25, 50.0, 77.0, 35.0, 30.0, 14.5),
+    "깊이_폭의_22%_13도": (110.0, 48.0, 13.0, 35.0, 28.0, 21.0),
+    "깊이_폭의_25%_58도": (110.0, 48.0, 58.0, 40.0, 48.0, 24.0),
+    "깊이_폭의_25%_101도": (110.0, 48.0, 101.0, 30.0, 28.0, 24.0),
+}
+
+
+def distinct_concave_grain(name):
+    """DISTINCT_CONCAVE 의 낟알 하나를 만듭니다. 중심은 픽셀 격자에서 조금 비켜 둡니다."""
+    a, b, ang, at_deg, radius, depth = DISTINCT_CONCAVE[name]
+    s = int(2 * a + 30)
+    return concave_grain_mask((s, s), s / 2.0 + 0.37, s / 2.0 + 0.61, a, b, ang,
+                              notch_at_deg=at_deg, notch_radius=radius, notch_depth=depth)
+
+
+# 속 빈 고리: 바깥 600 × 540 은 SPEC 4.1 의 F09 와 같고, 구멍 크기는 명세에 없어 네 가지로 둡니다.
+#  - 400 × 320: a02 의 고리와 같은 구멍(README 가정 7).
+#  - 375.2 × 337.6: 구멍이 바깥과 닮은꼴이고 중심이 같다고 가정하고, SPEC 4.1 의 F09 타원 장축
+#    468.3 이 나오도록 정의식에서 거꾸로 계산한 크기입니다. 닮은꼴 구멍(비 k)이면 넓이 맞춤 타원의
+#    장축이 600·sqrt(1 - k²) 이므로 k = sqrt(1 - (468.3 / 600)²) = 0.6252 입니다(생성기 점검에서
+#    픽셀로 다시 계산해 468.3 과 비교합니다).
+#  - 400 × 340: 가로·세로 축 방향 두께가 모두 100 인 고리.
+#  - 500 × 440: 가로·세로 축 방향 두께가 모두 50 인 얇은 고리.
+F09_K = math.sqrt(1.0 - (468.3 / 600.0) ** 2)
+F09_HOLES = {
+    "구멍_400x320": (200.0, 160.0),
+    "구멍_F09_역산": (300.0 * F09_K, 270.0 * F09_K),
+    "구멍_400x340": (200.0, 170.0),
+    "구멍_500x440": (250.0, 220.0),
+}
+
+
+def ring_f09(hole_name, angle_deg=0.0):
+    """바깥 600 × 540, 구멍 F09_HOLES[hole_name] 인 동심 고리입니다(바깥과 구멍이 같은 방향)."""
+    a_in, b_in = F09_HOLES[hole_name]
+    s = 660
+    return ring_mask((s, s), s / 2.0 + 0.3, s / 2.0 - 0.2, 300.0, 270.0, a_in, b_in, angle_deg)
+
+
+# 300 dpi 크기의 낟알입니다. 현미 약 5.0 × 3.0 mm 를 300 dpi 로 스캔하면 약 59 × 35 px 입니다
+# (낟알 크기는 명세에 없어 가정했습니다. SPEC 14장: 종자 형태는 300~600 dpi).
+GRAIN_300DPI = (29.5, 17.5)      # 반장축, 반단축(px)
+
+
+def small_grains_300dpi():
+    """300 dpi 크기의 한 알 모양들입니다(타원 5개, 오목한 낟알 3개). {이름: 마스크}"""
+    a, b = GRAIN_300DPI
+    out = {}
+    for ang in (0.0, 23.0, 45.0, 68.0, 117.0):
+        out["300dpi_타원_%d도" % ang] = ellipse_mask((80, 80), 40.37, 40.61, a, b, ang)
+    for ang, at_deg, radius, depth in ((0.0, 35.0, 10.5, 5.0), (40.0, 35.0, 10.5, 5.0), (71.0, 40.0, 17.5, 8.0)):
+        out["300dpi_오목_깊이%d_%d도" % (depth, ang)] = concave_grain_mask(
+            (89, 89), 44.87, 45.11, a, b, ang, notch_at_deg=at_deg, notch_radius=radius, notch_depth=depth)
+    return out
+
+
+def strict_single_shapes():
+    """S-10 보강용 한 알 모양 전부입니다. {이름: 마스크 만드는 함수} (큰 영상이라 필요할 때 만듭니다)."""
+    out = {}
+    for ang in RECT_TILTS:
+        out["직사각형_400x150_%.1f도" % ang] = (lambda a=ang: tilted_rect_400x150(a))
+    for name in DISTINCT_CONCAVE:
+        out["오목_" + name] = (lambda n=name: distinct_concave_grain(n))
+    out["고리_600x540_구멍_400x320"] = lambda: ring_f09("구멍_400x320")
+    out["고리_600x540_구멍_F09_역산"] = lambda: ring_f09("구멍_F09_역산")
+    out["고리_600x540_구멍_F09_역산_25도"] = lambda: ring_f09("구멍_F09_역산", 25.0)
+    out["고리_600x540_구멍_400x340"] = lambda: ring_f09("구멍_400x340")
+    out["고리_600x540_구멍_500x440"] = lambda: ring_f09("구멍_500x440")
+    for name, m in small_grains_300dpi().items():
+        out[name] = (lambda mm=m: mm.copy())
+    return out
+
+
+# 300 dpi 크기의 맞닿은 쌍: (종류, 겹침 깊이 px, 두 중심을 잇는 선의 기울기)
+PAIRS_300DPI = (
+    ("옆과옆", 1.0, 0.0), ("옆과옆", 3.0, 0.0),
+    ("끝과끝", 1.0, 0.0), ("끝과끝", 3.0, 0.0),
+    ("옆과옆", 2.0, 30.0), ("끝과끝", 2.0, 30.0),
+)
+
+
+def mirror_pair_300dpi(kind, overlap, line_deg=0.0):
+    """300 dpi 크기 낟알 두 알을 거울 대칭으로 맞닿게 놓습니다.
+
+    kind 가 "옆과옆"이면 긴 변끼리, "끝과끝"이면 끝끼리 닿습니다. 두 타원은 중심을 잇는 선을 따라
+    overlap(px)만큼 겹칩니다. line_deg 는 그 선의 기울기입니다. line_deg = 0 이면 대칭축이 픽셀
+    중심 열(x = 75.5) 위의 세로선이라 영상이 정확히 좌우 대칭입니다.
+
+    돌려드리는 값: (mask, side1, side2). side1, side2 는 대칭축 양쪽의 물체 픽셀입니다(축 위에
+    중심이 놓인 픽셀은 어느 쪽에도 넣지 않습니다). 나뉘어야 하는 두 쪽의 정답입니다.
+    """
+    a, b = GRAIN_300DPI
+    s = 151
+    cx, cy = s / 2.0, s / 2.0 + 0.2          # cx = 75.5: 픽셀 중심 열 위
+    if kind == "옆과옆":
+        half_gap, grain_deg = b - overlap / 2.0, line_deg + 90.0
+    elif kind == "끝과끝":
+        half_gap, grain_deg = a - overlap / 2.0, line_deg
+    else:
+        raise ValueError("kind 는 '옆과옆' 또는 '끝과끝' 이어야 합니다: %r" % (kind,))
+    t = math.radians(line_deg)
+    dx, dy = half_gap * math.cos(t), half_gap * math.sin(t)
+    e1 = ellipse_mask((s, s), cx - dx, cy - dy, a, b, grain_deg)
+    e2 = ellipse_mask((s, s), cx + dx, cy + dy, a, b, grain_deg)
+    mask = e1 | e2
+    xx, yy = pixel_centers((s, s))
+    along = (xx - cx) * math.cos(t) + (yy - cy) * math.sin(t)
+    return mask, mask & (along < -1e-9), mask & (along > 1e-9)
+
+
+# ---------------------------------------------------------------------------
 # a04(색 범주 분류)에 쓰는 장면
 # ---------------------------------------------------------------------------
 
@@ -227,7 +370,7 @@ def _paint(truth, names, colors):
 def degrade(rgb, blur_sigma=1.0, noise_sigma=3.0, seed=SEED):
     """번짐(가우스, 표준편차 blur_sigma px)과 잡음(가우스, 표준편차 noise_sigma 단계)을 더합니다.
 
-    sRGB 값에 그대로 적용하고, 반올림해서 0–255 로 자릅니다. 시드가 같으면 결과가 같습니다.
+    sRGB 값에 그대로 적용하고, 반올림해서 0~255 로 자릅니다. 시드가 같으면 결과가 같습니다.
     """
     out = rgb.astype(np.float64)
     if blur_sigma > 0:
@@ -367,6 +510,62 @@ def scene_c03_stem_section():
 
 
 # ---------------------------------------------------------------------------
+# a05(알려진 한계 기록, 검증 AT-01)에 쓰는 장면
+# ---------------------------------------------------------------------------
+
+# 검정 배경 위의 현미와 갈색 배입니다. 색은 검증 AT-01 의 재현 스크립트(t6_blur.py)와 같습니다.
+BLACK_BG_COLORS = {
+    "배경": (20, 20, 22),        # 검정 천
+    "배유": (205, 180, 120),     # 현미의 배유
+    "배": (170, 130, 70),        # 배(갈색)
+}
+
+# 현미 한 알의 크기(mm). 명세에 없어 검증 AT-01 의 가정(약 5.1 × 2.9 mm)을 따랐습니다.
+BROWN_RICE_MM = (5.1, 2.9)
+
+# 번짐·잡음 판의 세기(번짐 표준편차 px, 잡음 표준편차 단계). C01 과 같은 세기입니다.
+BLACK_BG_DEGRADE = C01_DEGRADE
+C03_DEGRADE = C01_DEGRADE
+
+
+def scene_grains_black_bg(dpi=600, degraded=True):
+    """검정 배경 위 실제 크기의 현미 세 알(알마다 한쪽 끝에 배)입니다.
+
+    600 dpi 이면 낟알이 약 120 × 68 px, 300 dpi 이면 약 60 × 34 px 입니다. 배는 낟알과 그 장축 위
+    0.8a 에 중심을 둔 반축 (0.3a, 0.55b) 타원의 겹친 부분입니다(검증 AT-01 의 재현과 같은 구성).
+    degraded 이면 BLACK_BG_DEGRADE 의 번짐·잡음을 더합니다. 돌려드리는 dict 는 C01 과 같은 형식입니다.
+    """
+    a = BROWN_RICE_MM[0] / 25.4 * dpi / 2.0
+    b = BROWN_RICE_MM[1] / 25.4 * dpi / 2.0
+    gap = 2.0 * a + 0.25 * a
+    shape = (int(2.0 * a + 0.5 * a), int(3.0 * gap + 0.5 * a))
+    names = list(BLACK_BG_COLORS)
+    truth = np.zeros(shape, dtype=np.int64)
+    grains = []
+    for k, ang in enumerate((0.0, 35.0, 100.0)):
+        cx, cy = 0.75 * a + k * gap + a + 0.31, shape[0] / 2.0 + 0.17
+        grain = ellipse_mask(shape, cx, cy, a, b, ang)
+        t = math.radians(ang)
+        ex, ey = cx + 0.8 * a * math.cos(t), cy + 0.8 * a * math.sin(t)
+        embryo = grain & ellipse_mask(shape, ex, ey, 0.3 * a, 0.55 * b, ang)
+        truth[grain] = names.index("배유")
+        truth[embryo] = names.index("배")
+        grains.append({"낟알": int(grain.sum()), "배": int(embryo.sum()), "center": (cx, cy)})
+    rgb = _paint(truth, names, BLACK_BG_COLORS)
+    if degraded:
+        rgb = degrade(rgb, BLACK_BG_DEGRADE[0], BLACK_BG_DEGRADE[1], SEED + 10 + dpi)
+    return {"rgb": rgb, "truth": truth, "names": names, "colors": dict(BLACK_BG_COLORS),
+            "grains": grains, "dpi": dpi}
+
+
+def scene_c03_degraded():
+    """scene_c03_stem_section 에 번짐과 잡음을 더한 판입니다(알려진 한계 기록용). 정답은 그대로입니다."""
+    sc = scene_c03_stem_section()
+    sc["rgb"] = degrade(sc["rgb"], C03_DEGRADE[0], C03_DEGRADE[1], SEED + 3)
+    return sc
+
+
+# ---------------------------------------------------------------------------
 # 생성기 자체 점검(생성기만 따로 돌려 정답을 확인합니다)
 # ---------------------------------------------------------------------------
 
@@ -405,6 +604,39 @@ def _edm_peaks(mask, h):
     return int(np.sum(np.asarray(heights) >= h - 1e-6)), float(edm.max())
 
 
+def _moment_ellipse(mask):
+    """SPEC 4장의 정의대로 넓이 맞춤 타원의 (장축, 단축)을 계산합니다(점검용).
+
+    2차 중심모멘트에 픽셀 크기 보정 1/12 를 더하고, 같은 모멘트의 타원을 넓이가 픽셀 수와
+    같아지도록 키우거나 줄입니다.
+    """
+    ys, xs = np.nonzero(mask)
+    x, y = xs + 0.5, ys + 0.5
+    cxx = float(((x - x.mean()) ** 2).mean()) + 1.0 / 12.0
+    cyy = float(((y - y.mean()) ** 2).mean()) + 1.0 / 12.0
+    cxy = float(((x - x.mean()) * (y - y.mean())).mean())
+    lo, hi = np.linalg.eigvalsh(np.array([[cxx, cxy], [cxy, cyy]]))
+    p, q = 2.0 * math.sqrt(hi), 2.0 * math.sqrt(lo)
+    scale = math.sqrt(xs.size / (math.pi * p * q))
+    return 2.0 * p * scale, 2.0 * q * scale
+
+
+def _feret_pair(mask):
+    """픽셀 모서리 점의 볼록껍질로 (Feret, MinFeret)을 계산합니다(점검용, 회전 캘리퍼)."""
+    from scipy.spatial import ConvexHull
+    ys, xs = np.nonzero(mask)
+    pts = np.concatenate([np.stack([xs + dx, ys + dy], axis=1) for dx in (0, 1) for dy in (0, 1)])
+    hull = pts[ConvexHull(pts.astype(np.float64)).vertices].astype(np.float64)
+    diff = hull[:, None, :] - hull[None, :, :]
+    feret = math.sqrt(float((diff ** 2).sum(axis=2).max()))
+    min_w = math.inf
+    for i in range(len(hull)):
+        e = hull[(i + 1) % len(hull)] - hull[i]
+        n = np.array([-e[1], e[0]]) / math.hypot(e[0], e[1])
+        min_w = min(min_w, float(np.abs((hull - hull[i]) @ n).max()))
+    return feret, min_w
+
+
 def self_check():
     """생성기의 정답이 맞는지 여러 방법으로 확인하고 결과를 출력합니다. 틀리면 AssertionError 입니다."""
     eight = np.ones((3, 3), dtype=int)
@@ -425,7 +657,7 @@ def self_check():
     assert int(m.sum()) == 60000
     ys, xs = np.nonzero(m)
     assert (xs.min(), xs.max(), ys.min(), ys.max()) == (20, 419, 15, 164)
-    print("  직사각형 400×150: 픽셀 수 %d, 열 %d–%d, 행 %d–%d"
+    print("  직사각형 400×150: 픽셀 수 %d, 열 %d~%d, 행 %d~%d"
           % (int(m.sum()), xs.min(), xs.max(), ys.min(), ys.max()))
     m = rotated_rect_mask((300, 300), 150.3, 149.6, 240.0, 90.0, 25.0)
     print("  기울인 직사각형: 픽셀 수 %d, 해석 %d" % (int(m.sum()), 240 * 90))
@@ -527,6 +759,84 @@ def self_check():
         print("  %s: 깨끗한 판과 다른 픽셀 %.1f %%, 평균 절대 차이 %.2f 단계"
               % (make.__name__, 100.0 * (diff.max(axis=2) > 0).mean(), diff.mean()))
     print("  번짐·잡음 영상: 두 번 만들어 완전히 같음을 확인했습니다.")
+
+    print("[5] S-10 보강: 한 알 모양(물체 1개, 고리 말고는 거리 지도 봉우리 1개)")
+    for name, make in strict_single_shapes().items():
+        m = make()
+        _, n = ndimage.label(m, structure=eight)
+        assert n == 1, name
+        assert not (m[0].any() or m[-1].any() or m[:, 0].any() or m[:, -1].any()), "%s 가 테두리에 닿았습니다." % name
+        npk, top = _edm_peaks(m, 2.0)
+        print("  %-32s %-11s 픽셀 수 %6d, 봉우리 %d개, 거리 최댓값 %.1f"
+              % (name, "%dx%d" % m.shape, int(m.sum()), npk, top))
+        if not name.startswith("고리"):
+            assert npk == 1, name
+    for ang in RECT_TILTS:
+        m = tilted_rect_400x150(ang)
+        assert abs(int(m.sum()) - 60000) / 60000.0 < 0.003, ang
+    for name in DISTINCT_CONCAVE:
+        m = distinct_concave_grain(name)
+        a, b = DISTINCT_CONCAVE[name][:2]
+        ellipse_only = ellipse_mask(m.shape, m.shape[1] / 2.0 + 0.37, m.shape[0] / 2.0 + 0.61, a, b,
+                                    DISTINCT_CONCAVE[name][2])
+        removed = int(ellipse_only.sum() - m.sum())
+        major, minor = _moment_ellipse(m)
+        feret, min_feret = _feret_pair(m)
+        print("  %-32s 오목부로 뺀 픽셀 %d (%.1f %%), 장폭비 타원 %.3f, Feret %.3f"
+              % (name, removed, 100.0 * removed / ellipse_only.sum(), major / minor, feret / min_feret))
+        assert removed > 0 and not (m & ~ellipse_only).any()
+        if name.startswith("F06"):
+            # SPEC 4.1 의 F06 인용값(타원 2.281, Feret 2.327)과 0.02 이내인지(이 모양을 고른 기준).
+            assert abs(major / minor - 2.281) < 0.02 and abs(feret / min_feret - 2.327) < 0.02, name
+    for hole in F09_HOLES:
+        r = ring_f09(hole)
+        outer = ellipse_mask(r.shape, r.shape[1] / 2.0 + 0.3, r.shape[0] / 2.0 - 0.2, 300.0, 270.0)
+        assert np.array_equal(ndimage.binary_fill_holes(r), outer), hole
+        major, minor = _moment_ellipse(r)
+        print("  고리 600x540 %-12s 구멍 %.1f x %.1f, 픽셀 수 %d, 넓이 맞춤 타원 장축 %.2f"
+              % (hole, 2 * F09_HOLES[hole][0], 2 * F09_HOLES[hole][1], int(r.sum()), major))
+        if hole == "구멍_F09_역산":
+            # SPEC 4.1 의 F09 타원 장축 468.3 에서 거꾸로 계산한 구멍이므로 픽셀로 다시 재도 가까워야 합니다.
+            assert abs(major - 468.3) < 0.5, major
+
+    print("[6] S-10 보강: 300 dpi 크기의 맞닿은 쌍(물체 1개, 봉우리 2개)")
+    for kind, overlap, line_deg in PAIRS_300DPI:
+        m, s1, s2 = mirror_pair_300dpi(kind, overlap, line_deg)
+        _, n = ndimage.label(m, structure=eight)
+        assert n == 1, (kind, overlap, line_deg)
+        assert not (s1 & s2).any()
+        on_axis = int((m & ~s1 & ~s2).sum())
+        npk, top = _edm_peaks(m, 2.0)
+        print("  %s 겹침 %.0f px 선 %2.0f도: 전체 %d, 한쪽 %d / %d, 축 위 %d, 봉우리 %d개"
+              % (kind, overlap, line_deg, int(m.sum()), int(s1.sum()), int(s2.sum()), on_axis, npk))
+        assert npk == 2, (kind, overlap, line_deg)
+        if line_deg == 0.0:
+            assert np.array_equal(m, m[:, ::-1]), "좌우 대칭이어야 합니다."
+            assert int(s1.sum()) == int(s2.sum())
+            assert np.array_equal(s1, s2[:, ::-1])
+
+    print("[7] 알려진 한계 장면(검증 AT-01): 검정 배경 위 실제 크기 현미, C03 번짐 판")
+    for dpi in (600, 300):
+        sc = scene_grains_black_bg(dpi, degraded=False)
+        lab, n = ndimage.label(sc["truth"] != 0, structure=eight)
+        assert n == 3
+        t = sc["truth"]
+        assert not (t[0].any() or t[-1].any() or t[:, 0].any() or t[:, -1].any())
+        for i, name in enumerate(sc["names"]):
+            assert np.all(sc["rgb"][t == i] == np.array(sc["colors"][name], dtype=np.uint8)), name
+        for g in sc["grains"]:
+            cx, cy = g["center"]
+            i = lab[int(cy), int(cx)]
+            assert int((lab == i).sum()) == g["낟알"]
+            assert int(((lab == i) & (t == sc["names"].index("배"))).sum()) == g["배"]
+        print("  %d dpi %s: 낟알 %s px, 배면적비 %s"
+              % (dpi, t.shape, ", ".join(str(g["낟알"]) for g in sc["grains"]),
+                 ", ".join("%.4f" % (g["배"] / g["낟알"]) for g in sc["grains"])))
+        d1, d2 = scene_grains_black_bg(dpi), scene_grains_black_bg(dpi)
+        assert np.array_equal(d1["rgb"], d2["rgb"]) and np.abs(d1["rgb"].astype(int) - sc["rgb"]).max() > 0
+    d1, d2 = scene_c03_degraded(), scene_c03_degraded()
+    assert np.array_equal(d1["rgb"], d2["rgb"])
+    print("  C03 번짐 판: 두 번 만들어 완전히 같음을 확인했습니다.")
     print("생성기 점검을 모두 통과했습니다.")
 
 

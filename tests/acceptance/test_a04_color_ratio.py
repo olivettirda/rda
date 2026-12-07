@@ -126,7 +126,7 @@ def test_C01_낟알의_배_번짐_잡음_영상(api):
         assert abs(n_grain - g["낟알"]) / g["낟알"] <= AREA_TOL, "낟알 넓이 %d, 정답 %d" % (n_grain, g["낟알"])
         ratio, ratio_true = 100.0 * n_embryo / n_grain, 100.0 * g["배"] / g["낟알"]
         assert abs(ratio - ratio_true) <= RATIO_TOL_PP, "배면적비 %.3f %%, 정답 %.3f %%" % (ratio, ratio_true)
-        # 배_배유_면적비 = 배 / (낟알 − 배) 도 함께 봅니다(SPEC 7장). 분모가 작아 같은 오차가 약 1.4배로
+        # 배_배유_면적비 = 배 / (낟알 - 배) 도 함께 봅니다(SPEC 7장). 분모가 작아 같은 오차가 약 1.4배로
         # 커지므로 허용오차도 그만큼(0.7 %p) 잡았습니다.
         r2 = 100.0 * n_embryo / (n_grain - n_embryo)
         r2_true = 100.0 * g["배"] / (g["낟알"] - g["배"])
@@ -194,7 +194,7 @@ def test_C03_줄기_단면_깨끗한_영상은_픽셀_수_일치(api):
     assert ratio == pytest.approx(scene["n_lumen"] / scene["n_inside"], abs=1e-12)
     # 이 장면은 SPEC 5.2 의 C03 값(0.387)에 맞춰 만들었습니다.
     assert ratio == pytest.approx(0.387, abs=5e-4)
-    # 벽면적 = 안쪽 전체 − 강 = 조직 픽셀 수.
+    # 벽면적 = 안쪽 전체 - 강 = 조직 픽셀 수.
     assert int(tissue.sum()) == scene["n_inside"] - scene["n_lumen"]
 
 
@@ -206,7 +206,7 @@ def test_C03_줄기_단면_잡음만_있는_영상(api):
     scene["rgb"] = synth.degrade(scene["rgb"], blur_sigma=0.0, noise_sigma=5.0, seed=synth.SEED + 2)
     got = classify(api, scene)
     tissue = ~got["배경"]
-    # 잡음으로 생긴 1–2 픽셀짜리 구멍·잡티를 지웁니다(가장 큰 조직 덩어리와 가장 큰 구멍만 봅니다).
+    # 잡음으로 생긴 1~2 픽셀짜리 구멍·잡티를 지웁니다(가장 큰 조직 덩어리와 가장 큰 구멍만 봅니다).
     lab, n = ndimage.label(tissue, structure=EIGHT)
     sizes = ndimage.sum(tissue, lab, index=np.arange(1, n + 1))
     main = lab == (int(np.argmax(sizes)) + 1)
