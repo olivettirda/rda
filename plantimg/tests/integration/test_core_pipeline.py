@@ -34,7 +34,7 @@ from plantimg.api import (
     write_image,
 )
 from plantimg.measure import label_objects, measure_labels
-from plantimg.pipeline import analyze_image, separate_objects
+from plantimg.pipeline import EDGE_EVIDENCE_KEY, analyze_image, separate_objects
 from plantimg.ratio import category_ratios, mean_color
 from plantimg.scale import mm_per_px_from_dpi, read_dpi, read_resolution
 from plantimg.segment import (
@@ -746,9 +746,11 @@ def test_D1_배경_백색부_중간색이_투명부로_가는_경고와_이_장�
     assert d["category"] == "투명부" and {p["from"] for p in d["pairs"]} == {"백색부"}
     assert d["category_px_in_band_near_from"] == 0
     assert 0 < d["category_px_in_band"] < d["category_px_in_objects"]
-    # banner: '주의' 라벨 없이 한국어 이유 한 줄(40자 이하, cp949), 범주 이름이 들어감(2026-12-08 디자인 기준)
-    assert w["banner"] == "흐린 테두리가 '투명부' 범주로 잡힐 수 있습니다"
-    assert len(w["banner"]) <= 40 and w["banner"].encode("cp949")
+    # 이 사진의 근거(사용자 결정 V-D1-01, 정의는 독립 검증 VI-01 뒤의 EDGE_EVIDENCE_KEY)가 0 이라 level 'info',
+    # banner ''(QA 그림의 주의 줄에 넣지 않고 화면에서만 '알림'). 예전에는 banner "흐린 테두리가 '투명부' 범주로 잡힐 수
+    # 있습니다"(40자 이하, cp949)를 기대했습니다(독립 검증 VI-03).
+    assert d[EDGE_EVIDENCE_KEY] == 0
+    assert (w["level"], w["banner"]) == ("info", "")
     assert "'투명부'" in w["message"] and "'백색부'" in w["message"] and "보정하지 않았습니다" in w["advice"]
     assert result_new["conditions"]["warnings"] == [{"code": c, "message": x["message"]}
                                                     for c, x in zip(codes, result_new["warnings"])]

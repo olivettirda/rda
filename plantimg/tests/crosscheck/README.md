@@ -20,6 +20,8 @@
 | `ij_port_reference.py` | 두 번째 이식본. `analyze_particles(mask, pixel_size=1.0)` 가 ImageJ 결과표의 20개 열을 물체마다 dict 로 돌려줍니다. plantimg 의 코드를 하나도 불러오지 않습니다 |
 | `test_measure_differential.py` | 마스크 생성기(11종류), 비교 함수, 고정 시드 300개의 차분 시험, 손으로 확인한 값과 경계 사례 시험 |
 | `../../tools/crosscheck_measure.py` | 개수를 인자로 받아 크게 돌리는 스크립트. 다르면 가장 작은 재현 마스크로 줄여 보여 줍니다 |
+| `test_imagej_include_holes.py` | 2026-12-08 추가. `plantimg.pipeline.separate_objects` 의 구멍 처리(V-D4-01)를 **실제 ImageJ 1.54p** 의 Analyze Particles 결과(Include holes · Exclude on edges · 최소 크기)와 견줍니다. java 없이 돌아갑니다 |
+| `data/imagej_include_holes/` | 위 시험의 자료(npz)와 그 자료를 만든 스크립트·java 도구·README. 다시 만드는 법은 그 README 에 있습니다 |
 
 ## 돌리는 법
 
