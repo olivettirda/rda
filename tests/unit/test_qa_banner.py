@@ -1,6 +1,12 @@
 """QA 그림의 '축척 없음' 주의 줄(검증 F-03)과 QA 그림 파일 이름 겹침(검증 F-02).
 
 SPEC 11장: 주의 표시(가장자리에 닿음, 분리된 물체, 축척 없음)는 화면과 QA 그림에 보인다.
+DESIGN 2.4·6장: 주의 줄은 왼쪽 위 안내 상자(검정 60 % 둥근 사각형)에 줄마다 '주의'(SemiBold 600) + 이유(Regular
+400)를 흰 글자(BANNER_COLOR)로 씁니다. 노랑·주황을 쓰지 않습니다. banner 에는 이유만 넣고 '주의' 는 draw_qa 가
+붙입니다.
+
+그리는 부분의 판정은 정의에서 옵니다. 검정 바탕(0)에서는 상자 바탕도 0 × 0.4 = 0 이고 글자 값은 Pillow 가 그린
+덮임 정도 그대로이므로, 결과는 같은 글꼴·크기·자리로 따로 그린 글과 픽셀까지 같아야 합니다.
 """
 
 import importlib.util
@@ -27,59 +33,166 @@ def load_tool():
 
 tool = load_tool()
 
+NO_SCALE = "축척 없음: 길이·면적이 px 단위입니다"
 
-def scene():
-    rgb = np.full(SHAPE + (3,), 40, dtype=np.uint8)
+
+def scene(value=40):
+    rgb = np.full(SHAPE + (3,), value, dtype=np.uint8)
     labels = np.zeros(SHAPE, dtype=np.int32)
     labels[150:250, 250:350] = 1          # 왼쪽 위에서 멀리 둔 물체 하나
     return rgb, labels
 
 
-def yellow(img):
-    return np.all(img == BANNER_COLOR, axis=2)
+def layout(lines):
+    from plantimg import qa
+    return qa._banner_layout(SHAPE, lines)
 
 
-def test_banner_is_drawn_top_left_in_banner_colour():
+def glyph_canvas(rows, font_px):
+    """안내 상자의 글('주의' 600 + 이유 400)을 Pillow 로 따로 그린 (H, W) uint8(검정 바탕)."""
+    from PIL import Image, ImageDraw, ImageFont
+    from plantimg import qa
+
+    def font(weight):
+        path = os.path.join(ROOT, "plantimg", "fonts", qa.FONT_FILES[weight])
+        return ImageFont.truetype(path, font_px, layout_engine=ImageFont.Layout.BASIC)
+
+    canvas = Image.new("L", (SHAPE[1], SHAPE[0]), 0)
+    draw = ImageDraw.Draw(canvas)
+    for row in rows:
+        if "label_x" in row:
+            draw.text((row["label_x"], row["pen_y"]), qa.NOTICE_LABEL, font=font(600), fill=255)
+        draw.text((row["text_x"], row["pen_y"]), row["text"], font=font(400), fill=255)
+    return np.array(canvas)
+
+
+def test_banner_is_drawn_in_top_left_notice_box_in_banner_colour():
+    assert tuple(BANNER_COLOR) == (255, 255, 255)          # 흰 글자(예전 노랑이 아님)
     rgb, labels = scene()
     plain = draw_qa(rgb, labels)
-    out = draw_qa(rgb, labels, banner="NO SCALE - values in px")
-    assert not yellow(plain).any()
-    ys, xs = np.nonzero(yellow(out))
-    assert ys.size > 0
-    style = qa_style(SHAPE, None)
-    # 첫 줄은 왼쪽 위, 글자 높이의 몇 배 안에 있습니다.
-    assert ys.max() < 3 * style["text_height"] + 10
-    assert xs.min() < 2 * style["text_height"]
-    # 물체 둘레(윤곽·번호)는 그대로입니다: 주의 줄이 닿지 않는 아래쪽 절반은 같아야 합니다.
+    out = draw_qa(rgb, labels, banner=NO_SCALE)
+    lay = layout([NO_SCALE])
+    x0, y0, x1, y1 = lay["box"]
+    # 상자는 왼쪽 위 여백 자리에서 시작하고, 영상 높이의 BANNER_TARGET_HEIGHT_FRACTION 안에 듭니다.
+    from plantimg import qa
+    assert x0 == y0 == lay["margin"]
+    assert y1 <= qa.BANNER_TARGET_HEIGHT_FRACTION * SHAPE[0]
+    assert lay["font_px"] == qa_style(SHAPE, None)["font_px"]
+    # 상자 밖은 그대로이고, 상자 안은 검정 60 % 바탕(40 → 16) 위에 흰 글자입니다.
+    outside = np.ones(SHAPE, dtype=bool)
+    outside[y0:y1, x0:x1] = False
+    np.testing.assert_array_equal(out[outside], plain[outside])
+    r = lay["radius"]
+    assert np.all(out[y0 + r:y1 - r, x0 + 1:x0 + 4] == 16)            # 왼쪽 곧은 변 안쪽(글자 없음)
+    box = out[y0:y1, x0:x1].astype(np.int16)
+    assert np.all(box[..., 0] == box[..., 1]) and np.all(box[..., 1] == box[..., 2])   # 흰·검 사이 값뿐
+    assert (box.min(axis=2) >= 200).sum() > 30                        # 흰 글자(11 px 글자는 가장자리가 섞임)
+    assert box.max() == 255
+    # 물체 둘레(윤곽·번호)는 그대로입니다: 상자가 닿지 않는 아래쪽 절반은 같아야 합니다.
     np.testing.assert_array_equal(out[150:], plain[150:])
+
+
+def test_notice_label_is_semibold_and_reason_is_regular():
+    """줄마다 '주의'(SemiBold 600) + 이유(Regular 400). 검정 바탕에서 따로 그린 글과 픽셀까지 같습니다."""
+    from plantimg import qa
+    shape_rgb = np.zeros(SHAPE + (3,), dtype=np.uint8)
+    lines = [NO_SCALE, "분리 의심 1개(?)"]
+    out = draw_qa(shape_rgb, np.zeros(SHAPE, dtype=np.int32), banner=lines)
+    lay = layout(lines)
+    assert [r["kind"] for r in lay["rows"]] == ["label", "label"]
+    assert [r["text"] for r in lay["rows"]] == lines
+    expected = glyph_canvas(lay["rows"], lay["font_px"])
+    np.testing.assert_array_equal(out[..., 0], expected)
+    np.testing.assert_array_equal(out[..., 1], expected)
+    np.testing.assert_array_equal(out[..., 2], expected)
+    # 같은 자리에 '주의' 를 Regular 로 그리면 달라야 합니다(굵기를 실제로 가려내는 시험인지 확인).
+    from PIL import Image, ImageDraw, ImageFont
+    regular = ImageFont.truetype(os.path.join(ROOT, "plantimg", "fonts", qa.FONT_FILES[400]), lay["font_px"],
+                                 layout_engine=ImageFont.Layout.BASIC)
+    alt = Image.fromarray(expected.copy())
+    row = lay["rows"][0]
+    x_end = row["text_x"] - 1
+    ImageDraw.Draw(alt).rectangle((row["label_x"] - 2, row["top"], x_end, row["top"] + lay["pitch"] - 1), fill=0)
+    ImageDraw.Draw(alt).text((row["label_x"], row["pen_y"]), qa.NOTICE_LABEL, font=regular, fill=255)
+    assert (np.array(alt) != expected).any()
 
 
 def test_two_banner_lines_are_stacked():
     rgb, labels = scene()
-    one = yellow(draw_qa(rgb, labels, banner=["NO SCALE"]))
-    two = yellow(draw_qa(rgb, labels, banner=["NO SCALE", "SECOND LINE"]))
-    assert np.nonzero(two)[0].max() > np.nonzero(one)[0].max()
+    one = draw_qa(rgb, labels, banner=["축척 없음"])
+    two = draw_qa(rgb, labels, banner=["축척 없음", "둘째 줄"])
+    white_one = np.nonzero(one[:140].min(axis=2) >= 200)[0]        # 물체 윤곽(149 행부터)은 빼고 봅니다
+    white_two = np.nonzero(two[:140].min(axis=2) >= 200)[0]
+    assert white_two.max() > white_one.max()
+    lay = layout(["축척 없음", "둘째 줄"])
+    a, b = lay["rows"]
+    assert a["label_x"] == b["label_x"] and a["text_x"] == b["text_x"]   # 라벨과 이유가 두 줄에서 같은 열
+    assert b["top"] - a["top"] == lay["pitch"]
 
 
-@pytest.mark.parametrize("banner", [None, [], "", ["  "]])
+@pytest.mark.parametrize("banner", [None, [], "", ["  "], ["주의:"], "주의 : "])
 def test_empty_banner_leaves_picture_unchanged(banner):
     rgb, labels = scene()
     np.testing.assert_array_equal(draw_qa(rgb, labels, banner=banner), draw_qa(rgb, labels))
 
 
-@pytest.mark.parametrize("banner", ["축척 없음", ["OK", "–"], [1]])
-def test_non_ascii_or_non_text_banner_is_refused(banner):
+@pytest.mark.parametrize("banner", ["축척 없음", ["OK", "–"], "NO SCALE - values in px", NO_SCALE])
+def test_korean_and_ascii_banner_is_accepted(banner):
     rgb, labels = scene()
-    with pytest.raises(ValueError):
+    out = draw_qa(rgb, labels, banner=banner)
+    assert (out[:140].min(axis=2) >= 200).any()
+
+
+@pytest.mark.parametrize("prefix", ["주의: ", "주의:", "  주의 ：", "주의 : "])
+def test_notice_label_in_banner_text_is_not_doubled(prefix):
+    rgb, labels = scene()
+    np.testing.assert_array_equal(draw_qa(rgb, labels, banner=prefix + "축척 없음"),
+                                  draw_qa(rgb, labels, banner="축척 없음"))
+
+
+@pytest.mark.parametrize("banner", [[1], ["OK", None], "축척\n없음", "축척\t없음", "a\x00b", "a\rb", "a b",
+                                    "a\x85b"])
+def test_control_character_or_non_text_banner_is_refused(banner):
+    rgb, labels = scene()
+    with pytest.raises(ValueError) as err:
         draw_qa(rgb, labels, banner=banner)
+    assert "주의 줄" in str(err.value)
 
 
 def test_banner_does_not_change_inputs():
     rgb, labels = scene()
     rgb0, labels0 = rgb.copy(), labels.copy()
-    draw_qa(rgb, labels, banner="NO SCALE")
+    lines = ["축척 없음", "둘째 줄"]
+    draw_qa(rgb, labels, banner=lines)
     np.testing.assert_array_equal(rgb, rgb0)
     np.testing.assert_array_equal(labels, labels0)
+    assert lines == ["축척 없음", "둘째 줄"]
+
+
+def test_glyph_missing_from_font_is_drawn_as_question_mark():
+    """Pretendard 에 없는 글자(한자 '胚')는 빈 네모(.notdef) 대신 '?' 로 그립니다(검증 V-02).
+
+    '胚' 는 cp949 로 쓸 수 있어 pipeline 은 범주 이름을 그대로 둡니다. 판정: '胚' 를 넣은 그림과 그 자리에 '?' 를
+    넣은 그림이 픽셀까지 같습니다(주의 줄과 범주 이름 줄 모두). 글꼴에 있는 글자('배', '…', '·')는 바꾸지 않습니다.
+    """
+    from plantimg import qa
+    assert "胚乳".encode("cp949")
+    assert not qa._has_glyph("胚", 400) and not qa._has_glyph("胚", 600)
+    assert all(qa._has_glyph(ch, 400) for ch in "배…· ?!")
+    assert qa._drawable("배 '胚乳'", 400) == "배 '??'" and qa.MISSING_GLYPH == "?"
+    rgb = np.zeros(SHAPE + (3,), dtype=np.uint8)
+    labels = np.zeros(SHAPE, dtype=np.int32)
+    cat = np.zeros(SHAPE, dtype=np.int32)
+    cat[200:220, 100:300] = 1
+    cat[230:250, 100:300] = 2
+    c1, c2 = (200, 180, 120), (230, 220, 160)
+    hanja = draw_qa(rgb, labels, banner=["흐린 테두리가 '胚' 범주로 잡힐 수 있습니다"], category_labels=cat,
+                    category_names=["배경", "胚乳", "胚"], category_colors={"胚乳": c1, "胚": c2})
+    asked = draw_qa(rgb, labels, banner=["흐린 테두리가 '?' 범주로 잡힐 수 있습니다"], category_labels=cat,
+                    category_names=["배경", "??", "?"], category_colors={"??": c1, "?": c2})
+    np.testing.assert_array_equal(hanja, asked)
+    lay = qa._notice_layout(SHAPE, ["흐린 테두리가 '胚' 범주로 잡힐 수 있습니다"], [("胚乳", c1), ("胚", c2)])
+    assert [r["text"] for r in lay["rows"]] == ["흐린 테두리가 '?' 범주로 잡힐 수 있습니다", "??", "?"]
 
 
 def test_qa_file_names_keep_plain_names_and_separate_same_stems():
@@ -121,19 +234,32 @@ def test_same_stem_different_extension_is_not_overwritten(tmp_path):
 
 
 def test_tool_writes_no_scale_banner_only_when_scale_is_missing(tmp_path, monkeypatch):
+    """도구(tools/phase3_qa.py)는 축척이 없을 때 pipeline 의 '축척 없음' 이유 한 줄을 그대로 draw_qa 에 넘기고,
+    draw_qa 는 그것을 왼쪽 위 안내 상자 안에만 그립니다. dpi 가 있는 사진에는 주의 줄이 없습니다."""
+    from plantimg import pipeline, qa
+    assert tool.NO_SCALE_BANNER is pipeline.NO_SCALE_BANNER == NO_SCALE    # 두 곳에 다른 글이 생기지 않게
     seen = []
     real = tool.draw_qa
 
     def spy(*args, **kwargs):
-        seen.append(kwargs.get("banner"))
-        return real(*args, **kwargs)
+        out = real(*args, **kwargs)
+        plain = real(*args, **dict(kwargs, banner=None))
+        seen.append((kwargs.get("banner"), out, plain))
+        return out
 
     monkeypatch.setattr(tool, "draw_qa", spy)
     src = tmp_path / "입력"
     src.mkdir()
     write_image(str(src / "dpi 없음.png"), grain_image(1))
     tool.run(str(src), str(tmp_path / "결과"), recipe="종자", split=False, stream=io.StringIO())
-    assert seen == [[tool.NO_SCALE_BANNER]]
+    assert [b for b, _, _ in seen] == [[NO_SCALE]]
+    _, out, plain = seen[0]
+    changed = (out != plain).any(axis=2)
+    assert changed.any()                                              # 주의 줄을 실제로 그림
+    x0, y0, x1, y1 = qa._banner_layout(out.shape[:2], [NO_SCALE])["box"]
+    inside = np.zeros_like(changed)
+    inside[y0:y1, x0:x1] = True
+    assert not (changed & ~inside).any()                              # 상자 밖은 그대로
 
     # dpi 가 있는 사진은 주의 줄 없음
     seen.clear()
@@ -142,4 +268,4 @@ def test_tool_writes_no_scale_banner_only_when_scale_is_missing(tmp_path, monkey
     write_image(str(src2 / "600dpi.png"), grain_image(1))
     tool._add_png_dpi(str(src2 / "600dpi.png"), 600)
     tool.run(str(src2), str(tmp_path / "결과2"), recipe="종자", split=False, stream=io.StringIO())
-    assert seen == [None]
+    assert [b for b, _, _ in seen] == [None]

@@ -1,22 +1,26 @@
-"""plantimg.qa.draw_qa: '분리 의심'(flags 의 'split_suspect') 물체 표시(사용자 결정 D2).
+"""plantimg.qa.draw_qa: '분리 의심'(flags 의 'split_suspect') 물체 표시(사용자 결정 D2, docs/DESIGN.md 2.4).
 
 D2: 세 알·네 알 덩어리 가운데의 쐐기 조각은 ImageJ 와 같이 따로 한 물체로 두고(값 변경 없음), 화면·QA 그림에
-'분리 의심' 표시를 단다. QA 그림에서는 번호 뒤에 '?' 를 붙여 노랑(SUSPECT_COLOR)으로 쓰고, 번호를 쓰지 않을
-때는 '?' 만 씁니다. 윤곽 색의 뜻(하늘색 보통, 자홍 분리, 주황 테두리, 빨강 둘 다)은 바꾸지 않습니다.
+'분리 의심' 표시를 단다. QA 그림에서는 주의 물체와 같은 흰·검 점선 윤곽을 그리고, 번호 옆에 '!' 대신 '?' 를
+붙여 흰 글자 + 검정 60 % 알약에 씁니다(번호를 쓰지 않을 때는 '?' 만). 색으로 구분하지 않습니다(노랑 없음).
+'?' 를 쓰는 것은 주 세션의 해석이며 사용자 확인을 기다립니다(docs/DECISIONS.md 해석-1).
 
-기대 위치는 draw_qa 독스트링의 정의(번호는 물체 안에서 경계와 가장 먼 픽셀에 글자 가운데를 맞춤)와 qa_style 의
-글자 크기 규칙(글자 높이 = 물체 넓이 중앙값의 원 지름 × 0.35)에서, 글자 상자 크기는 cv2.getTextSize 에서
-가져옵니다. 원의 중심을 픽셀 경계에 두었으므로 경계에서 가장 먼 픽셀은 중심에서 1 px 안입니다.
+기대 위치는 draw_qa 독스트링의 정의(번호는 물체 안에서 경계와 가장 먼 픽셀에 알약 가운데를 맞춤)와 qa_style 의
+글자 크기 규칙(font_px)에서 옵니다. 글자 모양은 같은 글꼴 파일을 Pillow 로 따로 그려 비교합니다. 원의 중심을 픽셀
+경계에 두었으므로 경계에서 가장 먼 픽셀은 중심에서 1 px 안입니다.
 """
 
-import cv2
+import os
+
 import numpy as np
 import pytest
+from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
+from plantimg import qa
 from plantimg.qa import (
-    BANNER_COLOR,
-    OUTLINE_COLORS,
+    CAUTION_MARK,
+    LABEL_BG_ALPHA,
     SUSPECT_COLOR,
     SUSPECT_FLAG,
     SUSPECT_MARK,
@@ -29,6 +33,8 @@ GRAY = 128
 SHAPE = (400, 600)
 R = 80
 CENTRES = {1: (150.0, 200.0), 2: (430.0, 200.0)}     # (x, y). 2번을 의심 물체로 씁니다.
+FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                        "plantimg", "fonts")
 
 
 def scene():
@@ -46,22 +52,20 @@ def used_style(labels):
     return qa_style(SHAPE, 2.0 * np.sqrt(np.median(areas) / np.pi))
 
 
-def text_box(text, centre, style):
-    """글자 가운데를 centre 에 맞춘 글자 상자(테두리·여유 2 px 포함): (x0, x1, y0, y1)."""
-    (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, style["font_scale"], style["text_thickness"])
-    pad = style["text_halo"] + 2
-    cx, cy = centre
-    return (cx - tw / 2.0 - pad, cx + tw / 2.0 + pad, cy - th / 2.0 - pad, cy + th / 2.0 + base + pad), tw
+def glyph_full(text, size):
+    """Pretendard SemiBold 로 따로 그린 글자에서 덮임 255 인 픽셀의 잉크 상자 (너비, 높이)."""
+    font = ImageFont.truetype(os.path.join(FONT_DIR, "Pretendard-SemiBold.otf"), size,
+                              layout_engine=ImageFont.Layout.BASIC)
+    img = Image.new("L", (size * 6, size * 3), 0)
+    ImageDraw.Draw(img).text((size, size // 2), text, font=font, fill=255)
+    ys, xs = np.nonzero(np.asarray(img) == 255)
+    return xs.max() - xs.min() + 1, ys.max() - ys.min() + 1
 
 
-def inside(mask, box):
-    x0, x1, y0, y1 = box
-    ys, xs = np.nonzero(mask)
-    return bool(ys.size) and xs.min() >= x0 and xs.max() <= x1 and ys.min() >= y0 and ys.max() <= y1
-
-
-def colour(img, c):
-    return np.all(img == c, axis=2)
+def white_box(img, region):
+    """region 안에서 흰 글자(255)의 잉크 상자 (너비, 높이, 가운데 x)."""
+    ys, xs = np.nonzero(np.all(img == 255, axis=2) & region)
+    return xs.max() - xs.min() + 1, ys.max() - ys.min() + 1, (xs.max() + xs.min() + 1) / 2.0
 
 
 def inner_boundary(obj):
@@ -70,52 +74,50 @@ def inner_boundary(obj):
     return obj & ~eroded
 
 
-def test_suspect_colour_is_distinct_and_yellow():
-    assert SUSPECT_FLAG == "split_suspect" and SUSPECT_MARK == "?"
-    assert SUSPECT_COLOR == BANNER_COLOR                    # 권하는 모양: 노랑
-    assert SUSPECT_COLOR != TEXT_COLOR
-    assert SUSPECT_COLOR not in OUTLINE_COLORS.values()
+def deep_inside(k, margin=8):
+    """k 번 물체의 윤곽 띠를 뺀 안쪽(번호 알약만 있는 곳)."""
+    yy, xx = np.mgrid[0:SHAPE[0], 0:SHAPE[1]]
+    cx, cy = CENTRES[k]
+    return (xx + 0.5 - cx) ** 2 + (yy + 0.5 - cy) ** 2 <= (R - margin) ** 2
 
 
-def test_suspect_number_gets_question_mark_in_yellow_at_anchor():
+def test_suspect_constants_use_no_new_colour():
+    assert SUSPECT_FLAG == "split_suspect" and SUSPECT_MARK == "?" and CAUTION_MARK == "!"
+    assert SUSPECT_COLOR == TEXT_COLOR == (255, 255, 255)        # 노랑이 아니라 흰 글자. '?' 글자로 구분
+
+
+def test_suspect_number_gets_question_mark_instead_of_exclamation():
     rgb, labels = scene()
     style = used_style(labels)
-    ref = draw_qa(rgb, labels, flags={2: ["split"]})
+    f = style["font_px"]
+    split_only = draw_qa(rgb, labels, flags={2: ["split"]})
     out = draw_qa(rgb, labels, flags={2: ["split", SUSPECT_FLAG]})
-    box_q, tw_q = text_box("2" + SUSPECT_MARK, CENTRES[2], style)
-    box_n, tw_n = text_box("2", CENTRES[2], style)
-    diff = np.any(out != ref, axis=2)
-    # 바뀐 곳은 2번의 번호 자리('2?' 글자 상자) 안뿐입니다. 윤곽과 1번은 그대로입니다.
-    assert inside(diff, box_q)
-    yellow = colour(out, SUSPECT_COLOR)
-    assert yellow.sum() > 50 and inside(yellow, box_q)
-    # 2번 번호는 흰색으로 쓰지 않습니다. 1번 번호는 그대로 흰색이고 노랑이 없습니다.
-    white = colour(out, TEXT_COLOR)
-    assert not (white & (labels == 2)).any()
-    assert (white & (labels == 1)).any() and not (yellow & (labels == 1)).any()
-    # '?' 가 붙었으므로 노란 글자는 번호 '2' 하나의 글자 폭보다 '?' 반 개 이상 넓고, 가운데가 물체 가운데입니다.
-    ys, xs = np.nonzero(yellow)
-    ink_w = xs.max() - xs.min() + 1
-    assert ink_w > tw_n + 0.5 * (tw_q - tw_n)
-    assert abs((xs.max() + xs.min() + 1) / 2.0 - CENTRES[2][0]) <= 0.25 * tw_q
-    # 흰 번호 '2'(의심 표시가 없을 때)는 '2?' 보다 좁습니다.
-    ws = np.nonzero(colour(ref, TEXT_COLOR) & (labels == 2))[1]
-    assert ws.max() - ws.min() + 1 < ink_w
+    region = deep_inside(2)
+    # 바뀐 곳은 2번 번호 알약 자리뿐입니다(윤곽·1번은 같음: 'split' 과 '분리 의심'은 같은 점선).
+    diff = np.any(out != split_only, axis=2)
+    assert diff.any() and not diff[~region].any()
+    # 알약 안 흰 글자는 '2?' 이고 '2!' 가 아닙니다(같은 글꼴로 따로 그린 잉크 상자와 너비·높이가 같음).
+    w_q, h_q, cx_q = white_box(out, region)
+    w_e, h_e, _ = white_box(split_only, region)
+    assert (w_q, h_q) == glyph_full("2" + SUSPECT_MARK, f)
+    assert (w_e, h_e) == glyph_full("2" + CAUTION_MARK, f)
+    assert w_q > w_e
+    assert abs(cx_q - CENTRES[2][0]) <= 2.0                  # 알약·글자 가운데가 물체 가운데(경계에서 가장 먼 픽셀)
+    # 알약 바탕: 회색 위 검정 60 % = 51
+    assert (out[region][:, 0] == int(np.rint(GRAY * (1 - LABEL_BG_ALPHA)))).sum() > 100
+    # 1번 번호는 그대로 '1' 입니다.
+    assert white_box(out, deep_inside(1))[:2] == glyph_full("1", f)
 
 
 def test_numbers_off_shows_only_question_mark_for_suspect():
     rgb, labels = scene()
-    style = used_style(labels)
-    ref = draw_qa(rgb, labels, numbers=False, flags={2: ["split"]})
-    out = draw_qa(rgb, labels, numbers=False, flags={2: ["split", SUSPECT_FLAG]})
-    box, tw = text_box(SUSPECT_MARK, CENTRES[2], style)
-    diff = np.any(out != ref, axis=2)
-    assert diff.any() and inside(diff, box)           # '?' 하나 자리만 바뀜(1번·윤곽 그대로)
-    yellow = colour(out, SUSPECT_COLOR)
-    assert yellow.sum() > 20 and inside(yellow, box)
-    assert not colour(out, TEXT_COLOR).any()          # 번호는 쓰지 않음
-    xs = np.nonzero(yellow)[1]
-    assert xs.max() - xs.min() + 1 <= tw + 2
+    f = used_style(labels)["font_px"]
+    out = draw_qa(rgb, labels, numbers=False, flags={1: ["split"], 2: ["split", SUSPECT_FLAG]})
+    assert white_box(out, deep_inside(2))[:2] == glyph_full(SUSPECT_MARK, f)
+    assert white_box(out, deep_inside(1))[:2] == glyph_full(CAUTION_MARK, f)
+    # 표시가 없는 물체는 번호도 알약도 없습니다.
+    plain = draw_qa(rgb, labels, numbers=False)
+    np.testing.assert_array_equal(plain[deep_inside(1)], rgb[deep_inside(1)])
 
 
 def test_suspect_without_number_flag_on_list_input_and_unknown_label():
@@ -132,16 +134,18 @@ def test_suspect_without_number_flag_on_list_input_and_unknown_label():
     np.testing.assert_array_equal(as_list, as_dict)
 
 
-@pytest.mark.parametrize("marks, key", [
-    (["split", SUSPECT_FLAG], "split"),
-    (["split", "edge", SUSPECT_FLAG], "split+edge"),
-    ([SUSPECT_FLAG], "normal"),
-])
-def test_suspect_does_not_change_outline_colour_meaning(marks, key):
+@pytest.mark.parametrize("marks", [["split", SUSPECT_FLAG], ["split", "edge", SUSPECT_FLAG], [SUSPECT_FLAG]])
+def test_suspect_outline_is_the_same_white_black_dash(marks):
     rgb, labels = scene()
     out = draw_qa(rgb, labels, numbers=False, flags={2: marks})
-    assert np.all(out[inner_boundary(labels == 2)] == OUTLINE_COLORS[key])
-    assert np.all(out[inner_boundary(labels == 1)] == OUTLINE_COLORS["normal"])
+    caution = draw_qa(rgb, labels, numbers=False, flags={2: ["split"]})
+    ring = ~deep_inside(2)
+    np.testing.assert_array_equal(out[ring], caution[ring])     # 윤곽은 주의 물체와 똑같은 점선
+    b2 = inner_boundary(labels == 2)
+    white = np.all(out[b2] == 255, axis=1)
+    black = np.all(out[b2] == 0, axis=1)
+    assert (white | black).all() and 0.3 < white.mean() < 0.7
+    assert np.all(out[inner_boundary(labels == 1)] == 255)        # 1번은 흰 실선
 
 
 def test_suspect_drawing_does_not_touch_inputs():
@@ -154,26 +158,80 @@ def test_suspect_drawing_does_not_touch_inputs():
     assert flags == {2: ["split", SUSPECT_FLAG]}
 
 
-def test_suspect_label_is_not_hidden_by_banner():
-    """분리 의심 표시는 주의 줄(banner)보다 나중에 씁니다. 주의 줄 글자 위에 놓인 의심 물체의 번호도 보여야 합니다.
+def test_suspect_label_is_not_hidden_by_notice_box():
+    """분리 의심 알약이 안내 상자 자리에 걸리면 상자 바로 아래로 옮겨 씁니다(검증 QA-1).
 
-    판정: 주의 줄이 없을 때 의심 번호가 칠한 '꽉 찬' 픽셀(글자색 SUSPECT_COLOR 또는 테두리색 검정 그대로인 픽셀)은
-    주의 줄이 있어도 같은 값이어야 합니다(주의 줄을 나중에 쓰면 그 글자 획이 덮습니다).
+    예전에는 의심 알약을 상자 위에 덧그려 상자 글자와 알약 글자가 겹쳤습니다. 지금은
+    - 알약 사각형이 상자 사각형과 겹치지 않고, 알약 글자가 다 덮은 픽셀은 255 입니다(가려지지 않음).
+    - 상자 안의 255 픽셀은 상자 글자뿐입니다(물체 없이 상자만 그린 것과 같음 → 글자끼리 겹치지 않음).
     """
-    shape = (1200, 1200)                       # 주의 줄 한 줄: 글자 높이 1200 / 40 = 30 px, 위 여백 15 px
+    shape = (1200, 1200)
     rgb = np.full(shape + (3,), GRAY, dtype=np.uint8)
     yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
     labels = np.zeros(shape, dtype=np.int32)
-    labels[(xx + 0.5 - 200) ** 2 + (yy + 0.5 - 32) ** 2 <= 30 ** 2] = 1     # 주의 줄 첫 줄 자리
+    labels[(xx + 0.5 - 200) ** 2 + (yy + 0.5 - 40) ** 2 <= 30 ** 2] = 1     # 안내 상자 자리
     labels[(xx + 0.5 - 900) ** 2 + (yy + 0.5 - 900) ** 2 <= 30 ** 2] = 2
     flags = {1: ["split", SUSPECT_FLAG]}
-    banner = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"
-    base = draw_qa(rgb, labels, flags={1: ["split"]})
-    alone = draw_qa(rgb, labels, flags=flags)
+    banner = "축척 없음: 길이·면적이 px 단위입니다"
+    lay = qa._notice_layout(shape, [banner])
+    x0, y0, x1, y1 = lay["box"]
+    assert x0 < 200 < x1 and y0 < 40 < y1                      # 이 장면에서는 상자가 실제로 의심 물체를 덮습니다
     both = draw_qa(rgb, labels, flags=flags, banner=banner)
-    with_banner_only = draw_qa(rgb, labels, flags={1: ["split"]}, banner=banner)
-    label_px = np.any(alone != base, axis=2) & (colour(alone, SUSPECT_COLOR) | colour(alone, (0, 0, 0)))
-    assert label_px.sum() > 30
-    # 이 장면에서는 주의 줄이 실제로 의심 번호 자리를 지나갑니다(시험이 뜻이 있으려면).
-    assert np.any(with_banner_only[label_px] != base[label_px])
-    np.testing.assert_array_equal(both[label_px], alone[label_px])
+    shapes = qa._object_shapes(labels)
+    style = qa_style(shape, 2.0 * np.sqrt(np.median([a for *_, a in shapes]) / np.pi))
+    _, pills = qa._place_labels(labels, shapes, qa._flags_by_label(flags), True, style, (), lay)
+    text, (x, y, w, h, f), suspect = pills[0]
+    assert text == "1" + SUSPECT_MARK and suspect
+    assert not qa._rects_overlap((x, y, w, h), (x0, y0, x1 - x0, y1 - y0))
+    assert y1 <= y and x <= 200 <= x + w                       # 상자 바로 아래, 물체와 같은 x 자리
+    mask, _, _ = qa._text_ink(text, f, 600)
+    gh, gw = mask.shape
+    gx, gy = x + (w - gw) // 2, y + (h - gh) // 2
+    assert (mask == 255).sum() > 10
+    assert np.all(both[gy:gy + gh, gx:gx + gw][mask == 255] == 255)
+    alone = draw_qa(rgb, np.zeros_like(labels), banner=banner)
+    inside = np.zeros(shape, dtype=bool)
+    inside[y0:y1, x0:x1] = True
+    white = lambda img: np.all(img == 255, axis=2) & inside
+    np.testing.assert_array_equal(white(both), white(alone))
+    # 상자는 의심 물체를 덮었습니다(물체 둘레가 어두워짐).
+    assert both[70, 230, 0] < GRAY
+
+
+def test_suspect_wedge_shape_stays_visible(monkeypatch):
+    """세 원 사이의 쐐기 조각(분리 의심)은 알약이 그 픽셀의 SUSPECT_MAX_COVER 이하만 가립니다(검증 QA-2).
+
+    예전에는 보통 낟알 크기로 정한 알약('6?')이 쐐기 조각의 77 % 를 덮어 조각 모양이 보이지 않았습니다."""
+    import cv2
+    shape = (300, 400)
+    rgb = np.full(shape + (3,), 10, dtype=np.uint8)
+    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+    labels = np.zeros(shape, dtype=np.int32)
+    centres = [(160, 120), (240, 120), (200, 190)]
+    for k, (cx, cy) in enumerate(centres, start=1):
+        labels[(xx + 0.5 - cx) ** 2 + (yy + 0.5 - cy) ** 2 <= 38 ** 2] = k
+    tri = np.zeros(shape, dtype=np.uint8)
+    cv2.fillPoly(tri, [np.array([[185, 138], [215, 138], [200, 160]], dtype=np.int32)], 1)
+    labels[(tri > 0) & (labels == 0)] = 4
+    area = int((labels == 4).sum())
+    assert 200 < area < 600
+    rgb[labels > 0] = (196, 160, 104)
+    flags = {1: ["split"], 2: ["split"], 3: ["split"], 4: ["split", SUSPECT_FLAG]}
+    out = draw_qa(rgb, labels, flags=flags)
+    with monkeypatch.context() as m:
+        m.setattr(qa, "_draw_pill", lambda *a, **k: None)
+        bare = draw_qa(rgb, labels, flags=flags)
+    by_pill = np.any(out != bare, axis=2)
+    assert by_pill[labels == 4].mean() <= qa.SUSPECT_MAX_COVER
+    for k in (1, 2, 3):
+        assert by_pill[labels == k].mean() <= qa.PILL_MAX_COVER
+    # '4?' 글자는 다 보입니다(11 px 이상).
+    shapes = qa._object_shapes(labels)
+    style = qa_style(shape, 2.0 * np.sqrt(np.median([a for *_, a in shapes]) / np.pi))
+    _, pills = qa._place_labels(labels, shapes, qa._flags_by_label(flags), True, style)
+    text, (x, y, w, h, f), _ = [p for p in pills if p[2]][0]
+    assert text == "4" + SUSPECT_MARK and f >= qa.MIN_FONT_PX
+    mask, _, _ = qa._text_ink(text, f, 600)
+    gh, gw = mask.shape
+    gx, gy = x + (w - gw) // 2, y + (h - gh) // 2
+    assert np.all(out[gy:gy + gh, gx:gx + gw][mask == 255] == 255)
