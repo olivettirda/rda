@@ -4,39 +4,63 @@
     python tools/phase3_qa.py                         # samples/ 가 있으면 그것, 없으면 합성 시범 영상 세 장
     python tools/phase3_qa.py <입력 폴더>              # 그 폴더의 영상 전부(.png .tif .tiff .jpg .jpeg .bmp)
     python tools/phase3_qa.py <입력 폴더> --out results/phase3_QA --recipe 종자 --no-split
+    python tools/phase3_qa.py <입력 폴더> --dpi 600    # 모든 사진에 600 dpi 축척(파일에 적힌 dpi 보다 먼저)
 
 하는 일
     1) 입력 폴더를 정합니다. 주지 않았고 samples/ 도 없으면 합성 시범 영상 세 장(검정 배경 현미 스캔 600 dpi,
        흰 배경 잎 300 dpi, 밝은 배경 염색 줄기 단면 1200 dpi)과 그 정답(phase3_demo_truth.json)을
        results/phase3_demo_input/ 에 만들어 씁니다. 실제 사진이 아니라는 것을 표에 '합성'으로 적습니다.
-    2) 사진마다 read_image → read_dpi(있으면 mm/px) → plantimg.pipeline.analyze_image(자동 임계값 Otsu.
-       사용자 표본색이 없으므로) → plantimg.qa.draw_qa → <out>/<원본 이름>_QA.jpg(write_image).
+    2) 사진마다 read_image → 축척(아래 '축척(dpi)') → plantimg.pipeline.analyze_image(자동 임계값 Otsu.
+       사용자 표본색이 없으므로) → plantimg.qa.draw_qa(notice_area='below') → <out>/<원본 이름>_QA.jpg(write_image).
        이름이 같고 확장자만 다른 사진(낟알.png, 낟알.tif)은 확장자를 넣어 <원본 이름>_<확장자>_QA.jpg 로
        씁니다(덮어쓰지 않게).
        QA 그림의 표시는 docs/DESIGN.md 2.4 를 따릅니다(그리는 것은 plantimg.qa.draw_qa 입니다).
-       - 흰 실선(양쪽에 검은 선) = 잰 물체. 번호 알약의 숫자는 결과표의 물체 번호와 같습니다.
+       - 흰 실선(바깥에 검은 선) = 잰 물체. 번호 알약의 숫자는 결과표의 물체 번호와 같습니다.
        - 흰·검 점선 + 번호 옆 '!' = 주의 물체(붙은 물체를 나눠 생긴 물체, 영상 테두리에 닿은 물체).
        - 흰·검 점선 + 번호 옆 '?' = 분리 의심(사용자 결정 D2).
        - 가는 점선 상자 + '테두리'·'작음' 알약 = 뺀 물체(재지 않은 물체).
-       - 왼쪽 위 상자 = 줄마다 '주의' 라벨 + 이유 한 줄(analyze_image 경고의 banner). 범주 지도를 그리면
-         그 아래에 표본색과 범주 이름이 붙습니다.
+       - 작은 물체이거나 번호가 몰린 곳에서는 번호 알약이 물체 밖 가까이(물체 경계 상자에서 알약 높이의
+         plantimg.qa.PILL_MOVE_MAX 배 안)에 놓일 수 있습니다. 물체와 잇는 선(지시선)은 없습니다(흰·검 선은 이미
+         윤곽과 점선의 뜻이라서. plantimg.qa 의 '알약 자리').
+       - 사진 아래 흰 여백 = 줄마다 '주의' 라벨 + 이유 한 줄(analyze_image 경고의 banner). 범주 지도를 그리면
+         그 아래에 표본색 네모와 범주 이름이 붙습니다. 맨 위에 가는 회색 나눔선이 있습니다(DESIGN 1장 '흑백이
+         기본·상자보다 여백'. 사진을 가리지 않습니다).
+       그래서 주의가 있는 사진의 QA 그림은 원본보다 여백 높이만큼 높습니다(예: 240×420 사진 → 278×420).
+       위쪽 H 행은 사진 좌표 그대로이고 주의 없이 그린 그림과 픽셀까지 같습니다. 주의가 없으면 여백도 없습니다.
+       여백 높이는 plantimg.qa.notice_height 와 같고 process_one 의 extra['notice_height'] 에 남깁니다.
        analyze_image 가 돌려준 경고('warnings')의 banner(이유 한 줄)를 나온 순서대로, 같은 글은 한 번만
        draw_qa(banner=...) 에 넘깁니다. '주의' 라벨은 draw_qa 가 붙이므로 여기서는 붙이지 않습니다.
        경고가 없으면 banner=None 입니다. 'warnings' 키가 없는 예전 결과이면 예전처럼 축척이 없을 때만
        NO_SCALE_BANNER 를 넘깁니다. NO_SCALE_BANNER 는 plantimg.pipeline.NO_SCALE_BANNER 와 같은 객체입니다
        (두 곳에 다른 글이 생기지 않게 그대로 가져다 씁니다).
     3) 표준 출력과 <out>/phase3_summary.csv(utf-8-sig)에 표를 냅니다. 사진마다 주의의 설명(message)과
-       권고(advice)를 표준 출력에 적습니다. 주의 이름(축척 없음, 흐린 테두리, 분리 의심. WARNING_NAMES)은
+       권고(advice)를 표준 출력에 적습니다. '축척 없음'(no_scale)은 권고 줄 다음에 이 도구에서 할 일
+       (NO_SCALE_TOOL_HINT: --dpi)을 한 줄 덧붙입니다. 주의 이름(축척 없음, 흐린 테두리, 분리 의심. WARNING_NAMES)은
        표준 출력의 표에만 '주의' 칸으로 적고 CSV 에는 쓰지 않습니다(CLAUDE.md, DESIGN 6장 '주의'·11장: 주의는
        화면과 QA 그림에만 보이고 산출 파일에는 쓰지 않습니다).
        표준 출력에는 cp949 로 인코딩되는 글자만 씁니다(한국어 Windows 에서 출력을 파일·파이프로 돌리면 cp949
        입니다). 파일·폴더 이름에 cp949 밖 글자(이모지 등)가 있으면 화면에는 그 글자를 '?'(CONSOLE_REPLACEMENT)로
        적고 끝에 안내 한 줄(CONSOLE_REPLACED_NOTE)을 씁니다. 실제 파일 경로, QA 그림 파일 이름, CSV 의 '파일' 칸은
        원래 이름 그대로입니다(검증 지적 V-03: 예전에는 UnicodeEncodeError 로 멈춰 CSV 가 만들어지지 않았습니다).
+       물체가 아주 빽빽해 QA 그림에 빈자리가 없어 draw_qa 가 알약을 빼면(info['pills_unplaced'], 드묾) 그 사진의
+       진행 줄 아래에 종류별로 수를 적습니다(unplaced_pill_lines). 번호 알약(번호, 번호 + '!'·'?')과 뺀 물체의
+       이유 알약('테두리'·'작음')을 나눠 적습니다. 예전에는 모두 '번호 알약'으로 셌습니다(검증 지적 TOOL-R3-1).
     4) '이상해 보이는 점' 칸에는 기계적으로 알 수 있는 것만 적습니다(물체 0개, 한 물체가 영상 넓이의 30 % 초과,
        분리된 물체가 절반 이상, 합성 정답과 개수·넓이가 다름, 자동 임계값의 알림).
        고치지 않습니다(docs/PROMPTS.md Phase 3 의 4: 고치는 방법은 사용자가 그림을 본 뒤에 정합니다).
        이 표는 QA 요약표이며 결과표(개체별 값)가 아닙니다.
+
+축척(dpi)
+    --dpi 를 주면 모든 사진에 그 dpi 로 mm/px = 25.4 / dpi 를 씁니다. 사진 파일에 적힌 dpi 보다 먼저입니다(스캐너가
+    72·96 dpi 를 잘못 적는 경우가 있어서. plantimg.scale.read_dpi 설명 참고). 주지 않으면 read_dpi 로 읽은 파일 값을
+    반올림하지 않고 씁니다(SC-01). 파일에 dpi 가 없거나 가로·세로가 달라 쓸 수 없으면 px 단위로 냅니다.
+    - 파일에도 dpi 가 있고 --dpi 와 값이 다르면 진행 줄에 둘 다 적습니다. PNG·BMP 는 해상도를 미터당 픽셀 수(정수)로
+      적으므로 0.5 px/m(DPI_SAME_TOLERANCE = 0.0127 dpi) 안의 차이(예: 600 → 599.9988)는 같은 값으로 봅니다.
+    - 어떤 dpi 를 썼는지는 표의 기존 'dpi' 칸에 '값(출처)' 로 적습니다. 열을 새로 만들지 않습니다.
+      예: '600(사용자, 파일 72.01)', '600(사용자)', '600(파일)', '300×600(파일, 축척에 쓰지 않음)', '없음(px 단위)'.
+      process_one 의 extra 에도 'dpi_source'('사용자'·'파일'·'없음'), 'dpi_used', 'file_dpi', 'mm_per_px' 로 남깁니다.
+    - 0 이하·숫자 아님·무한대는 무엇이 안 됐는지와 할 일을 적은 글로 멈춥니다(아무것도 쓰기 전에. check_dpi).
+    --dpi 는 축척만 정합니다. 계측은 그 축척으로 analyze_image 를 부른 것과 같습니다.
 
 레시피
     합성 시범 영상은 정답 파일에 적힌 레시피를 씁니다(현미: 종자 + 붙은 물체 분리 켬, 잎: 잎, 줄기: 줄기 단면).
@@ -53,6 +77,7 @@ import codecs
 import csv
 import json
 import math
+import numbers
 import os
 import struct
 import sys
@@ -69,7 +94,8 @@ sys.path.insert(0, ROOT)
 from plantimg.api import read_image, write_image  # noqa: E402
 from plantimg.pipeline import DEFAULT_MIN_AREA_MM2, NO_SCALE_BANNER, analyze_image  # noqa: E402
 from plantimg.qa import (  # noqa: E402
-    CAUTION_MARK, EXCLUDED_TAGS, NOTICE_FOLD, NOTICE_LABEL, SUSPECT_FLAG, SUSPECT_MARK, draw_qa,
+    CAUTION_MARK, EXCLUDED_TAGS, NOTICE_BELOW_MAX_CAUTIONS, NOTICE_FOLD, NOTICE_LABEL, PILL_MOVE_MAX, SUSPECT_FLAG,
+    SUSPECT_MARK, draw_qa,
 )
 from plantimg.scale import mm_per_px_from_dpi, read_dpi  # noqa: E402
 
@@ -84,9 +110,11 @@ AREA_MISMATCH_FRACTION = 0.05     # 합성 정답과 물체 넓이 합이 5 % �
 
 # QA 요약표의 열(phase3_summary.csv 와 표준 출력의 표). '뺀 물체' 의 이유 이름은 QA 그림의 알약 글자
 # (plantimg.qa.EXCLUDED_TAGS: '테두리', '작음')와 같게 씁니다.
+# EXCLUDED_COLUMN 은 뺀 물체의 이유별 수 칸이고, 화면 안내 PILLS_UNPLACED_TAG_NOTE 도 이 이름을 씁니다.
+EXCLUDED_COLUMN = "뺀 물체 수(테두리·작음)"
 COLUMNS = [
     "파일", "합성 여부", "레시피", "크기(px)", "dpi", "물체 수", "분리로 생긴 물체 수",
-    "뺀 물체 수(테두리·작음)", "걸린 시간(초)", "분석만(초)", "이상해 보이는 점",
+    EXCLUDED_COLUMN, "걸린 시간(초)", "분석만(초)", "이상해 보이는 점",
 ]
 # 표준 출력(화면)의 표에만 더하는 열. 주의는 화면과 QA 그림에만 보이고 CSV 에는 쓰지 않습니다(DESIGN 6·11장).
 NOTICE_COLUMN = "주의"
@@ -107,6 +135,33 @@ CONSOLE_ENCODING = "cp949"
 CONSOLE_REPLACEMENT = "?"
 CONSOLE_REPLACED_NOTE = ("파일·폴더 이름에서 화면에 쓸 수 없는 글자(이모지 등)는 '?'로 적었습니다. "
                          "표 파일(CSV)의 '파일' 칸과 QA 그림 파일 이름은 원래 이름 그대로입니다.")
+
+# QA 그림의 안내(주의 줄·범주 이름)를 쓰는 자리. plantimg.qa 의 'below' = 사진 아래 흰 여백(DESIGN 1장 '흑백이 기본·
+# 상자보다 여백'). 사진을 가리지 않습니다. draw_qa 의 기본값도 'below' 이지만 뜻을 분명히 하려고 넘깁니다.
+QA_NOTICE_AREA = "below"
+# 영상이 너무 좁아(글자 하나보다 좁음) 여백에도 주의 줄을 쓰지 못했을 때 화면에 적는 줄(draw_qa info['notice_drawn'])
+NOTICE_NOT_DRAWN_NOTE = "    QA 그림이 너무 좁아 주의 줄을 그림에 쓰지 못했습니다. 주의 내용은 아래 설명 줄에 있습니다."
+# QA 그림에 빈자리가 없어 draw_qa 가 그리지 않은 알약(info['pills_unplaced'])을 화면에 알리는 줄(unplaced_pill_lines).
+# 번호 알약(번호, 번호 + '!'·'?')과 뺀 물체의 이유 알약('테두리'·'작음', EXCLUDED_TAGS)을 나눠 셉니다. 예전에는
+# 빠진 알약을 모두 '번호 알약'으로 세어, 뺀 물체의 '테두리' 알약만 빠져도 '번호 알약 1개'라고 적었습니다
+# (검증 지적 TOOL-R3-1). %d 는 빠진 번호 알약 수, %s 는 "'테두리' 1개, '작음' 2개" 꼴의 글입니다.
+PILLS_UNPLACED_NUMBER_NOTE = "    QA 그림에 빈자리가 없어 번호 알약 %d개를 쓰지 못했습니다. 결과표의 번호는 그대로입니다."
+PILLS_UNPLACED_TAG_NOTE = ("    QA 그림에 빈자리가 없어 뺀 물체의 이유 알약 %s를 쓰지 못했습니다. 이유별 수는 표의 '%s' "
+                           "칸에 있습니다.")
+# 번호도 이유도 아닌 알약(이 도구는 번호를 늘 쓰므로 보통 없습니다. 번호 없이 그린 '!'·'?' 등)
+PILLS_UNPLACED_OTHER_NOTE = "    QA 그림에 빈자리가 없어 알약 %s를 쓰지 못했습니다."
+
+# 축척(dpi). 표의 'dpi' 칸과 process_one 의 extra['dpi_source'] 에 적는 출처 이름입니다.
+DPI_SOURCE_USER = "사용자"           # --dpi 로 준 값
+DPI_SOURCE_FILE = "파일"             # 사진 파일에 적힌 값(read_dpi)
+DPI_SOURCE_NONE = "없음"             # 축척 없음(px 단위)
+# --dpi 와 파일에 적힌 dpi 를 같다고 보는 차이(dpi). PNG·BMP 는 해상도를 미터당 픽셀 수(정수)로 적으므로 적힌 값이
+# 실제보다 0.5 px/m(= 0.0127 dpi)까지 다를 수 있습니다(600 dpi → 23622 px/m → 599.9988 dpi).
+DPI_SAME_TOLERANCE = 0.5 * 0.0254
+# --dpi 값이 잘못됐을 때의 글(무엇이 안 됐는지 + 할 일, DESIGN 7장). %s 는 받은 값입니다.
+DPI_ERROR = "--dpi 값 '%s'은(는) 쓸 수 없습니다. 0보다 큰 숫자로 주십시오(예: --dpi 600)."
+# 'no_scale'(축척 없음) 경고의 권고 줄 다음에 덧붙이는, 이 도구에서 할 일
+NO_SCALE_TOOL_HINT = "이 도구에서는 --dpi 600처럼 스캔한 dpi를 주면 mm 단위로 냅니다."
 
 
 # ---------------------------------------------------------------------------
@@ -475,12 +530,84 @@ def odd_points(n_objects, n_split, largest_area, image_area, object_area_sum=Non
 
 
 def _dpi_text(dpi):
+    """dpi((가로, 세로) 또는 숫자 하나)를 화면·표에 쓰는 글로. 소수 둘째 자리에서 반올림합니다. None 이면 '없음(px 단위)'."""
     if dpi is None:
         return "없음(px 단위)"
+    if isinstance(dpi, numbers.Real):
+        dpi = (dpi, dpi)
     x, y = dpi
     if math.isclose(x, y, rel_tol=1e-6):
         return "%g" % round(x, 2)
     return "%g×%g" % (round(x, 2), round(y, 2))
+
+
+def check_dpi(value):
+    """--dpi 값을 확인해 float 로 돌려줍니다. None 이면 None(주지 않음)입니다.
+
+    숫자나 숫자 글('600', ' 1200 ', '6e2')을 받습니다. 0 이하, 숫자가 아닌 값('600dpi', 빈 글, True 등), 무한대·NaN
+    이면 ValueError(DPI_ERROR: 무엇이 안 됐는지 + 할 일)입니다.
+    """
+    if value is None:
+        return None
+    number = None
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            number = None
+    elif isinstance(value, numbers.Real) and not isinstance(value, bool):
+        number = float(value)
+    if number is None or not math.isfinite(number) or number <= 0:
+        raise ValueError(DPI_ERROR % (value,))
+    return number
+
+
+def dpi_differs(file_dpi, dpi):
+    """파일에 적힌 dpi((가로, 세로) 또는 None)가 dpi 와 다르면 True. 어느 한 축이라도 DPI_SAME_TOLERANCE 보다 크게
+    다르면 다릅니다. 파일에 dpi 가 없으면(None) False 입니다."""
+    if file_dpi is None:
+        return False
+    return any(abs(float(v) - float(dpi)) > DPI_SAME_TOLERANCE for v in file_dpi)
+
+
+def choose_scale(file_dpi, dpi=None):
+    """이 사진에 쓸 축척을 정합니다(--dpi 가 파일 값보다 먼저). 값을 바꾸거나 반올림하지 않습니다.
+
+    file_dpi : read_dpi 가 읽은 (가로, 세로) dpi 또는 None. dpi : check_dpi 를 거친 --dpi 값 또는 None.
+    돌려주는 값: {'mm_per_px': analyze_image 에 넘길 축척(mm/px) 또는 None, 'dpi_used': 쓴 dpi 또는 None,
+                 'dpi_source': DPI_SOURCE_USER | DPI_SOURCE_FILE | DPI_SOURCE_NONE, 'file_dpi': file_dpi,
+                 'dpi_differs': --dpi 와 파일 값이 다른가, 'note': 파일 dpi 를 축척에 쓰지 못한 까닭(없으면 '')}.
+    """
+    out = {"mm_per_px": None, "dpi_used": None, "dpi_source": DPI_SOURCE_NONE, "file_dpi": file_dpi,
+           "dpi_differs": False, "note": ""}
+    if dpi is not None:
+        out.update(mm_per_px=mm_per_px_from_dpi(dpi), dpi_used=float(dpi), dpi_source=DPI_SOURCE_USER,
+                   dpi_differs=dpi_differs(file_dpi, dpi))
+    elif file_dpi is not None:
+        try:
+            out.update(mm_per_px=mm_per_px_from_dpi(file_dpi), dpi_used=float(file_dpi[0]),
+                       dpi_source=DPI_SOURCE_FILE)
+        except Exception as e:      # 가로·세로가 다르거나 0 등: 축척 없이(px 단위) 계속합니다(예전과 같음)
+            out["note"] = "축척을 쓰지 않음(%s)" % (e,)
+    return out
+
+
+def dpi_record(choice):
+    """표의 'dpi' 칸에 적는 글: 쓴 dpi 와 그 출처(choose_scale 의 결과). 결과 수치 열이 아니라 분석 조건 기록입니다.
+
+    '600(사용자, 파일 72.01)'(--dpi 가 파일 값과 다름), '600(사용자)', '600(파일)',
+    '300×600(파일, 축척에 쓰지 않음)'(파일 값을 쓰지 못함), '없음(px 단위)'.
+    """
+    source = choice["dpi_source"]
+    if source == DPI_SOURCE_USER:
+        if choice["dpi_differs"]:
+            return "%s(%s, 파일 %s)" % (_dpi_text(choice["dpi_used"]), DPI_SOURCE_USER, _dpi_text(choice["file_dpi"]))
+        return "%s(%s)" % (_dpi_text(choice["dpi_used"]), DPI_SOURCE_USER)
+    if source == DPI_SOURCE_FILE:
+        return "%s(%s)" % (_dpi_text(choice["file_dpi"]), DPI_SOURCE_FILE)
+    if choice["file_dpi"] is not None:
+        return "%s(%s, 축척에 쓰지 않음)" % (_dpi_text(choice["file_dpi"]), DPI_SOURCE_FILE)
+    return _dpi_text(None)
 
 
 # QA 그림의 '축척 없음' 주의 줄(이유 한 줄)입니다. plantimg.pipeline.NO_SCALE_BANNER 를 그대로 가져다 쓰므로
@@ -489,7 +616,7 @@ def _dpi_text(dpi):
 
 
 def banner_lines(res):
-    """analyze_image 결과에서 QA 그림 왼쪽 위에 쓸 주의 줄(이유) 목록을 만듭니다. 쓸 줄이 없으면 None.
+    """analyze_image 결과에서 QA 그림 아래 흰 여백에 쓸 주의 줄(이유) 목록을 만듭니다. 쓸 줄이 없으면 None.
 
     - res 에 'warnings' 가 있으면: 경고마다의 'banner' 를 나온 순서대로, 같은 글은 한 번만 씁니다(앞뒤 빈칸은
       지우고 비교합니다). banner 가 비었거나 없는 경고는 건너뜁니다. 경고가 없으면(빈 목록) None 입니다.
@@ -539,6 +666,8 @@ def warning_text_lines(res):
     """표준 출력에 사진마다 적을 주의 설명 줄(들여쓰기 포함). 'warnings' 가 없거나 비었으면 빈 목록.
 
     꼴: '    주의 - <짧은 이름>: <message>' 와, 권고가 있으면 그 아래 '      권고: <advice>'.
+    'no_scale'(축척 없음)은 그 다음(권고가 없으면 설명 줄 다음)에 이 도구에서 할 일 '      NO_SCALE_TOOL_HINT'
+    (--dpi)를 한 줄 덧붙입니다. pipeline 의 권고는 화면·도구 어디서나 쓰이므로 이 도구의 선택지 이름이 없습니다.
     QA 그림의 주의 줄과 같이 경고의 level('info'·'warning')과 상관없이 '주의' 라벨을 씁니다.
     """
     lines = []
@@ -550,6 +679,8 @@ def warning_text_lines(res):
         advice = str(w.get("advice") or "").strip()
         if advice:
             lines.append("      권고: %s" % advice)
+        if w.get("code") == "no_scale":
+            lines.append("      %s" % NO_SCALE_TOOL_HINT)
     return lines
 
 
@@ -582,29 +713,31 @@ def qa_file_names(paths):
     return names
 
 
-def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
-    """사진 한 장을 처리해 QA 그림을 쓰고 표의 한 줄(dict)을 돌려줍니다.
+def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None, dpi=None):
+    """사진 한 장을 처리해 QA 그림을 쓰고 표의 한 줄(dict)을 돌려줍니다. 돌려주는 값: (row, extra).
 
     qa_name: QA 그림 파일 이름. None 이면 <원본 이름>_QA.jpg 입니다(run 은 qa_file_names 로 정해 넘깁니다).
+    dpi    : --dpi 값(None 이면 파일에 적힌 dpi). 주면 파일 값보다 먼저 씁니다(choose_scale). 잘못된 값은
+             ValueError(check_dpi).
+    QA 그림은 draw_qa(notice_area=QA_NOTICE_AREA) 로 그립니다(주의 줄은 사진 아래 흰 여백).
     """
+    dpi = check_dpi(dpi)
     t0 = time.perf_counter()
     rgb = read_image(path)
     try:
-        dpi = read_dpi(path)
+        file_dpi = read_dpi(path)
     except Exception:              # 해상도 머리를 못 읽어도 px 단위로 계속합니다
-        dpi = None
-    scale = None
-    scale_note = ""
-    if dpi is not None:
-        try:
-            scale = mm_per_px_from_dpi(dpi)
-        except Exception as e:
-            scale_note = "축척을 쓰지 않음(%s)" % (e,)
+        file_dpi = None
+    choice = choose_scale(file_dpi, dpi)
+    scale = choice["mm_per_px"]
+    scale_note = choice["note"]
     t1 = time.perf_counter()
     res = analyze_image(rgb, auto=True, mm_per_px=scale, recipe=recipe, settings=settings)
     t_analysis = time.perf_counter() - t1
     banner = banner_lines(res)
-    qa = draw_qa(rgb, res["labels"], flags=res["objects"], excluded=res["excluded"], banner=banner)
+    notice = {}
+    qa = draw_qa(rgb, res["labels"], flags=res["objects"], excluded=res["excluded"], banner=banner,
+                 notice_area=QA_NOTICE_AREA, info=notice)
     if qa_name is None:
         stem = os.path.splitext(os.path.basename(path))[0]
         qa_name = stem + "_QA.jpg"
@@ -638,11 +771,11 @@ def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
         "합성 여부": "합성" if truth is not None else "아니오",
         "레시피": recipe + (" + 분리" if settings.get("split") else ""),
         "크기(px)": "%d×%d" % (w, h),
-        "dpi": _dpi_text(dpi),
+        "dpi": dpi_record(choice),             # 쓴 dpi 와 출처(사용자·파일·없음). 분석 조건 기록
         "물체 수": n,
         "분리로 생긴 물체 수": n_split,
-        "뺀 물체 수(테두리·작음)": "%d(%s %d, %s %d)" % (n_ex_edge + n_ex_small, EXCLUDED_TAGS["edge"], n_ex_edge,
-                                                       EXCLUDED_TAGS["small"], n_ex_small),
+        EXCLUDED_COLUMN: "%d(%s %d, %s %d)" % (n_ex_edge + n_ex_small, EXCLUDED_TAGS["edge"], n_ex_edge,
+                                               EXCLUDED_TAGS["small"], n_ex_small),
         "걸린 시간(초)": "%.2f" % elapsed,
         "분석만(초)": "%.2f" % t_analysis,
         "이상해 보이는 점": "; ".join(odd) if odd else "",
@@ -659,8 +792,73 @@ def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
         "warning_names": names,
         "warning_lines": warning_text_lines(res),
         "split_suspect": sum(1 for o in objects if SUSPECT_FLAG in o.get("flags", ())),
+        # 축척 기록(어떤 dpi 를 썼는지). 표에는 'dpi' 칸(dpi_record)으로 적습니다.
+        "dpi_source": choice["dpi_source"],
+        "dpi_used": choice["dpi_used"],
+        "file_dpi": choice["file_dpi"],
+        "mm_per_px": scale,
+        "dpi_differs": choice["dpi_differs"],
+        # QA 그림의 안내 배치(draw_qa(info=...) 그대로). notice_height = 사진 아래 여백 높이(px)
+        "qa_shape": tuple(int(v) for v in qa.shape),
+        "notice_height": notice.get("notice_height", 0),
+        "notice_drawn": notice.get("notice_drawn", True),
+        "notice_rows": list(notice.get("notice_rows", [])),
+        "pills_unplaced": list(notice.get("pills_unplaced", [])),
     }
     return row, extra
+
+
+def unplaced_pill_counts(unplaced):
+    """draw_qa 가 빈자리가 없어 그리지 않은 알약 글 목록(info['pills_unplaced'])을 종류별로 셉니다.
+
+    돌려주는 값: {'numbers': 번호 알약 수, 'tags': [(이유 글, 수)], 'others': [(글, 수)]}.
+    - 번호 알약: 숫자만이거나 숫자 뒤에 주의 표시(CAUTION_MARK '!')나 분리 의심 표시(SUSPECT_MARK '?')가 하나
+      붙은 글(plantimg.qa 가 str(번호) + 표시로 만듭니다).
+    - 이유 알약: 뺀 물체의 이유 글(EXCLUDED_TAGS 의 값 '테두리'·'작음'). EXCLUDED_TAGS 순서로, 빠진 것만 적습니다.
+    - 그 밖의 글: 처음 나온 순서로 적습니다(번호 없이 그린 '!'·'?' 등).
+    """
+    tag_texts = list(EXCLUDED_TAGS.values())
+    numbers_n = 0
+    tags, others = {}, {}
+    for text in unplaced or ():
+        text = str(text)
+        core = text[:-1] if text[-1:] in (CAUTION_MARK, SUSPECT_MARK) else text
+        if core and core.isascii() and core.isdigit():
+            numbers_n += 1
+        elif text in tag_texts:
+            tags[text] = tags.get(text, 0) + 1
+        else:
+            others[text] = others.get(text, 0) + 1
+    return {
+        "numbers": numbers_n,
+        "tags": [(t, tags[t]) for t in tag_texts if t in tags],
+        "others": list(others.items()),
+    }
+
+
+def _count_text(pairs):
+    """[(글, 수)] → "'테두리' 1개, '작음' 2개"."""
+    return ", ".join("'%s' %d개" % (text, n) for text, n in pairs)
+
+
+def unplaced_pill_lines(unplaced):
+    """빈자리가 없어 그리지 못한 알약(draw_qa 의 info['pills_unplaced'])을 화면에 알리는 줄 목록(들여쓰기 포함).
+
+    빠진 알약이 없으면 빈 목록입니다. 종류마다 한 줄이고, 빠진 종류만 씁니다(unplaced_pill_counts).
+    - 번호 알약: PILLS_UNPLACED_NUMBER_NOTE(번호 알약 N개. 결과표의 번호는 그대로).
+    - 뺀 물체의 이유 알약: PILLS_UNPLACED_TAG_NOTE("'테두리' M개, '작음' L개". 이유별 수는 표의 '뺀 물체 수' 칸).
+    - 그 밖의 알약: PILLS_UNPLACED_OTHER_NOTE.
+    뺀 물체의 이유 알약만 빠졌을 때 '번호 알약'이라고 적지 않습니다(검증 지적 TOOL-R3-1).
+    """
+    counts = unplaced_pill_counts(unplaced)
+    lines = []
+    if counts["numbers"]:
+        lines.append(PILLS_UNPLACED_NUMBER_NOTE % counts["numbers"])
+    if counts["tags"]:
+        lines.append(PILLS_UNPLACED_TAG_NOTE % (_count_text(counts["tags"]), EXCLUDED_COLUMN))
+    if counts["others"]:
+        lines.append(PILLS_UNPLACED_OTHER_NOTE % _count_text(counts["others"]))
+    return lines
 
 
 def _encodable(text, encodings):
@@ -743,28 +941,36 @@ def legend_lines():
     fold = NOTICE_FOLD.replace("%d", "N")
     return [
         "QA 그림 읽는 법",
-        "  - 흰 실선(양쪽에 검은 선): 잰 물체입니다. 알약 안 숫자는 물체 번호이고 결과표의 번호와 같습니다.",
+        "  - 흰 실선(바깥에 검은 선): 잰 물체입니다. 알약 안 숫자는 물체 번호이고 결과표의 번호와 같습니다.",
         "  - 흰·검 점선 + 번호 옆 '%s': 주의 물체입니다. 붙은 물체를 나눠 생긴 물체이거나 영상 테두리에 닿은 "
         "물체입니다." % CAUTION_MARK,
-        "  - 흰·검 점선 + 번호 옆 '%s': 분리 의심입니다. 덩어리 가운데에 생긴 낟알 아닌 조각일 수도, 사방이 다른 "
-        "낟알에 둘러싸인 낟알일 수도 있습니다. 그림을 보고 판단해 주십시오." % SUSPECT_MARK,
+        "  - 흰·검 점선 + 번호 옆 '%s': 분리 의심입니다. 덩어리 가운데에 생긴 낟알 아닌 조각이거나 사방이 다른 "
+        "낟알에 둘러싸인 낟알일 수 있습니다. 그림을 보고 판단해 주십시오." % SUSPECT_MARK,
         "  - 가는 점선 상자 + '%s'·'%s': 뺀 물체입니다(재지 않음). '%s'는 영상 테두리에 닿아서, '%s'은 최소 "
         "면적보다 작아서 뺐습니다." % (EXCLUDED_TAGS["edge"], EXCLUDED_TAGS["small"], EXCLUDED_TAGS["edge"],
                                      EXCLUDED_TAGS["small"]),
-        "  - 왼쪽 위 상자: 줄마다 '%s' 라벨과 이유 한 줄입니다. 범주 지도를 그리면 그 아래에 표본색과 범주 이름이 "
-        "붙습니다." % NOTICE_LABEL,
-        "  - 주의 줄이 많으면 마지막 줄 '%s'에 그림에 쓰지 못한 주의 수를 적습니다. 내용은 위의 사진별 주의 "
-        "설명에 있습니다." % fold,
+        "  - 작은 물체이거나 번호가 몰린 곳에서는 번호 알약이 물체 밖 가까이(알약 높이의 %g배 안)에 놓일 수 "
+        "있습니다. 물체와 잇는 선(지시선)은 없습니다." % PILL_MOVE_MAX,
+        "  - 사진 아래 흰 여백: 줄마다 '%s' 라벨과 이유 한 줄입니다. 범주 지도를 그리면 그 아래에 표본색 네모와 "
+        "범주 이름이 붙습니다. 주의가 없는 사진에는 여백이 없습니다." % NOTICE_LABEL,
+        "  - 주의 줄이 %d개보다 많으면 마지막 줄 '%s'에 그림에 쓰지 못한 주의 수를 적습니다. 내용은 위의 사진별 "
+        "주의 설명에 있습니다." % (NOTICE_BELOW_MAX_CAUTIONS, fold),
         "  - 값은 그림과 상관없이 잰 그대로입니다. 주의 표시는 값을 바꾸지 않습니다.",
     ]
 
 
-def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream=None):
+def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream=None, dpi=None):
     """표를 만들고 (rows, failures) 를 돌려줍니다. stream 이 있으면 진행 상황과 표를 씁니다.
 
     stream 에 쓰는 글은 모두 console_text 를 거칩니다(cp949 로 인코딩되지 않는 글자는 '?'). 그래서 파일 이름에
     이모지가 있어도 cp949 표준 출력에서 멈추지 않습니다(검증 지적 V-03). rows 와 CSV 는 원래 이름 그대로입니다.
+    dpi: --dpi 값(숫자나 숫자 글). 주면 모든 사진에 mm/px = 25.4 / dpi 를 씁니다(파일에 적힌 dpi 보다 먼저).
+         잘못된 값이면 아무것도 쓰기 전에 SystemExit(DPI_ERROR: 무엇이 안 됐는지 + 할 일)로 멈춥니다.
     """
+    try:
+        dpi = check_dpi(dpi)
+    except ValueError as e:
+        raise SystemExit(console_text(str(e)))
     stream = stream if stream is not None else sys.stdout
     encoding = getattr(stream, "encoding", None)
     replaced = [0]
@@ -799,6 +1005,11 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
     say("입력: %s" % input_dir)
     say("결과: %s" % out_dir)
     say("분리 방식: 자동 임계값(Otsu, 배경색은 영상 가장자리에서 추정). 사용자 표본색이 없어서입니다.")
+    if dpi is not None:
+        say("축척: --dpi로 준 %s dpi를 모든 사진에 씁니다(%.6g mm/px). 사진 파일에 적힌 dpi보다 이 값을 먼저 "
+            "씁니다." % (_dpi_text(dpi), mm_per_px_from_dpi(dpi)))
+    else:
+        say("축척: 사진 파일에 적힌 dpi를 씁니다. dpi가 없는 사진은 px 단위로 냅니다.")
 
     rows, failures = [], []
     paths = list_images(input_dir)
@@ -812,14 +1023,22 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
             r_name = recipe
             settings = {"split": bool(split)} if r_name == "종자" else {}
         try:
-            row, extra = process_one(path, out_dir, r_name, settings, truth, qa_name=qa_name)
+            row, extra = process_one(path, out_dir, r_name, settings, truth, qa_name=qa_name, dpi=dpi)
         except Exception as e:  # 한 장이 실패해도 나머지를 계속합니다
             failures.append((name, "%s: %s" % (type(e).__name__, e)))
             traceback.print_exc(file=sys.stderr)
             continue
         rows.append(row)
-        say("  %s → %s (물체 %s개, %s초)" % (name, os.path.basename(extra["qa_path"]), row["물체 수"],
-                                          row["걸린 시간(초)"]))
+        detail = ""
+        if extra.get("dpi_differs"):          # --dpi 와 파일에 적힌 dpi 가 다르면 둘 다 적습니다
+            detail = ", --dpi %s 사용, 파일에 적힌 dpi %s" % (_dpi_text(extra["dpi_used"]),
+                                                          _dpi_text(extra["file_dpi"]))
+        say("  %s → %s (물체 %s개, %s초%s)" % (name, os.path.basename(extra["qa_path"]), row["물체 수"],
+                                            row["걸린 시간(초)"], detail))
+        if not extra.get("notice_drawn", True):
+            say(NOTICE_NOT_DRAWN_NOTE)
+        for line in unplaced_pill_lines(extra.get("pills_unplaced")):    # 번호 알약과 뺀 물체의 이유 알약을 나눠 셈
+            say(line)
         for line in extra["warning_lines"]:
             say(line)
 
@@ -855,8 +1074,14 @@ def main(argv=None):
     parser.add_argument("--recipe", default="종자", choices=["종자", "잎", "줄기 단면"],
                         help="정답 파일이 없는 사진에 쓸 레시피(기본 종자).")
     parser.add_argument("--no-split", action="store_true", help="종자 레시피에서 붙은 물체 분리를 끕니다.")
+    parser.add_argument("--dpi", default=None, metavar="DPI",
+                        help="모든 사진에 쓸 스캔 해상도(0보다 큰 숫자, 예: 600). 주면 mm/px = 25.4/dpi 로 길이·면적을 "
+                             "mm 단위로 냅니다. 사진 파일에 적힌 dpi보다 먼저 씁니다(스캐너가 72·96 dpi를 잘못 적는 "
+                             "경우가 있습니다). 파일에 적힌 값과 다르면 진행 줄에 둘 다 적습니다. 쓴 값과 출처는 "
+                             "표의 'dpi' 칸에 적습니다. 주지 않으면 파일에 적힌 dpi를 씁니다. 파일에도 없으면 "
+                             "px 단위로 냅니다.")
     args = parser.parse_args(argv)
-    _, failures = run(args.input, args.out, args.recipe, not args.no_split)
+    _, failures = run(args.input, args.out, args.recipe, not args.no_split, dpi=args.dpi)
     return 1 if failures else 0
 
 

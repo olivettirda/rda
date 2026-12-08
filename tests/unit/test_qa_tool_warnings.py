@@ -7,7 +7,10 @@ dict 의 목록이고 순서는 WARNING_ORDER(no_scale → edge_midtone_category
 도구는 banner 를 같은 글은 한 번만 draw_qa(banner=...) 로 넘기고, 경고가 없으면 banner=None 입니다. 'warnings' 키가
 없는 예전 결과에서는 예전처럼 단위가 'px' 일 때만 NO_SCALE_BANNER(= pipeline.NO_SCALE_BANNER)를 씁니다.
 주의는 화면(표준 출력)과 QA 그림에만 보이고 QA 요약 CSV 에는 쓰지 않습니다(CLAUDE.md, DESIGN 6장 '주의'·11장).
-아래 가짜 경고의 글은 약속의 꼴을 따른 예입니다(pipeline 이 실제로 만드는 글과 같은지는 pipeline 시험이 봅니다).
+QA 그림의 주의 줄은 사진 아래 흰 여백에 씁니다(도구가 draw_qa 에 notice_area='below' 를 넘김).
+'no_scale' 경고는 권고 줄 바로 다음에 이 도구에서 할 일(--dpi, tool.NO_SCALE_TOOL_HINT)을 한 줄 덧붙입니다.
+아래 가짜 경고의 글은 약속(2026-12-08 코어 3차: message·advice 각 3문장 이하, 한 문장에 한 뜻)의 꼴을 따른 예입니다
+(pipeline 이 실제로 만드는 글과 같은지는 pipeline 시험이 봅니다).
 """
 
 import csv
@@ -37,8 +40,8 @@ tool = load_tool()
 
 MIDTONE = {
     "code": "edge_midtone_category", "level": "warning",
-    "message": ("배경과 '배유' 사이의 중간색이 '배'로 분류되어, 테두리가 흐리면 '배' 면적이 실제보다 커질 수 "
-                "있습니다. 이 사진에서는 물체 안 '배' 픽셀 3436개 가운데 1074개(31.3 %)가 배경에서 2 px 안의 "
+    "message": ("배경과 '배유' 사이의 중간색이 '배'로 분류됩니다. 테두리가 흐리면 '배' 면적이 실제보다 커질 수 "
+                "있습니다. 이 사진에서는 물체 안 '배' 픽셀 413개 가운데 95개(23.0 %)가 배경에서 2 px 안의 "
                 "테두리에 있습니다."),
     "advice": "배경을 '배'·'배유' 모두와 다른 색(예: 파랑)으로 바꿔 찍으면 줄어듭니다. 값은 보정하지 않았습니다.",
     "banner": "흐린 테두리가 '배' 범주로 잡힐 수 있습니다", "details": {"category": "배"},
@@ -46,14 +49,15 @@ MIDTONE = {
 SUSPECT = {
     "code": "split_suspect", "level": "warning",
     "message": ("번호 옆 '?' 물체 1개(번호 2)는 둘레의 대부분이 분리선이나 다른 조각과 맞닿아 있습니다. 덩어리 "
-                "가운데에 생긴 낟알 아닌 조각일 수도, 사방이 다른 낟알에 둘러싸인 낟알일 수도 있습니다."),
-    "advice": "",
+                "가운데에 생긴 낟알 아닌 조각이거나 사방이 다른 낟알에 둘러싸인 낟알일 수 있습니다."),
+    "advice": ("QA 그림에서 확인해 주십시오. 낟알이 아니면 화면에서 빼 주십시오. 값은 보정하지 않고 ImageJ와 같이 "
+               "한 물체로 두었습니다."),
     "banner": "분리 조각 1개는 낟알이 아닐 수 있습니다(번호 옆 ?)", "details": {"labels": [2]},
 }
 NO_SCALE = {
     "code": "no_scale", "level": "info",
     "message": "축척이 없어 길이·면적을 px 단위로 냈습니다.",
-    "advice": "dpi나 자로 축척을 정하면 mm 단위로 냅니다.",
+    "advice": "mm 단위로 내려면 사진의 dpi를 입력하거나 자로 축척을 정해 주십시오.",
     "banner": pipeline.NO_SCALE_BANNER, "details": {},
 }
 ALL_NAMES = ("축척 없음", "흐린 테두리", "분리 의심")
@@ -82,10 +86,12 @@ def fake_result(rgb, unit="mm", warnings=None, with_key=True):
 
 def run_with(tmp_path, monkeypatch, make):
     seen = []
+    areas = []
     real = tool.draw_qa
 
     def spy(*args, **kwargs):
         seen.append(kwargs.get("banner"))
+        areas.append(kwargs.get("notice_area"))
         return real(*args, **kwargs)
 
     monkeypatch.setattr(tool, "draw_qa", spy)
@@ -97,6 +103,7 @@ def run_with(tmp_path, monkeypatch, make):
     out = tmp_path / "결과"
     rows, failures = tool.run(str(src), str(out), recipe="종자", split=True, stream=stream)
     assert failures == []
+    assert areas == ["below"] * len(seen)                       # 주의 줄은 언제나 사진 아래 흰 여백
     return seen, rows, stream.getvalue(), out
 
 
@@ -143,12 +150,15 @@ def test_old_result_without_warnings_key_keeps_old_behaviour(tmp_path, monkeypat
 def test_messages_advice_and_names_are_reported_on_screen_only(tmp_path, monkeypatch):
     warnings = [NO_SCALE, MIDTONE, SUSPECT]
     seen, rows, text, out = run_with(tmp_path, monkeypatch, lambda rgb: fake_result(rgb, "px", warnings))
-    # 표준 출력: 사진마다 '주의 - <짧은 이름>: <설명>' 과 권고(권고가 빈 경고는 권고 줄 없음)
-    assert "    주의 - 축척 없음: " + NO_SCALE["message"] in text
-    assert "    주의 - 흐린 테두리: " + MIDTONE["message"] in text
-    assert "    주의 - 분리 의심: " + SUSPECT["message"] in text
-    assert "      권고: " + NO_SCALE["advice"] in text and "      권고: " + MIDTONE["advice"] in text
-    assert text.count("권고:") == 2
+    # 표준 출력: 사진마다 '주의 - <짧은 이름>: <설명>' 과 권고. 'no_scale' 은 권고 다음에 도구 안내 줄(--dpi).
+    assert ("    주의 - 축척 없음: " + NO_SCALE["message"] + "\n"
+            "      권고: " + NO_SCALE["advice"] + "\n"
+            "      " + tool.NO_SCALE_TOOL_HINT + "\n"
+            "    주의 - 흐린 테두리: " + MIDTONE["message"] + "\n"
+            "      권고: " + MIDTONE["advice"] + "\n"
+            "    주의 - 분리 의심: " + SUSPECT["message"] + "\n"
+            "      권고: " + SUSPECT["advice"] + "\n") in text
+    assert text.count("권고:") == 3 and text.count(tool.NO_SCALE_TOOL_HINT) == 1
     # 화면의 표: '주의' 칸에 한국어 짧은 이름(나온 순서). code 는 쓰지 않습니다.
     assert rows[0]["주의"] == "축척 없음, 흐린 테두리, 분리 의심"
     assert "| 축척 없음, 흐린 테두리, 분리 의심 |" in text
@@ -170,6 +180,23 @@ def test_messages_advice_and_names_are_reported_on_screen_only(tmp_path, monkeyp
     assert "번호 옆 '!'" in text and "번호 옆 '?'" in text and "분리 의심" in text
 
 
+def test_warning_without_advice_has_no_advice_line(tmp_path, monkeypatch):
+    """권고가 빈 경고는 권고 줄이 없습니다. 'no_scale' 은 권고가 비어도 도구 안내 줄을 설명 줄 바로 다음에 씁니다."""
+    quiet = dict(SUSPECT, advice="")
+    bare = dict(NO_SCALE, advice="  ")
+    seen, rows, text, _ = run_with(tmp_path, monkeypatch, lambda rgb: fake_result(rgb, "px", [bare, quiet]))
+    assert ("    주의 - 축척 없음: " + NO_SCALE["message"] + "\n"
+            "      " + tool.NO_SCALE_TOOL_HINT + "\n"
+            "    주의 - 분리 의심: " + SUSPECT["message"] + "\n") in text
+    assert "권고:" not in text
+
+
+def test_no_scale_hint_only_for_no_scale(tmp_path, monkeypatch):
+    seen, rows, text, _ = run_with(tmp_path, monkeypatch, lambda rgb: fake_result(rgb, "mm", [MIDTONE, SUSPECT]))
+    assert tool.NO_SCALE_TOOL_HINT not in text and "이 도구에서는 --dpi" not in text
+    assert text.count("권고:") == 2
+
+
 def test_console_with_warnings_is_cp949(tmp_path, monkeypatch):
     """경고 설명·권고·범례를 cp949(한국어 Windows 콘솔)로 내보내도 깨지지 않습니다."""
     monkeypatch.setattr(tool, "analyze_image", lambda rgb, **kw: fake_result(rgb, "px", [NO_SCALE, MIDTONE, SUSPECT]))
@@ -183,6 +210,7 @@ def test_console_with_warnings_is_cp949(tmp_path, monkeypatch):
     assert failures == []
     text = raw.getvalue().decode("cp949")
     assert MIDTONE["message"] in text and SUSPECT["message"] in text
+    assert SUSPECT["advice"] in text and tool.NO_SCALE_TOOL_HINT in text
 
 
 def test_warning_names_cover_pipeline_order():

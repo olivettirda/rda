@@ -6,6 +6,9 @@ docs/DESIGN.md 6장 '주의'·11장). 합성 시범 잎(300 dpi)의 잡티는 �
 절반 이하라 물체로 남지 않아야 합니다(검증 지적 F2).
 사진·폴더 이름에 cp949 밖 글자(이모지)가 있어도 cp949 표준 출력에서 멈추지 않고, 화면에만 '?' 로 적습니다
 (검증 지적 V-03).
+QA 그림의 주의 줄은 사진 아래 흰 여백에 씁니다(plantimg.qa 의 notice_area='below', DESIGN 1장 '상자보다 여백').
+그래서 주의가 있는 사진의 QA 그림은 (H + 여백 높이, W, 3) 이고, 위쪽 H 행은 주의 없이 그린 그림과 픽셀까지 같습니다.
+여백 높이의 기대값은 plantimg.qa.notice_height(같은 배치 규칙)에서 옵니다.
 """
 
 import csv
@@ -16,6 +19,7 @@ import os
 import numpy as np
 import pytest
 
+from plantimg import qa as qa_module
 from plantimg.api import read_image, write_image
 from plantimg.pipeline import DEFAULT_MIN_AREA_MM2, NO_SCALE_BANNER, analyze_image
 from plantimg.scale import mm_per_px_from_dpi
@@ -94,14 +98,20 @@ def test_run_on_folder(tmp_path):
     # dpi 가 없는 사진: 주의 '축척 없음' 은 화면(표준 출력의 표 '주의' 칸, 사진별 설명 줄)에만 있습니다.
     assert row["주의"] == "축척 없음"
     assert row["이상해 보이는 점"] == ""
-    assert "    주의 - 축척 없음: 축척이 없어 길이·면적을 px 단위로 냈습니다." in text
-    assert "      권고: dpi나 자로 축척을 정하면 mm 단위로 냅니다." in text
+    # 설명 줄 → 권고 줄(pipeline 의 advice) → 이 도구에서 할 일(--dpi) 줄이 이어집니다.
+    assert ("    주의 - 축척 없음: 축척이 없어 길이·면적을 px 단위로 냈습니다.\n"
+            "      권고: mm 단위로 내려면 사진의 dpi를 입력하거나 자로 축척을 정해 주십시오.\n"
+            "      이 도구에서는 --dpi 600처럼 스캔한 dpi를 주면 mm 단위로 냅니다.\n") in text
+    assert "권고: dpi나 자로 축척을 정하면" not in text                      # 예전 권고 글
     header = [c.strip() for c in text.split("| 파일 |", 1)[1].split("\n", 1)[0].split("|")[:-1]]
     assert ["파일"] + header == tool.TABLE_COLUMNS == tool.COLUMNS + ["주의"]
     assert "| 낟알 1.png |" in text and text.count("| 축척 없음 |") == 1
     # QA 그림과 표
+    # 주의('축척 없음')가 있으므로 사진 아래에 흰 여백이 붙습니다(높이는 plantimg.qa 의 배치 규칙).
+    margin = qa_module.notice_height((240, 420), [NO_SCALE_BANNER])
+    assert margin > 0
     qa = read_image(str(out / "낟알 1_QA.jpg"))
-    assert qa.shape == (240, 420, 3)
+    assert qa.shape == (240 + margin, 420, 3)
     raw = (out / "phase3_summary.csv").read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf")
     with open(out / "phase3_summary.csv", encoding="utf-8-sig", newline="") as f:
@@ -134,17 +144,26 @@ def test_console_is_cp949_and_has_no_old_colour_words(tmp_path):
     assert failures == [] and len(rows) == 1
     text = raw.getvalue().decode("cp949")
     assert "주의 - 축척 없음" in text
-    # 범례: 흰 실선 = 잰 물체, 흰·검 점선 + '!' = 주의 물체, '?' = 분리 의심, 가는 점선 + '테두리'·'작음' = 뺀 물체,
-    # 왼쪽 위 '주의' 줄과 범주 이름, 접은 줄 '외 N건'.
+    # 범례: 흰 실선(바깥에 검은 선) = 잰 물체, 흰·검 점선 + '!' = 주의 물체, '?' = 분리 의심, 가는 점선 +
+    # '테두리'·'작음' = 뺀 물체, 물체 밖 가까이 놓인 번호 알약(지시선 없음), 사진 아래 흰 여백의 '주의' 줄과 범주
+    # 이름, 접은 줄 '외 N건'.
     for line in tool.legend_lines():
         assert line in text
     legend = "\n".join(tool.legend_lines())
-    for words in ("흰 실선", "잰 물체", "흰·검 점선 + 번호 옆 '!'", "주의 물체", "번호 옆 '?'", "분리 의심",
-                  "가는 점선", "'테두리'", "'작음'", "뺀 물체", "왼쪽 위 상자", "'주의' 라벨", "범주 이름", "'외 N건'"):
+    for words in ("흰 실선(바깥에 검은 선)", "잰 물체", "흰·검 점선 + 번호 옆 '!'", "주의 물체", "번호 옆 '?'",
+                  "분리 의심", "가는 점선", "'테두리'", "'작음'", "뺀 물체", "사진 아래 흰 여백", "'주의' 라벨",
+                  "표본색 네모와 범주 이름", "'외 N건'", "번호 알약", "물체 밖 가까이",
+                  "알약 높이의 %g배 안" % qa_module.PILL_MOVE_MAX, "물체와 잇는 선(지시선)은 없습니다",
+                  "주의 줄이 %d개보다 많으면" % qa_module.NOTICE_BELOW_MAX_CAUTIONS):
         assert words in legend, words
-    # 예전 색 이름·영문 주의 줄·예전 접기 표시는 남아 있지 않습니다.
-    for old in ("하늘색", "자홍", "주황", "노란", "노랑", "빨강", "회색 점선", "NO SCALE", "...(+N)", "(255, 255, 255)"):
+    # 알약 자리 설명은 한 줄입니다.
+    assert sum("번호 알약" in line for line in tool.legend_lines()) == 1
+    # 예전 색 이름·영문 주의 줄·예전 접기 표시·예전 안내 자리('왼쪽 위 상자')·'양쪽에 검은 선'은 남아 있지 않습니다.
+    for old in ("하늘색", "자홍", "주황", "노란", "노랑", "빨강", "회색 점선", "NO SCALE", "...(+N)", "(255, 255, 255)",
+                "왼쪽 위", "양쪽에 검은 선", "낟알일 수도,"):
         assert old not in text, old
+    assert "양쪽에 검은 선" not in tool.__doc__ and "왼쪽 위 상자" not in tool.__doc__
+    assert "흰 실선(바깥에 검은 선)" in tool.__doc__ and "사진 아래 흰 여백" in tool.__doc__
     # 느낌표는 표시 기호 '!' 를 가리킬 때만 씁니다(DESIGN 7장).
     assert "!" not in text.replace("'!'", "")
 
@@ -157,9 +176,13 @@ EMOJI_FOLDER = "입력 폴더\U0001f331"        # 입력 폴더🌱
 
 
 def _check_emoji_outputs(out, rows_or_none=None):
-    """결과 폴더의 QA 그림(원래 이름)과 CSV('파일' 칸 원래 이름, 계측 칸)를 확인합니다."""
+    """결과 폴더의 QA 그림(원래 이름)과 CSV('파일' 칸 원래 이름, 계측 칸)를 확인합니다.
+
+    dpi 가 없는 사진이라 '축척 없음' 주의 줄이 사진 아래 흰 여백에 붙습니다(높이는 plantimg.qa.notice_height)."""
+    margin = qa_module.notice_height((240, 420), [NO_SCALE_BANNER])
+    assert margin > 0
     qa = read_image(str(out / ("낟알\U0001f33e_QA.jpg")))
-    assert qa.shape == (240, 420, 3)
+    assert qa.shape == (240 + margin, 420, 3)
     raw = (out / "phase3_summary.csv").read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf")
     with open(out / "phase3_summary.csv", encoding="utf-8-sig", newline="") as f:
@@ -313,3 +336,265 @@ def test_demo_leaf_has_four_leaves_and_nothing_odd(tmp_path):
     assert res["counts"]["specks_removed"] == 2
     assert res["counts"]["speck_px"] == sum(truth["speck_area_px"])
     assert sum(o["area_px"] for o in res["objects"]) == truth["object_area_px"]
+
+
+# QA 그림의 안내 자리: 도구는 draw_qa 에 notice_area='below' 를 넘깁니다(사진 아래 흰 여백, DESIGN 1장
+# '상자보다 여백'). 사진 부분(위쪽 H 행)은 주의 없이 그린 그림과 픽셀까지 같고(물체를 가리지 않음), 아래 여백에는
+# '주의' 라벨 + 이유 한 줄이 있습니다. 주의가 없는 사진에는 여백을 붙이지 않습니다.
+
+def _spy_draw(monkeypatch):
+    calls = []
+    real = tool.draw_qa
+
+    def spy(*args, **kwargs):
+        out = real(*args, **kwargs)
+        plain = real(*args, **dict(kwargs, banner=None, info=None))     # 같은 그림, 주의 줄만 없음
+        calls.append((kwargs, out, plain))
+        return out
+
+    monkeypatch.setattr(tool, "draw_qa", spy)
+    return calls
+
+
+def _dark(img, y0, y1, x0, x1):
+    """여백의 [y0:y1, x0:x1] 에서 글자(--text, 짙은 회색)로 칠한 픽셀 수."""
+    return int((img[y0:y1, x0:x1].max(axis=2) < 128).sum())
+
+
+def test_qa_picture_writes_notice_below_photo(tmp_path, monkeypatch):
+    calls = _spy_draw(monkeypatch)
+    src = tmp_path / "입력"
+    src.mkdir()
+    write_image(str(src / "낟알 1.png"), grains_image())               # dpi 없음 → 주의 '축척 없음'
+    out_dir = tmp_path / "결과"
+    rows, failures = tool.run(str(src), str(out_dir), recipe="종자", split=True, stream=io.StringIO())
+    assert failures == [] and len(calls) == 1
+    kwargs, out, plain = calls[0]
+    assert kwargs["notice_area"] == "below" == tool.QA_NOTICE_AREA
+    assert kwargs["banner"] == [NO_SCALE_BANNER]
+    h, w = 240, 420
+    margin = qa_module.notice_height((h, w), [NO_SCALE_BANNER])
+    assert margin > 0
+    assert plain.shape == (h, w, 3) and out.shape == (h + margin, w, 3)
+    # 위쪽 H 행 = 사진 위 표시(윤곽·번호), 주의 없이 그린 그림과 픽셀까지 같음(예전 왼쪽 위 상자가 없음)
+    np.testing.assert_array_equal(out[:h], plain)
+    # 아래 여백: 바탕 --bg, 맨 위 나눔선 --separator, '주의' 라벨(600) 자리와 이유(400) 자리에 글자
+    below = out[h:]
+    lay = qa_module._below_layout((h, w), [NO_SCALE_BANNER])
+    assert lay["height"] == margin and [r["kind"] for r in lay["rows"]] == ["label"]
+    assert np.all(below[:lay["rule"]] == qa_module.NOTICE_RULE_COLOR)
+    assert (below.reshape(-1, 3) == qa_module.NOTICE_BG_COLOR).all(axis=1).mean() > 0.8
+    row = lay["rows"][0]
+    top, bottom = row["top"], row["top"] + lay["pitch"]
+    assert _dark(below, top, bottom, row["label_x"], row["label_x"] + lay["label_w"]) > 10     # '주의'
+    assert _dark(below, top, bottom, row["text_x"], w) > 50                                   # 이유 한 줄
+    assert _dark(below, 0, top, 0, w) == 0 and _dark(below, bottom, margin, 0, w) == 0        # 그 밖은 빈 여백
+    # 따로 그린 '주의' 라벨과 같은 자리·같은 글꼴인지: 라벨 칸을 Pillow 로 다시 그린 것과 같아야 합니다.
+    from PIL import Image, ImageDraw, ImageFont
+    font = ImageFont.truetype(os.path.join(ROOT, "plantimg", "fonts", qa_module.FONT_FILES[600]), lay["font_px"],
+                              layout_engine=ImageFont.Layout.BASIC)
+    canvas = Image.new("L", (w, margin), 0)
+    ImageDraw.Draw(canvas).text((row["label_x"], row["pen_y"]), qa_module.NOTICE_LABEL, font=font, fill=255)
+    ink = np.array(canvas)[top:bottom, :row["text_x"] - lay["gap"] // 2] > 0
+    drawn = below[top:bottom, :row["text_x"] - lay["gap"] // 2].max(axis=2) < 255
+    np.testing.assert_array_equal(drawn, ink)
+    # 저장한 JPG 도 같은 모양(JPEG 라 값은 근사): 위쪽은 사진 표시, 아래는 흰 여백에 짙은 글자
+    saved = read_image(str(out_dir / "낟알 1_QA.jpg"))
+    assert saved.shape == out.shape
+    assert np.abs(saved[:h].astype(int) - plain.astype(int)).mean() < 3
+    assert np.median(saved[h + lay["rule"] + 1:]) >= 250 and (saved[h:].max(axis=2) < 100).sum() > 50
+
+
+def test_qa_picture_without_notice_has_no_margin(tmp_path, monkeypatch):
+    """주의가 없는 사진(dpi 가 적힌 사진)은 여백 없이 원본 크기 그대로입니다."""
+    calls = _spy_draw(monkeypatch)
+    src = tmp_path / "입력"
+    src.mkdir()
+    write_image(str(src / "600dpi.png"), grains_image())
+    tool._add_png_dpi(str(src / "600dpi.png"), 600)
+    out_dir = tmp_path / "결과"
+    rows, failures = tool.run(str(src), str(out_dir), recipe="종자", split=True, stream=io.StringIO())
+    assert failures == [] and rows[0]["주의"] == ""
+    kwargs, out, plain = calls[0]
+    assert kwargs["notice_area"] == "below" and kwargs["banner"] is None
+    assert out.shape == plain.shape == (240, 420, 3)
+    np.testing.assert_array_equal(out, plain)
+    assert read_image(str(out_dir / "600dpi_QA.jpg")).shape == (240, 420, 3)
+
+
+def test_process_one_reports_notice_layout(tmp_path):
+    """process_one 의 extra 에 여백 높이와 쓴 안내 줄을 남깁니다(draw_qa(info=...) 그대로)."""
+    src = tmp_path / "입력"
+    src.mkdir()
+    write_image(str(src / "낟알 1.png"), grains_image())
+    out_dir = tmp_path / "결과"
+    out_dir.mkdir()
+    _, extra = tool.process_one(str(src / "낟알 1.png"), str(out_dir), "종자", {"split": True})
+    margin = qa_module.notice_height((240, 420), [NO_SCALE_BANNER])
+    assert extra["notice_height"] == margin and extra["notice_drawn"] is True
+    assert extra["notice_rows"] == [("label", NO_SCALE_BANNER)]
+    assert extra["qa_shape"] == (240 + margin, 420, 3) and extra["pills_unplaced"] == []
+
+
+def test_tiny_photo_notes_when_notice_cannot_be_drawn(tmp_path):
+    """너비가 글자 하나보다 좁아 여백에도 주의를 쓸 수 없으면(draw_qa info['notice_drawn'] False) 화면에 알립니다."""
+    src = tmp_path / "입력"
+    src.mkdir()
+    rgb = np.full((60, 8, 3), 10, dtype=np.uint8)
+    rgb[20:40, 2:6] = (196, 160, 104)
+    write_image(str(src / "좁은 사진.png"), rgb)
+    assert not qa_module.notice_plan((60, 8), [NO_SCALE_BANNER])["drawn"]
+    stream = io.StringIO()
+    rows, failures = tool.run(str(src), str(tmp_path / "결과"), stream=stream)
+    assert failures == []
+    text = stream.getvalue()
+    assert tool.NOTICE_NOT_DRAWN_NOTE in text
+    assert "주의 - 축척 없음" in text                                     # 내용은 화면의 설명 줄에 있습니다
+    assert read_image(str(tmp_path / "결과" / "좁은 사진_QA.jpg")).shape == (60, 8, 3)
+
+
+def test_unplaced_pills_are_reported_on_screen(tmp_path, monkeypatch):
+    """draw_qa 가 빈자리가 없어 알약을 빼면(info['pills_unplaced'], 보통 빈 목록) 화면에 그 수를 적습니다."""
+    real = tool.draw_qa
+
+    def crowded(*args, **kwargs):
+        out = real(*args, **kwargs)
+        kwargs["info"]["pills_unplaced"] = ["3", "4!"]
+        return out
+
+    monkeypatch.setattr(tool, "draw_qa", crowded)
+    src = tmp_path / "입력"
+    src.mkdir()
+    write_image(str(src / "낟알 1.png"), grains_image())
+    stream = io.StringIO()
+    rows, failures = tool.run(str(src), str(tmp_path / "결과"), stream=stream)
+    assert failures == []
+    text = stream.getvalue()
+    assert "    QA 그림에 빈자리가 없어 번호 알약 2개를 쓰지 못했습니다. 결과표의 번호는 그대로입니다." in text
+    # 보통(빼는 알약 없음)은 이 줄이 없습니다.
+    monkeypatch.setattr(tool, "draw_qa", real)
+    stream = io.StringIO()
+    tool.run(str(src), str(tmp_path / "결과2"), stream=stream)
+    assert "빈자리가 없어" not in stream.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# 검증 지적 TOOL-R3-1: 빈자리가 없어 빠진 알약을 번호 알약과 뺀 물체의 이유 알약('테두리'·'작음')으로 나눠 적습니다.
+# 예전에는 info['pills_unplaced'] 의 길이를 모두 '번호 알약' 수로 적어, 뺀 물체의 '테두리' 알약 하나만 빠져도
+# 'QA 그림에 빈자리가 없어 번호 알약 1개를 쓰지 못했습니다.' 라고 적었습니다(빠진 번호가 없는데도).
+# ---------------------------------------------------------------------------
+
+def _crowded_result(reason="small"):
+    """26 px 네모 16개가 3 px 틈으로 빽빽이 놓인 4 × 4 격자와, 가운데 틈의 3 × 3 px 뺀 물체 하나.
+
+    돌려주는 값: (rgb, analyze_image 꼴의 결과 dict). 결과는 장면을 만들 때 아는 정답으로 채웁니다(물체 16개, 뺀 물체
+    1개, 경고 없음). 번호 알약은 모두 물체 안 첫 자리에 들어가지만, 뺀 물체의 이유 알약은 첫 자리가 이웃 번호
+    알약에 막히고 둘레(알약 높이의 PILL_MOVE_MAX 배 안)에도 빈자리가 없어 실제 draw_qa 가 그 알약만 뺍니다.
+    """
+    side, gap, n, margin, speck = 26, 3, 4, 16, 3
+    size = 2 * margin + n * side + (n - 1) * gap
+    labels = np.zeros((size, size), dtype=np.int32)
+    k = 0
+    for j in range(n):
+        for i in range(n):
+            k += 1
+            y, x = margin + j * (side + gap), margin + i * (side + gap)
+            labels[y:y + side, x:x + side] = k
+    rgb = np.full((size, size, 3), 10, dtype=np.uint8)
+    rgb[labels > 0] = (196, 160, 104)
+    s = margin + (n // 2) * (side + gap) - gap             # 가운데 네 칸 사이 틈
+    rgb[s:s + speck, s:s + speck] = (196, 160, 104)
+    objects = [{"label": k, "flags": [], "area_px": side * side} for k in range(1, n * n + 1)]
+    excluded = [{"reason": reason, "area_px": speck * speck, "bbox": [s, s, speck, speck]}]
+    res = {"labels": labels, "objects": objects, "excluded": excluded, "auto_info": None, "unit": "px",
+           "warnings": []}
+    return rgb, res
+
+
+def test_unplaced_pill_lines_split_numbers_and_reason_tags():
+    """빠진 알약 글 목록을 번호 알약과 뺀 물체의 이유 알약으로 나눠 셉니다. 빠진 종류만 한 줄씩 적습니다."""
+    col = tool.EXCLUDED_COLUMN
+    assert col == "뺀 물체 수(테두리·작음)" and col in tool.COLUMNS
+    # 검증 지적의 장면: 뺀 물체의 '테두리' 알약 하나만 빠짐 → '번호 알약' 이라고 적지 않습니다.
+    lines = tool.unplaced_pill_lines(["테두리"])
+    assert lines == ["    QA 그림에 빈자리가 없어 뺀 물체의 이유 알약 '테두리' 1개를 쓰지 못했습니다. "
+                     "이유별 수는 표의 '뺀 물체 수(테두리·작음)' 칸에 있습니다."]
+    assert not any("번호 알약" in line for line in lines)
+    # 번호만(예전과 같은 글)
+    assert tool.unplaced_pill_lines(["3", "4!"]) == [
+        "    QA 그림에 빈자리가 없어 번호 알약 2개를 쓰지 못했습니다. 결과표의 번호는 그대로입니다."]
+    # 섞임: 번호(분리 의심 '?'·주의 '!' 포함) 3개, '테두리' 2개, '작음' 1개. 이유는 EXCLUDED_TAGS 순서
+    mixed = ["12?", "작음", "3", "테두리", "4!", "테두리"]
+    assert tool.unplaced_pill_counts(mixed) == {"numbers": 3, "tags": [("테두리", 2), ("작음", 1)], "others": []}
+    assert tool.unplaced_pill_lines(mixed) == [
+        tool.PILLS_UNPLACED_NUMBER_NOTE % 3,
+        tool.PILLS_UNPLACED_TAG_NOTE % ("'테두리' 2개, '작음' 1개", col),
+    ]
+    # 번호 없이 그린 표시만 빠진 경우(이 도구에서는 생기지 않지만 '번호 알약' 으로 세지 않습니다)
+    assert tool.unplaced_pill_lines(["!", "?", "!"]) == [tool.PILLS_UNPLACED_OTHER_NOTE % "'!' 2개, '?' 1개"]
+    assert tool.unplaced_pill_lines([]) == [] and tool.unplaced_pill_lines(None) == []
+    # 화면 글은 cp949 로 인코딩됩니다(한국어 Windows 콘솔)
+    for line in tool.unplaced_pill_lines(mixed + ["!"]):
+        line.encode("cp949")
+        assert "!" not in line.replace("'!'", "")                  # 느낌표는 표시 글자로만(DESIGN 7장)
+
+
+def test_unplaced_reason_pill_reported_as_reason_on_screen(tmp_path, monkeypatch):
+    """draw_qa 가 뺀 물체의 이유 알약만 빼면(info['pills_unplaced'] == ['테두리']) 화면에 '번호 알약' 이라고 적지
+    않고 '테두리' 알약이라고 적습니다(검증 지적 TOOL-R3-1. 고치기 전에는 '번호 알약 1개'였습니다)."""
+    real = tool.draw_qa
+
+    def crowded(*args, **kwargs):
+        out = real(*args, **kwargs)
+        kwargs["info"]["pills_unplaced"] = ["테두리"]
+        return out
+
+    monkeypatch.setattr(tool, "draw_qa", crowded)
+    src = tmp_path / "입력"
+    src.mkdir()
+    write_image(str(src / "낟알 1.png"), grains_image())
+    stream = io.StringIO()
+    rows, failures = tool.run(str(src), str(tmp_path / "결과"), stream=stream)
+    assert failures == []
+    text = stream.getvalue()
+    assert "빈자리가 없어 번호 알약" not in text
+    assert ("    QA 그림에 빈자리가 없어 뺀 물체의 이유 알약 '테두리' 1개를 쓰지 못했습니다. 이유별 수는 표의 "
+            "'뺀 물체 수(테두리·작음)' 칸에 있습니다.") in text.splitlines()
+
+
+def test_real_crowded_picture_drops_only_reason_pill_and_tool_says_so(tmp_path, monkeypatch):
+    """실제 draw_qa 가 빽빽한 장면에서 뺀 물체의 이유 알약('작음')만 빼는 경우를 도구로 끝까지 돌립니다.
+
+    analyze_image 만 장면의 정답 결과로 바꿔 끼웁니다(QA 그림은 진짜 draw_qa 가 그립니다). 번호 알약은 16개 모두
+    그렸으므로 화면에 '번호 알약' 줄이 없어야 하고, '작음' 알약 1개를 쓰지 못했다는 줄이 있어야 합니다.
+    """
+    rgb, res = _crowded_result("small")
+    # 전제: 이 장면에서 실제 draw_qa 는 번호 알약 16개를 모두 그리고 '작음' 알약 하나만 뺍니다.
+    info = {}
+    qa_module.draw_qa(rgb, res["labels"], flags=res["objects"], excluded=res["excluded"], banner=None,
+                      notice_area="below", info=info)
+    assert info["pills_unplaced"] == ["작음"], "장면의 전제가 바뀌었습니다(빠진 알약: %r)" % (info["pills_unplaced"],)
+    assert sum(1 for _, _, kind in info["pills"] if kind == "number") == 16
+
+    calls = []
+
+    def fake_analyze(*args, **kwargs):
+        calls.append(kwargs)
+        return res
+
+    monkeypatch.setattr(tool, "analyze_image", fake_analyze)
+    src = tmp_path / "입력"
+    src.mkdir()
+    write_image(str(src / "빽빽한 낟알.png"), rgb)
+    stream = io.StringIO()
+    rows, failures = tool.run(str(src), str(tmp_path / "결과"), stream=stream)
+    assert failures == [] and len(calls) == 1
+    text = stream.getvalue()
+    assert "빈자리가 없어 번호 알약" not in text                          # 빠진 번호 알약은 없습니다
+    assert tool.PILLS_UNPLACED_TAG_NOTE % ("'작음' 1개", tool.EXCLUDED_COLUMN) in text.splitlines()
+    assert rows[0]["물체 수"] == 16 and rows[0][tool.EXCLUDED_COLUMN] == "1(테두리 0, 작음 1)"
+    # process_one 의 extra 는 draw_qa 의 info 그대로입니다(글 목록).
+    _, extra = tool.process_one(str(src / "빽빽한 낟알.png"), str(tmp_path / "결과"), "종자", {"split": True})
+    assert extra["pills_unplaced"] == ["작음"]
+    assert tool.unplaced_pill_lines(extra["pills_unplaced"]) == [
+        tool.PILLS_UNPLACED_TAG_NOTE % ("'작음' 1개", tool.EXCLUDED_COLUMN)]
