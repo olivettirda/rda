@@ -40,13 +40,27 @@
       알약이 그 물체 픽셀의 PILL_MAX_COVER(분리 의심은
       SUSPECT_MAX_COVER)보다 많이 덮으면 그 물체의 글자만 11 px(MIN_FONT_PX)까지 줄이고, 그래도 덮으면 알약을
       물체 바깥 옆(윤곽에 닿지 않게)에 둡니다. 작은 물체와 쐐기 조각의 모양이 번호에 가려지지 않게 하려는 것입니다.
-      분리 의심 '?' 알약의 글자는 먼저 번호 알약 글자(font_px)의 3/4(SUSPECT_MIN_FONT_RATIO)로 해 봅니다(검증
-      QA-R3-3). 그 크기로 물체 가운데에 두면 물체를 SUSPECT_MAX_COVER 넘게 가릴 때는 알약을 옮기는데, 자리는 크기보다
-      먼저 지킵니다(검증 VI-02): 알약은 제 물체 위(SUSPECT_MAX_COVER 이하로 가림)나 바로 곁(윤곽 띠 바깥 + 알약 사이
-      여유 안)이고, 알약 가운데에서 가장 가까운 물체가 제 물체여야 합니다. 그런 자리가 3/4 크기에 없으면 글자를
-      3/4·1/2·11 px 로 줄여 찾습니다(_suspect_spot). 빽빽한 덩어리 가운데의 쐐기 조각은 사방이 이웃 낟알이라 보통
-      줄인 알약이 조각 위나 조각 꼭짓점에 놓입니다. 11 px 에서도 그런 자리가 없을 때(이웃에 바짝 둘러싸인 아주 작은
-      조각)만 예전처럼 조각을 가리지 않는 물체 밖 옆에 둡니다.
+      분리 의심 '?' 알약의 글자는 번호 알약 글자(font_px)의 3/4(SUSPECT_MIN_FONT_RATIO, 올림) 이상입니다(사용자
+      결정 QA-R3-3). 그 크기로 물체 가운데에 들면(물체를 SUSPECT_MAX_COVER 이하로 가리고 자리가 비면) 물체 안에 둡니다.
+      들지 않으면 알약을 다른 알약을 모두 둔 뒤에 옮깁니다(기본 방식 _SUSPECT_PLACE = 'leader', 검증 VR-03,
+      _suspect_place):
+        1) 깨끗한 자리: 3/4 크기로 제 물체 위나 바로 곁이면서 다른 물체 픽셀과 분리선 픽셀을 하나도 가리지 않는 자리.
+        2) 없으면 3/4 크기 알약을 조각 가까운 빈 배경(물체와 윤곽 띠를 가리지 않는 자리)에 두고, 알약 가장자리에서
+           조각 안 한 점까지 곧은 지시선을 긋습니다(흰 선 + 바깥 검은 선. 뺀 물체 점선과 같은 가는 굵기, DESIGN 2.4
+           어휘. 새 색 없음). 지시선이 알약 가장자리에서 조각에 닿을 때까지의 길이는 알약 높이의 _LEADER_MAX(=
+           PILL_MOVE_MAX) 배 이하입니다. 그 뒤로 조각 안의 한 점까지 조금 더 들어갑니다(검증 DOC-01). 지시선은 다른
+           알약·지시선과 닿지 않습니다. 이웃 낟알을 지나는 길이, 분리선을 지나는 길이, 바깥 길이가 짧은 자리를
+           고릅니다. 알약 가운데에서 가장 가까운 조각 안 점으로 가는 선이 모두 막히면 조각 안의 다른 점들로 가는 선도
+           봅니다(검증 VQA-01, _leader_spot).
+        3) 그래도 없을 때(정말 자리가 없을 때)만 글자를 줄여 조각 안(분리선·윤곽 띠를 덮지 않는 자리)을 찾고, 그다음
+           VI-02 의 길(제 물체 위나 바로 곁, 알약 가운데에서 가장 가까운 물체가 제 물체, 3/4·1/2·11 px)입니다.
+      먼저 그은 지시선은 뒤에 어느 길로 두는 '?' 알약에도 장애물입니다(검증 VQA-02). 그래서 지시선은 제 알약 말고 어떤
+      알약과도 닿지 않습니다.
+      3/4 아래로 줄인 '?' 알약 수는 draw_qa(info=dict) 의 'suspect_shrunk' 에 셉니다.
+      빽빽한 덩어리 가운데의 쐐기 조각은 사방이 이웃 낟알이라 배경에 닿는 곳이 꼭짓점 틈뿐입니다. 그래서 지시선은
+      보통 꼭짓점 하나를 지나 조각에 닿습니다(나머지 꼭짓점과 분리선은 보임). 예전(VI-02, a3d1889)에는 알약이 조각과
+      이웃 낟알 사이에 걸쳐 분리선의 약 1/4 과 이웃 낟알을 가렸고, 그 전(71f02ef)에는 '?' 알약이 번호 글자의 1/3
+      정도로 작았습니다.
     - 뺀 물체: 더 가늘고 짧은 흰·검 점선(바깥 검은 선). 이유는 작은 알약에 한국어로(EXCLUDED_TAGS: '테두리', '작음').
     - 색 범주: 스포이트로 찍은 표본색 그대로 칠한 분류 지도(category_colors 가 없으면 그 범주에 든 원본 픽셀의
       평균색) + 안내의 '표본색 네모 + 범주 이름' 줄. 이름을 쓰지 못한 범주는 칠하지 않습니다(색만으로 전하지 않음,
@@ -102,7 +116,9 @@
       PILL_MOVE_MAX(2) × 알약 높이 이하입니다(옆 자리는 윤곽 띠 너비를 더함). 'overlay' 에서 상자에 가린
       물체는 상자 바깥까지의 거리 + PILL_UNDER_MOVE_MAX(4) × 알약 높이 이하입니다(상자 바로 아래·오른쪽).
       지시선을 쓰지 않는 까닭: 흰·검 선은 이미 물체 윤곽과 주의 점선의 표시라 지시선이 윤곽 조각처럼 보이고,
-      빽빽한 장면에서 다른 물체 윤곽을 가로질러 어지럽기 때문입니다.
+      빽빽한 장면에서 다른 물체 윤곽을 가로질러 어지럽기 때문입니다. 예외는 분리 의심 '?' 알약 하나입니다(위
+      '분리 의심'. 쐐기 조각은 사방이 이웃 낟알이라 3/4 크기 알약을 조각 위·곁에 두면 분리선과 이웃 낟알을 가리므로,
+      짧은 곧은 선 하나로 잇습니다. 검증 VR-03).
     - 상한 안에 빈자리가 없으면 글자를 3/4·1/2·11 px 로 차례로 줄여 같은 상한 안에서 다시 찾고, 그래도 없으면
       물체 안 첫 자리에 11 px 로(다른 알약·상자와 겹치지 않을 때만) 둡니다. 'overlay' 상자 밑 물체는 그다음 상자 밖
       가장 가까운 빈자리(거리 제한 없음)를 찾습니다. 끝까지 빈자리가 없으면 겹쳐 그리지 않고 그 알약을 빼며,
@@ -249,12 +265,28 @@ BANNER_MIN_SCALE = 0.4              # 글자를 줄일 때의 하한(기본 글�
 PILL_MAX_COVER = 0.5
 SUSPECT_MAX_COVER = 0.25            # 분리 의심 물체(쐐기 조각 모양이 보여야 하므로 더 엄격하게)
 # 분리 의심 '?' 알약 글자의 첫 크기: 번호 알약 글자(qa_style 의 font_px)의 이 비율(검증 QA-R3-3, 사용자 결정 '추천안대로').
-# 쐐기 조각 안에 이 크기로 두면 조각을 SUSPECT_MAX_COVER 넘게 가릴 때는 알약을 옮깁니다. 다만 자리(제 조각 위나 바로
-# 곁, 알약 가운데에서 가장 가까운 물체가 제 조각)를 크기보다 먼저 지켜, 그런 자리가 이 크기에 없으면 3/4·1/2·11 px 로
-# 줄입니다(_suspect_spot, 검증 VI-02: 3/4 크기를 지키려 조각 옆 빈자리로 옮기면 1200 dpi 낟알 크기 사진에서 알약이
-# 이웃 낟알 옆에 놓였습니다). 예전에는 쐐기 조각의 '?' 알약이 11~13 px 로, 같은 그림의 번호 알약(41~56 px)보다 훨씬
-# 작았습니다.
+# 쐐기 조각 안에 이 크기로 두면 조각을 SUSPECT_MAX_COVER 넘게 가릴 때는 알약을 옮깁니다. 기본 방식(_SUSPECT_PLACE
+# 'leader', 검증 VR-03)은 이 크기를 지키고 가까운 빈 배경 + 지시선으로 어느 조각인지 알리며, 정말 자리가 없을 때만
+# 줄입니다(줄인 수: draw_qa info['suspect_shrunk']). VI-02(a3d1889)는 자리(제 조각 위나 바로 곁)를 크기보다 먼저 지켜
+# 줄였고, 그 알약이 분리선과 이웃 낟알을 가렸습니다('near'). 더 예전에는 쐐기 조각의 '?' 알약이 11~13 px 로, 같은
+# 그림의 번호 알약(41~56 px)보다 훨씬 작았습니다.
 SUSPECT_MIN_FONT_RATIO = 0.75
+# 분리 의심 '?' 알약이 3/4 크기로 물체 가운데에 들지 않을 때 자리를 찾는 방식(비공개 매개변수, 검증 VR-03).
+#   'leader' (라) 3/4 크기 알약을 조각 가까운 빈 배경(물체와 윤곽을 가리지 않는 자리)에 두고, 알약 가장자리에서 조각 안
+#            한 점까지 짧은 지시선(흰 선 + 바깥 검은 선, DESIGN 2.4)을 긋습니다. 지시선이 알약 가장자리에서 조각에 닿을
+#            때까지의 길이는 알약 높이의 _LEADER_MAX 배 이하입니다. 끝점은 조각 안 깊은 점 가운데 알약 가운데에서 가장
+#            가까운 것을 먼저 보고, 그 선이 모두 막히면 다른 깊은 점들도 봅니다(검증 VQA-01). 그래도 빈자리가 없으면
+#            'inside' 의 길로 갑니다.
+#   'inside' (다) 글자를 줄여 가며 조각 안(분리선·윤곽 띠를 덮지 않는 자리)을 먼저 찾고, 그다음에 조각에 걸친 자리
+#            (VI-02 의 'near' 길)를 봅니다.
+#   'near'   VI-02(a3d1889)의 방식: 제 물체 위나 바로 곁(가운데에서 가장 가까운 물체가 제 물체)을 크기보다 먼저 지키고
+#            3/4·1/2·11 px 로 줄여 찾습니다.
+# 'leader'·'inside' 는 먼저 3/4 크기로 '깨끗한 자리'(제 물체 위나 바로 곁이면서 다른 물체 픽셀과 분리선 픽셀을 하나도
+# 가리지 않는 자리, _near_spot 의 clean)를 봅니다. 외따로 있는 분리 의심 낟알은 보통 여기서 정해집니다.
+_SUSPECT_PLACES = ("leader", "inside", "near")
+_SUSPECT_PLACE = "leader"
+# 분리선 픽셀: 조각 픽셀 가운데 다른 물체 픽셀과 이 거리(px, 픽셀 중심 사이 유클리드) 안에 있는 것(검증 VR-03 의 지표와 같음)
+_SPLIT_LINE_PX = 3
 MISSING_GLYPH = "?"                 # 글꼴(Pretendard)에 없는 글자 대신 쓰는 글자(빈 네모 .notdef 대신)
 # 색 범주의 기본 색 목록. 지금은 비어 있습니다: 범주는 새 색을 만들지 않고 표본색 그대로 칠합니다(DESIGN 2.4).
 # 색을 주지 않은 범주는 그 범주에 든 원본 픽셀의 평균색으로 칠합니다. 예전 이름을 가져다 쓰는 코드를 위해 남깁니다.
@@ -288,6 +320,12 @@ NOTICE_SECONDARY_COLOR = _colors.hex_to_rgb(_colors.TEXT_SECONDARY)  # 접은 �
 NOTICE_RULE_COLOR = _colors.hex_to_rgb(_colors.SEPARATOR)           # 사진과 여백 사이 나눔선
 # 옮긴 알약과 그 물체(경계 상자) 사이 빈칸의 상한(알약 높이의 배수). 어느 물체의 번호인지 가까이 있어 알 수 있게.
 PILL_MOVE_MAX = 2.0
+# 분리 의심 '?' 알약 지시선의 바깥 길이(알약 가장자리에서 조각까지) 상한(알약 높이의 배수, 비공개, 검증 VR-03).
+# 옮긴 번호 알약의 거리 상한과 같습니다.
+_LEADER_MAX = PILL_MOVE_MAX
+_LEADER_GRID = 4                    # 지시선 알약 자리 격자 간격 = 알약 높이 // 이 값(px)
+_LEADER_TARGETS = 128               # 지시선 끝점을 여러 개 볼 때(VQA-01) 깊은 점을 이 수 안팎으로 솎습니다
+_LEADER_CHUNK = 2048                # 그때 한 번에 셈하는 (알약 자리, 끝점) 짝 수(메모리용)
 # 'overlay' 상자에 가린 물체의 알약 상한(알약 높이의 배수, 상자 바깥까지의 거리에 더함). 그 물체는 상자에 가려
 # 보이지 않으므로 알약을 상자 바로 밖에 늘어놓습니다. 이 값이 작으면 상자 둘레가 붐벼 글자를 11 px 까지 줄여야
 # 했습니다(7016 × 4960 물체 682 개 합성 장면: 2배 → 11 px 4개, 4배 → 0개).
@@ -840,12 +878,18 @@ def _away_from_box(rect, box, img_shape, taken, gap):
 
 
 class _RectIndex:
-    """놓은 알약 사각형 (x, y, w, h) 의 칸 색인. 새 사각형이 어느 것과 겹치는지 가까운 칸만 보고 빠르게 셉니다."""
+    """놓은 알약 사각형 (x, y, w, h) 의 칸 색인. 새 사각형이 어느 것과 겹치는지 가까운 칸만 보고 빠르게 셉니다.
+
+    정한 지시선(add_line)도 넣을 수 있습니다. 그러면 hits 가 그 선에서 굵기의 절반 + gap 안에 드는 사각형도 막습니다
+    (검증 VQA-02: 지시선을 그은 뒤 어느 길로 두는 알약도 그 지시선 위에 놓이지 않게).
+    """
 
     def __init__(self, cell):
         self.cell = max(8, int(cell))
         self.cells = {}
         self.rects = []
+        self.lines = []          # 지시선 (점들 (N, 2), 굵기의 절반)(검증 VQA-02)
+        self.line_cells = {}
 
     def _keys(self, x, y, w, h):
         c = self.cell
@@ -860,8 +904,34 @@ class _RectIndex:
         for key in self._keys(x, y, w, h):
             self.cells.setdefault(key, []).append(i)
 
+    def add_line(self, points, half):
+        """정한 지시선(점들 (N, 2), 굵기의 절반 half px)을 넣습니다. 그 뒤 hits 는 이 선도 장애물로 봅니다(검증 VQA-02)."""
+        pts = np.asarray(points, dtype=np.float64)
+        i = len(self.lines)
+        self.lines.append((pts, float(half)))
+        r = int(math.ceil(half)) + 1
+        lx0, ly0 = int(math.floor(pts[:, 0].min())) - r, int(math.floor(pts[:, 1].min())) - r
+        lx1, ly1 = int(math.floor(pts[:, 0].max())) + r, int(math.floor(pts[:, 1].max())) + r
+        for key in self._keys(lx0, ly0, lx1 - lx0 + 1, ly1 - ly0 + 1):
+            self.line_cells.setdefault(key, []).append(i)
+
+    def near(self, rect, gap):
+        """rect 둘레로 gap px 를 넓힌 사각형과 겹치는 놓은 사각형 (x, y, w, h) 목록(지시선 검사용, 검증 VR-03)."""
+        x, y, w, h = (int(v) for v in rect[:4])
+        q = (x - gap, y - gap, w + 2 * gap, h + 2 * gap)
+        seen, out = set(), []
+        for key in self._keys(*q):
+            for i in self.cells.get(key, ()):
+                if i not in seen:
+                    seen.add(i)
+                    if _rects_overlap(q, self.rects[i]):
+                        out.append(self.rects[i])
+        return out
+
     def hits(self, rect, gap):
-        """rect 둘레로 gap px 를 넓힌 사각형이 놓은 사각형 하나와라도 겹치는지(알약 사이에 gap px 이상 비게)."""
+        """rect 둘레로 gap px 를 넓힌 사각형이 놓은 사각형 하나와라도 겹치는지(알약 사이에 gap px 이상 비게),
+        또는 정한 지시선의 점이 rect 에서 (그 선 굵기의 절반 + gap) px 안에 있는지(_leader_spot 의 지시선-알약 검사와 같은
+        부등호. 검증 VQA-02)."""
         x, y, w, h = (int(v) for v in rect[:4])
         q = (x - gap, y - gap, w + 2 * gap, h + 2 * gap)
         seen = set()
@@ -872,6 +942,16 @@ class _RectIndex:
                 seen.add(i)
                 if _rects_overlap(q, self.rects[i]):
                     return True
+        if self.lines:
+            seen = set()
+            for key in self._keys(*q):
+                for i in self.line_cells.get(key, ()):
+                    if i in seen:
+                        continue
+                    seen.add(i)
+                    pts, half = self.lines[i]
+                    if _points_rect_gap(pts, (x, y, w, h)) <= half + gap:
+                        return True
         return False
 
 
@@ -1006,20 +1086,25 @@ def _outside_guard_reach(bbox, guard):
     return max(0, min(gy + gh - by1 - 1, gx + gw - bx1 - 1))
 
 
-def _find_spot(lab, k, area_limit, bbox, size, pref, index, gap, guard, d_min, d_max, step, near=None):
+def _find_spot(lab, k, area_limit, bbox, size, pref, index, gap, guard, d_min, d_max, step, near=None, leader=None):
     """알약을 둘 빈자리를 물체 둘레에서 가까운 것부터 찾습니다. 돌려주는 값: (x, y) 또는 None.
 
     lab, k     : 라벨 영상과 그 물체 번호(뺀 물체 이유 알약은 0: 가리는 물체 픽셀이 없음).
     area_limit : 그 물체 픽셀을 가려도 되는 수(px). size: 알약 (너비, 높이). pref: 바라는 왼쪽 위 (x, y).
     index, gap : 놓은 알약(_RectIndex)과 알약 사이 여유(px). guard: 피할 상자 (x, y, w, h) 또는 None.
     d_min, d_max : 알약과 물체 경계 상자 사이 빈 픽셀 수(유클리드)의 범위. step: 후보 격자 간격(px).
-    near       : 분리 의심 '?' 알약이면 {'ctx': _near_context 값, 'd_lo', 'd_hi'}. 그러면 _near_spot 으로 찾습니다
-                 (제 물체 위나 바로 곁, 가운데가 다른 물체보다 제 물체에 가까운 자리. d_min·d_max·step 은 쓰지 않음).
+    near       : 분리 의심 '?' 알약이면 {'ctx': _near_context 값, 'd_lo', 'd_hi'[, 'clean']}. 그러면 _near_spot 으로
+                 찾습니다(제 물체 위나 바로 곁, 가운데가 다른 물체보다 제 물체에 가까운 자리. d_min·d_max·step 은 쓰지 않음).
+    leader     : (라) 지시선 자리이면 _leader_spot 의 인자 dict(it, s, reach, style, leaders, inner). 그러면 _leader_spot 의
+                 값((사각형, 지시선) 또는 None)을 돌려줍니다(검증 VR-03. 글자 크기마다 자리를 찾는 길을 한곳에 둡니다).
 
     후보: 바라는 자리를 지나는 step 간격 격자 + 물체 경계 상자와 상자(guard)에 d_min 만큼 띄워 딱 붙는 자리.
     영상 안이고, guard·놓은 알약과 겹치지 않고, 그 물체를 area_limit 이하로 가리는 후보 가운데 거리가 가장 가까운
     것을 찾고, 그 거리 + step 안의 후보들 가운데 다른 물체를 가장 덜 가리는 자리를 고릅니다(같으면 가까운 것).
     """
+    if leader is not None:
+        return _leader_spot(lab, leader["it"], leader["s"], index, gap, guard, leader["reach"], leader["style"],
+                            leader["leaders"], leader["inner"])
     if near is not None:
         return _near_spot(k, area_limit, bbox, size, pref, index, gap, guard, near)
     H, W = lab.shape
@@ -1086,6 +1171,7 @@ def _near_context(lab, k, bbox, d_hi, size):
         own_d   : 각 픽셀 중심에서 물체 k 의 가장 가까운 픽셀 중심까지 거리(cv2.distanceTransform, 정확한 유클리드)
         other_d : 다른 물체(라벨 > 0, k 아님)까지 같은 거리(그 안에 다른 물체가 없으면 inf)
         own_i, other_i : 물체 k·다른 물체 픽셀 수의 적분 영상(알약이 가리는 수를 셈)
+        split_i : 분리선 픽셀(물체 k 픽셀 가운데 다른 물체와 _SPLIT_LINE_PX 안) 수의 적분 영상('clean' 자리 찾기용)
     여유를 알약 자리의 거리 범위보다 넉넉히 두므로, 지도 밖의 다른 물체가 지도 안의 알약 가운데에 제 물체보다 가까울
     수는 없습니다(가운데에서 제 물체까지 ≤ d_hi + 너비 + 높이 < 가운데에서 지도 끝까지).
     """
@@ -1103,8 +1189,10 @@ def _near_context(lab, k, bbox, d_hi, size):
         other_d = cv2.distanceTransform((~other).view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     else:
         other_d = np.full(own.shape, np.inf, dtype=np.float32)
+    split = own & (other_d <= _SPLIT_LINE_PX)          # 분리선 픽셀(조각 픽셀 가운데 다른 물체와 3 px 안, 검증 VR-03)
     return {"x0": x0, "y0": y0, "own_d": own_d, "other_d": other_d,
-            "own_i": cv2.integral(own.view(np.uint8)), "other_i": cv2.integral(other.view(np.uint8))}
+            "own_i": cv2.integral(own.view(np.uint8)), "other_i": cv2.integral(other.view(np.uint8)),
+            "split_i": cv2.integral(split.view(np.uint8))}
 
 
 def _near_spot(k, area_limit, bbox, size, pref, index, gap, guard, near):
@@ -1119,6 +1207,8 @@ def _near_spot(k, area_limit, bbox, size, pref, index, gap, guard, near):
         - 상자(guard)와 겹치지 않는 것입니다.
     그 가운데 (가운데에서 제 물체까지 거리(반올림), 다른 물체를 가리는 수, 바라는 자리 pref 까지 거리²) 가 작은
     순서로, 놓은 알약(index, 여유 gap)과 겹치지 않는 첫 자리를 고릅니다.
+    near['clean'] 이 참이면 다른 물체 픽셀과 분리선 픽셀(_near_context 의 split_i)을 하나도 가리지 않는 자리만 봅니다
+    (검증 VR-03. 사방이 이웃 낟알인 쐐기 조각에는 이런 자리가 없고, 외따로 있는 분리 의심 낟알에는 보통 있습니다).
     """
     ctx = near["ctx"]
     d_lo, d_hi = float(near["d_lo"]), float(near["d_hi"])
@@ -1147,6 +1237,9 @@ def _near_spot(k, area_limit, bbox, size, pref, index, gap, guard, near):
     c_other = other_d[cy0:cy0 + ny, cx0:cx0 + nx]
     ok = (rect_min >= d_lo - _EPS) & (rect_min <= d_hi + _EPS) & (own_cover <= area_limit)
     ok &= c_own + math.sqrt(2.0) < c_other
+    if near.get("clean"):
+        # 깨끗한 자리(검증 VR-03): 다른 물체 픽셀과 제 물체의 분리선 픽셀을 하나도 가리지 않는 자리만
+        ok &= (other_cover == 0) & (box_sum(ctx["split_i"]) == 0)
     Y, X = np.mgrid[ly + y0:ly + y0 + ny, lx + x0:lx + x0 + nx]
     if guard is not None:
         gx, gy, gw, gh = guard
@@ -1206,11 +1299,418 @@ def _suspect_spot(lab, it, font_px, index, gap, guard, reach, blocked):
     return None, None
 
 
+def _suspect_place(lab, it, style, index, gap, guard, reach, blocked, place, leaders):
+    """(다)·(라) 분리 의심 '?' 알약의 자리(검증 VR-03). 돌려주는 값: (사각형, 방법, 지시선 dict 또는 None).
+
+    it['rect'][4] 가 첫 글자 크기(보통 번호 글자의 3/4, _suspect_min_font)입니다. 차례로
+      1) 'clean': 그 크기로 제 물체 위나 바로 곁(_near_spot, 가운데에서 가장 가까운 물체가 제 물체)이면서 다른 물체
+         픽셀과 분리선 픽셀을 하나도 가리지 않는 자리. 외따로 있는 분리 의심 낟알은 보통 여기서 정해집니다.
+      2) 'leader'(place 가 'leader' 일 때만): 그 크기로 조각 가까운 빈 배경 + 지시선(_leader_spot).
+      3) 'inside': 글자를 10 % 씩 줄여 가며(_suspect_sizes) 조각 안, 분리선과 윤곽 안쪽 흰 띠를 덮지 않는 자리
+         (_inside_spot).
+      4) VI-02 의 길(_suspect_spot): 제 물체 위나 바로 곁, 3/4·1/2·11 px 로 줄이며. 방법은 'inside' 또는 'near'.
+    어디에도 없으면 (None, None, None) 이고, _place_labels 가 예전 길로 둡니다.
+    """
+    text, k, bbox, centre = it["text"], it["k"], it["bbox"], it["centre"]
+    shape = lab.shape
+    floor = int(it["rect"][4])
+    inner = (int(style["outline_white"]) + 1) // 2            # 물체 윤곽의 안쪽 흰 띠(가장 굵은 것)
+    w, h, _ = _pill_size(text, floor)
+    d_hi = reach + 2 + gap
+    beside = w * h > it["area"]
+    near = {"ctx": _near_context(lab, k, bbox, d_hi, (w, h)), "d_lo": (reach + 2) if beside else 0, "d_hi": d_hi,
+            "clean": True}
+    pref = _pill_rect(shape, text, centre, floor)[:2]
+    spot = _find_spot(lab, k, 0 if beside else it["limit"], bbox, (w, h), pref, index, gap, guard, 0.0,
+                      float(d_hi), max(2, h // 3), near=near)
+    if spot is not None:
+        return (spot[0], spot[1], w, h, floor), "clean", None
+    if place == "leader":
+        got = _find_spot(lab, k, 0, bbox, (w, h), pref, index, gap, guard, 0.0, 0.0, max(2, h // 3),
+                         leader={"it": it, "s": floor, "reach": reach, "style": style, "leaders": leaders,
+                                 "inner": inner})
+        if got is not None:
+            return got[0], "leader", got[1]
+    rect = _inside_spot(lab, it, _suspect_sizes(floor), blocked, max(_SPLIT_LINE_PX, inner) + 1)
+    if rect is not None:
+        return rect, "inside", None
+    final, how = _suspect_spot(lab, it, int(style["font_px"]), index, gap, guard, reach, blocked)
+    return final, how, None
+
+
+def _suspect_sizes(floor):
+    """(다) 조각 안 자리를 찾을 글자 크기들: floor 부터 10 % 씩 줄여 MIN_FONT_PX 까지(큰 것부터)."""
+    sizes = [int(floor)]
+    while sizes[-1] > MIN_FONT_PX:
+        sizes.append(max(MIN_FONT_PX, min(sizes[-1] - 1, int(sizes[-1] * 0.9))))
+    return sizes
+
+
+def _inside_spot(lab, it, sizes, blocked, d_safe):
+    """(다) 분리 의심 '?' 알약을 조각 안에 둘 자리 (x, y, w, h, 글자 크기) 또는 None(검증 VR-03).
+
+    알약 사각형의 모든 픽셀이 제 물체 픽셀이고, 그 픽셀에서 물체 밖(다른 물체·배경·분리선 틈)까지 거리(픽셀 중심 사이)가
+    d_safe 이상인 자리만 봅니다. 그러면 알약이 분리선 픽셀(다른 물체와 _SPLIT_LINE_PX 안)과 물체 윤곽의 안쪽 흰 띠를
+    덮지 않습니다. 물체를 it['limit'] px(SUSPECT_MAX_COVER × 넓이) 넘게 가리는 크기는 건너뜁니다.
+    sizes 의 큰 크기부터, 크기마다 알약 가운데가 물체 가운데(it['centre'])에 가장 가까운 빈자리(blocked 가 아님)를 고릅니다.
+    """
+    text, k, bbox, centre = it["text"], it["k"], it["bbox"], it["centre"]
+    height, width = lab.shape
+    bx0, by0, bx1, by1 = bbox
+    x0, y0 = max(0, bx0 - 1), max(0, by0 - 1)
+    x1, y1 = min(width, bx1 + 2), min(height, by1 + 2)
+    own = lab[y0:y1, x0:x1] == k
+    depth = cv2.distanceTransform(own.view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    hc, wc = own.shape
+    for s in sizes:
+        w, h, _ = _pill_size(text, s)
+        if w > wc or h > hc or w * h > it["limit"]:
+            continue
+        rect_min = cv2.erode(depth, np.ones((h, w), np.uint8), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT,
+                             borderValue=0)[:hc - h + 1, :wc - w + 1]
+        ys, xs = np.nonzero(rect_min >= d_safe - _EPS)
+        if ys.size == 0:
+            continue
+        X, Y = xs + x0, ys + y0
+        D = (X + w / 2.0 - centre[0]) ** 2 + (Y + h / 2.0 - centre[1]) ** 2
+        for i in np.lexsort((X, Y, D)):
+            rect = (int(X[i]), int(Y[i]), int(w), int(h), int(s))
+            if not blocked(rect):
+                return rect
+    return None
+
+
+def _leader_widths(style):
+    """지시선의 (흰 선, 바깥 검은 선 한쪽) 굵기(px): 뺀 물체 점선과 같은 가는 굵기(흰 2 px 이상, DESIGN 2.4 어휘)."""
+    return max(2, int(style["excluded_white"])), max(1, int(style["excluded_black"]))
+
+
+def _segment_points(p0, p1, step=0.5):
+    """선분 p0-p1 위의 점들 (N, 2)(step px 간격, 끝 포함)."""
+    n = max(2, int(math.ceil(math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / step)) + 1)
+    t = np.linspace(0.0, 1.0, n)
+    return np.column_stack([p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t])
+
+
+def _points_rect_gap(pts, rect):
+    """점들 (N, 2)(연속 좌표) 과 사각형 (x, y, w, h)(픽셀 [x, x + w) × [y, y + h)) 사이 가장 가까운 거리."""
+    x, y, w, h = (float(v) for v in rect[:4])
+    dx = np.maximum(0.0, np.maximum(x - pts[:, 0], pts[:, 0] - (x + w)))
+    dy = np.maximum(0.0, np.maximum(y - pts[:, 1], pts[:, 1] - (y + h)))
+    return float(np.hypot(dx, dy).min())
+
+
+def _points_gap(a, b):
+    """점들 a, b (N, 2) 사이 가장 가까운 거리."""
+    d = (a[:, None, 0] - b[None, :, 0]) ** 2 + (a[:, None, 1] - b[None, :, 1]) ** 2
+    return float(math.sqrt(float(d.min())))
+
+
+def _leader_clear(rect, line, index, gap, guard, leaders, half, total):
+    """지시선 자리 (알약 사각형 rect, 지시선 점들 line) 이 놓은 것들과 닿지 않는가(검증 VR-03, VQA-01).
+
+    알약이 놓은 알약(여유 gap)·이미 정한 지시선(index 에 넣은 것)과 겹치지 않고, 지시선이 안내 상자(guard)·다른 알약에서
+    굵기의 절반 + gap 넘게, 다른 지시선에서 굵기 + gap 넘게 떨어지고, 다른 지시선도 이 알약에서 굵기의 절반 + gap 넘게
+    떨어지면 참입니다. half, total: 지시선 굵기(흰 선 + 양쪽 검은 선)의 절반과 전체(px).
+    """
+    if index.hits(rect, gap):
+        return False
+    lx0, ly0 = int(math.floor(line[:, 0].min())), int(math.floor(line[:, 1].min()))
+    lbox = (lx0, ly0, int(math.ceil(line[:, 0].max())) - lx0 + 1, int(math.ceil(line[:, 1].max())) - ly0 + 1)
+    pad = int(math.ceil(total + gap)) + 1
+    if guard is not None and _points_rect_gap(line, guard) <= half + gap:
+        return False
+    if any(_points_rect_gap(line, r) <= half + gap for r in index.near(lbox, pad)):
+        return False
+    box = (min(lbox[0], rect[0]), min(lbox[1], rect[1]), max(lbox[0] + lbox[2], rect[0] + rect[2]),
+           max(lbox[1] + lbox[3], rect[1] + rect[3]))
+    for ld in _leaders_near(leaders, box, pad):
+        if (_points_gap(line, ld["points"]) <= total + gap or _points_rect_gap(ld["points"], rect) <= half + gap
+                or _points_rect_gap(line, ld["rect"]) <= half + gap):
+            return False
+    return True
+
+
+def _leaders_near(leaders, box, pad):
+    """box (x0, y0, x1, y1) 를 pad px 넓힌 곳에 지시선 점이나 알약 사각형이 걸칠 수 있는 지시선들(빨리 거르기만 함)."""
+    out = []
+    for ld in leaders:
+        lb = ld.get("box")
+        if lb is None:
+            pts, r = ld["points"], ld["rect"]
+            lb = (min(float(pts[:, 0].min()), r[0]), min(float(pts[:, 1].min()), r[1]),
+                  max(float(pts[:, 0].max()), r[0] + r[2]), max(float(pts[:, 1].max()), r[1] + r[3]))
+        if lb[0] - pad <= box[2] and box[0] <= lb[2] + pad and lb[1] - pad <= box[3] and box[1] <= lb[3] + pad:
+            out.append(ld)
+    return out
+
+
+def _leader_lines(win, xs, ys, T, forbid=None):
+    """지시선 후보 (알약 왼쪽 위 xs, ys(창 좌표), 끝점 T) 마다 시작점·바깥 길이·이웃 길이·분리선 길이를 셉니다.
+
+    win: _leader_spot 의 창 정보 dict. 시작점 S 는 알약 가운데에서 T 로 가는 선분과 알약 사각형 가장자리가 만나는 점입니다.
+    바깥 길이는 S 에서 제 조각 픽셀에 처음 닿을 때까지의 길이, 이웃 길이는 선 위의 점 가운데 다른 물체 픽셀에서 굵기의
+    절반 안에 드는 길이, 분리선 길이는 분리선 픽셀에서 굵기의 절반 안에 드는 길이입니다.
+    forbid 를 주면(_leader_forbid 의 창 마스크) 그 픽셀을 지나는 선은 처음부터 뺍니다(어차피 _leader_clear 에서 막힘).
+    돌려주는 값: (남긴 번호, S, L, 바깥 길이, 이웃 길이, 분리선 길이) 또는 None(바깥 길이 ≤ 상한인 것이 없음).
+    """
+    w, h, cap, half = win["w"], win["h"], win["cap"], win["half"]
+    own, hc, wc = win["own"], win["hc"], win["wc"]
+    C = np.column_stack([xs + w / 2.0, ys + h / 2.0])
+    v = T - C
+    with np.errstate(divide="ignore"):
+        ts = np.minimum(np.where(v[:, 0] != 0, (w / 2.0) / np.abs(v[:, 0]), np.inf),
+                        np.where(v[:, 1] != 0, (h / 2.0) / np.abs(v[:, 1]), np.inf))
+    S = C + ts[:, None] * v
+    L = np.hypot(T[:, 0] - S[:, 0], T[:, 1] - S[:, 1])
+    near = L <= cap + 2.0 * win["depth_max"] + win["total"] + 4
+    if not near.any():
+        return None
+    keep = np.flatnonzero(near)
+    S, T, L = S[keep], T[keep], L[keep]
+    M = int(math.ceil(float(L.max()))) + 2
+    t = np.linspace(0.0, 1.0, M)
+    P = S[:, None, :] + (T - S)[:, None, :] * t[None, :, None]
+    ix = np.clip(np.floor(P[..., 0]).astype(np.int64), 0, wc - 1)
+    iy = np.clip(np.floor(P[..., 1]).astype(np.int64), 0, hc - 1)
+    inside = own[iy, ix]
+    entry = np.where(inside.any(axis=1), np.argmax(inside, axis=1), M - 1)
+    seg = L / (M - 1)
+    out_len = entry * seg
+    ok = out_len <= cap + _EPS
+    if forbid is not None:
+        ok &= ~forbid[iy, ix].any(axis=1)
+    if not ok.any():
+        return None
+    sel = np.flatnonzero(ok)
+    iy, ix = iy[sel], ix[sel]
+    neigh = np.count_nonzero(win["other_d"][iy, ix] <= half, axis=1) * seg[sel]
+    over_split = np.count_nonzero(win["split_d"][iy, ix] <= half, axis=1) * seg[sel]
+    return keep[sel], S[sel], T[sel], out_len[sel], neigh, over_split
+
+
+def _leader_forbid(win, index, gap, guard, leaders):
+    """지시선의 점이 들어가면 틀림없이 막히는 창 픽셀(VQA-01 의 다른 끝점 거르기, 보수적으로 좁게).
+
+    픽셀 가운데에서 놓은 알약·안내 상자까지 (굵기의 절반 + gap - 1) px 이하, 이미 정한 지시선 점의 픽셀 가운데까지
+    (굵기 + gap - 1.75) px 이하인 픽셀입니다. _leader_lines 의 표본점과 그 픽셀 가운데는 0.71 px 안이고, _leader_clear 가
+    보는 0.5 px 간격 점 가운데 하나는 그 표본점에서 0.25 px 안입니다. 그래서 이 픽셀을 지나는 선은 _leader_clear 에서도
+    반드시 막힙니다. 여기서 걸러지지 않은 선은 _leader_clear 로 정확히 다시 봅니다.
+    """
+    x0, y0, hc, wc = win["x0"], win["y0"], win["hc"], win["wc"]
+    half, total = win["half"], win["total"]
+    forbid = np.zeros((hc, wc), bool)
+    r_rect = half + gap - 1.0
+    pad = int(math.ceil(half + gap)) + 2
+    rects = index.near((x0, y0, wc, hc), pad)
+    if guard is not None:
+        rects = list(rects) + [tuple(int(v) for v in guard)]
+    if r_rect > 0:
+        for rx, ry, rw, rh in rects:
+            ax0, ay0 = max(0, rx - x0 - pad), max(0, ry - y0 - pad)
+            ax1, ay1 = min(wc, rx - x0 + rw + pad), min(hc, ry - y0 + rh + pad)
+            if ax0 >= ax1 or ay0 >= ay1:
+                continue
+            cx = np.arange(ax0, ax1) + x0 + 0.5
+            cy = np.arange(ay0, ay1) + y0 + 0.5
+            dx = np.maximum(0.0, np.maximum(rx - cx, cx - (rx + rw)))
+            dy = np.maximum(0.0, np.maximum(ry - cy, cy - (ry + rh)))
+            forbid[ay0:ay1, ax0:ax1] |= (dx[None, :] ** 2 + dy[:, None] ** 2) <= r_rect * r_rect
+    r_line = total + gap - 1.75
+    if leaders and r_line > 0:
+        seed = np.zeros((hc, wc), bool)
+        for ld in _leaders_near(leaders, (x0, y0, x0 + wc, y0 + hc), pad + total):
+            px = np.floor(ld["points"][:, 0]).astype(np.int64) - x0
+            py = np.floor(ld["points"][:, 1]).astype(np.int64) - y0
+            m = (px >= 0) & (px < wc) & (py >= 0) & (py < hc)        # 창 밖 점은 빼도 됩니다(덜 거를 뿐)
+            seed[py[m], px[m]] = True
+        if seed.any():
+            d = cv2.distanceTransform((~seed).view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+            forbid |= d <= r_line
+    return forbid
+
+
+def _leader_spot(lab, it, s, index, gap, guard, reach, style, leaders, inner):
+    """(라) 분리 의심 '?' 알약을 조각 가까운 빈 배경에 두고 조각 안까지 지시선을 그을 자리(검증 VR-03, VQA-01).
+
+    돌려주는 값: (사각형 (x, y, w, h, s), 지시선 {'start', 'end', 'white', 'black', 'rect', 'points'}) 또는 None.
+    lab, it : 라벨 영상과 _place_labels 의 알약 항목. s: 글자 크기. index, gap, guard: 놓은 알약·여유·안내 상자.
+    reach   : 윤곽 띠가 물체 밖으로 나온 너비. leaders: 이미 정한 지시선 목록. inner: 조각 윤곽의 안쪽 흰 띠 너비(px).
+
+    알약 자리(왼쪽 위, 알약 높이의 1/4 간격 격자)는 알약 사각형의 모든 픽셀이 어느 물체에서도 reach + gap + 1 px 넘게
+    떨어진 곳(물체와 윤곽을 가리지 않음)입니다. 지시선은 알약 가운데에서 조각 안 '깊은 점'(조각 밖까지 inner + 지시선
+    굵기의 절반 + 1 px 이상인 픽셀)으로 가는 선분을 알약 사각형 가장자리에서 시작해 그 점에서 끝냅니다. 알약 가장자리에서
+    조각에 닿을 때까지의 바깥 길이는 _LEADER_MAX × 알약 높이 이하입니다. 후보를 (지시선이 덮는 다른 물체의 길이,
+    분리선 픽셀의 길이, 바깥 길이) 가 작은 순서로 보고, _leader_clear(놓은 알약·안내 상자·다른 지시선과 닿지 않음)를
+    지키는 첫 자리를 고릅니다.
+      1) 먼저 알약 자리마다 알약 가운데에서 가장 가까운 깊은 점 하나로 선을 긋습니다.
+      2) 1) 에서 자리가 없으면(가장 가까운 깊은 점으로 가는 선이 모두 다른 알약 등에 막힘) 알약 자리마다 깊은 점 여러
+         개(깊은 점을 고른 간격으로 솎은 것, _LEADER_TARGETS 개 안팎)로 선을 긋고 같은 조건·순서로 다시 봅니다(검증
+         VQA-01). 알약 자리의 모든 선이 막힐 때만 그 자리를 버립니다. 그래서 3/4 크기 자리를 정말 찾지 못할 때만
+         _suspect_place 가 글자를 줄입니다. 모든 '?' 알약이 1) 에서 자리를 찾으면 그림은 예전과 같습니다. 2) 로 놓인
+         알약이 있으면 뒤 번호 '?' 알약의 자리가 바뀔 수 있습니다(최종 확인 NEW-01: 빽빽한 4000 × 6000 합성 장면에서
+         줄인 알약은 609 → 509 개로 줄었지만, 그 가운데 14 개는 앞 번호 알약이 2) 로 자리를 먼저 차지해 줄었습니다).
+    """
+    from scipy.spatial import cKDTree
+
+    text, k, bbox = it["text"], it["k"], it["bbox"]
+    height, width = lab.shape
+    w, h, _ = _pill_size(text, s)
+    white, black = _leader_widths(style)
+    total = white + 2 * black
+    half = total / 2.0
+    cap = _LEADER_MAX * h
+    clear = reach + gap + 1
+    bx0, by0, bx1, by1 = bbox
+    m = int(math.ceil(cap)) + w + h + total + reach + gap + 8
+    x0, y0 = max(0, bx0 - m), max(0, by0 - m)
+    x1, y1 = min(width, bx1 + 1 + m), min(height, by1 + 1 + m)
+    sub = lab[y0:y1, x0:x1]
+    hc, wc = sub.shape
+    if w > wc or h > hc:
+        return None
+    own = sub == k
+    obj = sub > 0
+    other = obj & ~own
+
+    def dist_to(mask):
+        if not mask.any():
+            return np.full(mask.shape, np.inf, dtype=np.float32)
+        return cv2.distanceTransform((~mask).view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+
+    rect_min = cv2.erode(dist_to(obj), np.ones((h, w), np.uint8), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT,
+                         borderValue=0)[:hc - h + 1, :wc - w + 1]
+    step = max(1, h // _LEADER_GRID)
+    ys, xs = np.nonzero(rect_min >= clear)
+    keep = (ys % step == 0) & (xs % step == 0)
+    ys, xs = ys[keep], xs[keep]
+    if guard is not None and ys.size:
+        gx, gy, gw, gh = guard
+        X, Y = xs + x0, ys + y0
+        sel = ~((X < gx + gw) & (gx < X + w) & (Y < gy + gh) & (gy < Y + h))
+        ys, xs = ys[sel], xs[sel]
+    if ys.size == 0:
+        return None
+    depth = cv2.distanceTransform(own.view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    d_in = inner + math.ceil(half) + 1
+    deep = own & (depth >= min(d_in, float(depth.max())) - _EPS)
+    dy, dx = np.nonzero(deep)
+    pts = np.column_stack([dx + 0.5, dy + 0.5])
+    other_d = dist_to(other)
+    split = own & (other_d <= _SPLIT_LINE_PX)
+    win = {"w": w, "h": h, "cap": cap, "half": half, "total": total, "own": own, "hc": hc, "wc": wc,
+           "x0": x0, "y0": y0, "depth_max": float(depth.max()), "other_d": other_d, "split_d": dist_to(split)}
+
+    def first_clear(got, cand):
+        """got(_leader_lines 값)을 (이웃, 분리선, 바깥 길이) 순서로 보고 _leader_clear 를 지키는 첫 자리."""
+        if got is None:
+            return None
+        sel, S, T, out_len, neigh, over_split = got
+        order = np.lexsort((out_len, np.rint(over_split), np.rint(neigh)))
+        for i in order:
+            c = cand[sel[i]]
+            rect = (int(xs[c] + x0), int(ys[c] + y0), int(w), int(h))
+            p0 = (float(S[i, 0] + x0), float(S[i, 1] + y0))
+            p1 = (float(T[i, 0] + x0), float(T[i, 1] + y0))
+            line = _segment_points(p0, p1)
+            if _leader_clear(rect, line, index, gap, guard, leaders, half, total):
+                box = (min(float(line[:, 0].min()), rect[0]), min(float(line[:, 1].min()), rect[1]),
+                       max(float(line[:, 0].max()), rect[0] + w), max(float(line[:, 1].max()), rect[1] + h))
+                return rect + (int(s),), {"start": p0, "end": p1, "white": white, "black": black, "rect": rect,
+                                          "points": line, "box": box}
+        return None
+
+    # 1) 알약 자리마다 가장 가까운 깊은 점 하나
+    _, iT = cKDTree(pts).query(np.column_stack([xs + w / 2.0, ys + h / 2.0]))
+    found = first_clear(_leader_lines(win, xs, ys, pts[iT]), np.arange(xs.size))
+    if found is not None:
+        return found
+    # 2) 깊은 점 여러 개(VQA-01): 놓은 알약·상자·지시선에 막히지 않는 알약 자리만, 제 조각까지 바깥 길이 상한 안인 것
+    own_min = cv2.erode(dist_to(own), np.ones((h, w), np.uint8), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT,
+                        borderValue=float(np.finfo(np.float32).max))[ys, xs]
+    cand = np.flatnonzero(own_min <= cap + 2.0)
+    cand = np.array([c for c in cand if _leader_rect_free((int(xs[c] + x0), int(ys[c] + y0), int(w), int(h)),
+                                                          index, gap, leaders, half)], dtype=np.int64)
+    if cand.size == 0:
+        return None
+    # 끝점: 깊은 점 전부. _LEADER_TARGETS 개보다 많으면 창 좌표가 g 의 배수인 것만(g = 2, 3, ... 개수가 그 안이 될 때까지)
+    tsel = np.ones(dy.shape, bool)
+    g = 1
+    while np.count_nonzero(tsel) > _LEADER_TARGETS:
+        g += 1
+        tsel = (dy % g == 0) & (dx % g == 0)
+    if not tsel.any():
+        tsel[int(np.argmax(depth[dy, dx]))] = True
+    targets = pts[tsel]
+    forbid = _leader_forbid(win, index, gap, guard, leaders)
+    ci = np.repeat(cand, targets.shape[0])
+    ti = np.tile(np.arange(targets.shape[0]), cand.size)
+    # 알약 가운데에서 끝점까지가 1) 의 길이 상한보다 먼 짝은 처음부터 뺍니다(S 는 알약 가장자리라 그보다 가까움).
+    reach_max = cap + 2.0 * win["depth_max"] + total + 4 + math.hypot(w / 2.0, h / 2.0)
+    far = np.hypot(targets[ti, 0] - (xs[ci] + w / 2.0), targets[ti, 1] - (ys[ci] + h / 2.0)) <= reach_max
+    ci, ti = ci[far], ti[far]
+    parts = []
+    for a in range(0, ci.size, _LEADER_CHUNK):
+        c_, t_ = ci[a:a + _LEADER_CHUNK], ti[a:a + _LEADER_CHUNK]
+        got = _leader_lines(win, xs[c_], ys[c_], targets[t_], forbid)
+        if got is not None:
+            parts.append((c_[got[0]],) + got[1:])
+    if not parts:
+        return None
+    merged = tuple(np.concatenate([p[j] for p in parts]) for j in range(6))
+    return first_clear((np.arange(merged[0].size),) + merged[1:], merged[0])
+
+
+def _leader_rect_free(rect, index, gap, leaders, half):
+    """알약 사각형이 놓은 알약(여유 gap)과 겹치지 않고, 이미 정한 지시선에서 굵기의 절반 + gap 넘게 떨어졌는가."""
+    if index.hits(rect, gap):
+        return False
+    box = (rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3])
+    return not any(_points_rect_gap(ld["points"], rect) <= half + gap
+                   for ld in _leaders_near(leaders, box, half + gap + 1))
+
+
+def _draw_leader(img, leader):
+    """분리 의심 '?' 알약의 지시선을 그립니다(검증 VR-03). leader = (글, 시작점, 끝점, 흰 선, 검은 선, 알약 사각형).
+
+    DESIGN 2.4 의 어휘만 씁니다: 흰 선(OUTLINE_COLORS['normal']) + 그 양쪽 바깥의 검은 선(HALO_COLOR). 새 색은 없습니다.
+    선은 알약 가운데에서 끝점(조각 안 한 점)까지 긋되, 알약 모양(덮임 0.5 이상) 밑 픽셀은 칠하지 않습니다. 그래서 알약
+    가장자리에서 선이 나오고, 알약의 검정 60 % 바탕 밑으로 선이 비치지 않습니다. 끝은 둥급니다(cv2.line).
+    """
+    _, _, end, white, black, rect = leader
+    x, y, w, h = (int(v) for v in rect[:4])
+    cx, cy = x + w / 2.0, y + h / 2.0
+    total = int(white) + 2 * int(black)
+    pad = total + 2
+    height, width = img.shape[:2]
+    lx0, ly0 = max(0, int(math.floor(min(cx, end[0]))) - pad), max(0, int(math.floor(min(cy, end[1]))) - pad)
+    lx1 = min(width, int(math.floor(max(cx, end[0]))) + pad + 1)
+    ly1 = min(height, int(math.floor(max(cy, end[1]))) + pad + 1)
+    if lx0 >= lx1 or ly0 >= ly1:
+        return
+    p0 = (int(math.floor(cx)) - lx0, int(math.floor(cy)) - ly0)
+    p1 = (int(math.floor(end[0])) - lx0, int(math.floor(end[1])) - ly0)
+    black_m = np.zeros((ly1 - ly0, lx1 - lx0), np.uint8)
+    white_m = np.zeros_like(black_m)
+    cv2.line(black_m, p0, p1, 1, total, cv2.LINE_8)
+    cv2.line(white_m, p0, p1, 1, int(white), cv2.LINE_8)
+    under = np.zeros(black_m.shape, bool)
+    cover = _pill_cover(w, h) >= 0.5
+    ux0, uy0 = max(x, lx0), max(y, ly0)
+    ux1, uy1 = min(x + w, lx1), min(y + h, ly1)
+    if ux0 < ux1 and uy0 < uy1:
+        under[uy0 - ly0:uy1 - ly0, ux0 - lx0:ux1 - lx0] = cover[uy0 - y:uy1 - y, ux0 - x:ux1 - x]
+    sub = img[ly0:ly1, lx0:lx1]
+    sub[(black_m > 0) & ~under] = HALO_COLOR
+    sub[(white_m > 0) & ~under] = OUTLINE_COLORS["normal"]
+
+
 def _free_spot_anywhere(shape, size, bbox, index, gap, guard, cell):
     """영상 어디든 놓은 알약·상자와 겹치지 않는 자리 가운데 물체 경계 상자에 가장 가까운 자리 (x, y) 또는 None.
 
-    cell px 칸 격자에 놓은 것(여유 gap 포함)이 걸친 칸을 칠하고, 칸 경계에 맞춘 알약이 덮는 칸이 모두 빈 자리만
-    봅니다(보수적이라 고른 자리는 언제나 비어 있습니다). 'overlay' 상자 밑 물체의 마지막 수단입니다.
+    cell px 칸 격자에 놓은 것(여유 gap 포함)과 정한 지시선(index.lines, 굵기의 절반 + gap + 1 px 둘레)이 걸친 칸을
+    칠하고, 칸 경계에 맞춘 알약이 덮는 칸이 모두 빈 자리만 봅니다(보수적이라 고른 자리는 언제나 비어 있습니다).
+    'overlay' 상자 밑 물체의 마지막 수단입니다.
     """
     H, W = int(shape[0]), int(shape[1])
     w, h = int(size[0]), int(size[1])
@@ -1225,6 +1725,14 @@ def _free_spot_anywhere(shape, size, bbox, index, gap, guard, cell):
         x1, y1 = min(W, x + rw + gap), min(H, y + rh + gap)
         if x0 < x1 and y0 < y1:
             occ[y0 // c:(y1 - 1) // c + 1, x0 // c:(x1 - 1) // c + 1] = 1
+    for pts, half in getattr(index, "lines", ()):          # 정한 지시선(검증 VQA-02). 1 px 더 넓게 칠함
+        r = half + gap + 1
+        lx0 = np.clip(np.floor(pts[:, 0] - r).astype(np.int64), 0, W - 1) // c
+        lx1 = np.clip(np.floor(pts[:, 0] + r).astype(np.int64), 0, W - 1) // c
+        ly0 = np.clip(np.floor(pts[:, 1] - r).astype(np.int64), 0, H - 1) // c
+        ly1 = np.clip(np.floor(pts[:, 1] + r).astype(np.int64), 0, H - 1) // c
+        for a0, a1, b0, b1 in set(zip(lx0.tolist(), lx1.tolist(), ly0.tolist(), ly1.tolist())):
+            occ[b0:b1 + 1, a0:a1 + 1] = 1
     kw, kh = -(-w // c), -(-h // c)
     if kw > cols or kh > rows:
         return None
@@ -1880,7 +2388,7 @@ def _banner_layout(shape, lines):
     return _notice_layout(shape, lines, ())
 
 
-def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None, stats=None):
+def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None, stats=None, suspect_place=None):
     """번호 알약과 뺀 물체 이유 알약의 자리를 정합니다(그리지는 않음). 어떤 두 알약도 겹치지 않습니다.
 
     lab, shapes     : 라벨 영상과 _object_shapes(lab).
@@ -1890,13 +2398,17 @@ def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None
     lay             : 'overlay' 안내 상자의 _notice_layout 값(없으면 None. 'below' 에서는 None 을 넘깁니다).
     stats           : dict 를 주면 'moved'(첫 자리에서 옮긴 수), 'beside'(작아서 물체 밖 옆에 둔 수),
                       'shrunk'(빈자리를 찾으려고 글자를 줄인 수), 'far'(상자 밑 물체를 거리 제한 없이 둔 수),
-                      'unplaced'(빈자리가 없어 빼 버린 알약 글 목록)를 넣습니다.
+                      'unplaced'(빈자리가 없어 빼 버린 알약 글 목록), 'leader'(지시선을 그은 '?' 알약 수),
+                      'suspect_shrunk'(글자가 _suspect_min_font 아래인 '?' 알약 수), 'leaders'([(글, 시작점, 끝점,
+                      흰 선, 검은 선, 알약 사각형)] 지시선, _draw_leader 에 넘김)를 넣습니다.
+    suspect_place   : 분리 의심 '?' 알약 자리 방식('leader'·'inside'·'near', 비공개. None 이면 _SUSPECT_PLACE).
+                      다른 값이면 ValueError 입니다.
 
     1) 첫 자리: 번호 알약은 _number_pill_plan(물체 안 경계에서 가장 먼 픽셀. 물체를 PILL_MAX_COVER, 분리 의심은
        SUSPECT_MAX_COVER 보다 많이 가리면 그 물체의 글자만 줄임), 뺀 물체 이유 알약은 받은 자리입니다.
        분리 의심 '?' 알약은 _suspect_min_font(font_px 의 SUSPECT_MIN_FONT_RATIO) 크기로 물체 가운데에 들지 않으면
-       옮길 알약('move' 또는 'beside')입니다. 3) 에서 _suspect_spot 으로 제 물체 위나 바로 곁(가운데에서 가장 가까운
-       물체가 제 물체)을 찾고, 그 크기에 없으면 3/4·1/2·11 px 로 줄여 찾습니다(자리를 크기보다 먼저, 검증 VI-02).
+       옮길 알약('move' 또는 'beside')입니다. 'leader'·'inside' 에서는 3) 에서 건너뛰고 4) 에서 둡니다. 'near'
+       (VI-02) 에서는 3) 에서 _suspect_spot 으로 제 물체 위나 바로 곁을 찾고, 없으면 3/4·1/2·11 px 로 줄여 찾습니다.
        11 px 에서도 없을 때만 아래 예전 길로 갑니다.
     2) 번호 순서로(뺀 물체 이유 알약은 그 뒤) 첫 자리가 비어 있으면(다른 알약과 알약 사이 여유 gap 안에 들지 않고,
        상자와 상자 둘레 여유 안에 걸리지 않으면) 그대로 둡니다.
@@ -1907,11 +2419,19 @@ def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None
        찾고, 그래도 없으면 물체 안 첫 자리에 11 px(비어 있을 때만), 상자에 가린 물체는 그다음 상자 밖 가장 가까운
        빈자리(_free_spot_anywhere)입니다. 끝까지 없으면 그 알약은 빼고(None)
        stats['unplaced'] 에 남깁니다. 겹쳐 그리는 일은 없습니다.
+    4) 'leader'·'inside' 에서 옮길 분리 의심 '?' 알약은 다른 알약을 모두 둔 뒤 _suspect_place 로 둡니다(깨끗한 자리 →
+       'leader' 이면 빈 배경 + 지시선 → 줄여 가며 조각 안 → VI-02 의 길). 그래서 다른 물체의 번호 알약 자리는 '?'
+       알약 때문에 바뀌지 않습니다. 그래도 자리가 없으면 3) 의 길입니다. 지시선을 정하면 index.add_line 으로 색인에
+       넣습니다. 그래서 뒤에 어느 길(깨끗한 자리·조각 안·VI-02·3) 의 길)로 두는 '?' 알약도 그 지시선에서 굵기의
+       절반 + gap 넘게 떨어집니다(검증 VQA-02).
     사각형은 (x, y, 너비, 높이, 글자 크기)입니다.
     돌려주는 값: (tags [(이유 글, 사각형 또는 None)], pills [(글, 사각형 또는 None, 분리 의심인가)]). 순서는 받은
     순서(tags)와 번호 순서(pills) 그대로입니다.
     """
     shape = lab.shape
+    place = _SUSPECT_PLACE if suspect_place is None else suspect_place
+    if place not in _SUSPECT_PLACES:
+        raise ValueError("suspect_place 는 %s 가운데 하나여야 합니다. 받은 값: %r" % (", ".join(_SUSPECT_PLACES), place))
     reach = style["outline_white"] // 2 + style["outline_black"]     # 윤곽 띠가 물체 밖으로 나온 너비
     gap = max(1, int(style["font_px"]) // 8)                          # 알약 사이 여유(px)
     pill_h = _pill_size("0", int(style["font_px"]))[1]
@@ -1938,7 +2458,8 @@ def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None
         min_font = _suspect_min_font(shape, text, style["font_px"]) if suspect else None
         mode, rect = _number_pill_plan(lab, k, area, text, centre, style["font_px"], limit, min_font)
         items.append({"text": text, "suspect": suspect, "k": k, "limit": limit * area, "mode": mode,
-                      "bbox": _object_bbox(contours), "centre": centre, "rect": rect, "final": None, "area": area})
+                      "bbox": _object_bbox(contours), "centre": centre, "rect": rect, "final": None, "area": area,
+                      "target": min_font})
     n_pills = len(items)
     for tag in tags:
         t, r = tag[0], tuple(tag[1])
@@ -1952,34 +2473,21 @@ def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None
             return True
         return index.hits(rect, gap)
 
-    counts = {"moved": 0, "beside": 0, "shrunk": 0, "far": 0, "unplaced": []}
+    counts = {"moved": 0, "beside": 0, "shrunk": 0, "far": 0, "unplaced": [], "leader": 0, "suspect_shrunk": 0}
+    leaders = []
     # 2) 첫 자리가 비어 있는 알약
     for it in items:
         if it["mode"] == "inside" and not blocked(it["rect"]):
             it["final"] = it["rect"]
             index.add(it["rect"])
-    # 3) 옮길 알약
-    for it in items:
-        if it["final"] is not None:
-            continue
+
+    def place_plain(it):
+        """예전 길: 물체 둘레의 가장 가까운 빈자리 → 글자 줄이기 → 물체 안 11 px → (상자 밑) 상자 밖 → 빼기."""
         text, rect, bbox = it["text"], it["rect"], it["bbox"]
         beside = it["mode"] == "beside"
         f = int(rect[4])
         w, h = int(rect[2]), int(rect[3])
         under = guard is not None and _rects_overlap(rect[:4], guard)
-        if it["suspect"]:
-            # 분리 의심 '?' 알약: 제 물체 위나 바로 곁(가운데가 다른 물체보다 제 물체에 가까움)을 크기보다 먼저
-            # 지킵니다(_suspect_spot, 검증 VI-02). 어느 크기(11 px 까지)에도 그런 자리가 없을 때만(이웃 낟알에 바짝
-            # 둘러싸인 아주 작은 조각) 아래의 예전 길로 갑니다(조각을 가리지 않는 물체 밖 옆 → 줄이기 → 가운데 11 px).
-            final, how = _suspect_spot(lab, it, int(style["font_px"]), index, gap, guard, reach, blocked)
-            if final is not None:
-                it["final"] = final
-                index.add(final)
-                if int(final[4]) < f:
-                    counts["shrunk"] += 1
-                if how == "near":
-                    counts["beside" if final[2] * final[3] > it["area"] else "moved"] += 1
-                continue
         d_min = float(reach + 1) if beside else 0.0
         d_max = d_min + (PILL_UNDER_MOVE_MAX if under else PILL_MOVE_MAX) * h + _outside_guard_reach(bbox, guard)
         limit = 0 if beside else it["limit"]
@@ -2012,13 +2520,56 @@ def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None
                 counts["far"] += 1
         if final is None:
             counts["unplaced"].append(text)
-            continue
+            return
         it["final"] = final
         index.add(final)
         if beside:
             counts["beside"] += 1
         else:
             counts["moved"] += 1
+
+    # 3) 옮길 알약
+    deferred = []
+    for it in items:
+        if it["final"] is not None:
+            continue
+        if it["suspect"]:
+            if place != "near":
+                deferred.append(it)       # (다)·(라): 다른 알약을 모두 둔 뒤 4) 에서 둡니다
+                continue
+            # 'near'(VI-02): 제 물체 위나 바로 곁(가운데가 다른 물체보다 제 물체에 가까움)을 크기보다 먼저
+            # 지킵니다(_suspect_spot). 어느 크기(11 px 까지)에도 그런 자리가 없을 때만(이웃 낟알에 바짝
+            # 둘러싸인 아주 작은 조각) 아래의 예전 길로 갑니다(조각을 가리지 않는 물체 밖 옆 → 줄이기 → 가운데 11 px).
+            final, how = _suspect_spot(lab, it, int(style["font_px"]), index, gap, guard, reach, blocked)
+            if final is not None:
+                it["final"] = final
+                index.add(final)
+                if int(final[4]) < int(it["rect"][4]):
+                    counts["shrunk"] += 1
+                if how == "near":
+                    counts["beside" if final[2] * final[3] > it["area"] else "moved"] += 1
+                continue
+        place_plain(it)
+    # 4) (다)·(라) 분리 의심 '?' 알약(_suspect_place). 다른 알약을 모두 둔 뒤라 지시선이 나중에 둔 알약에 가리지 않고,
+    #    다른 물체의 번호 알약 자리는 '?' 알약 때문에 바뀌지 않습니다. 자리가 없으면 예전 길(place_plain)입니다.
+    for it in deferred:
+        final, how, leader = _suspect_place(lab, it, style, index, gap, guard, reach, blocked, place, leaders)
+        if final is None:
+            place_plain(it)
+            continue
+        it["final"] = final
+        index.add(final)
+        if int(final[4]) < int(it["rect"][4]):
+            counts["shrunk"] += 1
+        if leader is not None:
+            leaders.append(dict(leader, text=it["text"]))
+            # 정한 지시선은 뒤에 어느 길로 두는 '?' 알약에도 장애물입니다(검증 VQA-02: index.hits 가 이 선도 봅니다).
+            index.add_line(leader["points"], (int(leader["white"]) + 2 * int(leader["black"])) / 2.0)
+            counts["leader"] += 1
+        counts["beside" if (how == "near" and final[2] * final[3] > it["area"]) else "moved"] += 1
+    counts["suspect_shrunk"] = sum(1 for it in items[:n_pills] if it["suspect"] and it["final"] is not None
+                                   and int(it["final"][4]) < int(it["target"]))
+    counts["leaders"] = [(ld["text"], ld["start"], ld["end"], ld["white"], ld["black"], ld["rect"]) for ld in leaders]
     if stats is not None:
         stats.update(counts)
     out_pills = [(it["text"], it["final"], it["suspect"]) for it in items[:n_pills]]
@@ -2463,9 +3014,12 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    글자만 줄입니다(11 px 까지, _pill_font_within). 알약이 그 물체를 PILL_MAX_COVER(분리 의심은
                    SUSPECT_MAX_COVER)보다 많이
                    가리면 그 물체의 글자만 줄이고(11 px 까지), 그래도 가리면 물체 바깥 옆에 둡니다. 분리 의심 '?'
-                   알약은 먼저 번호 글자 크기의 3/4(SUSPECT_MIN_FONT_RATIO, 검증 QA-R3-3)로 해 보고, 제 물체 위나
-                   바로 곁(알약 가운데에서 가장 가까운 물체가 제 물체)에 자리가 없으면 줄입니다(검증 VI-02). 어떤 두 알약도
-                   겹치지 않고, 'overlay' 에서는 안내 상자와도 겹치지 않습니다(옮기는 규칙은 아래 '알약 자리').
+                   알약은 번호 글자 크기의 3/4(SUSPECT_MIN_FONT_RATIO, 사용자 결정 QA-R3-3) 이상입니다. 물체 가운데에
+                   들면 물체 안에 둡니다. 들지 않으면 제 물체 곁의 깨끗한 자리(분리선·이웃 낟알을 가리지 않는 자리)에
+                   두고, 그런 자리가 없으면 가까운 빈 배경에 두고 제 물체 안까지 지시선을 긋습니다(검증 VR-03. 정말
+                   자리가 없을 때만 줄임, 모듈 설명 '분리 의심'). 어떤 두 알약도 겹치지 않고, 지시선은 제 알약 말고
+                   어떤 알약과도 닿지 않습니다. 'overlay' 에서는 안내 상자와도 겹치지 않습니다(옮기는 규칙은 아래
+                   '알약 자리').
         flags    : 주의 표시. pipeline 의 'objects' 목록([{'label': 번호, 'flags': ['split', 'edge']}, ...])
                    또는 {번호: ['split', ...]}. 'split'(분리로 생긴 물체), 'edge'(테두리에 닿음)는 윤곽을
                    흰·검 점선으로 그리고 번호 옆에 '!' 를 붙입니다. 'split_suspect'(분리 의심. 예: 세 알·네 알
@@ -2517,7 +3071,10 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    'notice_rows'([(줄 종류, 글)]), 'hidden_cautions', 'hidden_categories', 'notice_font_px',
                    'pills'([(글, (x, y, w, h, 글자 크기), 종류 'tag'|'number'|'suspect')] 그린 알약),
                    'pills_moved', 'pills_beside', 'pills_shrunk', 'pills_far', 'pills_unplaced'(빈자리가 없어
-                   그리지 않은 알약 글 목록. 보통 빈 목록).
+                   그리지 않은 알약 글 목록. 보통 빈 목록), 'pills_leader'(지시선을 그은 '?' 알약 수),
+                   'suspect_shrunk'(글자를 번호 글자의 3/4 아래로 줄인 '?' 알약 수. 정말 자리가 없을 때만),
+                   'leaders'([(글, (x0, y0, x1, y1), 흰 선 굵기, 바깥 검은 선 굵기)] 지시선. (x0, y0) 은 알약
+                   가장자리 쪽 시작, (x1, y1) 은 제 물체 안 끝. 정수 px).
     알약 자리(번호·'!'·'?'·'테두리'·'작음', _place_labels)
         어떤 두 알약도 겹치지 않습니다(알약 사이 여유 max(1, 글자 크기 // 8) px). 물체 안 첫 자리가 다른 알약이나
         'overlay' 상자에 막히면, 물체 경계 상자 둘레에서 PILL_MOVE_MAX × 알약 높이 안의 가장 가까운 빈자리로
@@ -2527,8 +3084,8 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
         info['pills_unplaced'] 에 남깁니다.
 
     그리는 순서: 범주 지도 → 뺀 물체 점선(검은 띠, 흰 칸) → 물체 윤곽(먼저 모든 물체의 검은 띠, 그다음 흰 선·
-    흰 칸. 이웃 물체의 검은 띠가 흰 선을 끊지 않게) → 'overlay' 상자 → 뺀 물체 이유 알약 → 번호 알약 → 분리 의심
-    알약 → 'below' 여백. 윤곽은 물체의 바깥 경계에 걸치는 띠이고, 물체 안의 구멍 둘레는 그리지 않습니다.
+    흰 칸. 이웃 물체의 검은 띠가 흰 선을 끊지 않게) → 'overlay' 상자 → 분리 의심 '?' 알약의 지시선(검은 띠, 그다음
+    흰 선) → 뺀 물체 이유 알약 → 번호 알약 → 분리 의심 알약 → 'below' 여백. 윤곽은 물체의 바깥 경계에 걸치는 띠이고, 물체 안의 구멍 둘레는 그리지 않습니다.
 
     계측값은 이 그림이 아니라 원본 해상도의 라벨에서 잽니다. 이 함수는 어떤 계측값도 바꾸지 않습니다.
 
@@ -2651,6 +3208,9 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
     # 5) 'overlay' 안내 상자(주의 줄 + 범주 이름)
     if area == "overlay" and lay is not None:
         _draw_notice(out, lay)
+    # 5b) 분리 의심 '?' 알약의 지시선(흰 선 + 바깥 검은 선, 검증 VR-03). 알약은 그 위에 그립니다.
+    for leader in stats.get("leaders", []):
+        _draw_leader(out, leader)
 
     # 6) 알약: 뺀 물체 이유 → 번호 → 분리 의심. 알약끼리 겹치지 않고 'overlay' 상자와도 겹치지 않습니다.
     drawn = []
@@ -2687,6 +3247,11 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
             "pills_shrunk": stats.get("shrunk", 0),
             "pills_far": stats.get("far", 0),
             "pills_unplaced": list(stats.get("unplaced", [])),
+            "pills_leader": stats.get("leader", 0),
+            "suspect_shrunk": stats.get("suspect_shrunk", 0),
+            "leaders": [(t, (int(math.floor(p0[0])), int(math.floor(p0[1])), int(math.floor(p1[0])),
+                             int(math.floor(p1[1]))), int(wt), int(bk))
+                        for t, p0, p1, wt, bk, _ in stats.get("leaders", [])],
         })
     return full
 

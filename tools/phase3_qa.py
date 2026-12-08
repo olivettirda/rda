@@ -17,13 +17,15 @@
        QA 그림의 표시는 docs/DESIGN.md 2.4 를 따릅니다(그리는 것은 plantimg.qa.draw_qa 입니다).
        - 흰 실선(바깥에 검은 선) = 잰 물체. 번호 알약의 숫자는 결과표의 물체 번호와 같습니다.
        - 흰·검 점선 + 번호 옆 '!' = 주의 물체(붙은 물체를 나눠 생긴 물체, 영상 테두리에 닿은 물체).
-       - 흰·검 점선 + 번호 옆 '?' = 분리 의심(사용자 결정 D2). '?' 알약 글자는 먼저 번호 글자의 3/4 로 해 보므로
-         (plantimg.qa.SUSPECT_MIN_FONT_RATIO, 검증 QA-R3-3) 물체 가장자리나 바로 곁에 놓일 수 있습니다. 알약 가운데에서
-         가장 가까운 물체는 제 물체이고, 그런 자리가 없으면 글자를 줄입니다(검증 VI-02).
+       - 흰·검 점선 + 번호 옆 '?' = 분리 의심(사용자 결정 D2). '?' 알약 글자는 번호 글자의 3/4 이상입니다
+         (plantimg.qa.SUSPECT_MIN_FONT_RATIO, 사용자 결정 QA-R3-3). 물체 가운데에 들면 물체 안에 놓입니다. 들지
+         않으면 제 물체 곁의 깨끗한 자리(분리선과 이웃 낟알을 가리지 않는 자리)에 놓입니다. 그런 자리가 없으면
+         가까운 빈 배경에 놓이고, 곧은 흰 선(바깥에 검은 선, 지시선)이 알약에서 제 물체 안까지 이어집니다(검증 VR-03,
+         DOC-02). 빈 배경에도 자리가 없을 때만 글자를 줄여 물체 안이나 물체 가장자리·바로 곁에 놓습니다.
        - 가는 점선 상자 + '테두리'·'작음' 알약 = 뺀 물체(재지 않은 물체).
        - 작은 물체이거나 번호가 몰린 곳에서는 번호 알약이 물체 밖 가까이(물체 경계 상자에서 알약 높이의
-         plantimg.qa.PILL_MOVE_MAX 배 안)에 놓일 수 있습니다. 물체와 잇는 선(지시선)은 없습니다(흰·검 선은 이미
-         윤곽과 점선의 뜻이라서. plantimg.qa 의 '알약 자리').
+         plantimg.qa.PILL_MOVE_MAX 배 안)에 놓일 수 있습니다. 이때 물체와 잇는 선(지시선)은 없습니다(흰·검 선은 이미
+         윤곽과 점선의 뜻이라서. plantimg.qa 의 '알약 자리'). 지시선은 위의 '?' 알약에만 씁니다.
        - 사진 아래 흰 여백 = 줄마다 '주의' 라벨 + 이유 한 줄(analyze_image 경고의 banner). 범주 지도를 그리면
          그 아래에 표본색 네모와 범주 이름이 붙습니다. 맨 위에 가는 회색 나눔선이 있습니다(DESIGN 1장 '흑백이
          기본·상자보다 여백'. 사진을 가리지 않습니다).
@@ -44,7 +46,8 @@
        '알림'(사용자 결정 V-D1-01): 근거가 0 인 흐린 테두리 경고는 코어가 level 'info', banner ''(빈 글)로 냅니다.
        이 도구는 level 이 'info' 이고 banner 가 빈 경고(is_alert)를 '알림'으로 다룹니다. QA 그림에는 그리지 않고
        (빈 banner 는 넘기지 않음), 화면 표의 '주의' 칸에도 적지 않으며(notice_names), 사진별 설명 줄에서만
-       '    알림 - <짧은 이름>: <설명>' 으로 씁니다. 범례에 뜻을 한 문장으로 적습니다(ALERT_LEGEND). level 만으로
+       '    알림 - <짧은 이름>: <설명>' 으로 씁니다. 범례에는 이번 실행에 '알림'이 하나라도 있을 때만 두 문장(뜻, 적지 않는 곳)으로
+       적습니다(ALERT_LEGEND, 검증 VI-05. 시범 세 장처럼 '알림'이 없는 실행에서는 적지 않음). level 만으로
        정하지 않습니다: '축척 없음'은 level 'info' 이지만 banner 가 있어 예전처럼 '주의'입니다.
        DESIGN 6장의 '주의'는 "'주의' 글자 라벨 + 이유 한 줄. 화면에만 보이고 산출 파일에는 쓰지 않는다"이고, 이 도구의
        '주의'·'알림' 설명 줄과 표의 '주의' 칸이 이를 따릅니다(CSV 에는 둘 다 쓰지 않음). DESIGN 6장의 '알림'("화면 아래
@@ -156,7 +159,8 @@ WARNING_NAMES = {
 # 이지만 banner 가 있어 '주의'입니다). '알림'은 QA 그림에 주의 줄로 그리지 않고(빈 banner), 화면의 표 '주의' 칸에도
 # 적지 않습니다. 사진별 설명 줄에서만 '주의' 대신 이 라벨로 씁니다.
 ALERT_LABEL = "알림"
-# 범례에 쓰는 '알림'의 뜻(한 문장에 한 뜻, DESIGN 7장). 둘째 문장은 어디에 적지 않는지입니다.
+# 범례에 쓰는 '알림'의 뜻(한 문장에 한 뜻, DESIGN 7장). 둘째 문장은 어디에 적지 않는지입니다. 이번 실행에 '알림'이
+# 하나라도 있을 때만 범례에 넣습니다(legend_lines(alerts=True), 검증 VI-05).
 ALERT_LEGEND = ("  - 사진별 설명 줄의 '%s': 이 사진에서는 근거를 찾지 못한 주의입니다. QA 그림과 표의 '%s' 칸에는 "
                 "적지 않습니다." % (ALERT_LABEL, NOTICE_COLUMN))
 
@@ -1029,30 +1033,39 @@ def list_images(folder):
     return [os.path.join(folder, n) for n in names]
 
 
-def legend_lines():
-    """표준 출력에 낼 'QA 그림 읽는 법' 줄 목록. 그림 규칙(docs/DESIGN.md 2.4, plantimg.qa)과 같은 말을 씁니다."""
+def legend_lines(alerts=False):
+    """표준 출력에 낼 'QA 그림 읽는 법' 줄 목록. 그림 규칙(docs/DESIGN.md 2.4, plantimg.qa)과 같은 말을 씁니다.
+
+    alerts: 이번 실행의 사진별 설명 줄에 '알림'(is_alert)이 하나라도 있었는가. 참일 때만 '알림'의 뜻 줄
+            (ALERT_LEGEND)을 마지막 줄 바로 앞에 넣습니다(검증 VI-05: '알림'이 없는 실행(시범 세 장 등)에서는 화면에
+            없는 라벨을 설명하지 않게). 기본은 거짓입니다. 다른 줄과 순서는 alerts 와 상관없이 같습니다.
+    """
     fold = NOTICE_FOLD.replace("%d", "N")
-    return [
+    lines = [
         "QA 그림 읽는 법",
         "  - 흰 실선(바깥에 검은 선): 잰 물체입니다. 알약 안 숫자는 물체 번호이고 결과표의 번호와 같습니다.",
         "  - 흰·검 점선 + 번호 옆 '%s': 주의 물체입니다. 붙은 물체를 나눠 생긴 물체이거나 영상 테두리에 닿은 "
         "물체입니다." % CAUTION_MARK,
         "  - 흰·검 점선 + 번호 옆 '%s': 분리 의심입니다. 덩어리 가운데에 생긴 낟알 아닌 조각이거나 사방이 다른 "
-        "낟알에 둘러싸인 낟알일 수 있습니다. 그림을 보고 판단해 주십시오. '%s' 알약은 물체 모양이 보이도록 물체 "
-        "가장자리나 바로 곁에 놓일 수 있습니다." % (SUSPECT_MARK, SUSPECT_MARK),
+        "낟알에 둘러싸인 낟알일 수 있습니다. 그림을 보고 판단해 주십시오. '%s' 알약은 물체 안에 들어가면 물체 안에 "
+        "놓입니다. 들어가지 않으면 분리선과 이웃 낟알을 가리지 않는 곳에 놓습니다. 제 물체 곁에 그런 자리가 없으면 "
+        "가까운 빈 배경에 놓고, 곧은 흰 선(바깥에 검은 선)이 알약에서 제 물체 안까지 이어집니다. 이 선은 물체 윤곽이 아닙니다. 빈 배경에도 자리가 "
+        "없을 때만 글자를 줄여 물체 안, 물체 가장자리나 바로 곁에 둡니다." % (SUSPECT_MARK, SUSPECT_MARK),
         "  - 가는 점선 상자 + '%s'·'%s': 뺀 물체입니다(재지 않음). '%s'는 영상 테두리에 닿아서 뺐습니다. '%s'은 "
         "최소 면적보다 작아서 뺐습니다." % (EXCLUDED_TAGS["edge"], EXCLUDED_TAGS["small"], EXCLUDED_TAGS["edge"],
                                         EXCLUDED_TAGS["small"]),
         "  - 작은 물체이거나 번호가 몰린 곳에서는 번호 알약이 물체 밖 가까이(알약 높이의 %g배 안)에 놓일 수 "
-        "있습니다. 물체와 잇는 선(지시선)은 없습니다." % PILL_MOVE_MAX,
+        "있습니다. 이때 물체와 잇는 선(지시선)은 없습니다(지시선은 분리 의심 '%s' 알약에만 씁니다)." % (PILL_MOVE_MAX, SUSPECT_MARK),
         "  - 사진 아래 흰 여백: 줄마다 '%s' 라벨과 이유 한 줄입니다. 범주 지도를 그리면 그 아래에 표본색 네모와 "
         "범주 이름이 붙습니다. 주의가 없는 사진에는 여백이 없습니다." % NOTICE_LABEL,
         "  - " + STRIP_MARGIN_NOTE,                       # 검증 R3C-02(동작은 그대로)
         "  - 주의 줄이 %d개보다 많으면 마지막 줄 '%s'에 그림에 쓰지 못한 주의 수를 적습니다. 내용은 위의 사진별 "
         "주의 설명에 있습니다." % (NOTICE_BELOW_MAX_CAUTIONS, fold),
-        ALERT_LEGEND,
         "  - 값은 그림과 상관없이 잰 그대로입니다. 주의 표시는 값을 바꾸지 않습니다.",
     ]
+    if alerts:
+        lines.insert(len(lines) - 1, ALERT_LEGEND)
+    return lines
 
 
 def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream=None, dpi=None):
@@ -1108,6 +1121,7 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
         say("축척: 사진 파일에 적힌 dpi를 씁니다. dpi가 없는 사진은 px 단위로 냅니다.")
 
     rows, failures = [], []
+    any_alert = False                  # 사진별 설명 줄에 '알림'이 하나라도 있었는가(범례의 ALERT_LEGEND, 검증 VI-05)
     paths = list_images(input_dir)
     if not paths:
         say(NO_IMAGES_NOTE)
@@ -1139,6 +1153,8 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
             say(line)
         for line in extra["warning_lines"]:
             say(line)
+        if extra.get("alert_names"):
+            any_alert = True
 
     csv_path = os.path.join(out_dir, SUMMARY_FILE)
     write_summary_csv(csv_path, rows)
@@ -1148,7 +1164,7 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
     say(SUMMARY_TABLE_NOTE)                    # 표 머리 바로 위(V-06): 결과표가 아니라 QA 점검 기록
     say(format_table(rows))
     say()
-    for line in legend_lines():
+    for line in legend_lines(alerts=any_alert):
         say(line)
     say("걸린 시간(초) = 읽기부터 QA 그림 저장까지, 분석만(초) = analyze_image(분류·분리·계측).")
     say("'%s' 칸은 화면에만 보입니다. 표 파일(CSV)에는 쓰지 않습니다." % NOTICE_COLUMN)

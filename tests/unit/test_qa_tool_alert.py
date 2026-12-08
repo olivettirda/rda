@@ -185,7 +185,7 @@ def test_도구_화면_알림_줄_주의_칸_범례_QA그림_CSV(tmp_path, monke
     assert rows[0]["주의"] == "축척 없음, 분리 의심"
     assert "| 축척 없음, 분리 의심 |" in text
     # 범례에 '알림'의 뜻 한 줄
-    assert tool.ALERT_LEGEND in tool.legend_lines() and tool.ALERT_LEGEND in text
+    assert tool.ALERT_LEGEND in tool.legend_lines(alerts=True) and tool.ALERT_LEGEND in text
     # CSV: 열과 순서는 예전 그대로이고 주의·알림 글을 쓰지 않습니다.
     raw = (out / tool.SUMMARY_FILE).read_bytes().decode("utf-8-sig")
     with open(out / tool.SUMMARY_FILE, encoding="utf-8-sig", newline="") as f:
