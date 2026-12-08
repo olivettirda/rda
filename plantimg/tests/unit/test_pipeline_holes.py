@@ -1,8 +1,13 @@
-"""plantimg.pipeline 의 구멍 처리(3단계): 라벨이 하나뿐인 구멍만 채웁니다.
+"""plantimg.pipeline 의 구멍 처리(3단계).
 
-정의(plantimg/pipeline.py 첫머리): 구멍 = 잡티를 뺀 마스크에서 영상 테두리와 4-연결로 이어지지 않은
-배경 조각. 구멍에 8-이웃으로 맞닿은 물체 픽셀의 라벨(분리선 0 은 빼고)이 하나뿐이면 그 라벨로 채우고,
-둘 이상이거나 없으면 채우지 않습니다. 기대값은 합성 마스크의 정답 픽셀 수와 손으로 그린 라벨에서 옵니다.
+2026-12-08 V-D4-01 부터 separate_objects 의 3) 은 ImageJ 'Include holes' 방식(자기 구멍 흡수 + 테두리 예외 하나,
+plantimg/pipeline.py 첫머리)입니다. 그 규칙으로 기대값을 바꾼 시험에는 위에 한 줄 주석을 달았습니다. 새 규칙만의
+시험은 tests/unit/test_pipeline_holes_imagej.py 에 있습니다.
+
+예전 함수 _process_holes(지우지 않고 둡니다)의 정의: 구멍 = 잡티를 뺀 마스크에서 영상 테두리와 4-연결로 이어지지
+않은 배경 조각. 구멍에 8-이웃으로 맞닿은 물체 픽셀의 라벨(분리선 0 은 빼고)이 하나뿐이면 그 라벨로 채우고,
+둘 이상이거나 없으면 채우지 않습니다. 이 파일의 _process_holes 를 직접 부르는 시험은 그 함수를 봅니다.
+기대값은 합성 마스크의 정답 픽셀 수와 손으로 그린 라벨에서 옵니다.
 """
 
 import math
@@ -49,6 +54,7 @@ def test_반사광_구멍이_있는_한_알은_구멍을_채운다(split):
     assert r["counts"]["holes_filled"] == 0
 
 
+# V-D4-01(ImageJ Include holes 방식, 2026-12-08)로 기대값을 바꿈
 def test_구멍_안의_잡티는_먼저_빠지고_구멍은_채워진다():
     shape = (160, 200)
     grain = ell(shape, 100, 80, 60, 30, 0)
@@ -58,11 +64,14 @@ def test_구멍_안의_잡티는_먼저_빠지고_구멍은_채워진다():
     r = separate_objects((grain & ~hole) | speck, "종자")
     assert areas(r) == [int(grain.sum())]
     assert r["counts"]["specks_removed"] == 1
-    # 최소 면적을 끄면 잡티는 물체로 남고, 구멍은 두 물체에 맞닿으므로 채우지 않습니다.
+    # 최소 면적을 꺼도 잡티는 낟알의 자기 구멍(바깥 윤곽 안)에 있으므로 크기와 상관없이 낟알에 흡수됩니다
+    # (예전 규칙: 잡티가 물체로 남고 구멍은 두 물체에 맞닿아 채우지 않음, [4, 5464]).
     r = separate_objects((grain & ~hole) | speck, "종자", {"min_area_px": 0})
-    assert sorted(areas(r)) == [4, int((grain & ~hole).sum())]
-    assert r["counts"]["holes_between_objects"] == 1
-    assert r["counts"]["holes_between_objects_px"] == int(hole.sum()) - 4
+    assert areas(r) == [int(grain.sum())]
+    assert r["counts"]["absorbed_objects"] == 1 and r["counts"]["absorbed_px"] == 4
+    assert r["counts"]["holes_between_objects"] == 0
+    assert r["counts"]["holes_between_objects_px"] == 0
+    assert r["counts"]["holes_filled"] == 1 and r["counts"]["holes_filled_px"] == int(hole.sum()) - 4
 
 
 def test_분리를_끄면_세_알_사이의_틈은_한_덩어리의_구멍이라_채워진다():
@@ -83,22 +92,29 @@ def test_분리를_끄면_세_알_사이의_틈은_한_덩어리의_구멍이라
 # 고리 안에 든 다른 물체
 # ---------------------------------------------------------------------------
 
+# V-D4-01(ImageJ Include holes 방식, 2026-12-08)로 기대값을 바꿈
 @pytest.mark.parametrize("split", [False, True])
 def test_고리_안의_물체는_바깥_물체에_넣지_않고_따로_센다(split):
+    """이름은 예전 규칙입니다. 지금은 '고리 안의 물체는 고리에 흡수되어 1개'를 확인합니다(V-D4-01, 검증 NOTE-03)."""
+    # 시험 이름은 예전 규칙 그대로 둡니다. 새 규칙(종자 레시피, 구멍 메우기 켬)에서는 고리 안의 물체가 고리의
+    # 자기 구멍에 있으므로 고리에 흡수되고, 고리의 넓이는 바깥 윤곽 안 전체입니다(ImageJ Include holes 와 같음).
+    # 예전 기대값: 물체 2개 [고리 픽셀, 안쪽 물체 픽셀], 고리와 안쪽 물체 사이의 공간은 0.
     shape = (200, 200)
     ring = ell(shape, 100, 100, 60, 60) & ~ell(shape, 100, 100, 45, 45)
     inner = ell(shape, 100, 100, 20, 12, 30)
     inner_hole = ell(shape, 104, 100, 3, 3)           # 안쪽 물체 자신의 구멍(채워져야 함)
     space = ell(shape, 100, 100, 45, 45) & ~inner      # 고리와 안쪽 물체 사이의 공간
     r = separate_objects(ring | (inner & ~inner_hole), "종자", {"split": split})
-    assert r["n_objects"] == 2
-    assert areas(r) == [int(ring.sum()), int(inner.sum())]   # 래스터 순서: 고리가 먼저
-    assert not r["labels"][space].any()
+    assert r["n_objects"] == 1
+    assert areas(r) == [int(ell(shape, 100, 100, 60, 60).sum())]   # 바깥 윤곽 안 전체
+    assert r["labels"][space].all()
     assert r["labels"][inner_hole].all()
-    assert r["counts"]["holes_between_objects_px"] == int(space.sum())
+    assert r["counts"]["holes_between_objects_px"] == 0
+    assert r["counts"]["absorbed_objects"] == 1 and r["counts"]["absorbed_px"] == int((inner & ~inner_hole).sum())
     assert measure_labels(r["labels"]) == measure_objects(r["labels"] > 0)
 
 
+# V-D4-01(ImageJ Include holes 방식, 2026-12-08)로 기대값을 바꿈
 @pytest.mark.parametrize("split", [False, True])
 def test_테두리에_닿은_고리_안의_물체는_가장자리_제외_뒤에도_남는다(split):
     shape = (200, 200)
@@ -108,9 +124,11 @@ def test_테두리에_닿은_고리_안의_물체는_가장자리_제외_뒤에�
     r = separate_objects(ring | inner, "종자", {"split": split})
     assert areas(r) == [int(inner.sum())]
     assert [(e["reason"], e["area_px"]) for e in r["excluded"]] == [("edge", int(ring.sum()))]
-    # 가장자리 제외를 끄면 둘 다 남고, 고리에는 'edge' 표시가 붙고, 고리의 넓이는 고리 픽셀 그대로입니다.
+    # 가장자리 제외를 끄면 ImageJ 와 같이 고리가 안쪽 물체를 흡수해 1개가 되고, 고리에는 'edge' 표시가 붙고,
+    # 넓이는 바깥 윤곽 안 전체입니다(예전 기대값: [(고리 픽셀, ['edge']), (안쪽 물체 픽셀, [])]).
     r = separate_objects(ring | inner, "종자", {"split": split, "exclude_edges": False})
-    assert [(o["area_px"], o["flags"]) for o in r["objects"]] == [(int(ring.sum()), ["edge"]), (int(inner.sum()), [])]
+    outline = ell(shape, 60, 100, 70, 60)
+    assert [(o["area_px"], o["flags"]) for o in r["objects"]] == [(int(outline.sum()), ["edge"])]
 
 
 def test_테두리에_닿은_물체의_자기_구멍은_채운_넓이로_뺀_목록에_적힌다():
@@ -185,8 +203,12 @@ def test_fill_이_거짓이면_판정만_하고_라벨은_바꾸지_않는다():
     assert np.array_equal(labels, before)
 
 
+# V-D4-01(ImageJ Include holes 방식, 2026-12-08)로 기대값을 바꿈
 def test_분리선과_맞닿은_구멍_흐름_전체(monkeypatch):
     # 분리 결과를 손으로 정해 흐름 전체(구멍 → 번호)를 봅니다.
+    # 새 규칙: 왼쪽 조각의 구멍은 분리선(칸 10)을 거쳐 4-연결로 영상 바깥과 이어지므로 왼쪽 조각의 자기 구멍이
+    # 아닙니다(ImageJ 의 Watershed 뒤 Include holes 와 같음). 그래서 메우지 않습니다. 오른쪽 조각 안의 구멍만
+    # 메웁니다. 예전 기대값: [80, 70], holes_filled 2, holes_filled_px 5.
     import plantimg.pipeline as pipeline
 
     mask, drawn = _two_parts_with_line()
@@ -207,17 +229,23 @@ def test_분리선과_맞닿은_구멍_흐름_전체(monkeypatch):
 
     monkeypatch.setattr(pipeline, "split_touching_info", fake_split)
     r = pipeline.separate_objects(mask, "잎", {"split": True, "fill": True, "min_area_px": 0})
-    assert areas(r) == [80, 70]                        # 8 × 10, 7 × 10 (구멍을 채운 넓이)
-    assert r["counts"]["holes_filled"] == 2 and r["counts"]["holes_filled_px"] == 5
+    assert areas(r) == [76, 70]                        # 8 × 10 − 열린 구멍 4, 7 × 10(닫힌 구멍 1 을 채운 넓이)
+    assert r["counts"]["holes_filled"] == 1 and r["counts"]["holes_filled_px"] == 1
+    assert not r["labels"][5:7, 8:10].any()
     assert not r["labels"][2:12, 10].any()
     assert [o["flags"] for o in r["objects"]] == [["split"], ["split"]]
     assert measure_labels(r["labels"]) == measure_objects(r["labels"] > 0)
 
 
+# V-D4-01(ImageJ Include holes 방식, 2026-12-08)로 기대값을 바꿈
 def test_구멍을_채워_첫_픽셀이_앞당겨지면_번호도_래스터_순서로_다시_매긴다(monkeypatch):
+    """이름은 예전 규칙입니다. 지금은 '구멍을 메워도 첫 픽셀이 앞당겨지지 않아 번호가 분리 직후 순서 그대로'를
+    확인합니다(V-D4-01, 검증 NOTE-03)."""
     # 손으로 그린 분리 결과: 오른쪽 조각 B(첫 픽셀 (y1, x7))가 1번, 왼쪽 조각 A(첫 픽셀 (y2, x1))가 2번.
-    # A 의 구멍 (y1, x3) 은 위·옆이 분리선, 아래가 A 뿐이므로 A 로 채워지고, 그러면 A 의 첫 픽셀이
-    # (y1, x3) 이 되어 B 보다 앞섭니다. 최종 번호는 A = 1, B = 2 여야 합니다.
+    # 예전 규칙: A 의 구멍 (y1, x3) 은 위·옆이 분리선, 아래가 A 뿐이므로 A 로 채워지고, A 의 첫 픽셀이 (y1, x3) 이
+    # 되어 최종 번호가 A = 1, B = 2 였습니다.
+    # 새 규칙: 그 구멍은 맨 윗줄 분리선을 거쳐 영상 바깥과 이어지므로(A 의 경계 상자 밖이기도 함) A 의 자기 구멍이
+    # 아니라 메우지 않습니다. 흡수는 첫 픽셀을 앞당기지 않으므로 번호는 분리 직후의 래스터 순서 B = 1, A = 2 입니다.
     import plantimg.pipeline as pipeline
 
     mask = np.zeros((8, 12), dtype=bool)
@@ -240,7 +268,8 @@ def test_구멍을_채워_첫_픽셀이_앞당겨지면_번호도_래스터_순�
     monkeypatch.setattr(pipeline, "split_touching_info", fake_split)
     r = pipeline.separate_objects(mask, "잎", {"split": True, "fill": True, "min_area_px": 0})
     labels = r["labels"]
-    assert labels[1, 3] == 1 and labels[2, 1] == 1 and labels[1, 7] == 2
-    assert [o["area_px"] for o in r["objects"]] == [26, 24]
+    assert labels[1, 3] == 0 and labels[2, 1] == 2 and labels[1, 7] == 1
+    assert [o["area_px"] for o in r["objects"]] == [24, 25]
+    assert r["counts"]["holes_filled"] == 0
     assert [o["siblings"] for o in r["objects"]] == [[2], [1]]
     assert measure_labels(labels) == measure_objects(labels > 0)

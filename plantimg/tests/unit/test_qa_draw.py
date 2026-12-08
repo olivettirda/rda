@@ -326,8 +326,10 @@ def test_input_errors():
 def test_style_scales_with_image_size():
     small = qa_style((400, 600), None)
     big = qa_style((14000, 9900), None)
-    assert small["line"] == 2                    # max(2, round(600 / 1500))
-    assert big["line"] == 9                      # round(14000 / 1500)
+    # 선 굵기 기준(검증 QA-6, 사용자 결정 2026-12-08): 긴 변 1600 px 로 볼 때 흰 선 2 px.
+    # 예전 기대값은 round(긴 변 / 1500) 규칙의 2 와 9 였습니다(9900 × 14000 → 9).
+    assert small["line"] == 2                    # max(2, 반올림(2 × 600 / 1600))
+    assert big["line"] == 18                     # 반올림(2 × 14000 / 1600) = 반올림(17.5)
     assert 10.0 <= small["text_height"] <= 600 / 25.0
     assert big["text_height"] == pytest.approx(14000 / 40.0)
     # 물체가 작으면 선을 가늘게: 지름 30 px → floor(30 / 15) = 2
