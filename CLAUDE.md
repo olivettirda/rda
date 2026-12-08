@@ -24,6 +24,7 @@ ImageJ 대신 쓰는 식물 영상 계측 도구다. 종자·잎·줄기 사진�
 - 사용자의 원본 사진은 읽기만 한다. 결과는 항상 별도 결과 폴더에 쓴다.
 - `tests/fixtures`, `tests/golden`, `samples`는 편집이 차단돼 있다. 기준 테스트가 틀렸다고 판단되면 고치지 말고 실행 출력과 함께 보고한다.
 - 인터넷이 안 되는 PC에서도 돌아가야 한다. 글꼴·스크립트를 CDN에서 불러오지 않는다.
+- 이 프로젝트는 olivettirda/rda 저장소의 `plantimg/` 폴더에도 들어간다. 이 폴더 안에서는 rda 루트의 웹앱 디자인 규칙(CLAUDE.md의 DMRT 색, `.claude/rules/dmrt-style.md`의 그라데이션·Google Fonts)을 쓰지 않고 `docs/DESIGN.md`를 따른다. 확인 명령은 이 폴더에서 돌린다.
 
 ## 일하는 방식
 - `docs/PROMPTS.md`의 단계 순서를 따른다. 한 단계가 끝나면 실행한 명령과 출력(증거)을 보여 주고 커밋한다.
