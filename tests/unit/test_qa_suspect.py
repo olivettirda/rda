@@ -176,7 +176,7 @@ def test_suspect_label_is_not_hidden_by_notice_box():
     lay = qa._notice_layout(shape, [banner])
     x0, y0, x1, y1 = lay["box"]
     assert x0 < 200 < x1 and y0 < 40 < y1                      # 이 장면에서는 상자가 실제로 의심 물체를 덮습니다
-    both = draw_qa(rgb, labels, flags=flags, banner=banner)
+    both = draw_qa(rgb, labels, flags=flags, banner=banner, notice_area="overlay")
     shapes = qa._object_shapes(labels)
     style = qa_style(shape, 2.0 * np.sqrt(np.median([a for *_, a in shapes]) / np.pi))
     _, pills = qa._place_labels(labels, shapes, qa._flags_by_label(flags), True, style, (), lay)
@@ -189,7 +189,7 @@ def test_suspect_label_is_not_hidden_by_notice_box():
     gx, gy = x + (w - gw) // 2, y + (h - gh) // 2
     assert (mask == 255).sum() > 10
     assert np.all(both[gy:gy + gh, gx:gx + gw][mask == 255] == 255)
-    alone = draw_qa(rgb, np.zeros_like(labels), banner=banner)
+    alone = draw_qa(rgb, np.zeros_like(labels), banner=banner, notice_area="overlay")
     inside = np.zeros(shape, dtype=bool)
     inside[y0:y1, x0:x1] = True
     white = lambda img: np.all(img == 255, axis=2) & inside

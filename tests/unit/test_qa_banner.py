@@ -70,7 +70,7 @@ def test_banner_is_drawn_in_top_left_notice_box_in_banner_colour():
     assert tuple(BANNER_COLOR) == (255, 255, 255)          # 흰 글자(예전 노랑이 아님)
     rgb, labels = scene()
     plain = draw_qa(rgb, labels)
-    out = draw_qa(rgb, labels, banner=NO_SCALE)
+    out = draw_qa(rgb, labels, banner=NO_SCALE, notice_area="overlay")
     lay = layout([NO_SCALE])
     x0, y0, x1, y1 = lay["box"]
     # 상자는 왼쪽 위 여백 자리에서 시작하고, 영상 높이의 BANNER_TARGET_HEIGHT_FRACTION 안에 듭니다.
@@ -97,7 +97,7 @@ def test_notice_label_is_semibold_and_reason_is_regular():
     from plantimg import qa
     shape_rgb = np.zeros(SHAPE + (3,), dtype=np.uint8)
     lines = [NO_SCALE, "분리 의심 1개(?)"]
-    out = draw_qa(shape_rgb, np.zeros(SHAPE, dtype=np.int32), banner=lines)
+    out = draw_qa(shape_rgb, np.zeros(SHAPE, dtype=np.int32), banner=lines, notice_area="overlay")
     lay = layout(lines)
     assert [r["kind"] for r in lay["rows"]] == ["label", "label"]
     assert [r["text"] for r in lay["rows"]] == lines
@@ -119,8 +119,8 @@ def test_notice_label_is_semibold_and_reason_is_regular():
 
 def test_two_banner_lines_are_stacked():
     rgb, labels = scene()
-    one = draw_qa(rgb, labels, banner=["축척 없음"])
-    two = draw_qa(rgb, labels, banner=["축척 없음", "둘째 줄"])
+    one = draw_qa(rgb, labels, banner=["축척 없음"], notice_area="overlay")
+    two = draw_qa(rgb, labels, banner=["축척 없음", "둘째 줄"], notice_area="overlay")
     white_one = np.nonzero(one[:140].min(axis=2) >= 200)[0]        # 물체 윤곽(149 행부터)은 빼고 봅니다
     white_two = np.nonzero(two[:140].min(axis=2) >= 200)[0]
     assert white_two.max() > white_one.max()
@@ -139,7 +139,7 @@ def test_empty_banner_leaves_picture_unchanged(banner):
 @pytest.mark.parametrize("banner", ["축척 없음", ["OK", "–"], "NO SCALE - values in px", NO_SCALE])
 def test_korean_and_ascii_banner_is_accepted(banner):
     rgb, labels = scene()
-    out = draw_qa(rgb, labels, banner=banner)
+    out = draw_qa(rgb, labels, banner=banner, notice_area="overlay")
     assert (out[:140].min(axis=2) >= 200).any()
 
 
@@ -227,15 +227,21 @@ def test_same_stem_different_extension_is_not_overwritten(tmp_path):
     assert [r["물체 수"] for r in rows] == [1, 2]
     qa_files = sorted(p.name for p in out.iterdir() if p.suffix == ".jpg")
     assert qa_files == ["낟알_png_QA.jpg", "낟알_tif_QA.jpg"]
-    assert read_image(str(out / "낟알_png_QA.jpg")).shape == (160, 200, 3)
-    assert read_image(str(out / "낟알_tif_QA.jpg")).shape == (160, 360, 3)
+    # 두 사진 모두 dpi 가 없어 '축척 없음' 주의 줄이 사진 아래 흰 여백에 붙습니다(높이는 qa.notice_height).
+    # 너비가 달라 여백 높이도 다를 수 있으므로 사진마다 셉니다. 사진 부분 크기(160 × 너비)로 두 그림을 가립니다.
+    from plantimg import qa
+    m1, m2 = qa.notice_height((160, 200), [NO_SCALE]), qa.notice_height((160, 360), [NO_SCALE])
+    assert m1 > 0 and m2 > 0
+    assert read_image(str(out / "낟알_png_QA.jpg")).shape == (160 + m1, 200, 3)
+    assert read_image(str(out / "낟알_tif_QA.jpg")).shape == (160 + m2, 360, 3)
     text = stream.getvalue()
     assert "낟알.png → 낟알_png_QA.jpg" in text and "낟알.tif → 낟알_tif_QA.jpg" in text
 
 
 def test_tool_writes_no_scale_banner_only_when_scale_is_missing(tmp_path, monkeypatch):
     """도구(tools/phase3_qa.py)는 축척이 없을 때 pipeline 의 '축척 없음' 이유 한 줄을 그대로 draw_qa 에 넘기고,
-    draw_qa 는 그것을 왼쪽 위 안내 상자 안에만 그립니다. dpi 가 있는 사진에는 주의 줄이 없습니다."""
+    draw_qa 는 그것을 사진 아래 흰 여백(notice_area='below')에만 씁니다. 사진 부분은 주의 없이 그린 그림과 픽셀까지
+    같습니다(예전 왼쪽 위 상자처럼 물체를 가리지 않음). dpi 가 있는 사진에는 주의 줄도 여백도 없습니다."""
     from plantimg import pipeline, qa
     assert tool.NO_SCALE_BANNER is pipeline.NO_SCALE_BANNER == NO_SCALE    # 두 곳에 다른 글이 생기지 않게
     seen = []
@@ -243,8 +249,8 @@ def test_tool_writes_no_scale_banner_only_when_scale_is_missing(tmp_path, monkey
 
     def spy(*args, **kwargs):
         out = real(*args, **kwargs)
-        plain = real(*args, **dict(kwargs, banner=None))
-        seen.append((kwargs.get("banner"), out, plain))
+        plain = real(*args, **dict(kwargs, banner=None, info=None))
+        seen.append((kwargs.get("banner"), kwargs.get("notice_area"), out, plain))
         return out
 
     monkeypatch.setattr(tool, "draw_qa", spy)
@@ -252,20 +258,28 @@ def test_tool_writes_no_scale_banner_only_when_scale_is_missing(tmp_path, monkey
     src.mkdir()
     write_image(str(src / "dpi 없음.png"), grain_image(1))
     tool.run(str(src), str(tmp_path / "결과"), recipe="종자", split=False, stream=io.StringIO())
-    assert [b for b, _, _ in seen] == [[NO_SCALE]]
-    _, out, plain = seen[0]
-    changed = (out != plain).any(axis=2)
-    assert changed.any()                                              # 주의 줄을 실제로 그림
-    x0, y0, x1, y1 = qa._banner_layout(out.shape[:2], [NO_SCALE])["box"]
-    inside = np.zeros_like(changed)
-    inside[y0:y1, x0:x1] = True
-    assert not (changed & ~inside).any()                              # 상자 밖은 그대로
+    assert [(b, a) for b, a, _, _ in seen] == [([NO_SCALE], "below")]
+    _, _, out, plain = seen[0]
+    h, w = plain.shape[:2]
+    assert (h, w) == (160, 200)
+    margin = qa.notice_height((h, w), [NO_SCALE])
+    assert margin > 0 and out.shape == (h + margin, w, 3)
+    np.testing.assert_array_equal(out[:h], plain)                       # 사진 부분은 그대로(상자 없음)
+    below = out[h:]
+    assert (below.max(axis=2) < 128).sum() > 30                         # 여백에 '주의' + 이유(짙은 글자)
+    assert (below.reshape(-1, 3) == qa.NOTICE_BG_COLOR).all(axis=1).mean() > 0.7
+    # 예전 'overlay' 로 그렸다면 상자가 사진을 덮었을 자리도 그대로입니다.
+    x0, y0, x1, y1 = qa._banner_layout((h, w), [NO_SCALE])["box"]
+    np.testing.assert_array_equal(out[y0:y1, x0:x1], plain[y0:y1, x0:x1])
 
-    # dpi 가 있는 사진은 주의 줄 없음
+    # dpi 가 있는 사진은 주의 줄 없음(여백도 없음)
     seen.clear()
     src2 = tmp_path / "입력2"
     src2.mkdir()
     write_image(str(src2 / "600dpi.png"), grain_image(1))
     tool._add_png_dpi(str(src2 / "600dpi.png"), 600)
     tool.run(str(src2), str(tmp_path / "결과2"), recipe="종자", split=False, stream=io.StringIO())
-    assert [b for b, _, _ in seen] == [None]
+    assert [(b, a) for b, a, _, _ in seen] == [(None, "below")]
+    _, _, out, plain = seen[0]
+    assert out.shape == plain.shape == (160, 200, 3)
+    np.testing.assert_array_equal(out, plain)

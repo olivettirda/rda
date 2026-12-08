@@ -102,6 +102,8 @@ def test_suspect_pill_on_light_sample_colour_map_is_readable():
     style = qa.qa_style(shape, 2.0 * math.sqrt(100 * 100 / math.pi))
     out = qa.draw_qa(rgb, labels, flags={1: ["split", qa.SUSPECT_FLAG]}, category_labels=(labels > 0).astype(np.int32),
                      category_names=["배경", "낟알"], category_colors={"낟알": sample})
+    assert out.shape[0] > shape[0]                       # 기본 'below': 범주 이름 줄은 사진 아래 여백에 씁니다.
+    out = out[:shape[0]]                                 # 위 H 줄은 사진 좌표 그대로입니다.
     text = "1" + qa.SUSPECT_MARK
     pill, full, glyph, touched = pill_parts(shape, labels, 1, text, style["font_px"])
     bg = tuple(int(v) for v in half_up(np.asarray(sample) * (1.0 - qa.LABEL_BG_ALPHA)))
@@ -133,7 +135,8 @@ def test_notice_box_on_grey_darkens_only_inside_box():
              "분리 의심 1개(?)", "축척 없음: 길이·면적이 px 단위입니다"]
     shape = (1100, 1600)
     lay = qa._banner_layout(shape, lines)
-    out = qa.draw_qa(np.full(shape + (3,), GREY, dtype=np.uint8), np.zeros(shape, dtype=np.int32), banner=lines)
+    out = qa.draw_qa(np.full(shape + (3,), GREY, dtype=np.uint8), np.zeros(shape, dtype=np.int32), banner=lines,
+                     notice_area="overlay")
     x0, y0, x1, y1 = lay["box"]
     outside = np.ones(shape, dtype=bool)
     outside[y0:y1, x0:x1] = False
@@ -150,7 +153,8 @@ def test_notice_box_on_white_has_contrast():
     shape = (1500, 2000)
     line = "축척 없음: 길이·면적이 px 단위입니다"
     lay = qa._banner_layout(shape, [line])
-    out = qa.draw_qa(np.full(shape + (3,), LIGHT, dtype=np.uint8), np.zeros(shape, dtype=np.int32), banner=line)
+    out = qa.draw_qa(np.full(shape + (3,), LIGHT, dtype=np.uint8), np.zeros(shape, dtype=np.int32), banner=line,
+                     notice_area="overlay")
     x0, y0, x1, y1 = lay["box"]
     r = lay["radius"]
     assert np.all(out[y0 + r:y1 - r, x0:x0 + lay["pad_x"] - 1] == 99)
@@ -165,12 +169,19 @@ def test_number_pill_at_image_edge_is_moved_inside_and_fully_visible():
     labels = np.zeros(shape, dtype=np.int32)
     labels[0:6, :] = 1
     style = qa.qa_style(shape, 2.0 * math.sqrt(6 * 600 / math.pi))
-    out = qa.draw_qa(rgb, labels, flags={1: ["edge"]})
+    info = {}
+    out = qa.draw_qa(rgb, labels, flags={1: ["edge"]}, info=info)
     text = "1" + qa.CAUTION_MARK
-    pill, full, glyph, touched = pill_parts(shape, labels, 1, text, style["font_px"])
+    # 띠가 6 px 로 11 px 알약(높이 14 px)보다도 얇으므로, 알약 높이를 물체 짧은 축 이하로 묶는 규칙(검증 QA-R3-2)에
+    # 따라 글자는 하한 11 px 입니다(예전에는 물체 지름 기준 24 px, 알약 높이 30 px 가 6 px 띠를 덮었음).
+    (drawn_text, rect, _), = info["pills"]
+    font_px = rect[4]
+    assert drawn_text == text and style["font_px"] == 24 and font_px == qa.MIN_FONT_PX
+    pill, full, glyph, touched = pill_parts(shape, labels, 1, text, font_px)
     ys = np.nonzero(pill)[0]
     assert ys.min() == 0                                  # 위끝에 붙여 영상 안으로 옮김
-    glyph_mask, _, _ = qa._text_ink(text, style["font_px"], 600)
+    assert (int(rect[0]), int(rect[1])) == (int(np.nonzero(pill)[1].min()), 0)
+    glyph_mask, _, _ = qa._text_ink(text, font_px, 600)
     assert glyph.sum() == int((glyph_mask == 255).sum())  # 글자 전체가 영상 안
     assert np.all(out[glyph] == 255)
     # 알약이 다 덮은 곳에서 255 인 픽셀은 글자뿐입니다(그 아래 흰 윤곽 띠도 알약이 덮음).

@@ -7,6 +7,8 @@
 - 주의 물체는 같은 띠에서 흰 칸과 검은 칸이 번갈아 나옵니다(색으로 구분하지 않음).
 """
 
+import math
+
 import numpy as np
 import pytest
 from scipy import ndimage
@@ -237,7 +239,8 @@ def category_scene():
 
 def test_category_map_paints_sample_colour_as_is_by_default():
     rgb, labels, cat, names = category_scene()
-    out = draw_qa(rgb, labels, category_labels=cat, category_names=names, category_colors={"A": (0, 255, 0)})
+    out = draw_qa(rgb, labels, category_labels=cat, category_names=names, category_colors={"A": (0, 255, 0)},
+                  notice_area="overlay")
     assert colour(out, (0, 255, 0))[cat == 1].all()                     # 표본색 그대로(불투명)
     b = cat == 2
     mean_b = [int(np.floor(rgb[b][:, ch].astype(np.int64).sum() / b.sum() + 0.5)) for ch in range(3)]
@@ -253,7 +256,7 @@ def test_category_map_paints_sample_colour_as_is_by_default():
 def test_category_alpha_blend_and_zero():
     rgb, labels, cat, names = category_scene()
     out = draw_qa(rgb, labels, category_labels=cat, category_names=names,
-                  category_colors={"A": (0, 255, 0)}, alpha=0.25)
+                  category_colors={"A": (0, 255, 0)}, alpha=0.25, notice_area="overlay")
     sel = cat == 1
     want = np.rint(rgb[sel].astype(np.float64) * 0.75 + np.array([0, 255, 0]) * 0.25).astype(np.uint8)
     np.testing.assert_array_equal(out[sel], want)                       # 손계산: round(원본 × 0.75 + 색 × 0.25)
@@ -269,7 +272,8 @@ def test_category_alpha_blend_and_zero():
 def test_category_without_pixels_or_colour_is_skipped_and_background_names():
     rgb, labels, cat, _ = category_scene()
     names = ["흙", "A", "B", "빈 범주"]
-    out = draw_qa(rgb, labels, category_labels=cat, category_names=names, category_background="흙")
+    out = draw_qa(rgb, labels, category_labels=cat, category_names=names, category_background="흙",
+                  notice_area="overlay")
     keep = cat == 0
     keep[:80, :] = False
     np.testing.assert_array_equal(out[keep], rgb[keep])                 # '흙' 을 배경으로 봄
@@ -482,7 +486,8 @@ def box_scene():
 
 
 def planned(labels, flags, numbers, excluded, banner):
-    """draw_qa 와 같은 규칙으로 정한 알약 자리 (뺀 물체 이유 알약, 번호 알약)와 안내 상자 배치."""
+    """draw_qa(notice_area='overlay') 와 같은 규칙으로 정한 알약 자리 (뺀 물체 이유 알약, 번호 알약)와 안내 상자
+    배치. 뺀 물체 이유 알약에는 draw_qa 처럼 뺀 물체 경계 상자(옮길 때의 기준)를 셋째 원소로 넘깁니다."""
     from plantimg import qa
     shapes = qa._object_shapes(labels)
     style = qa_style(labels.shape, 2 * np.sqrt(np.median([a for *_, a in shapes]) / np.pi))
@@ -495,8 +500,9 @@ def planned(labels, flags, numbers, excluded, banner):
         tag = EXCLUDED_TAGS[item["reason"]]
         tw, th, _ = qa._pill_size(tag, style["tag_font_px"])
         corner = (max(0, x - pad) + pad, max(0, y - pad) + pad)
+        w, h = item["bbox"][2:]
         tags.append((tag, qa._pill_rect(labels.shape, tag, (corner[0] + tw / 2.0, corner[1] + th / 2.0),
-                                         style["tag_font_px"])))
+                                         style["tag_font_px"]), (x, y, x + w - 1, y + h - 1)))
     tags, pills = qa._place_labels(labels, shapes, qa._flags_by_label(flags), numbers, style, tags, lay)
     return lay, tags + [(t, r) for t, r, _ in pills]
 
@@ -510,7 +516,8 @@ def test_pills_are_moved_off_the_notice_box_and_inks_do_not_overlap(numbers):
     assert (labels[y0:y1, x0:x1] == 1).any() and (labels[y0:y1, x0:x1] == 2).any()    # 상자가 물체를 덮는 장면
     texts = [t for t, _ in items]
     assert texts == (["테두리", "1", "2!", "3"] if numbers else ["테두리", "!"])
-    out = draw_qa(rgb, labels, numbers=numbers, flags=flags, excluded=excluded, banner=NO_SCALE)
+    out = draw_qa(rgb, labels, numbers=numbers, flags=flags, excluded=excluded, banner=NO_SCALE,
+                  notice_area="overlay")
     for text, (x, y, w, h, f) in items:
         assert not qa._rects_overlap((x, y, w, h), (x0, y0, x1 - x0, y1 - y0)), text
         assert 0 <= x and x + w <= labels.shape[1] and 0 <= y and y + h <= labels.shape[0]
@@ -519,13 +526,23 @@ def test_pills_are_moved_off_the_notice_box_and_inks_do_not_overlap(numbers):
         gx, gy = x + (w - gw) // 2, y + (h - gh) // 2
         assert np.all(out[gy:gy + gh, gx:gx + gw][mask == 255] == 255), text      # 알약 글자는 다 보임
     # 상자 안에서 255 인 픽셀은 상자 글자뿐입니다(물체가 없는 같은 바탕에 상자만 그린 것과 같음).
-    alone = draw_qa(np.full_like(rgb, 245), np.zeros_like(labels), banner=NO_SCALE)
+    alone = draw_qa(np.full_like(rgb, 245), np.zeros_like(labels), banner=NO_SCALE, notice_area="overlay")
     inside = np.zeros(labels.shape, dtype=bool)
     inside[y0:y1, x0:x1] = True
     np.testing.assert_array_equal(colour(out, WHITE) & inside, colour(alone, WHITE) & inside)
-    # 옮긴 알약은 상자 바로 아래에 있고, 1번·2번 알약은 자기 물체와 같은 x 자리입니다.
+    # 옮긴 알약은 자기 물체 가까이 있습니다: 알약과 물체 경계 상자 사이 빈칸이 상자 바깥까지의 거리 +
+    # PILL_UNDER_MOVE_MAX × 알약 높이 이하. 다 가린 1번은 상자 바로 아래 같은 x 자리, 오른쪽 끝이 상자 밖으로
+    # 나온 2번은 상자 오른쪽의 보이는 부분 옆(빈칸 0)입니다.
+    gap_box = qa._box_gap(lay)
     for text, (x, y, w, h, f) in items:
         if text in ("1", "2!", "!"):
             k = int(text[0]) if numbers else 2
-            xs = np.nonzero(labels == k)[1]
-            assert xs.min() <= x + w / 2.0 <= xs.max() and y1 <= y <= y1 + 3 * lay["margin"]
+            ys, xs = np.nonzero(labels == k)
+            dx = max(0, xs.min() - (x + w), x - (xs.max() + 1))
+            dy = max(0, ys.min() - (y + h), y - (ys.max() + 1))
+            outside = min(y1 + gap_box - ys.min(), x1 + gap_box - xs.min())     # 상자(와 여유) 바깥까지
+            assert math.hypot(dx, dy) <= outside + qa.PILL_UNDER_MOVE_MAX * h, text
+            if k == 1:
+                assert xs.min() <= x + w / 2.0 <= xs.max() and y1 <= y <= y1 + 3 * lay["margin"]
+            else:
+                assert x >= x1 + gap_box and math.hypot(dx, dy) == 0

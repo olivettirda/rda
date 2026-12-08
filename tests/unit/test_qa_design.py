@@ -42,10 +42,32 @@ def busy_scene(shape=(600, 800), value=128):
     return rgb, labels, flags, excluded, banner
 
 
+def on_token_blend(pixels, tokens):
+    """각 픽셀이 흰 바탕(--bg)과 토큰 색 하나를 섞은 값(글자 가장자리의 부드러운 경계 포함)인지. 허용 오차 1."""
+    px = pixels.reshape(-1, 3).astype(np.float64)
+    ok = np.zeros(len(px), dtype=bool)
+    bg = np.asarray(colors.hex_to_rgb(colors.BG), dtype=np.float64)
+    for token in tokens:
+        c = np.asarray(colors.hex_to_rgb(token), dtype=np.float64)
+        a = np.clip((bg[0] - px[:, 0]) / (bg[0] - c[0]), 0.0, 1.0)      # 섞은 비율(빨강 채널로 셈)
+        expect = bg[None, :] * (1.0 - a[:, None]) + c[None, :] * a[:, None]
+        ok |= np.all(np.abs(px - expect) <= 1.0 + 1e-9, axis=1)
+    return ok
+
+
+@pytest.mark.parametrize("notice_area", ["overlay", "below"])
 @pytest.mark.parametrize("numbers", [True, False])
-def test_marks_on_grey_photo_are_achromatic(numbers):
+def test_marks_on_grey_photo_are_achromatic(numbers, notice_area):
     rgb, labels, flags, excluded, banner = busy_scene()
-    out = draw_qa(rgb, labels, numbers=numbers, flags=flags, excluded=excluded, banner=banner)
+    out = draw_qa(rgb, labels, numbers=numbers, flags=flags, excluded=excluded, banner=banner, notice_area=notice_area)
+    if notice_area == "below":
+        # 사진 아래 여백: 화면 토큰(--bg 바탕, --text 글자, --separator 나눔선)만 씁니다. 노랑·주황·틸블루 없음.
+        assert out.shape[0] > rgb.shape[0]
+        margin = out[rgb.shape[0]:]
+        assert on_token_blend(margin, (colors.TEXT, colors.TEXT_SECONDARY, colors.SEPARATOR)).all()
+        assert (margin[..., 0] <= 100).sum() > 50                       # 어두운 글자가 실제로 쓰였습니다
+        assert np.all(margin[0] == np.asarray(colors.hex_to_rgb(colors.SEPARATOR), dtype=np.uint8))
+        out = out[:rgb.shape[0]]
     changed = np.any(out != rgb, axis=2)
     assert changed.sum() > 1000
     assert np.all(out[..., 0] == out[..., 1]) and np.all(out[..., 1] == out[..., 2])
@@ -71,13 +93,20 @@ def test_sample_colour_map_only_mixes_sample_with_white_and_black():
 
 
 def test_qa_module_takes_colours_only_from_photo_constants():
-    """qa.py 는 plantimg.colors 의 사진용 상수(PHOTO_*)만 씁니다. 틸블루(선택 표시·강조색)는 쓰지 않습니다."""
+    """qa.py 는 plantimg.colors 의 사진용 상수(PHOTO_*)와, 사진 아래 여백('below')에 쓰는 화면 토큰 넷(--bg,
+    --text, --text-secondary, --separator)만 씁니다. 틸블루(선택 표시·강조색)와 영역 표시 색은 쓰지 않습니다."""
     path = os.path.join(ROOT, "plantimg", "qa.py")
     tree = ast.parse(open(path, encoding="utf-8").read())
     used = {node.attr for node in ast.walk(tree)
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "_colors"}
-    assert used and all(name.startswith("PHOTO_") for name in used), used
+    margin_tokens = {"BG", "TEXT", "TEXT_SECONDARY", "SEPARATOR", "hex_to_rgb"}
+    assert used and all(name.startswith("PHOTO_") or name in margin_tokens for name in used), used
     assert not used & {"PHOTO_SELECTED", "PHOTO_SELECTED_OUTER", "PHOTO_REGION_FILL", "PHOTO_REGION_LINE"}
+    assert not {name for name in used if "ACCENT" in name}
+    assert qa.NOTICE_BG_COLOR == colors.hex_to_rgb(colors.BG)
+    assert qa.NOTICE_TEXT_COLOR == colors.hex_to_rgb(colors.TEXT)
+    assert qa.NOTICE_SECONDARY_COLOR == colors.hex_to_rgb(colors.TEXT_SECONDARY)
+    assert qa.NOTICE_RULE_COLOR == colors.hex_to_rgb(colors.SEPARATOR)
     for value in (qa.TEXT_COLOR, qa.BANNER_COLOR, qa.SUSPECT_COLOR, qa.EXCLUDED_COLOR, qa.HALO_COLOR,
                   qa.LABEL_BG_COLOR, *qa.OUTLINE_COLORS.values()):
         assert len(set(value)) == 1                # 흰색 또는 검정(무채색)
@@ -104,6 +133,9 @@ def test_no_text_is_smaller_than_min_font_px(monkeypatch):
     draw_qa(rgb, labels, flags={1: ["edge"], 2: [qa.SUSPECT_FLAG]},
             excluded=[{"reason": "small", "bbox": [60, 5, 3, 3]}], banner=["축척 없음", "둘째", "셋째", "넷째", "다섯째"],
             category_labels=cat, category_names=["배경", "낟알"])
+    draw_qa(rgb, labels, flags={1: ["edge"], 2: [qa.SUSPECT_FLAG]},
+            excluded=[{"reason": "small", "bbox": [60, 5, 3, 3]}], banner=["축척 없음", "둘째", "셋째", "넷째", "다섯째"],
+            category_labels=cat, category_names=["배경", "낟알"], notice_area="overlay")
     draw_qa(rgb, labels, numbers=False, flags={1: ["edge"]})
     qa._text_ink.cache_clear()
     qa._text_width.cache_clear()

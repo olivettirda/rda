@@ -5,10 +5,13 @@
   가리지 않습니다. N 은 그림에 쓰지 못한 주의 수입니다. 첫 주의('축척 없음' 이 오는 자리)는 언제나 남깁니다
   (너무 길면 끝을 '…' 로 줄임).
 - 범주 이름 줄과 주의 줄을 합친 상자는 영상 높이의 BANNER_MAX_HEIGHT_FRACTION 안에 둡니다. 범주 이름 줄을
-  '외 N건' 줄보다 먼저 잡고(칠한 색마다 이름이 있어야 함, DESIGN 1장·2.4), 그래도 넘치면 범주 이름을
+  둘째 주의 줄보다 먼저 잡고(칠한 색마다 이름이 있어야 함, DESIGN 1장·2.4), 그래도 넘치면 범주 이름을
   CATEGORY_FOLD('외 N개 범주는 칠하지 않았습니다')로 접고 그 범주는 칠하지 않습니다(검증 QA-4).
-- 상자는 언제나 영상 안에 들고 글자가 잘리지 않습니다(검증 QA-5). 한 줄짜리 상자도 높이 비율을 넘는 아주 낮은
-  영상(높이 112 px 미만)에서는 첫 주의 한 줄만 씁니다.
+- 접은 줄('외 N건', CATEGORY_FOLD)은 숨긴 것이 있으면 언제나 보입니다(3차 검증 NEW-3: 작은 영상에서 접은 줄이
+  말없이 빠졌음). 첫 주의 + 접은 줄 + 범주 줄(또는 범주 접은 줄)이 높이 비율 안에 들지 않으면 그 줄들이 들어갈
+  만큼만 상자를 키웁니다. 좁은 영상에서는 여백을 줄인 배치(tight)로 다시 해 보고, 그래도 영상 안에 들지 않을
+  때만 상자를 그리지 않으며 'drawn' False 로 알립니다(그때는 범주도 칠하지 않음).
+- 상자는 언제나 영상 안에 들고 글자가 잘리지 않습니다(검증 QA-5).
 
 '잘리지 않음'의 판정은 정의에서 옵니다. 글자 'I' 는 획 하나짜리 글자이므로, 검정 바탕에 'I' 를 n 개 쓰면 이유 글
 칸(줄마다 앞에 붙는 '주의' 라벨 오른쪽)의 흰 글자 픽셀 8-연결 덩어리가 n 개여야 합니다(영상 밖으로 나간 글자는
@@ -49,7 +52,7 @@ def bands(mask):
 
 def draw(shape, banner):
     rgb = np.zeros(shape + (3,), dtype=np.uint8)
-    return draw_qa(rgb, np.zeros(shape, dtype=np.int32), banner=banner)
+    return draw_qa(rgb, np.zeros(shape, dtype=np.int32), banner=banner, notice_area="overlay")
 
 
 def reason_column(mask, lay):
@@ -213,11 +216,12 @@ def test_category_rows_fold_within_max_height_fraction():
             sx, sy, s = row["swatch"]
             c = s // 2
             assert tuple(rgb[sy + c, sx + c]) == row["color"]
-    # 주의가 많고 범주도 많으면: 첫 주의 한 줄만 꼭 남기고 나머지 자리는 범주 이름에 줍니다('외 N건' 보다 먼저).
+    # 주의가 많고 범주도 많으면: 첫 주의 한 줄과 '외 N건' 줄을 꼭 남기고(NEW-3) 나머지 자리는 범주 이름에 줍니다
+    # (둘째 주의 줄보다 먼저).
     lay = qa._notice_layout(shape, ["주의 %d" % i for i in range(6)], cats)
     kinds = [r["kind"] for r in lay["rows"]]
-    assert kinds[0] == "label" and kinds[1:].count("label") == 0 and "fold" not in kinds
-    assert lay["hidden"] == 5
+    assert kinds[:2] == ["label", "fold"] and kinds[1:].count("label") == 0
+    assert lay["rows"][1]["text"] == qa.NOTICE_FOLD % 5 and lay["hidden"] == 5
     assert kinds.count("category") >= 2 and kinds[-1] == "category_fold"
     assert lay["box"][3] <= BANNER_MAX_HEIGHT_FRACTION * shape[0]
     # 범주가 모두 들어가면 주의 줄은 남은 자리(BANNER_MAX_LINES 까지)를 씁니다.
@@ -278,7 +282,7 @@ def category_picture(shape, banner, cats):
         cat[h // 2 + j * 4:h // 2 + j * 4 + 3, w // 4:3 * w // 4] = j + 1
     names = ["배경"] + [n for n, _ in cats]
     out = draw_qa(rgb, np.zeros(shape, dtype=np.int32), banner=banner, category_labels=cat, category_names=names,
-                  category_colors=dict(cats))
+                  category_colors=dict(cats), notice_area="overlay")
     return rgb, cat, out
 
 
@@ -300,22 +304,36 @@ def test_every_painted_category_has_a_name_row(shape, n_banner):
         else:
             assert untouched, name                     # 이름을 쓰지 못한 범주는 칠하지 않습니다
     assert len(lay["shown_categories"]) + lay["hidden_categories"] == len(CATS)
+    # 접은 줄은 숨긴 것이 있으면 언제나 있습니다(NEW-3). 범주 접은 줄은 좁으면 단어 사이에서 여러 줄로 나눕니다.
+    folds = [r["text"] for r in lay["rows"] if r["kind"] == "category_fold"]
     if lay["hidden_categories"]:
-        folds = [r["text"] for r in lay["rows"] if r["kind"] == "category_fold"]
-        assert folds in ([], [qa.CATEGORY_FOLD % lay["hidden_categories"]])
-    # 범주 이름 줄은 '외 N건' 줄보다 먼저 잡습니다: 범주가 다 들어가지 않았는데 '외 N건' 줄이 있으면 안 됩니다.
+        assert " ".join(folds) == qa.CATEGORY_FOLD % lay["hidden_categories"]
+    else:
+        assert folds == []
     kinds = [r["kind"] for r in lay["rows"]]
+    assert kinds.count("label") + lay["hidden"] == n_banner
+    if lay["hidden"]:
+        assert [r["text"] for r in lay["rows"] if r["kind"] == "fold"] == [qa.NOTICE_FOLD % lay["hidden"]]
+    # 범주 이름 줄은 둘째 주의 줄보다 먼저 잡습니다: 범주가 다 들어가지 않았으면 주의는 첫 주의 한 줄뿐입니다.
     if lay["hidden_categories"]:
-        assert "fold" not in kinds and kinds.count("label") + kinds.count("cont") == 1
+        assert kinds.count("label") + kinds.count("cont") == 1
+    # 그린 그림에도 줄마다 글이 있습니다(접은 줄 포함). 회색 바탕 90 → 상자 바탕 36, 글자는 그보다 밝습니다.
+    x0, y0, x1, y1 = lay["box"]
+    lit = out[y0:y1, x0:x1].max(axis=2) > 150
+    assert len(bands(lit)) == len(lay["rows"])
 
 
-def test_small_image_keeps_first_caution_and_names_before_fold_row():
-    """200 × 300, 주의 5개 + 범주 1개: '축척 없음' 줄과 범주 이름 줄. 예전에는 '외 4건' 이 범주 이름 자리를
-    차지해 상자가 높이의 25 % 를 넘었습니다."""
+def test_small_image_keeps_first_caution_fold_row_and_category_name():
+    """200 × 300, 주의 5개 + 범주 1개: '축척 없음' 줄, '외 4건' 줄, 범주 이름 줄을 모두 씁니다. 예전(검증 QA-4
+    뒤)에는 '외 4건' 줄을 말없이 빼서 주의가 더 있다는 것을 알 수 없었습니다(3차 검증 NEW-3). 세 줄은 꼭 써야
+    하는 줄이라 상자가 높이의 25 % 를 넘어도 그 세 줄만큼만 키웁니다."""
     shape = (200, 300)
     lay = qa._notice_layout(shape, FIVE, CATS[:1])
-    assert [(r["kind"], r["text"]) for r in lay["rows"]] == [("label", FIVE[0]), ("category", "배유")]
-    assert lay["hidden"] == 4 and lay["box"][3] <= BANNER_MAX_HEIGHT_FRACTION * shape[0]
+    assert [(r["kind"], r["text"]) for r in lay["rows"]] == [("label", FIVE[0]), ("fold", "외 4건"),
+                                                             ("category", "배유")]
+    assert lay["hidden"] == 4 and lay["drawn"] and lay["box"][3] <= shape[0]
+    two_rows = lay["margin"] + 2 * lay["pad_y"] + 2 * lay["pitch"]
+    assert two_rows <= BANNER_MAX_HEIGHT_FRACTION * shape[0] < lay["box"][3]
 
 
 # ---------------------------------------------------------------------------
@@ -328,20 +346,30 @@ def test_small_image_keeps_first_caution_and_names_before_fold_row():
 def test_notice_box_stays_inside_image_and_height_fraction(shape, n_banner, n_cats):
     lay = qa._notice_layout(shape, FIVE[:n_banner], CATS[:n_cats])
     h, w = shape
-    one_row = lay["margin"] + 2 * lay["pad_y"] + lay["pitch"]          # 한 줄짜리 상자의 아래 끝
     if lay["box"] is None:
-        assert lay["rows"] == []
-        # 상자를 그리지 않는 것은 한 줄도 영상 안에 들지 않을 때뿐입니다(첫 주의를 '첫 글자…' 로 줄여도 넘침).
-        shortest = 2 * lay["pad_x"] + lay["label_w"] + lay["gap"] + qa._text_width(FIVE[0][0] + "…",
-                                                                                   lay["font_px"], 400)
-        assert one_row > h or (n_banner and shortest > w - 2 * lay["margin"])
+        # 상자를 그리지 않는 것은 여백을 줄인 배치(tight)로도 꼭 써야 하는 줄이 영상 안에 들지 않을 때뿐이고,
+        # 그때는 'drawn' False 로 알리며 아무 줄도 쓰지 않습니다(숨긴 수는 받은 수 그대로).
+        assert lay["rows"] == [] and lay["drawn"] is False and lay["tight"] is True
+        assert lay["hidden"] == n_banner and lay["hidden_categories"] == n_cats
+        assert lay["shown_categories"] == []
         return
+    assert lay["drawn"] is True
     x0, y0, x1, y1 = lay["box"]
     assert 0 <= x0 < x1 <= w - lay["margin"] and 0 <= y0 < y1 <= h
-    if one_row <= BANNER_MAX_HEIGHT_FRACTION * h:
-        assert y1 <= BANNER_MAX_HEIGHT_FRACTION * h
-    else:
-        assert len(lay["rows"]) == 1 and y1 == one_row                 # 아주 낮은 영상: 첫 줄 하나만
+    kinds = [r["kind"] for r in lay["rows"]]
+    # 접은 줄은 숨긴 것이 있으면 언제나 있습니다(NEW-3).
+    assert kinds.count("label") + lay["hidden"] == n_banner
+    if lay["hidden"]:
+        assert [r["text"] for r in lay["rows"] if r["kind"] == "fold"] == [qa.NOTICE_FOLD % lay["hidden"]]
+    folds = [r["text"] for r in lay["rows"] if r["kind"] == "category_fold"]
+    assert " ".join(folds) == (qa.CATEGORY_FOLD % lay["hidden_categories"] if lay["hidden_categories"] else "")
+    assert len(lay["shown_categories"]) + lay["hidden_categories"] == n_cats
+    if y1 > BANNER_MAX_HEIGHT_FRACTION * h:
+        # 높이 비율을 넘는 것은 꼭 써야 하는 줄 때문일 때뿐입니다: 주의는 첫 주의 한 줄(줄 나눔 없음)이고,
+        # 범주 이름 줄이 있으면 범주를 하나도 접지 않은 경우입니다(이름 줄 수 ≤ 접은 줄을 쓸 때의 줄 수).
+        assert kinds.count("label") <= 1 and "cont" not in kinds
+        if "category" in kinds:
+            assert lay["hidden_categories"] == 0
     # 줄마다 글이 상자 안(오른쪽 여백 안)에서 끝납니다.
     for r in lay["rows"]:
         assert r["text_x"] + qa._text_width(r["text"], lay["font_px"], 400) <= x1 - lay["pad_x"]

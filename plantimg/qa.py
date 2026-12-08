@@ -1,9 +1,13 @@
 """QA 그림: 물체 분리 결과를 원본 위에 윤곽과 번호로 그립니다(docs/SPEC.md 3장, 11장).
 
 공개 함수
-- draw_qa(rgb, labels, ...)   : 원본 위에 물체마다 바깥 윤곽선과 번호, 주의 표시, 뺀 물체, 색 범주 지도, 왼쪽 위
-                                안내 상자(주의 줄·범주 이름)를 그린 (H, W, 3) uint8 RGB 영상을 돌려줍니다.
+- draw_qa(rgb, labels, ...)   : 원본 위에 물체마다 바깥 윤곽선과 번호, 주의 표시, 뺀 물체, 색 범주 지도를 그리고,
+                                주의 줄·범주 이름(안내)을 사진 아래 흰 여백(기본, notice_area='below')이나 왼쪽 위
+                                상자(notice_area='overlay')에 쓴 uint8 RGB 영상을 돌려줍니다. 'below' 는
+                                (H + 여백 높이, W, 3)(쓸 안내가 없으면 (H, W, 3)), 'overlay' 는 (H, W, 3) 입니다.
                                 결과 폴더의 QA/<원본 이름>_QA.jpg 용입니다.
+- notice_plan(shape, ...)     : draw_qa 가 안내를 어떻게 쓸지(여백 높이, 상자, 줄, 접은 수)를 그리지 않고 알려 줍니다.
+- notice_height(shape, ...)   : 'below' 여백 높이(px)만 돌려줍니다(0 이면 여백 없음).
 - make_preview(rgb, max_side) : 화면에 보여 줄 축소본을 만듭니다.
 - qa_style(shape, ...)        : 영상·물체 크기에 맞춘 선 굵기와 글자 크기를 돌려줍니다.
 
@@ -22,19 +26,69 @@
     - 분리 의심(flags 의 'split_suspect', 사용자 결정 D2): 같은 흰·검 점선 + 번호 옆 '?'(SUSPECT_MARK, '!' 대신).
     - 물체 번호: 흰 글자 Pretendard SemiBold(600) + 검정 60 % 알약 바탕(모서리 반지름 = 알약 높이의 절반).
       흰 사진 위에서도 바탕이 102, 글자가 255 라 대비가 5.7:1 입니다.
-      알약은 물체 안(경계에서 가장 먼 픽셀)에 둡니다. 알약이 그 물체 픽셀의 PILL_MAX_COVER(분리 의심은
+      알약은 물체 안(경계에서 가장 먼 픽셀)에 둡니다. 알약 높이는 물체의 짧은 축(그 픽셀에서 네 방향으로 이어진
+      물체 길이 가운데 가장 짧은 것 × 2 + 1)을, 알약 너비·높이는 사진 너비·높이 - 2 를 넘지 않게 그 물체의 글자를
+      줄입니다(11 px 까지. 좁고 긴 물체에서 알약이 물체 밖으로 나가고 사진 밖으로 잘리던 문제, 검증 QA-R3-2).
+      알약이 그 물체 픽셀의 PILL_MAX_COVER(분리 의심은
       SUSPECT_MAX_COVER)보다 많이 덮으면 그 물체의 글자만 11 px(MIN_FONT_PX)까지 줄이고, 그래도 덮으면 알약을
       물체 바깥 옆(윤곽에 닿지 않게)에 둡니다. 작은 물체와 쐐기 조각의 모양이 번호에 가려지지 않게 하려는 것입니다.
     - 뺀 물체: 더 가늘고 짧은 흰·검 점선(바깥 검은 선). 이유는 작은 알약에 한국어로(EXCLUDED_TAGS: '테두리', '작음').
     - 색 범주: 스포이트로 찍은 표본색 그대로 칠한 분류 지도(category_colors 가 없으면 그 범주에 든 원본 픽셀의
-      평균색) + 왼쪽 위 안내 상자의 '표본색 네모(흰·검 테두리) + 범주 이름' 줄. 이름을 상자에 쓰지 못한 범주는
-      칠하지 않습니다(색만으로 전하지 않음, DESIGN 1장). 그때는 마지막 범주 줄에 CATEGORY_FOLD 를 씁니다.
-    - 주의 줄(banner): 왼쪽 위 안내 상자(검정 60 % 둥근 사각형)에 줄마다 '주의'(NOTICE_LABEL, 600) + 이유(400)를
-      흰 글자로 씁니다. 노랑·주황을 쓰지 않습니다.
-    - 알약(번호, '!', '?', 뺀 물체 이유)은 안내 상자와 겹치지 않게 둡니다. 상자 자리에 걸리는 알약은 상자 바로
-      아래나 오른쪽으로 옮기므로, 알약 글자와 상자 글자가 겹치거나 상자에 가려지지 않습니다.
+      평균색) + 안내의 '표본색 네모 + 범주 이름' 줄. 이름을 쓰지 못한 범주는 칠하지 않습니다(색만으로 전하지 않음,
+      DESIGN 1장). 그때는 마지막 범주 줄에 CATEGORY_FOLD 를 씁니다.
+    - 주의 줄(banner): 줄마다 '주의'(NOTICE_LABEL, 600) + 이유(400). 노랑·주황을 쓰지 않습니다(DESIGN 2.2·6장).
     - 그라데이션·글자 그림자를 쓰지 않습니다. 채움은 모두 단색입니다(글자·알약 가장자리를 매끄럽게 하는 것만 있음).
     - 틸블루(선택한 물체·부분 영역 표시)는 화면용이라 QA 그림에는 쓰지 않습니다. 값은 plantimg.colors 에 있습니다.
+
+안내를 쓰는 자리(draw_qa 의 notice_area)
+    'below'(기본): 사진 아래에 흰 여백을 덧붙여 씁니다(DESIGN 1장 '흑백이 기본·상자보다 여백'). 사진은 한 픽셀도
+        가리지 않으므로 상자 밑 물체가 어두워지거나 상자 글자와 겹치는 일이 없습니다. 돌려주는 배열의 위쪽 H 행은
+        사진 좌표 그대로(안내가 없을 때의 그림과 같은 픽셀)이고, 그 아래 여백 높이는 notice_height(...) 또는
+        (돌려받은 높이 - H) 입니다. 쓸 줄이 없으면(주의 없음·칠한 범주 없음) 여백을 붙이지 않습니다.
+        여백 규칙(_below_layout)
+        - 색은 DESIGN 2.1 토큰만 씁니다: 바탕 --bg(흰색), 글자 --text, 접은 줄('외 N건' 등) --text-secondary,
+          맨 위 나눔선 --separator(1 단위), 표본색 네모 테두리 --text(흰 바탕에서도 옅은 표본색이 보이게).
+        - 글자 크기 f = max(11 px, ceil(NOTICE_PREVIEW_FONT_PX × 사진 긴 변 / NOTICE_PREVIEW_SIDE)). 사진을 긴 변
+          NOTICE_PREVIEW_SIDE(1200) px 로 줄인 축소본(make_preview)에서 글자가 NOTICE_PREVIEW_FONT_PX(13) px, 곧
+          DESIGN 3장 '보조 설명' 크기가 되게 하려는 것입니다. 1200 px 는 DESIGN 5장 3단 화면에서 영상 구역 폭
+          (창 1100~1920 px 에서 540~1360 px)에 맞춘 축소본 크기입니다. 원본에서 11 px 아래로는 쓰지 않습니다.
+          여백 높이는 f 에 넣지 않습니다. 그래서 여백까지 붙인 그림의 축소본에서는 가로 사진이 13 px, 세로 사진이
+          여백 몫만큼 조금 작습니다(A4 세로 주의 2줄 + 범주 2개: 12.2 px). 예전에는 '사진 + 여백' 의 긴 변으로 정해,
+          좁고 긴 사진에서 여백과 글자가 서로를 키워 여백이 사진보다 몇 배 커졌습니다(검증 QA-R3-1, VR3-01).
+        - 다만 라벨·네모 옆 줄에 '가' NOTICE_BELOW_LINE_CHARS(12) 자가 들지 않으면 들 때까지 f 를 줄입니다(11 px 까지).
+          좁고 긴 사진(잎 한 장을 잘라 스캔한 띠 등)에서 글자가 커져 한 줄에 한두 글자만 쓰이지 않게 하려는 것입니다.
+          이 규칙으로 여백 높이는 사진 높이에 대해 줄지 않고(단조), 사진 크기와 글의 양으로만 정해집니다.
+          여백 간격은 화면 13 px 글자 기준의 값(줄 높이 20, 좌우 16, 위아래 12, 라벨과 글 사이 8 px, 4의 배수)을
+          f / 13 배 한 것입니다.
+        - 너비를 넘는 줄은 잘라 버리지 않고 낱말 사이에서 다음 줄로 넘깁니다(DESIGN 3장 keep-all). '가' 12 자보다 긴
+          낱말만 글자 사이에서 고르게 나눕니다. 라벨 옆에 낱말이 들지 않으면 라벨만 한 줄에 두고 글은 다음 줄부터
+          씁니다. 11 px 에서도 여백 너비에 낱말이 들지 않는 아주 좁은 사진(너비 약 60~80 px 아래)에서만 낱말 안에서도
+          고르게 나누고, 줄 너비가 '가' NOTICE_BELOW_MIN_LINE_CHARS(4) 자도 안 되면(너비 약 48 px 아래) 여백을 붙이지
+          않습니다(info['notice_drawn'] = False). 한 줄에 한두 글자씩 쓰거나 '주의' 라벨을 잘라 쓰지 않습니다.
+        - 주의는 NOTICE_BELOW_MAX_CAUTIONS 개, 범주는 NOTICE_BELOW_MAX_CATEGORIES 개까지 모두 씁니다. 그보다 많을
+          때만 접고, 접은 줄('외 N건', CATEGORY_FOLD)은 언제나 씁니다. 주의를 접을 때도 첫 주의('축척 없음' 자리)와
+          그림 속 표시('?', '!', '번호 옆')를 설명하는 줄(예: 분리 의심 줄)은 남깁니다.
+    'overlay': 예전처럼 사진 왼쪽 위의 검정 60 % 둥근 상자에 흰 글자로 씁니다(아래 '안내 상자' 규칙). 돌려주는
+        배열은 (H, W, 3) 입니다. 상자 밑 물체는 어둡게 덮이므로 분할 결과를 보려면 'below' 를 쓰십시오.
+
+알약 자리(번호, '!', '?', 뺀 물체 '테두리'·'작음'. _place_labels)
+    - 어떤 두 알약도 겹치지 않습니다(알약 사이 여유 1 px 이상). 그래서 글자 잉크도 겹치지 않습니다. 'overlay' 에서는
+      어떤 알약도 안내 상자(와 둘레 여유)에 걸리지 않습니다.
+    - 먼저 물체 안 첫 자리(경계에서 가장 먼 픽셀, 글자 줄이기 규칙 그대로)에 번호 순서로 둡니다. 다른 알약이나
+      상자에 걸리면 옮깁니다. 아주 작은 물체(11 px 에서도 PILL_MAX_COVER 를 넘게 가림)는 물체 밖 옆에 둡니다.
+    - 옮길 때는 물체 경계 상자 둘레를 넓혀 가며(알약 높이의 1/3 간격 격자 + 물체·상자에 딱 붙는 자리) 다른 알약·
+      상자와 겹치지 않고, 그 물체를 가리는 정도가 상한 이하인 가장 가까운 자리를 고릅니다(같은 거리면 다른 물체를
+      덜 가리는 자리). 옆 자리는 윤곽 띠 밖입니다.
+    - 어느 물체의 알약인지는 '거리 상한'으로 알 수 있게 합니다: 옮긴 알약과 그 물체 경계 상자 사이의 빈칸은
+      PILL_MOVE_MAX(2) × 알약 높이 이하입니다(옆 자리는 윤곽 띠 너비를 더함). 'overlay' 에서 상자에 가린
+      물체는 상자 바깥까지의 거리 + PILL_UNDER_MOVE_MAX(4) × 알약 높이 이하입니다(상자 바로 아래·오른쪽).
+      지시선을 쓰지 않는 까닭: 흰·검 선은 이미 물체 윤곽과 주의 점선의 표시라 지시선이 윤곽 조각처럼 보이고,
+      빽빽한 장면에서 다른 물체 윤곽을 가로질러 어지럽기 때문입니다.
+    - 상한 안에 빈자리가 없으면 글자를 3/4·1/2·11 px 로 차례로 줄여 같은 상한 안에서 다시 찾고, 그래도 없으면
+      물체 안 첫 자리에 11 px 로(다른 알약·상자와 겹치지 않을 때만) 둡니다. 'overlay' 상자 밑 물체는 그다음 상자 밖
+      가장 가까운 빈자리(거리 제한 없음)를 찾습니다. 끝까지 빈자리가 없으면 겹쳐 그리지 않고 그 알약을 빼며,
+      draw_qa(info=dict) 의 'pills_unplaced' 에 남깁니다(겹치지 않음을 우선. 빽빽한 합성 장면에서도 생기지 않음을
+      시험으로 확인).
 
 글자
     plantimg/fonts 의 Pretendard(Regular 400, SemiBold 600, SIL OFL 1.1)를 Pillow 로 그립니다. 인터넷 없이 됩니다.
@@ -44,17 +98,21 @@
     그립니다. 11 px(MIN_FONT_PX)보다 작은 글자는 쓰지 않습니다(DESIGN 3장).
     Pretendard 에 없는 글자(예: 범주 이름의 한자 '胚')는 빈 네모(.notdef) 대신 MISSING_GLYPH('?')로 바꿔 씁니다.
 
-안내 상자(주의 줄 + 범주 이름)의 크기와 줄 수
+안내 상자('overlay' 의 주의 줄 + 범주 이름)의 크기와 줄 수
     물체 번호를 너무 가리지 않게 상자 높이를 영상 높이의 BANNER_TARGET_HEIGHT_FRACTION 안에 두려고 글자를 줄이고
     (기본 크기의 BANNER_MIN_SCALE 배, 11 px 아래로는 줄이지 않음), 그래도 너비를 넘는 주의 줄은 단어 사이에서
     나눕니다. 상자 전체(위 여백 포함)는 영상 높이의 BANNER_MAX_HEIGHT_FRACTION 안에 둡니다. 그 안에서
-    - 범주 이름 줄을 주의 줄보다 먼저 잡습니다(칠한 색마다 이름이 있어야 하므로. 주의 내용은 화면·콘솔에도 있음).
+    - 꼭 쓰는 줄: 첫 주의('축척 없음' 이 오는 자리) 한 줄과, 쓰지 못한 것이 있을 때의 접은 줄('외 N건',
+      CATEGORY_FOLD). 숨긴 주의·범주가 있는데 접은 줄이 없는 일은 없습니다(검증 NEW-3).
+    - 그다음 범주 이름 줄, 그다음 나머지 주의 줄입니다(칠한 색마다 이름이 있어야 하므로).
     - 주의 줄은 BANNER_MAX_LINES 줄까지만 쓰고, 넘치면 끝까지 쓴 주의 뒤에 '외 N건' 줄을 둡니다(N = 그림에 쓰지
-      못한 주의 수). 첫 주의('축척 없음' 이 오는 자리)는 접어도 언제나 남깁니다.
+      못한 주의 수).
     - 범주 이름이 다 들어가지 않으면 들어가는 만큼 쓰고, 마지막 줄에 CATEGORY_FOLD('외 N개 범주는 칠하지
-      않았습니다')를 쓰고 그 범주들은 칠하지 않습니다.
-    영상이 아주 작아 한 줄짜리 상자도 높이 비율을 넘으면 첫 줄 하나만 씁니다. 상자는 언제나 영상 안에 들고, 영상
-    안에 한 줄도 들지 않으면(너비·높이가 모자람) 상자를 그리지 않습니다. 글자가 잘린 채 그려지는 일은 없습니다.
+      않았습니다', 너비를 넘으면 여러 줄로 나눔)를 쓰고 그 범주들은 칠하지 않습니다.
+    꼭 쓰는 줄이 높이 비율 안에 들지 않는 작은 영상에서는 그 줄들이 들어갈 만큼만 상자를 영상 높이 안에서 늘리고,
+    그래도 안 들면 여백·줄 간격을 줄인 촘촘한 상자로 다시 짭니다. 그래도 영상 안에 들지 않으면(너비·높이가
+    모자람) 상자를 그리지 않고 범주도 칠하지 않습니다. 그 사실은 notice_plan(...)['drawn'] 과 draw_qa(info=dict) 의
+    'notice_drawn' 으로 알 수 있습니다. 글자가 잘린 채 그려지는 일은 없습니다.
 """
 
 import functools
@@ -99,8 +157,23 @@ __all__ = [
     "MISSING_GLYPH",
     "CATEGORY_PALETTE",
     "EXCLUDED_TAGS",
+    "NOTICE_AREAS",
+    "NOTICE_PREVIEW_SIDE",
+    "NOTICE_PREVIEW_FONT_PX",
+    "NOTICE_BELOW_MAX_CAUTIONS",
+    "NOTICE_BELOW_MAX_CATEGORIES",
+    "NOTICE_BELOW_LINE_CHARS",
+    "NOTICE_BELOW_MIN_LINE_CHARS",
+    "NOTICE_BG_COLOR",
+    "NOTICE_TEXT_COLOR",
+    "NOTICE_SECONDARY_COLOR",
+    "NOTICE_RULE_COLOR",
+    "PILL_MOVE_MAX",
+    "PILL_UNDER_MOVE_MAX",
     "qa_style",
     "draw_qa",
+    "notice_plan",
+    "notice_height",
     "make_preview",
 ]
 
@@ -152,6 +225,34 @@ MISSING_GLYPH = "?"                 # 글꼴(Pretendard)에 없는 글자 대신
 CATEGORY_PALETTE = ()
 # 뺀 물체의 이유(pipeline 'excluded' 의 'reason')를 알약에 쓰는 짧은 한국어
 EXCLUDED_TAGS = {"edge": "테두리", "small": "작음"}
+
+# 안내(주의 줄·범주 이름)를 쓰는 자리. 'below' = 사진 아래 흰 여백(기본), 'overlay' = 사진 왼쪽 위 상자(예전 방식)
+NOTICE_AREAS = ("below", "overlay")
+# 'below' 여백 글자 크기의 기준: 그림을 긴 변 NOTICE_PREVIEW_SIDE px 로 줄인 축소본에서 NOTICE_PREVIEW_FONT_PX px
+# (DESIGN 3장 '보조 설명' 13 px)가 되게 합니다. 원본에서는 MIN_FONT_PX 아래로 쓰지 않습니다.
+NOTICE_PREVIEW_SIDE = 1200
+NOTICE_PREVIEW_FONT_PX = 13
+# 'below' 여백에 모두 쓰는 개수의 상한. 넘을 때만 접고 접은 줄('외 N건', CATEGORY_FOLD)을 씁니다.
+NOTICE_BELOW_MAX_CAUTIONS = 12
+NOTICE_BELOW_MAX_CATEGORIES = 24
+# 'below' 여백 한 줄(라벨·네모 옆)에 '가' 가 이만큼 들어가도록 글자를 줄입니다(MIN_FONT_PX 까지). 좁고 긴 사진에서
+# 글자가 커져 한 줄에 한두 글자만 쓰이던 문제(검증 QA-R3-1, VR3-01)를 막습니다. 이보다 긴 낱말만 글자 사이에서
+# 나누고, 이보다 짧은 낱말은 나누지 않습니다(DESIGN 3장 keep-all).
+NOTICE_BELOW_LINE_CHARS = 12
+# 'below' 여백에서 글을 쓰는 줄 너비의 하한('가' 글자 수). 11 px 에서도 이만큼 들지 않는 좁은 사진에는 여백을
+# 붙이지 않습니다(notice_plan(...)['drawn'] = False). 한 줄에 한두 글자씩 쓰지 않으려는 것입니다.
+NOTICE_BELOW_MIN_LINE_CHARS = 4
+# 'below' 여백의 색(DESIGN 2.1 토큰. 값은 plantimg.colors 에 있습니다)
+NOTICE_BG_COLOR = _colors.hex_to_rgb(_colors.BG)                    # 여백 바탕 --bg(흰색)
+NOTICE_TEXT_COLOR = _colors.hex_to_rgb(_colors.TEXT)                # '주의' 라벨·이유·범주 이름, 표본색 네모 테두리
+NOTICE_SECONDARY_COLOR = _colors.hex_to_rgb(_colors.TEXT_SECONDARY)  # 접은 줄('외 N건', CATEGORY_FOLD)
+NOTICE_RULE_COLOR = _colors.hex_to_rgb(_colors.SEPARATOR)           # 사진과 여백 사이 나눔선
+# 옮긴 알약과 그 물체(경계 상자) 사이 빈칸의 상한(알약 높이의 배수). 어느 물체의 번호인지 가까이 있어 알 수 있게.
+PILL_MOVE_MAX = 2.0
+# 'overlay' 상자에 가린 물체의 알약 상한(알약 높이의 배수, 상자 바깥까지의 거리에 더함). 그 물체는 상자에 가려
+# 보이지 않으므로 알약을 상자 바로 밖에 늘어놓습니다. 이 값이 작으면 상자 둘레가 붐벼 글자를 11 px 까지 줄여야
+# 했습니다(7016 × 4960 물체 682 개 합성 장면: 2배 → 11 px 4개, 4배 → 0개).
+PILL_UNDER_MOVE_MAX = 4.0
 
 _FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 _PILL_HEIGHT = 1.25                 # 알약 높이 = 글자 크기 × 이 값
@@ -234,6 +335,14 @@ def _flags_by_label(flags):
             marks = (marks,)
         out[int(label)] = set(marks)
     return out
+
+
+def _check_notice_area(notice_area):
+    """notice_area 가 NOTICE_AREAS('below', 'overlay')의 하나인지 확인합니다."""
+    if not isinstance(notice_area, str) or notice_area not in NOTICE_AREAS:
+        raise ValueError("notice_area 는 'below'(사진 아래 흰 여백) 또는 'overlay'(사진 왼쪽 위 상자)여야 합니다. "
+                         "받은 값: %r" % (notice_area,))
+    return notice_area
 
 
 _NOTICE_PREFIX = re.compile(r"^\s*" + NOTICE_LABEL + r"\s*[:：]\s*")
@@ -653,6 +762,250 @@ def _away_from_box(rect, box, img_shape, taken, gap):
     return fallback[1] + (f,)
 
 
+class _RectIndex:
+    """놓은 알약 사각형 (x, y, w, h) 의 칸 색인. 새 사각형이 어느 것과 겹치는지 가까운 칸만 보고 빠르게 셉니다."""
+
+    def __init__(self, cell):
+        self.cell = max(8, int(cell))
+        self.cells = {}
+        self.rects = []
+
+    def _keys(self, x, y, w, h):
+        c = self.cell
+        for cy in range(int(y) // c, (int(y) + int(h) - 1) // c + 1):
+            for cx in range(int(x) // c, (int(x) + int(w) - 1) // c + 1):
+                yield cx, cy
+
+    def add(self, rect):
+        x, y, w, h = (int(v) for v in rect[:4])
+        i = len(self.rects)
+        self.rects.append((x, y, w, h))
+        for key in self._keys(x, y, w, h):
+            self.cells.setdefault(key, []).append(i)
+
+    def hits(self, rect, gap):
+        """rect 둘레로 gap px 를 넓힌 사각형이 놓은 사각형 하나와라도 겹치는지(알약 사이에 gap px 이상 비게)."""
+        x, y, w, h = (int(v) for v in rect[:4])
+        q = (x - gap, y - gap, w + 2 * gap, h + 2 * gap)
+        seen = set()
+        for key in self._keys(*q):
+            for i in self.cells.get(key, ()):
+                if i in seen:
+                    continue
+                seen.add(i)
+                if _rects_overlap(q, self.rects[i]):
+                    return True
+        return False
+
+
+def _object_reach(lab, k, x, y):
+    """픽셀 (x, y)에서 물체 k 안으로 왼쪽·오른쪽·위·아래로 이어진 물체 픽셀 수 (왼, 오, 위, 아래)(그 픽셀 제외).
+
+    (x, y)가 영상 밖이거나 물체 k 의 픽셀이 아니면 None 입니다.
+    """
+    height, width = lab.shape
+    if not (0 <= x < width and 0 <= y < height) or lab[y, x] != k:
+        return None
+
+    def run(seq):
+        off = np.flatnonzero(seq != k)
+        return int(off[0]) if off.size else int(seq.size)
+
+    row, col = lab[y], lab[:, x]
+    left = run(row[x - 1::-1]) if x > 0 else 0
+    right = run(row[x + 1:])
+    up = run(col[y - 1::-1]) if y > 0 else 0
+    down = run(col[y + 1:])
+    return left, right, up, down
+
+
+def _pill_font_within(lab, k, text, centre, font_px):
+    """번호 알약이 물체의 짧은 축보다 두껍거나 사진보다 크지 않게 줄인 글자 크기(px, MIN_FONT_PX 이상).
+
+    알약은 centre(경계에서 가장 먼 픽셀의 가운데)에 가운데를 맞춰 둡니다. 그 픽셀에서 물체 안으로 왼쪽·오른쪽·
+    위·아래로 이어진 픽셀 수 가운데 가장 작은 것을 d 라 하면(물체의 짧은 축은 약 2d + 1),
+        알약 높이 ≤ 2d + 1, 알약 너비 ≤ 사진 너비 - 2, 알약 높이 ≤ 사진 높이 - 2
+    가 되는 가장 큰 글자 크기를 고릅니다. 그러면 알약이 물체보다 두껍지 않아 물체 위에 놓이고(가운데 픽셀에서
+    위·아래 d 안), 사진 밖으로 잘리지 않습니다(검증 QA-R3-2: 너비 120 px 사진의 너비 80 px 긴 잎에 175 × 175 px
+    알약이 사진 밖으로 55 px 잘리고 물체 위끝보다 48 px 위로 나감). 알약 너비는 물체 폭으로 묶지 않습니다(길쭉한
+    낟알의 두 자리 번호처럼 알약이 물체 폭보다 조금 넓은 것은 예전처럼 둡니다).
+    11 px 에서도 들지 않으면 11 px 입니다(작은 물체는 그다음 가림 규칙이 물체 밖 옆에 둘지 정합니다).
+    """
+    f = int(font_px)
+    if f <= MIN_FONT_PX:
+        return f
+    height, width = lab.shape
+    reach = _object_reach(lab, k, int(math.floor(centre[0])), int(math.floor(centre[1])))
+    if reach is None:
+        return f
+    max_w = width - 2
+    max_h = min(2 * min(reach) + 1, height - 2)
+    w, h, _ = _pill_size(text, f)
+    if w <= max_w and h <= max_h:
+        return f
+    f = max(MIN_FONT_PX, min(f - 1, int(f * min(max_w / float(w), max_h / float(h)))))
+    while f > MIN_FONT_PX:
+        w, h, _ = _pill_size(text, f)
+        if w <= max_w and h <= max_h:
+            break
+        f -= 1
+    return f
+
+
+def _number_pill_plan(lab, k, area, text, centre, font_px, limit):
+    """번호 알약의 첫 자리: ('inside', 사각형) 또는 ('beside', 11 px 사각형).
+
+    _number_pill_rect 의 1)·2) 단계(물체 안 경계에서 가장 먼 픽셀 + 그 물체의 글자만 줄이기)와 같습니다. 다만 글자
+    크기는 먼저 _pill_font_within 으로 알약이 물체(가운데 가로줄·세로줄)와 사진 밖으로 나가지 않는 크기까지 줄입니다
+    (좁고 긴 물체에서 알약이 물체보다 넓어 사진 밖으로 잘리던 문제, 검증 QA-R3-2). MIN_FONT_PX 에서도 물체 픽셀을
+    limit × 넓이보다 많이 가리면 'beside'(물체 밖 옆에 둘 알약)이고, 자리는 _place_labels 가 다른 알약과 겹치지
+    않게 찾습니다. 사각형은 (x, y, w, h, 글자 크기)입니다.
+    """
+    shape = lab.shape
+    f = _pill_font_within(lab, k, text, centre, font_px)
+    rect = _pill_rect(shape, text, centre, f)
+    hidden = _hidden_px(lab, k, rect)
+    if hidden <= limit * area:
+        return "inside", rect
+    f_next = max(MIN_FONT_PX, min(f - 1, int(f * math.sqrt(limit * area / float(hidden)))))
+    while f > MIN_FONT_PX:
+        f = f_next
+        rect = _pill_rect(shape, text, centre, f)
+        if _hidden_px(lab, k, rect) <= limit * area:
+            return "inside", rect
+        f_next = max(MIN_FONT_PX, min(f - 1, int(f * 0.9)))
+    return "beside", rect
+
+
+def _rect_gap(x, y, w, h, bbox):
+    """사각형 (x, y, w, h) 와 경계 상자 bbox(x0, y0, x1, y1, 끝 포함) 사이 빈 픽셀 수(유클리드). 겹치면 0. 배열도 됩니다."""
+    bx0, by0, bx1, by1 = bbox
+    dx = np.maximum(0, np.maximum(bx0 - (x + w), x - bx1 - 1))
+    dy = np.maximum(0, np.maximum(by0 - (y + h), y - by1 - 1))
+    return np.hypot(dx, dy)
+
+
+def _outside_guard_reach(bbox, guard):
+    """상자(guard, (x, y, w, h)) 밑에 든 물체 경계 상자에서 상자 바깥(아래·오른쪽)까지의 빈칸 수. 밑에 없으면 0."""
+    if guard is None:
+        return 0
+    gx, gy, gw, gh = guard
+    bx0, by0, bx1, by1 = bbox
+    if bx1 < gx or by1 < gy or bx0 >= gx + gw or by0 >= gy + gh:
+        return 0
+    return max(0, min(gy + gh - by1 - 1, gx + gw - bx1 - 1))
+
+
+def _find_spot(lab, k, area_limit, bbox, size, pref, index, gap, guard, d_min, d_max, step):
+    """알약을 둘 빈자리를 물체 둘레에서 가까운 것부터 찾습니다. 돌려주는 값: (x, y) 또는 None.
+
+    lab, k     : 라벨 영상과 그 물체 번호(뺀 물체 이유 알약은 0: 가리는 물체 픽셀이 없음).
+    area_limit : 그 물체 픽셀을 가려도 되는 수(px). size: 알약 (너비, 높이). pref: 바라는 왼쪽 위 (x, y).
+    index, gap : 놓은 알약(_RectIndex)과 알약 사이 여유(px). guard: 피할 상자 (x, y, w, h) 또는 None.
+    d_min, d_max : 알약과 물체 경계 상자 사이 빈 픽셀 수(유클리드)의 범위. step: 후보 격자 간격(px).
+
+    후보: 바라는 자리를 지나는 step 간격 격자 + 물체 경계 상자와 상자(guard)에 d_min 만큼 띄워 딱 붙는 자리.
+    영상 안이고, guard·놓은 알약과 겹치지 않고, 그 물체를 area_limit 이하로 가리는 후보 가운데 거리가 가장 가까운
+    것을 찾고, 그 거리 + step 안의 후보들 가운데 다른 물체를 가장 덜 가리는 자리를 고릅니다(같으면 가까운 것).
+    """
+    H, W = lab.shape
+    w, h = int(size[0]), int(size[1])
+    if w > W or h > H:
+        return None
+    bx0, by0, bx1, by1 = bbox
+    reach = int(math.ceil(d_max))
+    lo_x, hi_x = max(0, bx0 - reach - w), min(W - w, bx1 + reach + 1)
+    lo_y, hi_y = max(0, by0 - reach - h), min(H - h, by1 + reach + 1)
+    if lo_x > hi_x or lo_y > hi_y:
+        return None
+    px = min(max(int(pref[0]), lo_x), hi_x)
+    py = min(max(int(pref[1]), lo_y), hi_y)
+    dm = int(math.ceil(d_min))
+    extra_x = [px, bx1 + 1 + dm, bx0 - dm - w, lo_x, hi_x]
+    extra_y = [py, by1 + 1 + dm, by0 - dm - h, lo_y, hi_y]
+    if guard is not None:
+        gx, gy, gw, gh = guard
+        extra_x += [gx + gw, gx - w]
+        extra_y += [gy + gh, gy - h]
+    xs = np.arange(px - ((px - lo_x) // step) * step, hi_x + 1, step, dtype=np.int64)
+    ys = np.arange(py - ((py - lo_y) // step) * step, hi_y + 1, step, dtype=np.int64)
+    xs = np.unique(np.concatenate([xs, [v for v in extra_x if lo_x <= v <= hi_x]]).astype(np.int64))
+    ys = np.unique(np.concatenate([ys, [v for v in extra_y if lo_y <= v <= hi_y]]).astype(np.int64))
+    X, Y = np.meshgrid(xs, ys)
+    X, Y = X.ravel(), Y.ravel()
+    D = _rect_gap(X, Y, w, h, bbox)
+    ok = (D >= d_min - _EPS) & (D <= d_max + _EPS)
+    if guard is not None:
+        gx, gy, gw, gh = guard
+        ok &= ~((X < gx + gw) & (gx < X + w) & (Y < gy + gh) & (gy < Y + h))
+    if not ok.any():
+        return None
+    X, Y, D = X[ok], Y[ok], D[ok]
+    C = (X - px) ** 2 + (Y - py) ** 2
+    order = np.lexsort((C, D))
+    best = None
+    d_first = None
+    for i in order:
+        d = float(D[i])
+        if d_first is not None and d > d_first + step:
+            break
+        x, y = int(X[i]), int(Y[i])
+        if index.hits((x, y, w, h), gap):
+            continue
+        part = lab[y:y + h, x:x + w]
+        own = int(np.count_nonzero(part == k)) if k else 0
+        if own > area_limit:
+            continue
+        other = int(np.count_nonzero(part)) - own
+        if d_first is None:
+            d_first = d
+        score = (other, d, int(C[i]))
+        if best is None or score < best[0]:
+            best = (score, (x, y))
+    return None if best is None else best[1]
+
+
+def _free_spot_anywhere(shape, size, bbox, index, gap, guard, cell):
+    """영상 어디든 놓은 알약·상자와 겹치지 않는 자리 가운데 물체 경계 상자에 가장 가까운 자리 (x, y) 또는 None.
+
+    cell px 칸 격자에 놓은 것(여유 gap 포함)이 걸친 칸을 칠하고, 칸 경계에 맞춘 알약이 덮는 칸이 모두 빈 자리만
+    봅니다(보수적이라 고른 자리는 언제나 비어 있습니다). 'overlay' 상자 밑 물체의 마지막 수단입니다.
+    """
+    H, W = int(shape[0]), int(shape[1])
+    w, h = int(size[0]), int(size[1])
+    c = max(4, int(cell))
+    rows, cols = -(-H // c), -(-W // c)
+    occ = np.zeros((rows + 1, cols + 1), dtype=np.int32)
+    blocked = list(index.rects)
+    if guard is not None:
+        blocked.append(tuple(int(v) for v in guard))
+    for x, y, rw, rh in blocked:
+        x0, y0 = max(0, x - gap), max(0, y - gap)
+        x1, y1 = min(W, x + rw + gap), min(H, y + rh + gap)
+        if x0 < x1 and y0 < y1:
+            occ[y0 // c:(y1 - 1) // c + 1, x0 // c:(x1 - 1) // c + 1] = 1
+    kw, kh = -(-w // c), -(-h // c)
+    if kw > cols or kh > rows:
+        return None
+    integ = np.zeros((rows + 2, cols + 2), dtype=np.int64)
+    integ[1:, 1:] = occ.cumsum(0).cumsum(1)
+    ii = np.arange(rows - kh + 1)
+    jj = np.arange(cols - kw + 1)
+    used = (integ[ii[:, None] + kh, jj[None, :] + kw] - integ[ii[:, None], jj[None, :] + kw]
+            - integ[ii[:, None] + kh, jj[None, :]] + integ[ii[:, None], jj[None, :]])
+    yy, xx = np.nonzero(used == 0)
+    if yy.size == 0:
+        return None
+    X, Y = xx.astype(np.int64) * c, yy.astype(np.int64) * c
+    inside = (X + w <= W) & (Y + h <= H)
+    X, Y = X[inside], Y[inside]
+    if X.size == 0:
+        return None
+    D = _rect_gap(X, Y, w, h, bbox)
+    i = int(np.lexsort((X, Y, D))[0])
+    return int(X[i]), int(Y[i])
+
+
 # ---------------------------------------------------------------------------
 # 물체 모양과 윤곽 띠
 # ---------------------------------------------------------------------------
@@ -979,10 +1332,32 @@ def _shorten_to_fit(text, fits):
     return cut + "…"
 
 
-def _notice_metrics(font_px):
-    """안내 상자의 글자 크기(px)에 따른 여백·줄 간격 등(모두 px 정수)."""
+def _notice_metrics(font_px, tight=False):
+    """안내 상자의 글자 크기(px)에 따른 여백·줄 간격 등(모두 px 정수).
+
+    tight=True 는 꼭 쓸 줄(첫 주의·접은 줄)이 보통 여백으로는 영상에 들지 않는 아주 작은 영상용입니다: 영상
+    가장자리·상자 안 여백을 2 px, 줄 간격을 글줄 높이(ascent + descent), 묶음 사이를 0 으로 줄입니다.
+    """
     f = int(font_px)
     ascent, descent = _font(f, 400).getmetrics()
+    if tight:
+        pitch = max(f + 2, ascent + descent)
+        return {
+            "font_px": f,
+            "text_height": float(f),
+            "margin": 2,
+            "pad_x": max(2, _round(0.3 * f)),
+            "pad_y": 2,
+            "pitch": pitch,
+            "gap": max(3, _round(0.4 * f)),
+            "section_gap": 0,
+            "radius": max(2, _round(0.3 * f)),
+            "label_w": _text_width(NOTICE_LABEL, f, 600),
+            "swatch": max(7, _round(0.8 * f)),
+            "swatch_border": max(1, _round(f / 14.0)),
+            "pen_dy": (pitch - (ascent + descent)) // 2,
+            "tight": True,
+        }
     pitch = max(f + 2, _round(1.45 * f))
     return {
         "font_px": f,
@@ -1063,21 +1438,26 @@ def _notice_layout(shape, cautions, categories=()):
            씩(적어도 1 px) 줄입니다. 하한은 max(11 px, f0 × BANNER_MIN_SCALE)(f0 가 그보다 작으면 f0)입니다.
         3) 그 크기에서도 너비를 넘는 주의 줄은 _wrap_banner_line 으로 나눕니다(이어지는 줄은 라벨 없이 들여 씀).
            너비를 넘는 범주 이름은 끝을 '…' 로 줄입니다.
-        4) 영상 높이 × BANNER_MAX_HEIGHT_FRACTION 에 들어가는 줄 수를 n 이라 합니다(한 줄도 안 들면 n = 1: 첫 줄
-           하나만 씀). 꼭 남기는 것은 첫 주의 한 줄이고, 나머지 자리는 범주 이름이 '외 N건' 줄보다 먼저입니다
-           (칠한 색마다 이름이 있어야 하고, 주의 내용은 화면·콘솔에도 있으므로).
-           - 1 + 범주 수 ≤ n 이면 범주 줄을 모두 쓰고, 주의 줄은 min(BANNER_MAX_LINES, n - 범주 수) 줄 안으로
-             _fold_cautions 로 접습니다('외 N건'. 한 줄뿐이면 첫 주의 한 줄만).
-           - 아니면 주의 줄은 첫 주의 한 줄이고, 범주 줄은 남은 줄 수 안에서 앞에서부터 쓰고 마지막 줄을
-             CATEGORY_FOLD('외 N개 범주는 칠하지 않았습니다')로 씁니다. 이름을 쓰지 못한 범주는 칠하지 않습니다
-             (draw_qa 가 'shown_categories' 만 칠함).
-        5) 접은 줄('외 N건', CATEGORY_FOLD)이 너비에 들지 않으면 그 줄은 쓰지 않습니다. 다른 줄이 너비에 들지
-           않거나 상자가 영상 높이를 넘으면(아주 작은 영상) 상자를 그리지 않습니다(box = None). 글자가 영상
-           밖으로 나가 잘리는 일은 없습니다.
+        4) 꼭 쓰는 줄: 첫 주의 한 줄(주의가 둘 이상이면 '외 N건' 줄까지)과, 쓰지 못한 범주가 있을 때의 CATEGORY_FOLD
+           ('외 N개 범주는 칠하지 않았습니다'. 너비를 넘으면 단어 사이에서 여러 줄로 나눔). 숨긴 주의·범주가
+           있는데 접은 줄이 없는 일은 없습니다(검증 NEW-3).
+        5) 줄 수 b 는 영상 높이 × BANNER_MAX_HEIGHT_FRACTION 에 들어가는 줄 수(한 줄도 안 들면 1)부터 시작합니다.
+           - 꼭 쓰는 주의 줄 + 범주 수 ≤ b 이면 범주 줄을 모두 쓰고, 주의 줄은 min(BANNER_MAX_LINES, b - 범주 수)
+             줄 안으로 _fold_cautions 로 접습니다('외 N건').
+           - 아니면 주의 줄은 꼭 쓰는 줄만 쓰고, 남은 줄 수 안에서 범주 이름을 앞에서부터 들어가는 만큼 쓰고
+             마지막에 CATEGORY_FOLD 를 씁니다. 이름을 쓰지 못한 범주는 칠하지 않습니다(draw_qa 가
+             'shown_categories' 만 칠함).
+           꼭 쓰는 줄이 b 줄에 들지 않으면 b 를 한 줄씩 늘립니다(영상 높이 안까지). 그래서 아주 작은 영상에서는
+           상자가 높이 비율을 넘을 수 있지만, 그것은 꼭 쓰는 줄 때문일 때뿐입니다.
+        6) 그래도 영상에 들지 않으면 여백을 줄인 촘촘한 상자(_notice_metrics(tight=True))로 다시 짭니다. 그래도 줄이
+           너비에 들지 않거나 상자가 영상 밖으로 나가면 상자를 그리지 않습니다(box = None, 'drawn' = False, 모든
+           주의·범주가 숨김). 글자가 영상 밖으로 나가 잘리는 일은 없습니다.
 
     돌려주는 값: {'rows': [줄 dict], 'box': (x0, y0, x1, y1) 또는 None, 'lines': [(주의 글, x, 글 원점 y)],
                  'hidden': 쓰지 못한 주의 수, 'hidden_categories': 이름을 쓰지 못한(칠하지 않을) 범주 수,
-                 'shown_categories': 이름을 쓴 범주의 순번 목록(categories 안의 자리), 그리고 _notice_metrics 값}.
+                 'shown_categories': 이름을 쓴 범주의 순번 목록(categories 안의 자리),
+                 'drawn': 쓸 것이 있을 때 상자를 그리는가(쓸 것이 없으면 True), 'tight': 촘촘한 상자인가,
+                 그리고 _notice_metrics 값}.
     줄 dict: {'kind': 'label'|'cont'|'fold'|'category'|'category_fold', 'top', 'pen_y', 'text', 'text_x',
               'label_x'(주의 첫 줄만), 'swatch'((x, y, 한 변), 범주 줄만), 'color'(범주 줄만),
               'category_index'(범주 줄만)}.
@@ -1110,9 +1490,40 @@ def _notice_layout(shape, cautions, categories=()):
         f = max(f_min, min(f - 1, int(f * 0.95)))
         m = _notice_metrics(f)
 
+    plan = None
+    if cautions or cats:
+        plan = _notice_rows(height, width, m, cautions, cats)
+        if plan is None:
+            m = _notice_metrics(f, tight=True)
+            plan = _notice_rows(height, width, m, cautions, cats)
+    out = dict(m)
+    out.setdefault("tight", False)
+    if plan is None:
+        rows, box = [], None
+        hidden, hidden_k = len(cautions), n_k
+    else:
+        rows, box, hidden, hidden_k = plan
+    out["rows"] = rows
+    out["box"] = box
+    out["lines"] = [(r["text"], r["text_x"], r["pen_y"]) for r in rows if r["kind"] in ("label", "cont", "fold")]
+    out["hidden"] = hidden
+    out["hidden_categories"] = hidden_k
+    out["shown_categories"] = [r["category_index"] for r in rows if r["kind"] == "category"]
+    out["drawn"] = box is not None or not (cautions or cats)
+    return out
+
+
+def _notice_rows(height, width, m, cautions, cats):
+    """_notice_layout 의 4)~6): 여백 m 으로 줄을 고르고 자리를 정합니다. 영상에 들지 않으면 None.
+
+    돌려주는 값: (줄 dict 목록, 상자 (x0, y0, x1, y1), 쓰지 못한 주의 수, 쓰지 못한 범주 수).
+    """
+    f = m["font_px"]
     avail = width - 2 * m["margin"] - 2 * m["pad_x"]
     avail_text = avail - m["label_w"] - m["gap"]
     avail_name = avail - m["swatch"] - m["gap"]
+    if (cautions and avail_text <= 0) or (cats and avail_name <= 0):
+        return None
 
     def fits_text(t):
         return _text_width(t, f, 400) <= avail_text
@@ -1121,34 +1532,56 @@ def _notice_layout(shape, cautions, categories=()):
         return _text_width(t, f, 400) <= avail_name
 
     entries = [_wrap_banner_line(t, fits_text) for t in cautions]
-    room = height * BANNER_MAX_HEIGHT_FRACTION
-    gap = m["section_gap"] if cautions and cats else 0
-    n_fit = int((room - m["margin"] - 2 * m["pad_y"] - gap) // m["pitch"])
-    n_rows = max(1, n_fit)                       # 높이 비율 안에 한 줄도 안 들면 첫 줄 하나만
-    caution_rows, hidden = ([], 0)
-    if entries:
-        # 첫 주의 한 줄만 꼭 남기고, 나머지 자리는 범주 이름에 먼저 줍니다('외 N건' 줄보다 범주 이름이 먼저).
-        cap_c = min(BANNER_MAX_LINES, n_rows - n_k) if 1 + n_k <= n_rows else 1
-        caution_rows, hidden = _fold_cautions(entries, cap_c, fits_text)
-        # 접은 줄이 너비에 들지 않으면 쓰지 않습니다(쓰지 못한 주의 수는 'hidden' 에 그대로 남음).
-        caution_rows = [(t, k) for t, k in caution_rows if k != "fold" or fits_text(t)]
-    cat_rows = []                                # (글, 색 또는 None, 범주 순번 또는 None)
-    hidden_k = 0
-    if n_k:
-        left = n_rows - len(caution_rows)
-        names = [(_shorten_to_fit(name, fits_name), c) for name, c in cats]
-        if n_k <= left:
+    names = [(_shorten_to_fit(name, fits_name), c) for name, c in cats]
+    n_k = len(cats)
+    sgap = m["section_gap"] if cautions and cats else 0
+
+    def rows_within(limit_h):
+        return int((limit_h - m["margin"] - 2 * m["pad_y"] - sgap) // m["pitch"])
+
+    c_min = 0 if not entries else (1 if len(entries) == 1 else 2)
+
+    def fold_k(n):
+        pieces = _wrap_banner_line(CATEGORY_FOLD % n, fits_name)
+        return pieces if all(fits_name(p) for p in pieces) else None
+
+    def allocate(b):
+        if b < max(1, c_min):
+            return None
+        caution_rows, hidden = [], 0
+        if c_min + n_k <= b:
+            if entries:
+                caution_rows, hidden = _fold_cautions(entries, min(BANNER_MAX_LINES, b - n_k), fits_text)
             cat_rows = [(t, c, j) for j, (t, c) in enumerate(names)]
+            hidden_k = 0
         else:
-            shown = max(0, left - 1)
-            fold = CATEGORY_FOLD % (n_k - shown)
-            if left >= 1 and not fits_name(fold):
-                shown = left                     # 접은 줄을 쓸 수 없으면 그 자리에도 이름을 씁니다
-                fold = None
-            hidden_k = n_k - shown
-            cat_rows = [(t, c, j) for j, (t, c) in enumerate(names[:shown])]
-            if fold is not None and left >= 1:
-                cat_rows.append((fold, None, None))
+            if entries:
+                caution_rows, hidden = _fold_cautions(entries, c_min, fits_text)
+            left = b - len(caution_rows)
+            choice = None
+            for s in range(min(n_k - 1, left), -1, -1):
+                pieces = fold_k(n_k - s)
+                if pieces is not None and s + len(pieces) <= left:
+                    choice = (s, pieces)
+                    break
+            if choice is None:
+                return None
+            s, pieces = choice
+            cat_rows = [(t, c, j) for j, (t, c) in enumerate(names[:s])] + [(p, None, None) for p in pieces]
+            hidden_k = n_k - s
+        if any(not fits_text(t) for t, kind in caution_rows if kind == "fold"):
+            return None
+        return caution_rows, hidden, cat_rows, hidden_k
+
+    b0 = max(1, rows_within(height * BANNER_MAX_HEIGHT_FRACTION))
+    plan = None
+    for b in range(b0, max(b0, rows_within(height)) + 1):
+        plan = allocate(b)
+        if plan is not None:
+            break
+    if plan is None:
+        return None
+    caution_rows, hidden, cat_rows, hidden_k = plan
 
     bx0 = by0 = m["margin"]
     x_label = bx0 + m["pad_x"]
@@ -1176,19 +1609,13 @@ def _notice_layout(shape, cautions, categories=()):
         rows.append(row)
         right = max(right, x_name + _text_width(name, f, 400))
         y += m["pitch"]
-    box = (bx0, by0, right + m["pad_x"], y + m["pad_y"]) if rows else None
-    # 영상 안에 들지 않는 상자(아주 작은 영상)는 그리지 않습니다. 잘린 글자를 그리지 않으려는 것입니다.
-    if box is not None and (box[2] > width - m["margin"] or box[3] > height):
-        rows, box = [], None
-        hidden, hidden_k = len(cautions), n_k
-    out = dict(m)
-    out["rows"] = rows
-    out["box"] = box
-    out["lines"] = [(r["text"], r["text_x"], r["pen_y"]) for r in rows if r["kind"] in ("label", "cont", "fold")]
-    out["hidden"] = hidden
-    out["hidden_categories"] = hidden_k
-    out["shown_categories"] = [r["category_index"] for r in rows if r["kind"] == "category"]
-    return out
+    if not rows:
+        return None
+    box = (bx0, by0, right + m["pad_x"], y + m["pad_y"])
+    # 영상 안에 들지 않는 상자는 그리지 않습니다. 잘린 글자를 그리지 않으려는 것입니다.
+    if box[2] > width - m["margin"] or box[3] > height:
+        return None
+    return rows, box, hidden, hidden_k
 
 
 def _banner_layout(shape, lines):
@@ -1196,22 +1623,45 @@ def _banner_layout(shape, lines):
     return _notice_layout(shape, lines, ())
 
 
-def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None):
-    """번호 알약과 뺀 물체 이유 알약의 자리를 정합니다(그리지는 않음).
+def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None, stats=None):
+    """번호 알약과 뺀 물체 이유 알약의 자리를 정합니다(그리지는 않음). 어떤 두 알약도 겹치지 않습니다.
 
     lab, shapes     : 라벨 영상과 _object_shapes(lab).
     marks_by_label  : _flags_by_label(flags). numbers : draw_qa 의 numbers.
-    style           : qa_style 값. tags : [(이유 글, 사각형)] 뺀 물체 이유 알약(경계 상자 안 왼쪽 위 자리).
-    lay             : _notice_layout 값(없으면 None).
+    style           : qa_style 값. tags : [(이유 글, 사각형[, 뺀 물체 경계 상자 (x0, y0, x1, y1)])] 뺀 물체 이유
+                      알약(경계 상자 안 왼쪽 위 자리). 경계 상자가 없으면 알약 사각형을 그 자리로 봅니다.
+    lay             : 'overlay' 안내 상자의 _notice_layout 값(없으면 None. 'below' 에서는 None 을 넘깁니다).
+    stats           : dict 를 주면 'moved'(첫 자리에서 옮긴 수), 'beside'(작아서 물체 밖 옆에 둔 수),
+                      'shrunk'(빈자리를 찾으려고 글자를 줄인 수), 'far'(상자 밑 물체를 거리 제한 없이 둔 수),
+                      'unplaced'(빈자리가 없어 빼 버린 알약 글 목록)를 넣습니다.
 
-    1) 번호 알약: _number_pill_rect(물체를 PILL_MAX_COVER, 분리 의심은 SUSPECT_MAX_COVER 보다 많이 가리지 않게).
-    2) 안내 상자(lay['box'])와 상자 둘레 여유(gap) 안에 걸리는 알약은 _away_from_box 로 상자 바로 아래나
-       오른쪽으로 옮깁니다. 그래서 알약 글자와 상자 글자는 겹치지 않고, 알약이 상자에 가려지지도 않습니다.
+    1) 첫 자리: 번호 알약은 _number_pill_plan(물체 안 경계에서 가장 먼 픽셀. 물체를 PILL_MAX_COVER, 분리 의심은
+       SUSPECT_MAX_COVER 보다 많이 가리면 그 물체의 글자만 줄임), 뺀 물체 이유 알약은 받은 자리입니다.
+    2) 번호 순서로(뺀 물체 이유 알약은 그 뒤) 첫 자리가 비어 있으면(다른 알약과 알약 사이 여유 gap 안에 들지 않고,
+       상자와 상자 둘레 여유 안에 걸리지 않으면) 그대로 둡니다.
+    3) 나머지(첫 자리가 막힌 알약, 아주 작은 물체의 알약)는 같은 순서로 _find_spot 으로 물체 경계 상자 둘레의
+       가장 가까운 빈자리를 찾습니다. 거리 상한은 PILL_MOVE_MAX × 알약 높이(아주 작은 물체는 윤곽 띠 너비만큼
+       띄운 뒤부터. 상자에 가린 물체는 상자 바깥까지의 거리 + PILL_UNDER_MOVE_MAX × 알약 높이)이고, 물체를
+       가리는 정도도 상한 이하입니다(아주 작은 물체는 0 px). 없으면 글자를 3/4·1/2·11 px 로 차례로 줄여 다시
+       찾고, 그래도 없으면 물체 안 첫 자리에 11 px(비어 있을 때만), 상자에 가린 물체는 그다음 상자 밖 가장 가까운
+       빈자리(_free_spot_anywhere)입니다. 끝까지 없으면 그 알약은 빼고(None)
+       stats['unplaced'] 에 남깁니다. 겹쳐 그리는 일은 없습니다.
     사각형은 (x, y, 너비, 높이, 글자 크기)입니다.
-    돌려주는 값: (tags [(이유 글, 사각형)], pills [(글, 사각형, 분리 의심인가)]).
+    돌려주는 값: (tags [(이유 글, 사각형 또는 None)], pills [(글, 사각형 또는 None, 분리 의심인가)]). 순서는 받은
+    순서(tags)와 번호 순서(pills) 그대로입니다.
     """
-    pills = []
+    shape = lab.shape
     reach = style["outline_white"] // 2 + style["outline_black"]     # 윤곽 띠가 물체 밖으로 나온 너비
+    gap = max(1, int(style["font_px"]) // 8)                          # 알약 사이 여유(px)
+    pill_h = _pill_size("0", int(style["font_px"]))[1]
+    index = _RectIndex(2 * pill_h + 2 * gap)
+    guard = None
+    box = lay["box"] if lay else None
+    if box is not None:
+        bgap = _box_gap(lay)
+        guard = (box[0] - bgap, box[1] - bgap, box[2] - box[0] + 2 * bgap, box[3] - box[1] + 2 * bgap)
+
+    items = []
     for k, contours, anchor, area in shapes:
         marks = marks_by_label.get(k, ())
         suspect = SUSPECT_FLAG in marks
@@ -1224,23 +1674,81 @@ def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None
             continue
         centre = (anchor[0] + 0.5, anchor[1] + 0.5)
         limit = SUSPECT_MAX_COVER if suspect else PILL_MAX_COVER
-        rect = _number_pill_rect(lab, k, area, contours, text, centre, style["font_px"], limit, reach)
-        pills.append((text, rect, suspect))
-    tags = list(tags)
-    box = lay["box"] if lay else None
-    if box is None:
-        return tags, pills
-    gap = _box_gap(lay)
-    guard = (box[0] - gap, box[1] - gap, box[2] - box[0] + 2 * gap, box[3] - box[1] + 2 * gap)
-    items = [(t, r, None) for t, r in tags] + pills
-    hit = [i for i, it in enumerate(items) if _rects_overlap(it[1][:4], guard)]
-    taken = [it[1][:4] for i, it in enumerate(items) if i not in hit]
-    for i in hit:
-        t, r, s = items[i]
-        r = _away_from_box(r, box, lab.shape, taken, gap)
-        taken.append(r[:4])
-        items[i] = (t, r, s)
-    return [(t, r) for t, r, s in items if s is None], [it for it in items if it[2] is not None]
+        mode, rect = _number_pill_plan(lab, k, area, text, centre, style["font_px"], limit)
+        items.append({"text": text, "suspect": suspect, "k": k, "limit": limit * area, "mode": mode,
+                      "bbox": _object_bbox(contours), "centre": centre, "rect": rect, "final": None})
+    n_pills = len(items)
+    for tag in tags:
+        t, r = tag[0], tuple(tag[1])
+        x, y, w, h = r[:4]
+        bbox = tuple(int(v) for v in tag[2]) if len(tag) > 2 else (x, y, x + w - 1, y + h - 1)
+        items.append({"text": t, "suspect": None, "k": 0, "limit": 0, "mode": "inside", "bbox": bbox,
+                      "centre": (x + w / 2.0, y + h / 2.0), "rect": r, "final": None})
+
+    def blocked(rect):
+        if guard is not None and _rects_overlap(rect[:4], guard):
+            return True
+        return index.hits(rect, gap)
+
+    counts = {"moved": 0, "beside": 0, "shrunk": 0, "far": 0, "unplaced": []}
+    # 2) 첫 자리가 비어 있는 알약
+    for it in items:
+        if it["mode"] == "inside" and not blocked(it["rect"]):
+            it["final"] = it["rect"]
+            index.add(it["rect"])
+    # 3) 옮길 알약
+    for it in items:
+        if it["final"] is not None:
+            continue
+        text, rect, bbox = it["text"], it["rect"], it["bbox"]
+        beside = it["mode"] == "beside"
+        f = int(rect[4])
+        w, h = int(rect[2]), int(rect[3])
+        under = guard is not None and _rects_overlap(rect[:4], guard)
+        d_min = float(reach + 1) if beside else 0.0
+        d_max = d_min + (PILL_UNDER_MOVE_MAX if under else PILL_MOVE_MAX) * h + _outside_guard_reach(bbox, guard)
+        limit = 0 if beside else it["limit"]
+        spot = _find_spot(lab, it["k"], limit, bbox, (w, h), rect[:2], index, gap, guard, d_min, d_max,
+                          max(2, h // 3))
+        final = None if spot is None else (spot[0], spot[1], w, h, f)
+        # 빈자리가 없으면 글자를 3/4, 1/2, 11 px 로 차례로 줄여 같은 거리 안에서 다시 찾습니다.
+        smaller = sorted({max(MIN_FONT_PX, _round(f * 0.75)), max(MIN_FONT_PX, _round(f * 0.5)), MIN_FONT_PX},
+                         reverse=True)
+        for f2 in smaller:
+            if final is not None or f2 >= f:
+                continue
+            w2, h2, _ = _pill_size(text, f2)
+            small = _pill_rect(shape, text, it["centre"], f2)
+            spot = _find_spot(lab, it["k"], limit, bbox, (w2, h2), small[:2], index, gap, guard, d_min, d_max,
+                              max(2, h2 // 3))
+            if spot is not None:
+                final = (spot[0], spot[1], w2, h2, f2)
+                counts["shrunk"] += 1
+        if final is None:
+            small = _pill_rect(shape, text, it["centre"], MIN_FONT_PX)     # 물체 안 첫 자리, 11 px
+            if not blocked(small):
+                final = small
+                counts["shrunk"] += 1
+        if final is None and under:
+            w2, h2, _ = _pill_size(text, MIN_FONT_PX)
+            spot = _free_spot_anywhere(shape, (w2, h2), bbox, index, gap, guard, max(4, h2 // 2))
+            if spot is not None:
+                final = (spot[0], spot[1], w2, h2, MIN_FONT_PX)
+                counts["far"] += 1
+        if final is None:
+            counts["unplaced"].append(text)
+            continue
+        it["final"] = final
+        index.add(final)
+        if beside:
+            counts["beside"] += 1
+        else:
+            counts["moved"] += 1
+    if stats is not None:
+        stats.update(counts)
+    out_pills = [(it["text"], it["final"], it["suspect"]) for it in items[:n_pills]]
+    out_tags = [(it["text"], it["final"]) for it in items[n_pills:]]
+    return out_tags, out_pills
 
 
 def _box_gap(lay):
@@ -1272,6 +1780,334 @@ def _draw_notice(img, lay):
             _blend(img, sx + b, sy + b, ones[:s - 2 * b, :s - 2 * b], BANNER_COLOR)  # 흰 테두리
             _blend(img, sx + 2 * b, sy + 2 * b, ones[:s - 4 * b, :s - 4 * b], row["color"])   # 표본색
         _draw_text(img, row["text"], row["text_x"], row["pen_y"], f, 400, BANNER_COLOR)
+
+
+# ---------------------------------------------------------------------------
+# 'below': 사진 아래 흰 여백의 안내(주의 줄 + 범주 이름)
+# ---------------------------------------------------------------------------
+
+def _explains_mark(index, text):
+    """접을 때도 남길 주의 줄: 첫 줄('축척 없음' 자리)과 그림 속 표시('?', '!', '번호 옆')를 설명하는 줄."""
+    return index == 0 or "번호 옆" in text or SUSPECT_MARK in text or CAUTION_MARK in text
+
+
+def _below_pick(items, cap, keep):
+    """items 가 cap 개보다 많을 때만 cap - 1 개를 고릅니다(나머지 한 줄은 접은 줄 자리).
+
+    keep(순번, 글) 이 참인 것을 먼저 남기고, 남은 자리는 앞에서부터 채웁니다. 순서는 받은 순서 그대로입니다.
+    돌려주는 값: (고른 순번 목록, 숨긴 수).
+    """
+    n = len(items)
+    if n <= cap:
+        return list(range(n)), 0
+    room = max(0, cap - 1)
+    must = [i for i in range(n) if keep(i, items[i])][:room]
+    rest = [i for i in range(n) if i not in set(must)]
+    chosen = sorted(must + rest[:room - len(must)])
+    return chosen, n - len(chosen)
+
+
+def _below_metrics(font_px, width):
+    """여백 글자 크기 f 에 따른 간격(px 정수). 화면 13 px 글자 기준 값(DESIGN 3장 보조 설명 13/20, 4장 간격 4의
+    배수)을 s = f / NOTICE_PREVIEW_FONT_PX 배 합니다: 줄 높이 20, 좌우 여백 16(영상 너비의 1/12 이하), 위아래 여백 12,
+    라벨·네모와 글 사이 8, 주의 묶음과 범주 묶음 사이 8, 나눔선·네모 테두리 1, 표본색 네모 12."""
+    f = int(font_px)
+    s = f / float(NOTICE_PREVIEW_FONT_PX)
+    ascent, descent = _font(f, 400).getmetrics()
+    pitch = max(f + 2, ascent + descent, _round(20 * s))
+    return {
+        "font_px": f,
+        "pitch": pitch,
+        "pad_x": max(2, min(_round(16 * s), int(width) // 12)),
+        "pad_y": max(4, _round(12 * s)),
+        "rule": max(1, _round(s)),
+        "gap": max(3, _round(8 * s)),
+        "section_gap": max(2, _round(8 * s)),
+        "label_w": _text_width(NOTICE_LABEL, f, 600),
+        "swatch": max(7, _round(12 * s)),
+        "swatch_border": max(1, _round(s)),
+        "pen_dy": (pitch - (ascent + descent)) // 2,
+    }
+
+
+def _split_word_evenly(word, limit, font_px):
+    """줄 너비 limit(px)보다 넓은 낱말을 글자 수가 고른 가장 적은 조각으로 나눕니다(조각마다 limit 이하).
+
+    앞에서부터 채워 나누면 '단위입니' + '다' 처럼 한 글자만 남는 줄이 생기므로, k 조각이면 글자 수를 len // k 나
+    len // k + 1 로 고르게 나눕니다('단위입' + '니다'). 한 글자도 limit 에 들지 않으면 None.
+    """
+    n = len(word)
+    for k in range(2, n + 1):
+        base, extra = divmod(n, k)
+        parts, i = [], 0
+        for j in range(k):
+            size = base + (1 if j < extra else 0)
+            parts.append(word[i:i + size])
+            i += size
+        if all(_text_width(p, font_px, 400) <= limit for p in parts):
+            return parts
+    return None
+
+
+def _below_text_x(width, m, has_label, has_swatch):
+    """여백에서 라벨·네모 옆 글의 왼쪽 x 와 그 줄 너비(px). 라벨('주의')과 네모 가운데 넓은 것 + 간격 뒤입니다."""
+    prefix = m["label_w"] if has_label else 0
+    if has_swatch:
+        prefix = max(prefix, m["swatch"])
+    text_x = m["pad_x"] + prefix + m["gap"]
+    return text_x, width - m["pad_x"] - text_x
+
+
+def _below_rows(width, m, cautions, hidden, cats, hidden_k):
+    """여백 m 으로 줄 dict 들과 여백 높이를 정합니다. 너비가 좁아 규칙대로 쓸 수 없으면 None.
+
+    cautions : 쓸 주의 글 목록. hidden : 접은 주의 수('외 N건' 줄). cats : [(범주 순번, 이름, 색)].
+    hidden_k : 접은 범주 수(CATEGORY_FOLD 줄). 돌려주는 값: (줄 목록, 여백 높이).
+
+    줄 넘김(DESIGN 3장 keep-all): 낱말 사이에서만 줄을 바꿉니다. '가' NOTICE_BELOW_LINE_CHARS 자보다 긴 낱말만 줄
+    너비에서 글자 사이로 나눕니다. 그보다 짧은 낱말이 라벨·네모 옆 줄에 들지 않으면 라벨·네모만 한 줄에 두고 글은
+    다음 줄부터 여백 너비로 씁니다. 그래도 들지 않을 때만(11 px 에서 너비 약 60~80 px 아래의 아주 좁은 사진) 낱말
+    안에서도 나눕니다. 어느 경우든 글을 쓰는 줄 너비는 '가' NOTICE_BELOW_MIN_LINE_CHARS 자 이상이어야 하고(한 줄에
+    한두 글자씩 쓰지 않음), 라벨·네모가 여백 너비에 들어야 합니다. 안 되면 None 입니다.
+    """
+    f = m["font_px"]
+    x0 = m["pad_x"]
+    avail = width - 2 * x0
+    if avail <= 0:
+        return None
+    text_x, avail_text = _below_text_x(width, m, bool(cautions), bool(cats))
+    char_w = _text_width("가", f, 400)
+    long_word = NOTICE_BELOW_LINE_CHARS * char_w        # 이보다 넓은 낱말만 글자 사이에서 나눕니다
+    min_line = NOTICE_BELOW_MIN_LINE_CHARS * char_w     # 이보다 좁은 줄에는 글을 쓰지 않습니다
+
+    def wrap(text, limit, keep_all=True):
+        """text 를 줄 너비 limit 안의 줄 조각들로 나눕니다. 규칙대로 안 되면 None."""
+        if limit < min_line:
+            return None
+
+        def fits(t):
+            return _text_width(t, f, 400) <= limit
+
+        if fits(text):
+            return [text]
+        tokens = []                                      # (조각, 앞 조각에 빈칸 없이 붙는가)
+        for word in text.split():
+            if fits(word):
+                tokens.append((word, False))
+                continue
+            if keep_all and _text_width(word, f, 400) <= long_word:
+                return None                              # 낱말 안에서 줄을 바꿔야 함(keep-all 어김)
+            parts = _split_word_evenly(word, limit, f)
+            if parts is None:
+                return None
+            tokens.append((parts[0], False))
+            tokens.extend((part, True) for part in parts[1:])
+        pieces, current = [], None
+        for token, glued in tokens:
+            if current is None:
+                current = token
+                continue
+            candidate = current + ("" if glued else " ") + token
+            if fits(candidate):
+                current = candidate
+            else:
+                pieces.append(current)
+                current = token
+        if current is not None:
+            pieces.append(current)
+        return pieces if pieces and all(fits(p) for p in pieces) else None
+
+    rows = []
+    y = m["rule"] + m["pad_y"]
+
+    def add(kind, text, x, colour, **extra):
+        nonlocal y
+        row = {"kind": kind, "top": y, "pen_y": y + m["pen_dy"], "text": text, "text_x": x, "text_color": colour}
+        row.update(extra)
+        rows.append(row)
+        y += m["pitch"]
+
+    def block(text, first_kind, own_kind, cont_kind, colour, head, head_w):
+        """글 하나를 줄 조각으로 나눠 넣습니다. 앞머리(라벨·네모) 옆에 들지 않으면 앞머리만 한 줄에 둡니다.
+
+        고르는 순서: 낱말 단위로 앞머리 옆 → 낱말 단위로 앞머리만 한 줄 + 여백 너비 → (11 px 의 아주 좁은 사진에서만
+        생김) 낱말 안에서도 나눠 앞머리 옆 → 앞머리만 한 줄. 어느 것이든 줄 너비는 '가' NOTICE_BELOW_MIN_LINE_CHARS
+        자 이상입니다. 다 안 되면 False.
+        """
+        if head_w > avail:
+            return False                                 # 라벨·네모부터 여백 너비를 넘음(잘린 라벨을 쓰지 않음)
+        for keep_all in (True, False):
+            pieces = wrap(text, avail_text, keep_all)
+            if pieces is not None:
+                for i, piece in enumerate(pieces):
+                    if i == 0:
+                        add(first_kind, piece, text_x, colour, **head(y))
+                    else:
+                        add(cont_kind, piece, text_x, colour)
+                return True
+            pieces = wrap(text, avail, keep_all)
+            if pieces is not None:
+                add(own_kind, "", x0, colour, **head(y))
+                for piece in pieces:
+                    add(cont_kind, piece, x0, colour)
+                return True
+        return False
+
+    def label_head(top):
+        return {"label_x": x0}
+
+    for text in cautions:
+        if not block(text, "label", "label_only", "cont", NOTICE_TEXT_COLOR, label_head, m["label_w"]):
+            return None
+    if hidden:
+        fold = NOTICE_FOLD % hidden
+        pieces, x = wrap(fold, avail_text), text_x
+        for limit, keep_all, x_try in ((avail, True, x0), (avail_text, False, text_x), (avail, False, x0)):
+            if pieces is None:
+                pieces, x = wrap(fold, limit, keep_all), x_try
+        if pieces is None:
+            return None
+        for piece in pieces:
+            add("fold", piece, x, NOTICE_SECONDARY_COLOR)
+    if rows and (cats or hidden_k):
+        y += m["section_gap"]
+    for j, name, colour in cats:
+        def swatch_head(top, j=j, colour=colour):
+            return {"swatch": (x0, top + (m["pitch"] - m["swatch"]) // 2, m["swatch"]),
+                    "color": tuple(int(v) for v in colour), "category_index": j}
+        if not block(name, "category", "category_only", "category_cont", NOTICE_TEXT_COLOR, swatch_head,
+                     m["swatch"]):
+            return None
+    if hidden_k:
+        fold = CATEGORY_FOLD % hidden_k
+        pieces, x = wrap(fold, avail_text), text_x
+        for limit, keep_all, x_try in ((avail, True, x0), (avail_text, False, text_x), (avail, False, x0)):
+            if pieces is None:
+                pieces, x = wrap(fold, limit, keep_all), x_try
+        if pieces is None:
+            return None
+        for piece in pieces:
+            add("category_fold", piece, x, NOTICE_SECONDARY_COLOR)
+    return rows, y + m["pad_y"]
+
+
+def _below_font(height, width, has_label, has_swatch):
+    """'below' 여백의 글자 크기(px). 사진의 (높이, 너비)만으로 정합니다(여백 높이는 넣지 않음).
+
+    f_photo = max(MIN_FONT_PX, ceil(NOTICE_PREVIEW_FONT_PX × max(높이, 너비) / NOTICE_PREVIEW_SIDE)) 에서 시작해,
+    라벨·네모 옆 줄 너비에 '가' NOTICE_BELOW_LINE_CHARS 자가 들어가는 가장 큰 크기까지 줄입니다(MIN_FONT_PX 까지).
+    줄 너비 = 너비 - 좌우 여백 - (라벨·네모 너비 + 간격)이고, 글자 크기가 커지면 좁아지고 '가' 는 넓어지므로 들어가는
+    크기는 어느 크기 아래로 모두이고, 그 경계를 둘로 나눠 찾습니다.
+    예전에는 사진 + 여백의 긴 변으로 f 를 정해, 좁고 긴 사진에서 줄이 넘쳐 여백이 커지면 f 가 커지고 f 가 커지면
+    또 줄이 넘치는 되먹임으로 여백이 사진보다 몇 배 커졌습니다(검증 QA-R3-1, VR3-01).
+    """
+    f_photo = max(MIN_FONT_PX, int(math.ceil(NOTICE_PREVIEW_FONT_PX * max(height, width)
+                                             / float(NOTICE_PREVIEW_SIDE) - 1e-9)))
+
+    def line_fits(f):
+        m = _below_metrics(f, width)
+        return _below_text_x(width, m, has_label, has_swatch)[1] >= NOTICE_BELOW_LINE_CHARS * _text_width("가", f, 400)
+
+    if f_photo <= MIN_FONT_PX or line_fits(f_photo):
+        return f_photo
+    if not line_fits(MIN_FONT_PX):
+        return MIN_FONT_PX
+    lo, hi = MIN_FONT_PX, f_photo                   # line_fits(lo) 참, line_fits(hi) 거짓
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if line_fits(mid):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def _below_layout(shape, cautions, categories=()):
+    """사진 아래 흰 여백에 안내를 어떻게 쓸지 정합니다(그리지는 않음). shape 은 사진의 (높이, 너비)입니다.
+
+    cautions   : 주의 줄(이유 글) 목록. 줄마다 앞에 '주의'(600) 라벨이 붙습니다.
+    categories : [(범주 이름, (R, G, B))]. 줄마다 '표본색 네모(--text 테두리) + 이름'.
+
+    규칙(모듈 설명 '안내를 쓰는 자리' 참고)
+        1) 주의가 NOTICE_BELOW_MAX_CAUTIONS 개보다 많을 때만 접습니다: 첫 주의와 그림 속 표시를 설명하는 줄
+           (_explains_mark)을 먼저 남기고 앞에서부터 채운 뒤 '외 N건' 줄. 범주도 NOTICE_BELOW_MAX_CATEGORIES 개보다
+           많을 때만 앞에서부터 쓰고 CATEGORY_FOLD 줄(그 범주는 칠하지 않음). 영상 크기 때문에 접는 일은 없습니다.
+        2) 글자 크기 f(_below_font) = max(MIN_FONT_PX, ceil(NOTICE_PREVIEW_FONT_PX × 사진 긴 변 / NOTICE_PREVIEW_SIDE)).
+           여백 높이는 넣지 않습니다. 다만 라벨·네모 옆 줄에 '가' NOTICE_BELOW_LINE_CHARS(12) 자가 들지 않으면 들 때까지
+           줄입니다(MIN_FONT_PX 까지). 그래서 여백은 사진 크기와 글의 양으로만 정해지고, 사진 높이가 커져도 여백은
+           줄지 않으며(단조), 좁은 사진에서 글자가 커져 여백이 사진보다 몇 배 커지는 일이 없습니다.
+        3) 너비를 넘는 줄은 낱말 사이에서 다음 줄로 넘깁니다(DESIGN 3장 keep-all). '가' NOTICE_BELOW_LINE_CHARS 자보다
+           긴 낱말만 글자 사이에서 나눕니다. 라벨·네모 옆 줄에 낱말이 들지 않으면 라벨·네모만 한 줄에 두고 글은 다음
+           줄부터 여백 너비로 씁니다. 11 px 에서도 여백 너비에 낱말이 들지 않는 아주 좁은 사진(너비 약 60~80 px 아래)
+           에서만 낱말 안에서도 나눕니다. 글을 쓰는 줄 너비는 언제나 '가' NOTICE_BELOW_MIN_LINE_CHARS(4) 자 이상이고,
+           그만큼도 안 되면(11 px 에서 너비 약 48 px 아래, 예: 너비 30 px) 여백을 붙이지 않습니다('drawn' = False.
+           도구는 화면에 그 사실을 적습니다). 한 줄에 한두 글자씩 쓰거나 라벨을 잘라 쓰지 않습니다.
+
+    돌려주는 값: {'rows': [줄 dict], 'height': 여백 높이(쓸 것이 없으면 0), 'hidden', 'hidden_categories',
+                 'shown_categories', 'lines': [(주의 글, x, 글 원점 y)], 'drawn', 그리고 _below_metrics 값}.
+    줄 dict: {'kind': 'label'|'label_only'|'cont'|'fold'|'category'|'category_only'|'category_cont'|'category_fold',
+              'top', 'pen_y'(여백 위끝 기준), 'text', 'text_x', 'text_color', 'label_x'(라벨 줄),
+              'swatch'·'color'·'category_index'(범주 첫 줄)}.
+    """
+    height, width = int(shape[0]), int(shape[1])
+    cautions = [_drawable(t, 400) for t in cautions]
+    cats = [(_drawable(str(name), 400), c) for name, c in categories]
+    out = {"rows": [], "height": 0, "hidden": 0, "hidden_categories": 0, "shown_categories": [], "lines": [],
+           "drawn": True, "font_px": None}
+    if not cautions and not cats:
+        return out
+    keep_c, hidden = _below_pick(cautions, NOTICE_BELOW_MAX_CAUTIONS, _explains_mark)
+    keep_k, hidden_k = _below_pick(cats, NOTICE_BELOW_MAX_CATEGORIES, lambda i, t: False)
+    texts = [cautions[i] for i in keep_c]
+    shown = [(j, cats[j][0], cats[j][1]) for j in keep_k]
+
+    f = _below_font(height, width, bool(texts), bool(shown))
+    best = None
+    m = _below_metrics(f, width)
+    res = _below_rows(width, m, texts, hidden, shown, hidden_k)
+    if res is not None:
+        best = (m, res)
+    if best is None and f > MIN_FONT_PX:
+        m = _below_metrics(MIN_FONT_PX, width)
+        res = _below_rows(width, m, texts, hidden, shown, hidden_k)
+        if res is not None:
+            best = (m, res)
+    if best is None:
+        out.update({"hidden": len(cautions), "hidden_categories": len(cats), "drawn": False})
+        return out
+    m, (rows, margin_h) = best
+    out.update(m)
+    out["rows"] = rows
+    out["height"] = int(margin_h)
+    out["hidden"] = hidden
+    out["hidden_categories"] = hidden_k
+    out["shown_categories"] = [r["category_index"] for r in rows if "category_index" in r]
+    out["lines"] = [(r["text"], r["text_x"], r["pen_y"]) for r in rows if r["kind"] in ("label", "cont", "fold")]
+    return out
+
+
+def _draw_below(img, lay):
+    """_below_layout 대로 여백을 그립니다. img 는 여백 부분(돌려줄 배열의 아래 lay['height'] 행)이고, 고칩니다.
+
+    바탕 --bg, 맨 위 lay['rule'] 행은 나눔선 --separator, '주의' 라벨 600 + 이유 400 은 --text, 접은 줄은
+    --text-secondary, 표본색 네모는 --text 테두리(swatch_border) 안을 표본색으로 칠합니다.
+    """
+    img[...] = NOTICE_BG_COLOR
+    if not lay["rows"]:
+        return
+    img[:lay["rule"]] = NOTICE_RULE_COLOR
+    f = lay["font_px"]
+    for row in lay["rows"]:
+        if "label_x" in row:
+            _draw_text(img, NOTICE_LABEL, row["label_x"], row["pen_y"], f, 600, NOTICE_TEXT_COLOR)
+        if "swatch" in row:
+            sx, sy, s = row["swatch"]
+            b = lay["swatch_border"]
+            ones = np.full((s, s), 255, dtype=np.uint8)
+            _blend(img, sx, sy, ones, NOTICE_TEXT_COLOR)                              # 테두리
+            _blend(img, sx + b, sy + b, ones[:s - 2 * b, :s - 2 * b], row["color"])    # 표본색
+        if row["text"]:
+            _draw_text(img, row["text"], row["text_x"], row["pen_y"], f, 400, row["text_color"])
 
 
 # ---------------------------------------------------------------------------
@@ -1335,7 +2171,7 @@ def _draw_text_halo(img, text, org, scale, thick, halo):
 
 def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_labels=None,
             category_names=None, category_colors=None, category_background=("배경",), alpha=1.0,
-            line_width=None, banner=None):
+            line_width=None, banner=None, notice_area="below", info=None):
     """원본 위에 물체 분리 결과를 그린 QA 그림을 만듭니다(SPEC 11장 'QA/<원본 이름>_QA.jpg').
 
     그림 규칙은 docs/DESIGN.md 2.4 를 따릅니다(모듈 설명 참고). 색은 흰·검과 사진에서 찍은 표본색뿐이고,
@@ -1347,14 +2183,16 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    separate_objects 의 'labels' 를 그대로 넣습니다. 바꾸지 않습니다.
         numbers  : True 이면 물체마다 라벨 번호를 물체 안쪽(경계에서 가장 먼 픽셀)에 알약으로 씁니다
                    (흰 글자 600 + 검정 60 % 알약). False 이면 번호를 쓰지 않고, 주의 물체의 '!' 와 분리 의심의
-                   '?' 만 알약에 씁니다. 알약이 그 물체를 PILL_MAX_COVER(분리 의심은 SUSPECT_MAX_COVER)보다 많이
-                   가리면 그 물체의 글자만 줄이고(11 px 까지), 그래도 가리면 물체 바깥 옆에 둡니다. 안내 상자와
-                   겹치는 알약은 상자 바로 아래나 오른쪽으로 옮깁니다.
+                   '?' 만 알약에 씁니다. 알약 높이가 그 물체의 짧은 축보다 크거나 알약이 사진보다 크면 그 물체의
+                   글자만 줄입니다(11 px 까지, _pill_font_within). 알약이 그 물체를 PILL_MAX_COVER(분리 의심은
+                   SUSPECT_MAX_COVER)보다 많이
+                   가리면 그 물체의 글자만 줄이고(11 px 까지), 그래도 가리면 물체 바깥 옆에 둡니다. 어떤 두 알약도
+                   겹치지 않고, 'overlay' 에서는 안내 상자와도 겹치지 않습니다(옮기는 규칙은 아래 '알약 자리').
         flags    : 주의 표시. pipeline 의 'objects' 목록([{'label': 번호, 'flags': ['split', 'edge']}, ...])
                    또는 {번호: ['split', ...]}. 'split'(분리로 생긴 물체), 'edge'(테두리에 닿음)는 윤곽을
                    흰·검 점선으로 그리고 번호 옆에 '!' 를 붙입니다. 'split_suspect'(분리 의심. 예: 세 알·네 알
                    덩어리 가운데에 따로 남은 쐐기 조각)도 같은 점선이고, 번호 옆에는 '!' 대신 '?' 를 붙입니다.
-                   분리 의심 물체의 알약은 다른 번호보다 나중에 써서 가려지지 않게 합니다.
+                   분리 의심 물체의 알약은 다른 번호보다 나중에 씁니다(알약끼리 겹치지 않으므로 가려지지 않음).
                    다른 표시 이름은 무시합니다.
         excluded : 뺀 물체(측정하지 않은 물체). 보통 윤곽보다 가늘고 점이 짧은 흰·검 점선으로 그립니다.
                    - pipeline 의 'excluded' 목록([{'reason': 'edge'|'small', 'bbox': [x, y, 너비, 높이]}, ...]):
@@ -1363,46 +2201,73 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    - 또는 (H, W) 라벨 영상(뺀 물체만 번호가 있는 영상): 물체마다 바깥 윤곽을 점선으로 그립니다.
         category_labels, category_names : 표본색 분류 결과(classify_by_samples 의 (labels, names)).
                    주면 배경 범주가 아닌 픽셀을 범주 색으로 칠합니다(물체 밖의 픽셀도 범주대로. 분류가 어디를
-                   물체로 봤는지 보이도록). 칠한 범주는 왼쪽 위 안내 상자에 '표본색 네모(흰·검 테두리) + 이름'
-                   줄로 적습니다. 상자에 이름을 쓰지 못한 범주는 칠하지 않고, 마지막 범주 줄에 CATEGORY_FOLD
-                   ('외 N개 범주는 칠하지 않았습니다')를 씁니다. 글꼴에 없는 글자는 '?' 로 바꿔 씁니다.
+                   물체로 봤는지 보이도록). 칠한 범주는 안내에 '표본색 네모 + 이름' 줄로 적습니다('below' 는
+                   여백에 범주마다 한 줄, 네모 테두리 --text. 'overlay' 는 상자에 흰·검 테두리). 이름을 쓰지 못한
+                   범주는 칠하지 않고, 마지막 범주 줄에 CATEGORY_FOLD('외 N개 범주는 칠하지 않았습니다')를
+                   씁니다. 글꼴에 없는 글자는 '?' 로 바꿔 씁니다.
         category_colors     : {범주 이름: (R, G, B)}. 스포이트로 찍은 표본색을 넣습니다. 없는 범주는 그 범주에
                    든 원본 픽셀의 평균색으로 칠합니다(새 색을 만들지 않음, DESIGN 2.4 '표본색 그대로').
         category_background : 칠하지 않을 범주 이름(하나 또는 여럿). 기본 '배경'.
         alpha    : 범주 색의 불투명도(0~1). 기본 1.0 입니다. 표본색은 그 범주 픽셀의 원래 색과 비슷하므로
                    반투명하게 겹치면 칠한 곳이 원본과 거의 구별되지 않습니다. 그래서 기본은 범주 픽셀을
                    표본색으로 칠한 분류 지도(불투명)입니다. 1 보다 작게 주면 round(원래 값 × (1 - alpha) +
-                   범주 색 × alpha) 로 섞고, 0 이면 칠하지 않습니다(안내 상자에도 범주를 쓰지 않음).
+                   범주 색 × alpha) 로 섞고, 0 이면 칠하지 않습니다(안내에도 범주를 쓰지 않음).
         line_width : 선 굵기(px). None 이면 qa_style 의 규칙으로 영상·물체 크기에 맞춥니다. 흰 선은
                    2 × floor(선 굵기 / 2) px(최소 2), 그 바깥 검은 선은 그 절반입니다(물체 안쪽에는 검은 선 없음).
         banner   : 그림 전체에 걸린 주의(SPEC 11장의 '축척 없음' 등). 문자열 하나 또는 여러 줄의 목록.
-                   줄마다 이유 한 줄입니다. 왼쪽 위 안내 상자(검정 60 % 둥근 사각형)에 줄마다 '주의'
-                   (NOTICE_LABEL, SemiBold 600)를 자동으로 붙이고 그 뒤에 이유(Regular 400)를 흰 글자로 씁니다.
-                   한국어를 받습니다(예전 영문 ASCII 줄도 그대로 받습니다). 줄바꿈·제어 문자가 있으면
+                   줄마다 이유 한 줄입니다. 줄마다 '주의'(NOTICE_LABEL, SemiBold 600)를 자동으로 붙이고 그 뒤에
+                   이유(Regular 400)를 씁니다('below' 는 흰 여백에 --text 글자, 'overlay' 는 검정 60 % 상자에 흰
+                   글자). 한국어를 받습니다(예전 영문 ASCII 줄도 그대로 받습니다). 줄바꿈·제어 문자가 있으면
                    ValueError 입니다. 줄 앞의 '주의:' 는 지웁니다(두 번 쓰지 않게). None 이나 빈 목록이면 주의
-                   줄을 쓰지 않습니다. 글자 크기 줄이기·줄 나눔·'외 N건' 접기는 모듈 설명과 _notice_layout 의
-                   규칙을 따릅니다. 첫 줄은 접어도 언제나 남습니다.
+                   줄을 쓰지 않습니다. 첫 줄은 접어도 언제나 남습니다.
+        notice_area : 안내(주의 줄·범주 이름)를 쓰는 자리. NOTICE_AREAS 의 하나이고 다른 값은 ValueError 입니다.
+                   'below'(기본): 사진 아래에 흰 여백을 덧붙여 씁니다. 사진은 가리지 않으므로 상자 때문에 알약을
+                     옮기는 일이 없고, 위쪽 H 행은 안내가 없을 때의 그림과 같은 픽셀입니다. 쓸 줄이 있으면 돌려주는
+                     배열은 (H + 여백 높이, W, 3) 입니다. 여백 높이는 notice_height((H, W), banner, 칠할 범주 이름) 와
+                     같고, 돌려받은 배열의 높이 - H 로도 압니다. 글자 크기·줄 넘김·접기 규칙은 모듈 설명과
+                     _below_layout 에 있습니다(주의·범주는 상한 NOTICE_BELOW_MAX_* 까지 모두, 분리 의심 줄은 접지
+                     않음).
+                   'overlay': 예전처럼 왼쪽 위 검정 60 % 상자에 씁니다(돌려주는 배열 (H, W, 3)). 글자 크기 줄이기·
+                     줄 나눔·'외 N건' 접기는 모듈 설명과 _notice_layout 의 규칙을 따릅니다. 숨긴 줄이 있으면 접은
+                     줄을 언제나 씁니다. 영상이 너무 작아 상자를 그릴 수 없으면 주의·범주 이름을 쓰지 않고 범주도
+                     칠하지 않습니다(info['notice_drawn'] = False. 미리 알려면 notice_plan(...)['drawn']).
+        info     : dict 를 주면 그림에 대한 정보를 넣습니다(돌려주는 값은 그대로 배열 하나).
+                   'notice_area', 'notice_height'(덧붙인 여백 높이, 'overlay' 는 0), 'notice_box'('overlay' 상자
+                   (x0, y0, x1, y1) 또는 None), 'notice_drawn'(쓸 안내를 모두 그렸는가. 쓸 것이 없으면 True),
+                   'notice_rows'([(줄 종류, 글)]), 'hidden_cautions', 'hidden_categories', 'notice_font_px',
+                   'pills'([(글, (x, y, w, h, 글자 크기), 종류 'tag'|'number'|'suspect')] 그린 알약),
+                   'pills_moved', 'pills_beside', 'pills_shrunk', 'pills_far', 'pills_unplaced'(빈자리가 없어
+                   그리지 않은 알약 글 목록. 보통 빈 목록).
+    알약 자리(번호·'!'·'?'·'테두리'·'작음', _place_labels)
+        어떤 두 알약도 겹치지 않습니다(알약 사이 여유 max(1, 글자 크기 // 8) px). 물체 안 첫 자리가 다른 알약이나
+        'overlay' 상자에 막히면, 물체 경계 상자 둘레에서 PILL_MOVE_MAX × 알약 높이 안의 가장 가까운 빈자리로
+        옮깁니다(어느 물체의 번호인지 가까이 있어 알 수 있게. 'overlay' 상자에 가린 물체는 상자 바깥까지의 거리 +
+        PILL_UNDER_MOVE_MAX × 알약 높이). 없으면 글자를 3/4·1/2·11 px 로 차례로 줄여 다시 찾고, 그래도 없으면
+        물체 안 첫 자리에 11 px(비어 있을 때만), 'overlay' 상자에 가린 물체는 상자 밖 가장 가까운 빈자리입니다. 끝까지 빈자리가 없으면 겹쳐 그리지 않고 그 알약을 빼고
+        info['pills_unplaced'] 에 남깁니다.
 
     그리는 순서: 범주 지도 → 뺀 물체 점선(검은 띠, 흰 칸) → 물체 윤곽(먼저 모든 물체의 검은 띠, 그다음 흰 선·
-    흰 칸. 이웃 물체의 검은 띠가 흰 선을 끊지 않게) → 안내 상자 → 뺀 물체 이유 알약 → 번호 알약 → 분리 의심 알약.
-    알약 자리는 상자를 그리기 전에 정하고, 상자와 겹치는 알약은 상자 밖으로 옮기므로 알약 글자와 상자 글자가
-    겹치지 않습니다. 윤곽은 물체의 바깥 경계에 걸치는 띠이고, 물체 안의 구멍 둘레는 그리지 않습니다.
+    흰 칸. 이웃 물체의 검은 띠가 흰 선을 끊지 않게) → 'overlay' 상자 → 뺀 물체 이유 알약 → 번호 알약 → 분리 의심
+    알약 → 'below' 여백. 윤곽은 물체의 바깥 경계에 걸치는 띠이고, 물체 안의 구멍 둘레는 그리지 않습니다.
 
     계측값은 이 그림이 아니라 원본 해상도의 라벨에서 잽니다. 이 함수는 어떤 계측값도 바꾸지 않습니다.
 
-    돌려주는 값: (H, W, 3) uint8 RGB(새 배열).
+    돌려주는 값: uint8 RGB 새 배열. 'overlay' 와 쓸 안내가 없는 'below' 는 (H, W, 3), 쓸 안내가 있는 'below' 는
+    (H + 여백 높이, W, 3)(위쪽 H 행이 사진).
     """
     _check_rgb(rgb)
     height, width = rgb.shape[:2]
     lab = _check_labels(labels, (height, width))
     if not isinstance(alpha, _numbers.Real) or isinstance(alpha, bool) or not (0.0 <= float(alpha) <= 1.0):
         raise ValueError("alpha 는 0~1 의 수여야 합니다. 받은 값: %r" % (alpha,))
+    area = _check_notice_area(notice_area)
+    if info is not None and not isinstance(info, dict):
+        raise ValueError("info 는 None 이나 dict 여야 합니다(그림 정보를 넣을 그릇). 받은 것: %s"
+                         % (type(info).__name__,))
     marks_by_label = _flags_by_label(flags)
     banner_lines = _check_banner(banner)
 
-    out = np.array(rgb, dtype=np.uint8, copy=True)
-
-    # 0) 범주 색(칠하기 전 원본에서 평균색을 셈)과 안내 상자 배치. 상자 자리는 알약 자리를 정할 때 씁니다.
+    # 0) 범주 색(칠하기 전 원본에서 평균색을 셈)과 안내 배치. 'overlay' 상자 자리는 알약 자리를 정할 때 씁니다.
     legend = []
     cat = None
     if category_labels is not None:
@@ -1410,12 +2275,25 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
             raise ValueError("category_labels 를 주면 category_names(범주 이름 목록)도 주어야 합니다.")
         cat = _check_labels(category_labels, (height, width), "category_labels")
         cat_names = list(category_names)
-        legend = _category_legend(out, cat, cat_names, category_colors, category_background, float(alpha))
+        legend = _category_legend(rgb, cat, cat_names, category_colors, category_background, float(alpha))
     lay = None
     if banner_lines or legend:
-        lay = _notice_layout((height, width), banner_lines, [(name, c) for _, name, c in legend])
+        notes = [(name, c) for _, name, c in legend]
+        if area == "overlay":
+            lay = _notice_layout((height, width), banner_lines, notes)
+        else:
+            lay = _below_layout((height, width), banner_lines, notes)
+    below_h = int(lay["height"]) if (lay is not None and area == "below") else 0
 
-    # 1) 색 범주 지도(표본색 그대로). 안내 상자에 이름을 쓴 범주만 칠합니다(이름 없는 색을 남기지 않음).
+    # 사진 부분(out)은 돌려줄 배열의 위쪽 H 행입니다. 'below' 여백이 있으면 한 번에 만들어 복사를 두 번 하지 않습니다.
+    if below_h:
+        full = np.empty((height + below_h, width, 3), dtype=np.uint8)
+        full[:height] = rgb
+        out = full[:height]
+    else:
+        full = out = np.array(rgb, dtype=np.uint8, copy=True)
+
+    # 1) 색 범주 지도(표본색 그대로). 안내에 이름을 쓴 범주만 칠합니다(이름 없는 색을 남기지 않음).
     if legend:
         shown = set(lay["shown_categories"])
         _paint_categories(out, cat, {i: c for j, (i, _, c) in enumerate(legend) if j in shown},
@@ -1433,11 +2311,11 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
     if excluded is not None:
         ew, eb, edash = style["excluded_white"], style["excluded_black"], style["excluded_dash"]
         e_in, e_out = (ew + 1) // 2, ew // 2
-        outlines = []                                    # (윤곽 목록, 이유 글, 알약 왼쪽 위)
+        outlines = []                                    # (윤곽 목록, 이유 글, 알약 왼쪽 위, 경계 상자)
         if isinstance(excluded, np.ndarray):
             ex = _check_labels(excluded, (height, width), "excluded")
             for _, contours, _, _ in _object_shapes(ex):
-                outlines.append((contours, None, None))
+                outlines.append((contours, None, None, None))
         else:
             pad = e_in + eb + 1                          # 점선 띠가 뺀 물체의 경계 상자를 덮지 않게 띄움
             for item in excluded:
@@ -1449,20 +2327,22 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                 x1, y1 = min(width - 1, x + w - 1 + pad), min(height - 1, y + h - 1 + pad)
                 tag = EXCLUDED_TAGS.get(item.get("reason"))
                 corner = (x0 + pad, y0 + pad)
-                outlines.append(([_rect_points(x0, y0, x1, y1).reshape(-1, 1, 2)], tag, corner))
+                ebox = (max(0, x), max(0, y), max(max(0, x), min(width - 1, x + w - 1)),
+                        max(max(0, y), min(height - 1, y + h - 1)))    # 뺀 물체 경계 상자(알약을 옮길 때 기준)
+                outlines.append(([_rect_points(x0, y0, x1, y1).reshape(-1, 1, 2)], tag, corner, ebox))
         whites = []
-        for contours, _, _ in outlines:
+        for contours, _, _, _ in outlines:
             b = _outline_bands(contours, (height, width), e_in, e_out, eb, edash)
             _paint_bands(out, b, 4, HALO_COLOR)
             whites.append(_white_points(b))
         for w in whites:
             _paint_points(out, w, EXCLUDED_COLOR)
         tf = style["tag_font_px"]
-        for _, tag, corner in outlines:
+        for _, tag, corner, ebox in outlines:
             if tag:
                 tw, th, _ = _pill_size(tag, tf)
                 centre = (corner[0] + tw / 2.0, corner[1] + th / 2.0)
-                tags.append((tag, _pill_rect((height, width), tag, centre, tf)))
+                tags.append((tag, _pill_rect((height, width), tag, centre, tf), ebox))
 
     # 3) 물체 윤곽: 모든 검은 띠를 먼저 칠하고 그다음 흰 선(주의 물체는 흰 칸만)을 칠합니다.
     #    검은 선은 흰 선 바깥에만 있습니다(DESIGN 2.4 '흰 선 2 px + 바깥 검은 선 1 px').
@@ -1477,23 +2357,103 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
         _paint_points(out, w, OUTLINE_COLORS["normal"])
     del whites
 
-    # 4) 알약 자리: 물체를 다 가리지 않게, 안내 상자와 겹치지 않게(_place_labels).
-    tags, pills = _place_labels(lab, shapes, marks_by_label, numbers, style, tags, lay)
+    # 4) 알약 자리: 물체를 다 가리지 않게, 알약끼리('overlay' 는 상자와도) 겹치지 않게(_place_labels).
+    stats = {}
+    tags, pills = _place_labels(lab, shapes, marks_by_label, numbers, style, tags,
+                                lay if area == "overlay" else None, stats)
 
-    # 5) 안내 상자(주의 줄 + 범주 이름)
-    if lay is not None:
+    # 5) 'overlay' 안내 상자(주의 줄 + 범주 이름)
+    if area == "overlay" and lay is not None:
         _draw_notice(out, lay)
 
-    # 6) 알약: 뺀 물체 이유 → 번호 → 분리 의심(맨 나중이라 이웃 번호에 가려지지 않음). 상자와는 겹치지 않습니다.
-    for text, (x, y, w, h, f) in tags:
+    # 6) 알약: 뺀 물체 이유 → 번호 → 분리 의심. 알약끼리 겹치지 않고 'overlay' 상자와도 겹치지 않습니다.
+    drawn = []
+    for text, rect in tags:
+        if rect is not None:
+            drawn.append((text, rect, "tag"))
+    for text, rect, suspect in pills:
+        if rect is not None and not suspect:
+            drawn.append((text, rect, "number"))
+    for text, rect, suspect in pills:
+        if rect is not None and suspect:
+            drawn.append((text, rect, "suspect"))
+    for text, (x, y, w, h, f), _ in drawn:
         _draw_pill(out, text, (x + w / 2.0, y + h / 2.0), f)
-    for text, (x, y, w, h, f), suspect in pills:
-        if not suspect:
-            _draw_pill(out, text, (x + w / 2.0, y + h / 2.0), f)
-    for text, (x, y, w, h, f), suspect in pills:
-        if suspect:
-            _draw_pill(out, text, (x + w / 2.0, y + h / 2.0), f)
-    return out
+
+    # 7) 'below' 여백(사진 아래 흰 바탕의 주의 줄 + 범주 이름)
+    if below_h:
+        _draw_below(full[height:], lay)
+
+    if info is not None:
+        info.clear()
+        info.update({
+            "notice_area": area,
+            "notice_height": below_h,
+            "notice_box": lay["box"] if (lay is not None and area == "overlay") else None,
+            "notice_drawn": True if lay is None else bool(lay["drawn"]),
+            "notice_rows": [] if lay is None else [(r["kind"], r["text"]) for r in lay["rows"]],
+            "hidden_cautions": 0 if lay is None else int(lay["hidden"]),
+            "hidden_categories": 0 if lay is None else int(lay["hidden_categories"]),
+            "notice_font_px": None if lay is None else lay["font_px"],
+            "pills": [(t, tuple(int(v) for v in r), kind) for t, r, kind in drawn],
+            "pills_moved": stats.get("moved", 0),
+            "pills_beside": stats.get("beside", 0),
+            "pills_shrunk": stats.get("shrunk", 0),
+            "pills_far": stats.get("far", 0),
+            "pills_unplaced": list(stats.get("unplaced", [])),
+        })
+    return full
+
+
+def notice_plan(shape, banner=None, category_names=(), notice_area="below"):
+    """draw_qa 가 안내(주의 줄·범주 이름)를 어떻게 쓸지 그리지 않고 알려 줍니다.
+
+    shape          : 사진의 (높이, 너비[, 3]).
+    banner         : draw_qa 의 banner 와 같습니다(문자열 하나 또는 목록, None).
+    category_names : 안내에 쓸(칠할) 범주 이름 목록. draw_qa 는 배경 범주(category_background)를 빼고, 표본색이
+                     있거나 픽셀이 있는 범주만 씁니다(alpha = 0 이면 하나도 쓰지 않음). 그 이름들을 같은 순서로
+                     넣으면 draw_qa 와 같은 배치가 나옵니다.
+    notice_area    : 'below' 또는 'overlay'(draw_qa 와 같음).
+
+    돌려주는 값: {'notice_area', 'height'('below' 여백 높이 px. 'overlay' 나 쓸 것이 없으면 0),
+                 'box'('overlay' 상자 (x0, y0, x1, y1) 또는 None), 'drawn'(쓸 안내가 있을 때 그리는가. 쓸 것이 없으면
+                 True), 'rows'([(줄 종류, 글)]), 'hidden'(접은 주의 수), 'hidden_categories'(접어서 칠하지 않을 범주
+                 수), 'shown_categories'(이름을 쓸 범주의 category_names 안 순번), 'font_px'(안내 글자 크기 또는 None)}.
+    """
+    area = _check_notice_area(notice_area)
+    height, width = int(shape[0]), int(shape[1])
+    if height <= 0 or width <= 0:
+        raise ValueError("shape 은 (높이, 너비) 양의 정수여야 합니다. 받은 값: %r" % (tuple(shape),))
+    lines = _check_banner(banner)
+    if isinstance(category_names, str):
+        category_names = [category_names]
+    cats = [(str(name), NOTICE_TEXT_COLOR) for name in (category_names or ())]
+    if not lines and not cats:
+        return {"notice_area": area, "height": 0, "box": None, "drawn": True, "rows": [], "hidden": 0,
+                "hidden_categories": 0, "shown_categories": [], "font_px": None}
+    if area == "overlay":
+        lay = _notice_layout((height, width), lines, cats)
+    else:
+        lay = _below_layout((height, width), lines, cats)
+    return {
+        "notice_area": area,
+        "height": int(lay["height"]) if area == "below" else 0,
+        "box": lay["box"] if area == "overlay" else None,
+        "drawn": bool(lay["drawn"]),
+        "rows": [(r["kind"], r["text"]) for r in lay["rows"]],
+        "hidden": int(lay["hidden"]),
+        "hidden_categories": int(lay["hidden_categories"]),
+        "shown_categories": list(lay["shown_categories"]),
+        "font_px": lay["font_px"],
+    }
+
+
+def notice_height(shape, banner=None, category_names=()):
+    """'below' 에서 draw_qa 가 사진 아래에 덧붙일 흰 여백의 높이(px). 쓸 안내가 없으면 0 입니다.
+
+    draw_qa(..., notice_area='below') 가 돌려주는 배열의 높이 = shape[0] + 이 값입니다. 인자는 notice_plan 과 같습니다.
+    """
+    return notice_plan(shape, banner, category_names, "below")["height"]
 
 
 def make_preview(rgb, max_side):
