@@ -1,0 +1,211 @@
+"""사용자 결정 D1(흐린 테두리 중간색 경고), 축척 없음 경고, analyze_image 의 'warnings' 약속.
+
+기대값의 출처
+- 섞은 색이 제삼의 범주로 가는 범위: tests/acceptance/test_a05_color_known_limits.py 의 mixed_colors_going_to
+  (plantimg 를 쓰지 않는 독립 계산, sRGB 값을 그대로 섞음)와 견줍니다. 허용 차이 0.005 는 이 구현이 섞은 색을
+  uint8 로 반올림하는 데서 옵니다(0.5 단계 ÷ 두 색의 차이 약 185 단계 ≈ 0.003, 그리고 t 의 눈금 0.001).
+- 테두리 띠의 픽셀 수: 잡음 없는 사각형 장면에서 손으로 셉니다.
+- 경고가 나와야 하는 장면(검정 배경 현미, C03 번짐 판)과 나오지 않아야 하는 장면(같은 낟알, 파란 배경)은
+  tests/acceptance/synth.py 의 장면과 색입니다.
+값(라벨, rows, 범주 비율, 평균 색)은 경고와 상관없이 그대로여야 합니다. 이 파일의 시험은 bd4d3b5 판에서는
+실패합니다('warnings' 키와 _midtone_spans 가 없음).
+"""
+
+import json
+
+import numpy as np
+import pytest
+
+from plantimg.measure import measure_labels
+from plantimg.pipeline import NO_SCALE_BANNER, _midtone_spans, analyze_image
+from plantimg.ratio import category_ratios, mean_color
+from tests.acceptance import synth
+from tests.acceptance.test_a05_color_known_limits import mixed_colors_going_to
+
+S600 = 25.4 / 600
+BLUE = (40, 80, 200)
+WARNING_KEYS = {"code", "level", "message", "advice", "banner", "details"}
+
+
+def codes(result):
+    return [w["code"] for w in result["warnings"]]
+
+
+def check_warning_shape(result):
+    """경고 dict 의 약속: 키, level, ASCII 한 줄 banner(60자 이하), JSON 으로 쓸 수 있는 details."""
+    for w in result["warnings"]:
+        assert set(w) == WARNING_KEYS
+        assert w["level"] in ("warning", "info")
+        assert isinstance(w["message"], str) and w["message"]
+        assert isinstance(w["advice"], str)
+        b = w["banner"]
+        assert isinstance(b, str) and b and len(b) <= 60 and "\n" not in b and b.isascii(), b
+        assert json.loads(json.dumps(w["details"], ensure_ascii=False)) == w["details"]
+    assert result["conditions"]["warnings"] == [{"code": w["code"], "message": w["message"]}
+                                                for w in result["warnings"]]
+    json.dumps(result["conditions"], ensure_ascii=False)
+
+
+def blue_background(scene):
+    """같은 낟알(정답 지도·번짐·잡음 그대로)에 배경 색만 파랑으로 바꾼 장면."""
+    colors = dict(scene["colors"], 배경=BLUE)
+    rgb = np.zeros(scene["truth"].shape + (3,), dtype=np.uint8)
+    for i, name in enumerate(scene["names"]):
+        rgb[scene["truth"] == i] = colors[name]
+    return synth.degrade(rgb, *synth.BLACK_BG_DEGRADE, synth.SEED + 10 + scene["dpi"]), colors
+
+
+# ---------------------------------------------------------------------------
+# (가) 표본색만으로 하는 판정
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("colors, a, b", [
+    (synth.BLACK_BG_COLORS, "배유", "배"),
+    (synth.C03_COLORS, "진한조직", "옅은조직"),
+], ids=["검정배경", "C03"])
+def test_sRGB_모형의_범위는_a05_의_독립_계산과_같다(colors, a, b):
+    ref = mixed_colors_going_to(colors, "배경", a, b)
+    assert ref is not None
+    spans = [s for s in _midtone_spans(dict(colors), list(colors), ["배경"]) if s["model"] == "srgb"]
+    assert [(s["from"], s["to"]) for s in spans] == [(a, b)]
+    assert spans[0]["t_min"] == pytest.approx(ref[0], abs=0.005)
+    assert spans[0]["t_max"] == pytest.approx(ref[1], abs=0.005)
+
+
+def test_C01_남색_배경은_sRGB_모형으로는_안_가고_선형광_모형으로만_간다():
+    # a05 의 대조: 통과 기준 장면 C01(어두운 남색 배경)은 sRGB 로 섞으면 배로 가지 않습니다.
+    assert mixed_colors_going_to(synth.C01_COLORS, "배경", "배유", "배") is None
+    spans = _midtone_spans(dict(synth.C01_COLORS), list(synth.C01_COLORS), ["배경"])
+    assert {s["model"] for s in spans} == {"linear"}
+
+
+def test_범주가_하나뿐이거나_배경만_있으면_판정할_것이_없다():
+    assert _midtone_spans({"배경": (0, 0, 0)}, ["배경"], ["배경"]) == []
+    assert _midtone_spans({"배경": (0, 0, 0), "낟알": (200, 180, 120)}, ["배경", "낟알"], ["배경"]) == []
+    rgb = np.zeros((40, 50, 3), dtype=np.uint8)
+    rgb[10:30, 10:40] = (200, 180, 120)
+    r = analyze_image(rgb, {"배경": (0, 0, 0)}, mm_per_px=S600)
+    assert r["rows"] == [] and r["warnings"] == []
+    r = analyze_image(rgb, {"배경": (0, 0, 0), "낟알": (200, 180, 120)}, mm_per_px=S600, recipe="잎")
+    assert len(r["rows"]) == 1 and r["warnings"] == []
+
+
+def test_배경_범주가_여럿이면_모든_배경과_짝짓고_배경끼리는_보지_않는다():
+    samples = {"배경": synth.BLACK_BG_COLORS["배경"], "배유": synth.BLACK_BG_COLORS["배유"],
+               "그림자": BLUE, "배": synth.BLACK_BG_COLORS["배"]}
+    names = list(samples)
+    spans = _midtone_spans(samples, names, ["배경", "그림자"])
+    assert spans and all(s["background"] in ("배경", "그림자") for s in spans)
+    assert all(s["from"] not in ("배경", "그림자") and s["to"] not in ("배경", "그림자") for s in spans)
+    assert {s["background"] for s in spans} == {"배경"}          # 파란 '그림자'와 낟알 사이는 괜찮음
+    # '그림자'만 배경이면 검정 '배경'은 물체 범주이므로, 파랑과 낟알 사이의 어두운 중간색이 '배경'으로 갑니다.
+    only = _midtone_spans(samples, names, ["그림자"])
+    assert only and {(s["background"], s["to"]) for s in only} == {("그림자", "배경")}
+    # 한 범주에 표본이 여럿이면 표본마다 따로 봅니다.
+    multi = {"배경": [synth.BLACK_BG_COLORS["배경"], (30, 30, 30)], "배유": synth.BLACK_BG_COLORS["배유"],
+             "배": synth.BLACK_BG_COLORS["배"]}
+    spans = _midtone_spans(multi, list(multi), ["배경"])
+    assert {s["background_sample"] for s in spans} == {0, 1}
+
+
+# ---------------------------------------------------------------------------
+# 장면: 나와야 하는 것과 나오지 않아야 하는 것
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("dpi", [600, 300])
+def test_검정_배경_현미에서는_배_범주_경고가_나온다(dpi):
+    scene = synth.scene_grains_black_bg(dpi)
+    r = analyze_image(scene["rgb"], scene["colors"], mm_per_px=25.4 / dpi)
+    assert codes(r) == ["edge_midtone_category"]
+    w = r["warnings"][0]
+    assert w["level"] == "warning" and w["details"]["category"] == "배"
+    assert [(p["background"], p["from"]) for p in w["details"]["pairs"]] == [("배경", "배유")]
+    assert "'배'" in w["message"] and "'배유'" in w["message"] and "파랑" in w["advice"]
+    assert "보정하지 않았습니다" in w["advice"]
+    d = w["details"]
+    assert 0 < d["category_px_in_band_near_from"] <= d["category_px_in_band"] <= d["category_px_in_objects"]
+    check_warning_shape(r)
+    # 값은 그대로: 결과표·비율·평균 색은 단계 함수를 손으로 이어 부른 것과 같습니다.
+    assert r["rows"] == measure_labels(r["labels"], mm_per_px=25.4 / dpi)
+    assert r["ratios"] == category_ratios(r["category_labels"], r["category_names"], r["labels"])
+    assert r["colors"] == mean_color(scene["rgb"], r["labels"])
+
+
+def test_C03_번짐_판에서는_옅은조직_경고가_나온다():
+    scene = synth.scene_c03_degraded()
+    r = analyze_image(scene["rgb"], scene["colors"], mm_per_px=S600, recipe="줄기 단면")
+    assert codes(r) == ["edge_midtone_category"]
+    assert r["warnings"][0]["details"]["category"] == "옅은조직"
+    assert r["warnings"][0]["banner"] == "WARN: blurred edges may inflate category #2"
+    check_warning_shape(r)
+
+
+@pytest.mark.parametrize("dpi", [600, 300])
+def test_같은_낟알을_파란_배경으로_찍으면_경고가_없다(dpi):
+    rgb, colors = blue_background(synth.scene_grains_black_bg(dpi))
+    assert _midtone_spans(colors, list(colors), ["배경"]) == []
+    r = analyze_image(rgb, colors, mm_per_px=25.4 / dpi)
+    assert len(r["rows"]) == 3
+    assert "edge_midtone_category" not in codes(r)
+
+
+def test_어두운_파랑이나_순수한_파랑은_이_낟알_색에서는_여전히_걸린다():
+    # 권고의 '파랑'은 낟알 색과 밝기가 겹치지 않는 중간 밝기의 파랑입니다(결과 보고용 기록).
+    grain = {k: v for k, v in synth.BLACK_BG_COLORS.items() if k != "배경"}
+    for dark in [(0, 0, 255), (20, 40, 160)]:
+        samples = dict({"배경": dark}, **grain)
+        assert {(s["from"], s["to"]) for s in _midtone_spans(samples, list(samples), ["배경"])} == {("배유", "배")}
+
+
+# ---------------------------------------------------------------------------
+# (나) 테두리 띠에서 센 근거: 손으로 센 값
+# ---------------------------------------------------------------------------
+
+def test_테두리_띠의_픽셀_수는_손으로_센_값과_같다():
+    colors = synth.BLACK_BG_COLORS
+    rgb = np.empty((60, 100, 3), dtype=np.uint8)
+    rgb[...] = colors["배경"]
+    rgb[10:30, 10:30] = colors["배"]                 # 20 × 20 사각형: 바깥 한 줄 테두리가 '배'(중간색 흉내)
+    rgb[11:29, 11:29] = colors["배유"]
+    rgb[10:40, 50:80] = colors["배유"]               # 30 × 30 사각형: 한가운데 4 × 4 가 '배'(진짜 배 흉내)
+    rgb[23:27, 63:67] = colors["배"]
+    r = analyze_image(rgb, colors, mm_per_px=S600, recipe="잎")
+    assert len(r["rows"]) == 2
+    (w,) = r["warnings"]
+    d = w["details"]
+    # 물체 안 '배' = 테두리 76(= 20 × 4 − 4) + 가운데 16 = 92. 띠(배경에서 거리 2 이하) 안 = 테두리 76.
+    # 그 76 은 모두 '배유'에서도 2 px 안(모서리 픽셀도 대각선 √2). 가운데 16 은 배경에서 13 px 넘게 떨어짐.
+    assert (d["category_px_in_objects"], d["category_px_in_band"], d["category_px_in_band_near_from"]) == (92, 76, 76)
+    assert d["category_band_share_pct"] == 100.0 * 76 / 92
+    # 물체 픽셀 1300 = 400 + 900. 띠 = 바깥 두 줄: (400 − 16²) + (900 − 26²) = 144 + 224 = 368.
+    assert (d["object_px"], d["object_px_in_band"]) == (1300, 368)
+    assert "92개 가운데 76개(82.6 %)" in w["message"]
+
+
+# ---------------------------------------------------------------------------
+# 축척 없음, 자동 임계값, 경고의 순서와 모양
+# ---------------------------------------------------------------------------
+
+def test_축척이_없으면_no_scale_경고가_있고_banner_는_정해진_글자다():
+    rgb, colors = blue_background(synth.scene_grains_black_bg(300))
+    px = analyze_image(rgb, colors)
+    assert codes(px) == ["no_scale"]
+    w = px["warnings"][0]
+    assert w["level"] == "info" and w["banner"] == "NO SCALE - values in px" == NO_SCALE_BANNER
+    assert w["details"] == {}
+    check_warning_shape(px)
+    mm = analyze_image(rgb, colors, mm_per_px=25.4 / 300)
+    assert mm["warnings"] == [] and mm["conditions"]["warnings"] == []
+    auto = analyze_image(rgb, auto=True)
+    assert codes(auto) == ["no_scale"]                       # 자동 임계값에는 범주가 없어 D1 을 보지 않습니다
+    check_warning_shape(auto)
+
+
+def test_경고가_여럿이면_색_분리_축척_순서이고_결과표에는_들어가지_않는다():
+    scene = synth.scene_grains_black_bg(600)
+    r = analyze_image(scene["rgb"], scene["colors"])
+    assert codes(r) == ["edge_midtone_category", "no_scale"]
+    check_warning_shape(r)
+    for row in r["rows"]:
+        assert not any("warn" in str(k).lower() or "경고" in str(k) for k in row)
+    assert r["rows"] == measure_labels(r["labels"])

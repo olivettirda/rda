@@ -130,7 +130,12 @@ def test_분석_조건은_JSON_으로_쓸_수_있고_쓴_설정을_모두_담는
     assert json.loads(text) == json.loads(json.dumps(cond, ensure_ascii=False))
     obj = cond["objects"]
     assert (obj["recipe"], obj["split"], obj["fill"], obj["exclude_edges"]) == ("종자", True, True, True)
-    assert obj["min_area_px"] == 50 and obj["min_area_mm2"] is None and obj["mm_per_px"] == S
+    # 사용자 결정 D4(2026-12-08): 축척이 있고 최소 면적을 주지 않으면 mm² 기본값을 씁니다. 예전 단언은
+    # min_area_px == 50, min_area_mm2 is None 이었습니다. 600 dpi 이므로 px 로 바꾸면 예전과 같은 50 px 입니다.
+    assert obj["min_area_px"] is None and obj["mm_per_px"] == S
+    assert obj["min_area_mm2"] == 50 * (25.4 / 600) ** 2
+    assert obj["min_area_used"] == {"value": 50 * (25.4 / 600) ** 2, "unit": "mm2", "px_equivalent": 50.0,
+                                    "source": "기본값(mm²)"}
     assert cond["segmentation"]["samples"] == {
         "배경": [list(BG)], "투명부": [list(GRAIN)], "백색부": [list(CHALK), [230, 228, 210]],
     }

@@ -9,6 +9,19 @@
 - analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe='종자', settings=None, ...)
       사진 한 장 → 분류(표본색 또는 자동 임계값) → separate_objects → 계측 → 색 범주 비율·평균 색.
 - RECIPE_DEFAULTS : 레시피별 기본 설정(SPEC 5.3 표).
+- DEFAULT_MIN_AREA_MM2, DEFAULT_MIN_AREA_PX : 최소 면적의 기본값(사용자 결정 D4. 아래 '최소 면적').
+
+사용자 결정(2026-12-08, docs/DECISIONS.md)
+    D1 흐린 테두리의 중간색: 값을 보정하지 않습니다. 표본색 분류에서 배경과 범주 A 사이의 중간색이 제삼의
+       범주 B 로 가면 analyze_image 의 'warnings' 에 'edge_midtone_category' 를 넣습니다(_midtone_spans,
+       _edge_band_counts). 화면·QA 그림용이며 결과표(rows)에는 넣지 않습니다.
+    D2 세 알·네 알 덩어리의 가운데 쐐기 조각: ImageJ 와 같이 따로 한 물체로 둡니다(값 그대로). 분리로 생긴
+       물체마다 'outer_boundary_share'(바깥 경계 몫)를 세고, SPLIT_SUSPECT_SHARE 보다 작으면 flags 에
+       'split_suspect' 를 더하고 'warnings' 에 'split_suspect' 하나를 넣습니다.
+    D4 최소 면적: 축척이 있으면 mm² 기본값(DEFAULT_MIN_AREA_MM2 = 50 × (25.4/600)² mm², 사용자 확인 대기),
+       축척이 없을 때만 50 px. 600 dpi 와 축척 없음에서는 결과가 예전과 같습니다.
+    D5 analyze_image 는 plantimg.api 의 여섯 번째 공개 함수입니다.
+    축척이 없으면 analyze_image 의 'warnings' 에 'no_scale'(banner 'NO SCALE - values in px')을 넣습니다.
 
 기본 순서와 그 뜻
     ImageJ 에서 'Binary > Watershed 뒤에 Analyze Particles' 를 하는 것과 같은 뜻을 따릅니다
@@ -25,6 +38,8 @@
        구멍이 아니므로 그대로 0 이고, 라벨을 셀 때도 넣지 않습니다.
     4) 가장자리 제외가 켜져 있으면 영상 테두리에 닿은 최종 물체를 뺍니다.
     5) 최소 면적: 3) 뒤의 넓이가 최소 면적보다 작은 최종 물체를 뺍니다(분리로 생긴 작은 조각 포함).
+       최소 면적은 settings 에 주지 않으면 축척이 있을 때 DEFAULT_MIN_AREA_MM2(mm²), 없을 때 50 px 입니다.
+       mm² 는 이 영상의 px 문턱(mm² ÷ (mm/px)², 정수와 상대 1e-9 안이면 그 정수)으로 바꿔 1)·5) 에 씁니다.
     6) 남은 물체에 래스터 순서(measure.label_objects 와 같은 규칙: 맨 윗줄, 그 줄의 가장 왼쪽 픽셀)로
        1 부터 다시 번호를 붙입니다. 서로 다른 라벨은 8-이웃으로 맞닿지 않으므로(분리선이 있음)
        measure_labels(labels) 와 measure_objects(labels > 0) 의 순서와 값이 같습니다.
@@ -78,6 +93,10 @@ from .split import split_touching_info
 __all__ = [
     "RECIPE_DEFAULTS",
     "SETTING_KEYS",
+    "DEFAULT_MIN_AREA_MM2",
+    "DEFAULT_MIN_AREA_PX",
+    "SPLIT_SUSPECT_SHARE",
+    "NO_SCALE_BANNER",
     "resolve_settings",
     "separate_objects",
     "analyze_image",
@@ -87,13 +106,40 @@ __all__ = [
 # 레시피 기본값(SPEC 5.3 표)
 # ---------------------------------------------------------------------------
 
-# 최소 면적의 기본값(px). segment.POSTPROCESS_DEFAULTS 의 50 px 을 그대로 둡니다. 해상도에 맞춘
-# 기본값(mm² 기준)은 사용자 결정 사항(SG-01)이라 아직 정하지 않았습니다.
-_DEFAULT_MIN_AREA_PX = 50
+# 최소 면적의 기본값(사용자 결정 D4, 2026-12-08: '모두 추천안대로', 검증 번호 SG-01).
+# - 축척이 있으면 mm² 기본값 DEFAULT_MIN_AREA_MM2 를 씁니다(세 레시피 모두 같은 값).
+# - 축척이 없을 때만 px 기본값 DEFAULT_MIN_AREA_PX(50 px)를 씁니다.
+# DEFAULT_MIN_AREA_MM2 는 '600 dpi 에서 지금까지의 50 px 와 같은 넓이' = 50 × (25.4 / 600)² mm²
+# (약 0.0896 mm²)입니다. **이 숫자는 사용자 확인 대기입니다.** 바뀌면 이 상수 하나만 고치십시오.
+# 그래서 600 dpi(와 축척 없음)에서는 결과가 예전과 같고, 300 dpi 에서는 문턱이 12.5 px,
+# 1200 dpi 에서는 200 px 가 됩니다(docs/DECISIONS.md D4).
+DEFAULT_MIN_AREA_PX = 50
+DEFAULT_MIN_AREA_MM2 = 50 * (25.4 / 600) ** 2
+_DEFAULT_MIN_AREA_PX = DEFAULT_MIN_AREA_PX           # 예전 이름(지우지 않습니다)
+
+# mm² 문턱을 px 문턱으로 바꿀 때, 정수 px 와의 상대 차이가 이 값 이하이면 그 정수로 봅니다.
+# 50 × (s × s) 와 (50 × s) × s 처럼 계산 순서만 다른 값이 마지막 자리에서 어긋나, 600 dpi 에서
+# 넓이가 정확히 50 px 인 물체가 빠지는 일을 막으려는 것입니다(부동소수 오차는 1e-15 수준).
+_AREA_REL_TOL = 1e-9
+
+# 분리 의심 표시(사용자 결정 D2)의 문턱. 분리로 생긴 물체의 바깥 경계 몫(_outer_boundary_shares)이
+# 이 값보다 작으면 flags 에 'split_suspect' 를 더합니다. 값(라벨·계측)은 바꾸지 않습니다.
+SPLIT_SUSPECT_SHARE = 0.15
+
+# 축척이 없을 때 QA 그림 왼쪽 위에 쓰는 글(tools/phase3_qa.py 의 NO_SCALE_BANNER 와 같은 글자. ASCII 만)
+NO_SCALE_BANNER = "NO SCALE - values in px"
+
+# 분석 조건(conditions['objects']['min_area_used']['source'])에 적는 말
+MIN_AREA_SOURCE_MM2 = "기본값(mm²)"
+MIN_AREA_SOURCE_PX = "기본값(px, 축척 없음)"
+MIN_AREA_SOURCE_USER = "사용자 설정"
 
 # 값은 segment.POSTPROCESS_DEFAULTS(min_area, fill, exclude_edges) 와 segment.SPLIT_TOUCHING_DEFAULTS
 # 를 합친 것과 같습니다(단위 시험에서 확인합니다). 다른 점은 값이 아니라 뜻입니다.
 # - 이름: min_area → min_area_px(단위를 밝힘), 그리고 min_area_mm2 를 더했습니다.
+# - min_area_px(50)는 '축척이 없을 때'의 기본값입니다. 축척이 있고 settings 에 최소 면적
+#   (min_area_px, min_area_mm2 가운데 어느 키도)을 주지 않으면 resolve_settings 가 이 둘 대신
+#   min_area_mm2 = DEFAULT_MIN_AREA_MM2 를 씁니다(사용자 결정 D4). 이 표의 모양은 그대로 두었습니다.
 # - 적용 순서: postprocess 는 마스크 전체에 적용하고, 여기서는 분리 뒤 '최종 물체마다' 적용합니다.
 # - fill: postprocess 는 모든 구멍을 메우고, 여기서는 라벨이 하나뿐인 구멍만 메웁니다(I-01, G-01).
 RECIPE_DEFAULTS = {
@@ -177,8 +223,18 @@ def resolve_settings(recipe="종자", settings=None, mm_per_px=None):
           settings 에 min_area_px 와 min_area_mm2 를 둘 다 주면 ValueError 입니다.
         - min_area_mm2 는 축척(mm_per_px)이 있어야 씁니다.
         - 최소 면적 0(또는 None 둘 다)은 잡티 제거·크기 거르기를 끕니다.
+        - settings 에 min_area_px 와 min_area_mm2 가운데 어느 키도 없으면 기본값을 씁니다(사용자 결정 D4).
+          축척이 있으면 min_area_mm2 = DEFAULT_MIN_AREA_MM2(min_area_px 는 None),
+          축척이 없으면 레시피의 min_area_px(DEFAULT_MIN_AREA_PX = 50).
+          두 키 가운데 하나라도 있으면(값이 None 이어도) 위의 예전 규칙을 그대로 따릅니다.
+    mm_per_px: 축척. 0 보다 큰 수이거나 None 이어야 합니다(아니면 ValueError).
     돌려주는 값: SETTING_KEYS 를 모두 가진 새 dict.
     """
+    return _resolve(recipe, settings, mm_per_px)[0]
+
+
+def _resolve(recipe, settings, mm_per_px):
+    """resolve_settings 의 본체입니다. (설정 dict, 최소 면적의 출처 글) 을 돌려줍니다."""
     if recipe not in RECIPE_DEFAULTS:
         raise ValueError("레시피 이름 %r 을(를) 모릅니다. 쓸 수 있는 이름: %s" % (recipe, list(RECIPE_DEFAULTS)))
     cfg = dict(RECIPE_DEFAULTS[recipe])
@@ -186,6 +242,15 @@ def resolve_settings(recipe="종자", settings=None, mm_per_px=None):
     unknown = [k for k in given if k not in SETTING_KEYS]
     if unknown:
         raise ValueError("모르는 설정 이름 %s 이(가) 있습니다. 쓸 수 있는 이름: %s" % (unknown, list(SETTING_KEYS)))
+    scale = _check_scale(mm_per_px)
+    if "min_area_px" in given or "min_area_mm2" in given:
+        source = MIN_AREA_SOURCE_USER
+    elif scale is not None:
+        cfg["min_area_px"] = None
+        cfg["min_area_mm2"] = DEFAULT_MIN_AREA_MM2
+        source = MIN_AREA_SOURCE_MM2
+    else:
+        source = MIN_AREA_SOURCE_PX
     if given.get("min_area_mm2") is not None:
         if given.get("min_area_px") is not None:
             raise ValueError("최소 면적은 min_area_px 와 min_area_mm2 가운데 하나만 주십시오.")
@@ -199,30 +264,62 @@ def resolve_settings(recipe="종자", settings=None, mm_per_px=None):
     cfg["min_area_mm2"] = _check_area(cfg["min_area_mm2"], "min_area_mm2")
     if cfg["min_area_mm2"] is not None and cfg["min_area_px"] is not None:
         raise ValueError("최소 면적은 min_area_px 와 min_area_mm2 가운데 하나만 주십시오.")
-    if cfg["min_area_mm2"] is not None and _check_scale(mm_per_px) is None:
+    if cfg["min_area_mm2"] is not None and scale is None:
         raise ValueError("min_area_mm2 를 쓰려면 축척(mm_per_px)이 있어야 합니다. 축척이 없으면 min_area_px 를 주십시오.")
-    return cfg
+    return cfg, source
+
+
+def _px_threshold(cfg, scale):
+    """최소 면적을 이 영상의 px 문턱으로 바꿉니다. 최소 면적이 None 이면 None 입니다.
+
+    mm² 기준이면 문턱 = min_area_mm2 / (s × s) 입니다. 이 값이 어떤 정수 px 와 상대 _AREA_REL_TOL(1e-9)
+    안에서 같으면 그 정수로 봅니다. 예: 600 dpi(s = 25.4/600)에서 DEFAULT_MIN_AREA_MM2 는 50 px,
+    PNG 의 600 dpi 를 599.9988 로 읽은 축척에서는 49.9998 px, 300 dpi 에서 12.5 px, 1200 dpi 에서 200 px.
+    """
+    if cfg["min_area_mm2"] is not None:
+        value = float(cfg["min_area_mm2"])
+        if value <= 0.0:
+            return 0.0
+        thr = value / (scale * scale)
+        near = round(thr)
+        if near > 0 and abs(thr - near) <= _AREA_REL_TOL * near:
+            thr = float(near)
+        return thr
+    return cfg["min_area_px"]
 
 
 def _area_ok(area_px, cfg, scale):
     """넓이(픽셀 수) 배열마다 최소 면적 이상이면 True 인 bool 배열.
 
-    mm² 기준이면 계측과 같은 산술((A × s) × s)로 견주므로, 결과표의 면적과 판정이 어긋나지 않습니다.
+    mm² 기준이면 _px_threshold 로 바꾼 px 문턱과 견줍니다. 계측의 면적((A × s) × s)과 문턱이 상대 1e-9
+    안에서 같은 물체는 '같은 넓이'로 보고 남깁니다(계산 순서에 따른 마지막 자리 차이를 막으려는 것).
     넓이가 최소 면적과 같으면 남깁니다.
     """
     area = np.asarray(area_px)
-    if cfg["min_area_mm2"] is not None:
-        return (area.astype(np.float64) * scale) * scale >= cfg["min_area_mm2"]
-    px = cfg["min_area_px"]
-    if px is None or px <= 0:
+    thr = _px_threshold(cfg, scale)
+    if thr is None or thr <= 0:
         return np.ones(area.shape, dtype=bool)
-    return area >= px
+    return area >= thr
 
 
 def _min_area_on(cfg):
     if cfg["min_area_mm2"] is not None:
         return cfg["min_area_mm2"] > 0
     return cfg["min_area_px"] is not None and cfg["min_area_px"] > 0
+
+
+def _min_area_used(cfg, scale, source):
+    """분석 조건에 남길 '실제로 쓴 최소 면적'(conditions['objects']['min_area_used'])."""
+    if cfg["min_area_mm2"] is not None:
+        value, unit = cfg["min_area_mm2"], "mm2"
+    else:
+        value, unit = cfg["min_area_px"], "px"
+    return {
+        "value": value,
+        "unit": unit,
+        "px_equivalent": _px_threshold(cfg, scale),
+        "source": source,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -367,18 +464,122 @@ def _process_holes(labels, mask, windows, fill):
 
 
 # ---------------------------------------------------------------------------
+# 분리 의심 표시(사용자 결정 D2)
+# ---------------------------------------------------------------------------
+
+_FOUR_OFFSETS = ((-1, 0), (1, 0), (0, -1), (0, 1))
+
+
+def _outer_boundary_shares(labels, mask1, slices, info):
+    """분리로 생긴 라벨마다 '바깥 경계 몫'을 셉니다(separate_objects 의 objects[i]['outer_boundary_share']).
+
+    정의
+        분리 직후의 라벨 영상(구멍 처리·제외·번호 바꾸기 전)에서, 그 라벨의 픽셀 p 와 4-이웃으로 맞닿은
+        '그 라벨이 아닌' 픽셀 q 의 쌍을 모두 셉니다(영상 밖의 이웃도 q 로 셉니다). 그 가운데 q 가
+        덩어리 바깥 배경에 있는 쌍의 비율이 바깥 경계 몫입니다.
+        - 덩어리: 분리 전 마스크(잡티를 뺀 것)의 8-연결 성분 가운데 그 라벨이 나온 것.
+        - 덩어리 바깥 배경: 덩어리를 구멍까지 채운 모양의 바깥(영상 밖 포함). 구멍은 덩어리가 둘러싼
+          4-연결 배경 조각입니다.
+        - 바깥이 아닌 것: 분리선 픽셀, 같은 덩어리의 다른 조각, 덩어리 안의 구멍.
+        맞닿은 두 알은 둘레의 대부분이 바깥 배경이라 몫이 큽니다. 세 알·네 알 덩어리의 가운데에
+        생기는 쐐기 조각은 둘레가 거의 모두 분리선이라 몫이 0 에 가깝습니다.
+
+    labels : 구멍 처리 뒤의 라벨 영상(번호 바꾸기 전). 채운 구멍은 mask1 이 False 인 곳이므로
+             np.where(mask1, labels, 0) 이 분리 직후의 라벨 영상입니다.
+    mask1  : 분리에 넣은 마스크(잡티를 뺀 것).
+    slices : ndimage.find_objects(labels) (구멍 처리 뒤). 덩어리의 경계 상자를 정하는 데만 씁니다.
+             구멍은 덩어리 상자 안에 있고, 분리선 픽셀은 조각에서 2 픽셀 안에 있으므로 조각들의 상자를
+             2 픽셀 넓히면 덩어리 전체와 그 바깥 한 줄이 들어옵니다.
+    돌려주는 값: float64 배열(길이 라벨 수 + 1). 분리로 생기지 않은 라벨은 nan 입니다.
+    덩어리마다 그 경계 상자 안에서만 계산합니다.
+    """
+    n_labels = int(info["n_labels"])
+    share = np.full(n_labels + 1, np.nan, dtype=np.float64)
+    split_ids = np.flatnonzero(info["is_split"][: n_labels + 1])
+    if split_ids.size == 0:
+        return share
+    height, width = labels.shape
+    parent = info["parent"]
+    by_parent = {}
+    for k in split_ids:
+        by_parent.setdefault(int(parent[k]), []).append(int(k))
+    for ids in by_parent.values():
+        boxes = [slices[k - 1] for k in ids if slices[k - 1] is not None]
+        if not boxes:
+            continue
+        y0 = max(min(b[0].start for b in boxes) - 2, 0)
+        y1 = min(max(b[0].stop for b in boxes) + 2, height)
+        x0 = max(min(b[1].start for b in boxes) - 2, 0)
+        x1 = min(max(b[1].stop for b in boxes) + 2, width)
+        m_w = np.ascontiguousarray(mask1[y0:y1, x0:x1])
+        pre = np.where(m_w, labels[y0:y1, x0:x1], 0)       # 분리 직후의 라벨(채운 구멍은 0)
+        ids_arr = np.asarray(sorted(ids), dtype=np.int64)
+        mine = np.isin(pre, ids_arr)
+        # 덩어리 = 조각을 품은 8-연결 성분(상자 안에 온전히 들어 있음)
+        _, comp = cv2.connectedComponents(m_w.view(np.uint8), connectivity=8, ltype=cv2.CV_32S)
+        blob = np.isin(comp, np.unique(comp[mine]))
+        # 구멍 = 상자 테두리에 닿지 않은 4-연결 배경 조각. 그 밖의 배경이 '바깥'입니다.
+        not_blob = np.logical_not(blob)
+        _, bg = cv2.connectedComponents(not_blob.view(np.uint8), connectivity=4, ltype=cv2.CV_32S)
+        rim = np.concatenate([bg[0], bg[-1], bg[:, 0], bg[:, -1]])
+        rim = np.unique(rim[rim > 0])
+        outer = np.isin(bg, rim) & not_blob
+        # 한 줄 넓혀 영상 밖을 '바깥'으로 둡니다(상자가 영상 테두리에서 잘린 쪽).
+        lab_p = np.pad(np.where(mine, pre, 0).astype(np.int64), 1, constant_values=-1)
+        out_p = np.pad(outer, 1, constant_values=True)
+        h, w = pre.shape
+        centre = lab_p[1:h + 1, 1:w + 1]
+        compact = np.searchsorted(ids_arr, centre[centre > 0])
+        index = np.zeros(centre.shape, dtype=np.int64)
+        index[centre > 0] = compact
+        total = np.zeros(ids_arr.size, dtype=np.int64)
+        outside = np.zeros(ids_arr.size, dtype=np.int64)
+        for dy, dx in _FOUR_OFFSETS:
+            nb_lab = lab_p[1 + dy:h + 1 + dy, 1 + dx:w + 1 + dx]
+            nb_out = out_p[1 + dy:h + 1 + dy, 1 + dx:w + 1 + dx]
+            sel = (centre > 0) & (nb_lab != centre)
+            total += np.bincount(index[sel], minlength=ids_arr.size)
+            outside += np.bincount(index[sel & nb_out], minlength=ids_arr.size)
+        ok = total > 0
+        share[ids_arr[ok]] = outside[ok] / total[ok]
+    return share
+
+
+def _split_suspect_warning(suspects):
+    """분리 의심 물체 목록 [(번호, 바깥 경계 몫)] 로 경고 dict 하나를 만듭니다."""
+    labels = [int(k) for k, _ in suspects]
+    numbers = ", ".join(str(k) for k in labels)
+    return {
+        "code": "split_suspect",
+        "level": "warning",
+        "message": ("분리로 생긴 물체 %d개(번호 %s)는 둘레의 대부분이 분리선이나 다른 조각과 맞닿아 있습니다. "
+                    "세 알·네 알 덩어리의 가운데에 생긴 조각이라 낟알이 아닐 수 있습니다." % (len(labels), numbers)),
+        "advice": ("QA 그림에서 확인하시고, 낟알이 아니면 화면에서 빼 주십시오. "
+                   "값은 ImageJ 와 같이 따로 한 물체로 두었고 바꾸지 않았습니다."),
+        "banner": "CHECK: %d split piece(s) may not be grains (?)" % len(labels),
+        "details": {
+            "labels": labels,
+            "outer_boundary_share": [float(s) for _, s in suspects],
+            "threshold": SPLIT_SUSPECT_SHARE,
+            "definition": "분리 직후 라벨의 4-이웃 경계 쌍 가운데 덩어리 바깥 배경(구멍까지 채운 모양의 바깥)과 맞닿은 쌍의 비율",
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
 # 공개 함수: 물체 마스크 → 최종 물체
 # ---------------------------------------------------------------------------
 
-def _empty_result(shape, cfg, scale, recipe):
+def _empty_result(shape, cfg, scale, recipe, source):
     return {
         "labels": np.zeros(shape, dtype=np.int32),
         "n_objects": 0,
         "objects": [],
         "excluded": [],
         "counts": _counts(0, 0, 0, 0, 0, {"filled": [], "kept": []}, [], cfg),
-        "conditions": _conditions(recipe, cfg, scale),
+        "conditions": _conditions(recipe, cfg, scale, source),
         "timings_s": {},
+        "warnings": [],
     }
 
 
@@ -400,7 +601,7 @@ def _counts(n_specks, speck_px, n_parents, n_line_pixels, n_rejected_cuts, holes
     }
 
 
-def _conditions(recipe, cfg, scale):
+def _conditions(recipe, cfg, scale, source):
     return {
         "recipe": recipe,
         "split": cfg["split"],
@@ -408,6 +609,7 @@ def _conditions(recipe, cfg, scale):
         "exclude_edges": cfg["exclude_edges"],
         "min_area_px": cfg["min_area_px"],
         "min_area_mm2": cfg["min_area_mm2"],
+        "min_area_used": _min_area_used(cfg, scale, source),
         "mm_per_px": scale,
         "unit": "mm" if scale is not None else "px",
         "object_connectivity": 8,
@@ -440,8 +642,15 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
             'label'    : 물체 번호
             'area_px'  : 픽셀 수(구멍 처리 뒤. measure 의 Area 와 같은 값)
             'flags'    : 주의 표시 목록. 'split'(분리로 생긴 물체), 'edge'(테두리에 닿았지만 제외를 끔)
+                         'split_suspect'(분리 의심: 'split' 이 있는 물체에만. 아래 outer_boundary_share 가
+                         SPLIT_SUSPECT_SHARE 보다 작음. 세 알·네 알 덩어리의 가운데 조각일 수 있다는 뜻)
             'n_parts'  : 원래 덩어리가 몇 개로 나뉘었는지(1 = 안 나뉨)
             'siblings' : 같은 덩어리에서 나뉜 다른 최종 물체의 번호들
+            'outer_boundary_share' : 분리로 생긴 물체는 0~1 의 float, 아니면 None. 분리 직후의 라벨 영상에서
+                         그 물체의 둘레(4-이웃 경계 쌍) 가운데 덩어리 바깥 배경(덩어리를 구멍까지 채운 모양의
+                         바깥, 영상 밖 포함)에 닿은 몫입니다. 분리선·다른 조각·덩어리 안의 구멍에 닿은 쌍은
+                         바깥이 아닙니다. 맞닿은 두 알은 0.28 이상, 가운데 쐐기 조각은 0.03 이하였습니다
+                         (_outer_boundary_shares, SPLIT_SUSPECT_SHARE 의 근거). 값(넓이·라벨)과는 상관없습니다.
         'excluded'  : 4)·5) 에서 뺀 물체마다 dict 하나(원래 위치 순서). 1) 의 잡티는 수만 'counts' 에 적습니다.
             'reason'   : 'edge'(가장자리) 또는 'small'(최소 면적 미만). 둘 다면 먼저 적용한 'edge'
             'area_px', 'area_mm2'(축척이 없으면 None)
@@ -451,16 +660,20 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
             'touches_edge', 'split' : bool
         'counts'    : 단계별 개수(잡티 수·픽셀, 덩어리 수, 분리선 픽셀, 채운 구멍, 물체 사이에 남긴 구멍, 뺀 물체 수).
         'conditions': 쓴 설정 전부(분석 조건 기록용. JSON 으로 바로 쓸 수 있는 값만 듭니다).
+                      'min_area_used' = {'value', 'unit'('mm2'|'px'), 'px_equivalent'(이 영상의 px 문턱),
+                      'source'('기본값(mm²)'|'기본값(px, 축척 없음)'|'사용자 설정')} 에 실제로 쓴 최소 면적을 남깁니다.
         'timings_s' : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다.
+        'warnings'  : 경고 dict 의 목록(없으면 빈 목록). 이 함수는 'split_suspect'(분리 의심 물체가 하나라도
+                      있을 때 하나)만 넣습니다. 모양은 analyze_image 의 'warnings' 와 같습니다.
     """
     scale = _check_scale(mm_per_px)
-    cfg = resolve_settings(recipe, settings, scale)
+    cfg, source = _resolve(recipe, settings, scale)
     timings = {}
     clock = time.perf_counter()
     binary = _as_mask(mask)
     height, width = binary.shape
     if binary.size == 0 or not binary.any():
-        return _empty_result(binary.shape, cfg, scale, recipe)
+        return _empty_result(binary.shape, cfg, scale, recipe, source)
 
     # 1) 잡티 제거(분리 전 8-연결 조각)
     n_cc, cc, stats, _ = cv2.connectedComponentsWithStats(
@@ -474,7 +687,7 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
     windows = [tuple(int(v) for v in stats[k, :4]) for k in np.flatnonzero(keep)]
     clock = _tick(timings, "specks", clock)
     if not windows:
-        out = _empty_result(binary.shape, cfg, scale, recipe)
+        out = _empty_result(binary.shape, cfg, scale, recipe, source)
         out["counts"]["specks_removed"] = n_specks
         out["counts"]["speck_px"] = speck_px
         return out
@@ -502,12 +715,17 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         holes = _process_holes(labels, mask1, windows, fill=True)
     else:
         holes = {"filled": [], "kept": []}
-    del mask1
     clock = _tick(timings, "holes", clock)
 
     # 4), 5) 최종 물체마다 가장자리·최소 면적
     area = _bincount(labels, n_labels)
     slices = ndimage.find_objects(labels, max_label=n_labels)
+
+    # 분리 의심(사용자 결정 D2): 분리로 생긴 라벨마다 바깥 경계 몫. 값(라벨)은 바꾸지 않습니다.
+    t_share = time.perf_counter()
+    share = _outer_boundary_shares(labels, mask1, slices, info) if info is not None else None
+    del mask1
+    timings["split_suspect"] = time.perf_counter() - t_share
     present = area > 0
     present[0] = False
     touches = np.zeros(n_labels + 1, dtype=bool)
@@ -557,6 +775,7 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
 
     parent = info["parent"] if info is not None else None
     objects = []
+    suspects = []
     for new, old in enumerate(order, start=1):
         old = int(old)
         flags = []
@@ -566,16 +785,23 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
             flags.append("edge")
         siblings = []
         n_parts = 1
+        outer_share = None
         if parent is not None and is_split[old]:
             n_parts = int(info["n_parts"][old])
             same = np.flatnonzero(parent == parent[old])
             siblings = sorted(int(lut[s]) for s in same if s != old and lut[s] > 0)
+            if share is not None and not math.isnan(share[old]):
+                outer_share = float(share[old])
+                if outer_share < SPLIT_SUSPECT_SHARE:
+                    flags.append("split_suspect")
+                    suspects.append((new, outer_share))
         objects.append({
             "label": new,
             "area_px": int(area[old]),
             "flags": flags,
             "n_parts": n_parts,
             "siblings": siblings,
+            "outer_boundary_share": outer_share,
         })
 
     counts = _counts(
@@ -591,8 +817,245 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         "objects": objects,
         "excluded": excluded,
         "counts": counts,
-        "conditions": _conditions(recipe, cfg, scale),
+        "conditions": _conditions(recipe, cfg, scale, source),
         "timings_s": timings,
+        "warnings": [_split_suspect_warning(suspects)] if suspects else [],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 흐린 테두리의 중간색 경고(사용자 결정 D1). 값은 바꾸지 않고 알리기만 합니다.
+# ---------------------------------------------------------------------------
+
+EDGE_MIX_STEPS = 1001        # 섞는 비 t = 0, 0.001, ..., 1
+EDGE_BAND_PX = 2.0           # 테두리 띠: 배경 픽셀까지의 거리(픽셀 중심 사이 유클리드 거리)가 이 값 이하
+_MIX_MODELS = ("srgb", "linear")
+_MIX_MODEL_TEXT = {
+    "srgb": "저장된 sRGB 값을 그대로 섞음",
+    "linear": "선형광(sRGB 감마를 푼 값)으로 섞고 다시 sRGB 로 바꿈",
+}
+
+
+def _srgb_to_linear(values):
+    """sRGB 값(0~255, 실수)을 선형광(0~1)으로 바꿉니다(IEC 61966-2-1, plantimg.color 와 같은 상수)."""
+    c = np.asarray(values, dtype=np.float64) / 255.0
+    return np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
+
+
+def _linear_to_srgb(lin):
+    """선형광(0~1)을 sRGB 값(0~255, 실수)으로 바꿉니다(_srgb_to_linear 의 역)."""
+    lin = np.clip(np.asarray(lin, dtype=np.float64), 0.0, 1.0)
+    c = np.where(lin > 0.0031308, 1.055 * lin ** (1.0 / 2.4) - 0.055, lin * 12.92)
+    return c * 255.0
+
+
+def _sample_rows(samples, name):
+    return np.asarray(samples[name], dtype=np.float64).reshape(-1, 3)
+
+
+def _midtone_spans(samples, names, bg_names):
+    """(가) 표본색만으로 하는 판정. 배경 표본과 물체 범주 표본 사이의 중간색이 제삼의 범주로 가는 범위.
+
+    배경 범주의 표본색 Bg(배경 범주가 여럿이거나 표본이 여럿이면 모두)와 배경이 아닌 범주 A 의 표본색마다
+    섞은 색 c(t) = (1 - t)·Bg + t·A (t = 0~1, EDGE_MIX_STEPS 단계)를 두 모형으로 만들고 uint8 로
+    반올림합니다(np.rint, 0~255 로 자름).
+        'srgb'  : 저장된 sRGB 값을 그대로 섞습니다(번짐을 sRGB 값에 건 경우. tests/acceptance 의 합성과 같음).
+        'linear': 선형광으로 바꿔 섞고 다시 sRGB 로 바꿉니다(렌즈·센서에서 빛이 섞이는 경우).
+    그 색들로 작은 영상을 만들어 classify_by_samples(같은 samples)로 분류하므로, 사진의 픽셀과 똑같은 규칙으로
+    판정됩니다. Bg 의 범주도 A 도 아닌 '배경이 아닌' 범주 B 로 가는 t 가 있으면 그 범위를 돌려줍니다.
+
+    돌려주는 값: [{'background', 'background_sample', 'from', 'from_sample', 'to', 'model', 't_min', 't_max',
+                  'n_steps'}] (t 는 A 쪽 비율. 범위 안의 t 가 모두 B 로 가는 것은 아닐 수 있어 n_steps 를 함께 둡니다)
+    """
+    bg_set = set(bg_names)
+    objects = [n for n in names if n not in bg_set]
+    if not objects or not bg_set:
+        return []
+    t = np.linspace(0.0, 1.0, EDGE_MIX_STEPS)
+    w0, w1 = (1.0 - t)[:, None], t[:, None]
+    blocks, meta = [], []
+    for bg in [n for n in names if n in bg_set]:
+        for i, cb in enumerate(_sample_rows(samples, bg)):
+            lin_b = _srgb_to_linear(cb)
+            for a in objects:
+                for j, ca in enumerate(_sample_rows(samples, a)):
+                    mixes = {
+                        "srgb": w0 * cb + w1 * ca,
+                        "linear": _linear_to_srgb(w0 * lin_b + w1 * _srgb_to_linear(ca)),
+                    }
+                    for model in _MIX_MODELS:
+                        blocks.append(np.clip(np.rint(mixes[model]), 0, 255).astype(np.uint8))
+                        meta.append((bg, i, a, j, model))
+    img = np.ascontiguousarray(np.concatenate(blocks)[:, None, :])
+    cat, cat_names = classify_by_samples(img, samples)
+    rows = cat[:, 0].reshape(len(blocks), EDGE_MIX_STEPS)
+    index = {n: k for k, n in enumerate(cat_names)}
+    found = []
+    for row, (bg, i, a, j, model) in zip(rows, meta):
+        for b in objects:
+            if b == a:
+                continue
+            hit = row == index[b]
+            if hit.any():
+                found.append({
+                    "background": bg, "background_sample": i, "from": a, "from_sample": j, "to": b,
+                    "model": model, "t_min": float(t[hit].min()), "t_max": float(t[hit].max()),
+                    "n_steps": int(hit.sum()),
+                })
+    return found
+
+
+def _edge_band_counts(cat, labels, bg_index, targets):
+    """(나) 영상에서 센 근거(보정이 아니라 크기를 알리는 것).
+
+    배경 픽셀 = 최종 라벨이 0 이고 배경 범주로 분류된 픽셀(물체 밖의 배경과 메우지 않은 구멍. 메운 구멍과
+    분리선, 뺀 물체는 넣지 않습니다). 테두리 띠 = 최종 물체의 픽셀 가운데 배경 픽셀까지의 거리(픽셀 중심
+    사이 유클리드 거리)가 EDGE_BAND_PX(2 px) 이하인 픽셀. 영상 밖은 배경으로 보지 않습니다.
+    targets: {범주 B 의 번호: (A 범주 번호들)}. B 마다 '물체 안 B 픽셀 수', '그 가운데 띠 안의 수',
+    '띠 안이면서 A 범주 픽셀(라벨과 상관없이)에서도 EDGE_BAND_PX 안인 수(배경과 A 사이에 낀 B)'를 셉니다.
+    줄 묶음으로 셉니다(큰 영상에서 임시 배열이 커지지 않게).
+
+    돌려주는 값: {'by_category': {B: (물체 안, 띠 안, 띠 안이면서 A 가까이)}, 'object_px': 물체 픽셀 수,
+                 'object_band_px': 띠 안의 물체 픽셀 수}
+    """
+    r = int(math.floor(EDGE_BAND_PX))
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    kernel = ((yy * yy + xx * xx) <= EDGE_BAND_PX * EDGE_BAND_PX).astype(np.uint8)
+
+    def in_set(chunk, values):
+        # 범주 번호 비교(표 찾기 cat[...] 보다 임시 메모리가 작고 빠릅니다)
+        out = chunk == values[0]
+        for v in values[1:]:
+            out |= chunk == v
+        return out
+
+    def grow(hit, a, b, lo):
+        grown = cv2.dilate(np.ascontiguousarray(hit).view(np.uint8), kernel,
+                           borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        return grown[a - lo:a - lo + (b - a)].view(bool)
+
+    bg_values = list(bg_index)
+    height, width = labels.shape
+    step = _rows_per_chunk(width)
+    by_cat = {k: [0, 0, 0] for k in targets}
+    n_obj = n_band = 0
+    for a in range(0, height, step):
+        b = min(a + step, height)
+        lo, hi = max(0, a - r), min(height, b + r)
+        bg = in_set(cat[lo:hi], bg_values)
+        bg &= labels[lo:hi] == 0
+        obj = labels[a:b] > 0
+        band = obj & grow(bg, a, b, lo)
+        n_obj += int(np.count_nonzero(obj))
+        n_band += int(np.count_nonzero(band))
+        c = cat[a:b]
+        near_from = {}
+        for k, group in targets.items():
+            is_k = c == k
+            k_band = is_k & band
+            n_k_band = int(np.count_nonzero(k_band))
+            by_cat[k][0] += int(np.count_nonzero(is_k & obj))
+            by_cat[k][1] += n_k_band
+            if n_k_band:
+                if group not in near_from:
+                    near_from[group] = grow(in_set(cat[lo:hi], list(group)), a, b, lo)
+                by_cat[k][2] += int(np.count_nonzero(k_band & near_from[group]))
+    return {"by_category": {k: tuple(v) for k, v in by_cat.items()}, "object_px": n_obj, "object_band_px": n_band}
+
+
+def _quote(name):
+    return "'%s'" % (name,)
+
+
+def _ro(name):
+    """이름 뒤에 붙일 조사 '로'/'으로'. 끝 글자가 한글이 아니면 '(으)로' 입니다."""
+    text = str(name)
+    code = ord(text[-1]) - 0xAC00 if text else -1
+    if not 0 <= code < 11172:
+        return "(으)로"
+    final = code % 28
+    return "로" if final in (0, 8) else "으로"           # 받침 없음 또는 ㄹ 받침
+
+
+def _edge_midtone_warnings(spans, band, names):
+    """(가)의 결과를 범주 B 마다 경고 하나로 묶습니다((배경 범주, A) 짝은 details 와 문구에 모두 적습니다)."""
+    names = list(names)
+    out = []
+    for b in names:
+        mine = [s for s in spans if s["to"] == b]
+        if not mine:
+            continue
+        grouped = {}
+        for s in mine:
+            grouped.setdefault((s["background"], s["from"]), []).append(s)
+        pair_info = []
+        parts = []
+        for (bg, a), items in grouped.items():
+            t_min = min(s["t_min"] for s in items)
+            t_max = max(s["t_max"] for s in items)
+            by_model = {}
+            for m in _MIX_MODELS:
+                got = [s for s in items if s["model"] == m]
+                by_model[m] = ([min(s["t_min"] for s in got), max(s["t_max"] for s in got)] if got else None)
+            pair_info.append({"background": bg, "from": a, "t_min": t_min, "t_max": t_max, "by_model": by_model})
+            parts.append("배경(%s)과 %s 사이의 중간색(%s 쪽으로 섞는 비 %.2f~%.2f)"
+                         % (_quote(bg), _quote(a), _quote(a), t_min, t_max))
+        k = names.index(b)
+        froms = []
+        for p in pair_info:
+            if p["from"] not in froms:
+                froms.append(p["from"])
+        n_in, n_near, n_between = band["by_category"].get(k, (0, 0, 0))
+        pct = 100.0 * n_near / n_in if n_in else None
+        if n_in:
+            evidence = ("이 사진에서 물체 안 %s 픽셀 %d개 가운데 %d개(%.1f %%)가 배경에서 %g px 안의 테두리에 있고, "
+                        "그 가운데 %d개는 %s에서도 %g px 안에 있습니다."
+                        % (_quote(b), n_in, n_near, pct, EDGE_BAND_PX, n_between,
+                           "·".join(_quote(n) for n in froms), EDGE_BAND_PX))
+        else:
+            evidence = "이 사진의 물체 안에는 %s 픽셀이 없습니다." % (_quote(b),)
+        message = ("%s이 %s%s 분류됩니다. 물체 테두리가 흐리면 %s 면적이 실제보다 커질 수 있습니다. %s"
+                   % (", ".join(parts), _quote(b), _ro(b), _quote(b), evidence))
+        advice = ("배경을 %s 어느 쪽과도 색이 겹치지 않는 색(예: 파랑)으로 바꿔 찍으십시오(SPEC 14장). "
+                  "값은 보정하지 않았습니다." % ("·".join(_quote(n) for n in [b] + froms),))
+        n_obj, n_obj_band = band["object_px"], band["object_band_px"]
+        out.append({
+            "code": "edge_midtone_category",
+            "level": "warning",
+            "message": message,
+            "advice": advice,
+            "banner": "WARN: blurred edges may inflate category #%d" % (k + 1),
+            "details": {
+                "category": b,
+                "category_index": k,
+                "pairs": pair_info,
+                "spans": mine,
+                "mix_steps": EDGE_MIX_STEPS,
+                "mix_models": dict(_MIX_MODEL_TEXT),
+                "band_px": EDGE_BAND_PX,
+                "category_px_in_objects": n_in,
+                "category_px_in_band": n_near,
+                "category_band_share_pct": pct,
+                "category_px_in_band_near_from": n_between,
+                "object_px": n_obj,
+                "object_px_in_band": n_obj_band,
+                "object_band_share_pct": 100.0 * n_obj_band / n_obj if n_obj else None,
+                "band_definition": ("최종 물체의 픽셀 가운데, 라벨이 0 이고 배경 범주로 분류된 픽셀까지의 거리(픽셀 중심 "
+                                    "사이 유클리드 거리)가 %g px 이하인 픽셀. 'near_from' 은 그 가운데 'from' 범주 "
+                                    "픽셀까지의 거리도 %g px 이하인 것" % (EDGE_BAND_PX, EDGE_BAND_PX)),
+            },
+        })
+    return out
+
+
+def _no_scale_warning():
+    return {
+        "code": "no_scale",
+        "level": "info",
+        "message": "축척이 없어 결과를 px 단위로 냈습니다(길이 px, 면적 px²).",
+        "advice": "mm 단위가 필요하시면 스캐너 해상도(dpi)가 적힌 파일을 쓰시거나 축척을 정해 주십시오(SPEC 10장).",
+        "banner": NO_SCALE_BANNER,
+        "details": {},
     }
 
 
@@ -671,6 +1134,19 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                        의 조건), 'scale', 'image', 'versions', 'notes' 를 담습니다. 파일 이름·SHA-256·실행
                        시각은 이 함수가 모르므로 부르는 쪽(Phase 7)이 더합니다.
         'timings_s'  : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다.
+        'warnings'   : 경고 dict 의 목록(없으면 빈 목록). 화면과 QA 그림에 보여 주는 것이고 결과표(rows)에는
+                       넣지 않습니다. 값은 바꾸지 않습니다. 원소 하나:
+                       {'code': str, 'level': 'warning' 또는 'info', 'message': 한국어 설명,
+                        'advice': 한국어 권고 또는 '', 'banner': QA 그림 왼쪽 위에 쓸 ASCII 한 줄(60자 이하),
+                        'details': JSON 으로 쓸 수 있는 dict}
+                       순서와 code:
+                       - 'edge_midtone_category'(D1, 표본색 분류일 때만. 중간색이 가는 범주 B 마다 하나):
+                         배경 범주와 범주 A 의 표본색을 섞은 색(sRGB 그대로와 선형광, 1001 단계)을
+                         classify_by_samples 로 분류해 제삼의 범주 B 로 가는 섞는 비가 있을 때.
+                         details 에 범위와, 물체 안 B 픽셀 가운데 배경에서 2 px 안의 테두리에 있는 수를 적습니다.
+                       - 'split_suspect'(D2): separate_objects 의 것을 그대로 옮깁니다.
+                       - 'no_scale'(축척이 없을 때, level 'info', banner 'NO SCALE - values in px').
+                       conditions['warnings'] 에는 [{'code', 'message'}] 만 복사해 남깁니다(분석조건.json 용).
 
     결과 수치는 잰 그대로입니다. 메운 구멍의 픽셀은 색 범주가 '배경'으로 남아 비율의 분모에는 들어가고
     분자에는 들어가지 않습니다(plantimg.ratio.category_ratios).
@@ -730,6 +1206,25 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         t = time.perf_counter()
         colors = mean_color(rgb, labels)
         timings["mean_color"] = time.perf_counter() - t
+
+    # 주의·경고(화면·QA 그림용. 결과표 rows 에는 넣지 않습니다. 값은 바꾸지 않습니다)
+    warnings_out = []
+    if cat is not None:
+        t = time.perf_counter()
+        spans = _midtone_spans(samples, names, bg_names)
+        if spans:
+            targets = {}
+            for b_name in names:
+                froms = sorted({names.index(s["from"]) for s in spans if s["to"] == b_name})
+                if froms:
+                    targets[names.index(b_name)] = tuple(froms)
+            bg_index = [names.index(n) for n in bg_names]
+            band = _edge_band_counts(cat, labels, bg_index, targets)
+            warnings_out.extend(_edge_midtone_warnings(spans, band, names))
+        timings["edge_midtone"] = time.perf_counter() - t
+    warnings_out.extend(seg["warnings"])
+    if scale is None:
+        warnings_out.append(_no_scale_warning())
     timings["total"] = time.perf_counter() - t0
 
     if scale is None:
@@ -748,6 +1243,7 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                   "ratio_denominator": "물체 면적(메운 구멍 포함)"},
         "versions": _library_versions(),
         "notes": notes,
+        "warnings": [{"code": w["code"], "message": w["message"]} for w in warnings_out],
     }
     return {
         "labels": labels,
@@ -763,4 +1259,5 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         "auto_info": auto_info,
         "conditions": conditions,
         "timings_s": timings,
+        "warnings": warnings_out,
     }

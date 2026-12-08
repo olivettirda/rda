@@ -703,3 +703,60 @@ def test_네_변에_밝은_띠가_있어도_묶은_흐름은_안쪽_낟알_10개
     assert np.array_equal(framed["labels"], plain["labels"])
     assert np.array_equal(framed["labels"] > 0, plain["labels"] > 0)
     assert all(e["reason"] == "edge" for e in framed["excluded"])
+
+
+# ---------------------------------------------------------------------------
+# 12. 사용자 결정(2026-12-08) D1·D2·D4·D5 를 이 장면에서 확인
+# ---------------------------------------------------------------------------
+
+def test_D4_600dpi_PNG_축척에서는_mm2_기본값이_49_9998_px_로_바뀌어_예전과_같다(result, result_new):
+    from plantimg.pipeline import DEFAULT_MIN_AREA_MM2
+    used = result_new["conditions"]["objects"]["min_area_used"]
+    # 손계산: 50 × (25.4/600)² ÷ (25.4/599.9988)² = 50 × (599.9988/600)² = 49.9998 px(가장 큰 잡티 49 px 는 빠짐)
+    assert used["unit"] == "mm2" and used["value"] == DEFAULT_MIN_AREA_MM2 and used["source"] == "기본값(mm²)"
+    assert used["px_equivalent"] == pytest.approx(50 * (result["dpi"][0] / 600) ** 2, rel=1e-12)
+    assert max(w * h for _, _, w, h in SPECKS) == 49 < used["px_equivalent"] < 50
+    assert result_new["counts"]["specks_removed"] == len(SPECKS)
+    assert np.array_equal(result_new["labels"], result["labels"])          # 예전 흐름(50 px)과 같은 물체
+
+
+def test_D5_공개_API_의_analyze_image_로도_같은_결과다(result, result_new):
+    from plantimg.api import analyze_image as public
+    again = public(result["rgb"], result["samples"], mm_per_px=result["mm_per_px"], recipe="종자",
+                   settings={"split": True})
+    assert np.array_equal(again["labels"], result_new["labels"]) and again["rows"] == result_new["rows"]
+
+
+def test_D2_맞닿은_쌍뿐인_장면에는_분리_의심이_없다(result_new):
+    split_objects = [o for o in result_new["objects"] if "split" in o["flags"]]
+    assert len(split_objects) == len(PAIR_SIDE) + len(PAIR_END)
+    for o in result_new["objects"]:
+        assert "split_suspect" not in o["flags"]
+        assert (o["outer_boundary_share"] is None) == ("split" not in o["flags"])
+    assert "split_suspect" not in [w["code"] for w in result_new["warnings"]]
+
+
+def test_D1_배경_백색부_중간색이_투명부로_가는_경고와_이_장면의_근거(scene, result_new):
+    # 검정 배경과 백색부를 섞은 회색이 투명부(누런색)에 더 가깝습니다(표본색만으로 정해지는 성질).
+    # 이 장면의 백색부는 낟알 한가운데(테두리에서 19 px 넘게 안쪽)에만 있어 배경과 백색부 사이에 낀 투명부는 0개여야 합니다.
+    codes = [w["code"] for w in result_new["warnings"]]
+    assert codes == ["edge_midtone_category"]
+    w = result_new["warnings"][0]
+    d = w["details"]
+    assert d["category"] == "투명부" and {p["from"] for p in d["pairs"]} == {"백색부"}
+    assert d["category_px_in_band_near_from"] == 0
+    assert 0 < d["category_px_in_band"] < d["category_px_in_objects"]
+    assert w["banner"].isascii() and len(w["banner"]) <= 60
+    assert result_new["conditions"]["warnings"] == [{"code": c, "message": x["message"]}
+                                                    for c, x in zip(codes, result_new["warnings"])]
+    # 경고는 결과표에 들어가지 않고 값은 그대로입니다(예전 흐름과 한 비트까지 같음은 10절에서 봅니다).
+    assert set(result_new["rows"][0]) == set(measure_labels(result_new["labels"])[0])
+
+
+def test_축척이_없으면_no_scale_경고(scene):
+    samples = {"배경": BG, "투명부": GRAIN, "백색부": CHALK}
+    r = analyze_image(scene["rgb"], samples, recipe="종자", settings={"split": True})
+    assert [w["code"] for w in r["warnings"]][-1] == "no_scale"
+    assert r["warnings"][-1]["banner"] == "NO SCALE - values in px"
+    assert r["conditions"]["objects"]["min_area_used"] == {"value": 50, "unit": "px", "px_equivalent": 50,
+                                                           "source": "기본값(px, 축척 없음)"}
