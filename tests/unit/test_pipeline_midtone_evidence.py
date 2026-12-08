@@ -5,15 +5,18 @@
 
 약속(plantimg/pipeline.py)
 - 근거 = details[EDGE_EVIDENCE_KEY] = details['category_px_between_background_and_from']: 물체 안 범주 B 픽셀 가운데
-  배경에서 2 px 안의 테두리에 있으면서 같은 물체의 범주 A 픽셀까지 max(2 px, 0.25 × 물체 안쪽 반지름) 안인 수
+  배경에서 2 px 안의 테두리에 있으면서 같은 물체의 범주 A 픽셀까지 max(2 px, min(0.25 × 물체 안쪽 반지름, 10 px)) 안인 수
   (배경과 A 사이에 낀 B. 독립 검증 VI-01 로 'A 에서도 2 px 안'에서 바꿈. 번짐 고리가 두꺼운 장면은
   tests/unit/test_pipeline_midtone_thick_ring.py). 예전 근거 'category_px_in_band_near_from' 은 값 그대로 남습니다.
 - 근거가 0 이면 level 'info', banner ''(빈 글). QA 그림(plantimg.qa.draw_qa)과 도구(tools/phase3_qa.py)는 빈 banner 를
   주의 줄로 그리지 않습니다. 근거가 1 이상이면 예전 그대로 level 'warning' 과 "흐린 테두리가 'B' 범주로 잡힐 수
   있습니다" banner.
 - message 는 근거가 0 이어도 세 문장(분류 사실 → 면적 영향 → 이 사진의 근거)입니다. 근거 문장은 '이 사진에서는 배경과
-  'A' 사이의 테두리에 낀 'B' 픽셀이 없습니다.'(물체 안에 B 픽셀이 하나도 없으면 예전 문장 '이 사진의 물체 안에는 'B'
-  픽셀이 없습니다.')입니다. advice 는 예전 그대로이고 '값은 보정하지 않았습니다.'로 끝납니다. details 는 예전 그대로.
+  'A' 사이의 테두리에 얇게 낀 'B' 픽셀이 없습니다.'(물체 안에 B 픽셀이 하나도 없으면 예전 문장 '이 사진의 물체 안에는 'B'
+  픽셀이 없습니다.')입니다. '얇게'는 근거의 거리 상한(독립 확인 VR-01 의 10 px 상한)을 넘는 두꺼운 층을 세지 않는다는
+  뜻입니다. advice 는 근거 0 이면 '테두리가 흐린 사진이면 QA 그림에서 …'로 시작하는 세 문장이고(독립 확인 VI-06·VE-02,
+  tests/unit/test_pipeline_midtone_between_cap.py), 근거가 있으면 예전 그대로입니다. 어느 쪽이든 '값은 보정하지
+  않았습니다.'로 끝납니다. details 는 예전 그대로.
 - 'warnings' 의 순서(WARNING_ORDER, 같은 code 안에서는 범주 순서)와 conditions['warnings'] 의 복사({code, message})는
   그대로입니다. 결과표 rows 에는 넣지 않습니다. 값(labels, rows, ratios, colors)은 바뀌지 않습니다.
 - 공개 상수 WARNING_LEVELS = ('warning', 'info'), EDGE_EVIDENCE_KEY = 'category_px_between_background_and_from'
@@ -149,7 +152,7 @@ def test_심복백_근거가_0이면_level_info_이고_banner_는_빈_글이다(
     assert len(r["rows"]) == 3
     assert w["message"] == ("배경과 '백색부' 사이의 중간색이 '투명부'로 분류됩니다. "
                             "테두리가 흐리면 '투명부' 면적이 실제보다 커질 수 있습니다. "
-                            "이 사진에서는 배경과 '백색부' 사이의 테두리에 낀 '투명부' 픽셀이 없습니다.")
+                            "이 사진에서는 배경과 '백색부' 사이의 테두리에 얇게 낀 '투명부' 픽셀이 없습니다.")
     assert sentences(w["message"]) == 3
     assert w["advice"].endswith(" 값은 보정하지 않았습니다.") and sentences(w["advice"]) in (2, 3)
     check_common(r)
@@ -184,7 +187,10 @@ def test_물체_안에_B_픽셀이_하나도_없으면_근거_0이고_예전_근
     assert w["message"] == ("배경과 '배유' 사이의 중간색이 '배'로 분류됩니다. "
                             "테두리가 흐리면 '배' 면적이 실제보다 커질 수 있습니다. "
                             "이 사진의 물체 안에는 '배' 픽셀이 없습니다.")
-    assert w["advice"] == "배경을 '배'·'배유' 모두와 다른 색(예: 파랑)으로 바꿔 찍으면 줄어듭니다. 값은 보정하지 않았습니다."
+    # 근거 0 이면 권고는 한 갈래입니다(독립 확인 VI-06. 예전에는 '예: 파랑' 갈래. VE-02 로 첫 문장을 단정하지 않게 바꿈).
+    assert w["advice"] == ("테두리가 흐린 사진이면 QA 그림에서 테두리에 잡힌 '배' 픽셀을 확인해 주십시오. "
+                           "두껍게 낀 '배' 층은 이 판정의 근거로 세지 않습니다. 값은 보정하지 않았습니다.")
+    assert w["details"]["backdrop_check"]["example"] == "파랑"
     check_common(r)
     check_values(r, rgb, S600)
 
@@ -232,7 +238,7 @@ def test_범주마다_따로_판단하고_범주_순서는_그대로다():
     assert [w["details"]["category"] for w in mids] == ["배유", "배"]
     first, second = mids
     assert first["details"][EVIDENCE] == 0 and (first["level"], first["banner"]) == ("info", "")
-    assert first["message"].endswith(" 이 사진에서는 배경과 '흰점' 사이의 테두리에 낀 '배유' 픽셀이 없습니다.")
+    assert first["message"].endswith(" 이 사진에서는 배경과 '흰점' 사이의 테두리에 얇게 낀 '배유' 픽셀이 없습니다.")
     assert second["details"][EVIDENCE] > 0
     assert (second["level"], second["banner"]) == ("warning", MIDTONE_BANNER % "배")
     check_common(r)
@@ -258,7 +264,7 @@ def test_근거_0_문장은_분류_사실과_같은_배경_A_짝을_적는다():
     assert (w["level"], w["banner"]) == ("info", "")
     assert w["message"] == ("배경과 '배유', 배경('그림자')과 '배유' 사이의 중간색이 '배'로 분류됩니다. "
                             "테두리가 흐리면 '배' 면적이 실제보다 커질 수 있습니다. "
-                            "이 사진에서는 배경과 '배유', 배경('그림자')과 '배유' 사이의 테두리에 낀 '배' 픽셀이 없습니다.")
+                            "이 사진에서는 배경과 '배유', 배경('그림자')과 '배유' 사이의 테두리에 얇게 낀 '배' 픽셀이 없습니다.")
     assert one_meaning_problems(w["message"]) == [] and sentences(w["message"]) == 3
     (w1,) = pipeline._edge_midtone_warnings(spans, _band(3, 50, 10, 1), names)
     assert (w1["level"], w1["banner"]) == ("warning", MIDTONE_BANNER % "배")
@@ -273,5 +279,5 @@ def test_근거_0_문장에서도_비게_되는_이름은_범주_번호로_적�
               "t_min": 0.4, "t_max": 0.6, "n_steps": 201}]
     (w,) = pipeline._edge_midtone_warnings(spans, _band(2, 5, 3, 0), names)
     assert (w["level"], w["banner"]) == ("info", "")
-    assert w["message"].endswith(" 이 사진에서는 배경과 '범주 2' 사이의 테두리에 낀 '범주 3' 픽셀이 없습니다.")
+    assert w["message"].endswith(" 이 사진에서는 배경과 '범주 2' 사이의 테두리에 얇게 낀 '범주 3' 픽셀이 없습니다.")
     assert "''" not in w["message"]

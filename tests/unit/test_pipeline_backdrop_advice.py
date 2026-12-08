@@ -44,6 +44,11 @@ BLUE = (40, 80, 200)                 # 지적의 배경 표본(파랑)
 BODY = (205, 180, 120)               # 배유
 MID = tuple(int(round(0.5 * a + 0.5 * b)) for a, b in zip(BLUE, BODY))   # 배 = 둘의 중간색 (122, 130, 160)
 DONE = " 값은 보정하지 않았습니다."
+# 이 사진의 근거(details[EDGE_EVIDENCE_KEY])가 0 인 경고(level 'info')의 권고(독립 확인 VI-06). backdrop 과 상관없이
+# 한 가지입니다. 근거가 있을 때의 세 갈래는 같은 판정(details['backdrop_check'])으로 _midtone_advice 를 불러 봅니다.
+# 2026-12-08 독립 확인 VE-02 로 첫 문장('이 사진에서는 따로 확인할 것이 없습니다.')을 단정하지 않는 글로 바꿈.
+INFO_ADVICE = ("테두리가 흐린 사진이면 QA 그림에서 테두리에 잡힌 '%s' 픽셀을 확인해 주십시오. "
+               "두껍게 낀 '%s' 층은 이 판정의 근거로 세지 않습니다." + DONE)
 # 후보 배경색(이름, 표본색). 값은 합성 장면의 배경과 같습니다: 파랑 = tests/unit/test_pipeline_warnings.py 의 BLUE
 # (검정 배경 현미를 파란 배경으로 바꾼 장면), 검정 = synth.BLACK_BG_COLORS['배경'](검정 천),
 # 흰색 = synth.C02_COLORS['배경'](흰 스캐너 덮개).
@@ -129,9 +134,14 @@ def test_흔한_배경색이_모두_걸리면_예를_들지_않고_걸리는_색
     assert srgb_hits(dict(colors, 배경=candidate("흰색"))) == {("배", "배유")}
     r = analyze_image(blurred_scene(colors["배경"], colors["배유"]), colors, mm_per_px=S600)
     (w,) = midtone_warnings(r)
-    assert w["advice"] == ("이 표본색 조합은 파랑·검정·흰색 배경에서도 흐린 테두리 경고가 나옵니다. "
-                           "QA 그림에서 테두리에 잡힌 '배' 픽셀을 확인해 주십시오." + DONE)
+    # 이 장면은 이 사진의 근거가 0 이라(level 'info') 권고는 근거 0 의 한 갈래입니다(독립 확인 VI-06). 예를 들 수 없는
+    # 갈래의 글은 같은 판정으로 근거가 있을 때의 권고를 불러 봅니다.
+    assert (w["level"], w["details"][pipeline.EDGE_EVIDENCE_KEY]) == ("info", 0)
+    assert w["advice"] == INFO_ADVICE % ("배", "배")
     check = w["details"]["backdrop_check"]
+    assert pipeline._midtone_advice("배", ["배유"], check) == (
+        "이 표본색 조합은 파랑·검정·흰색 배경에서도 흐린 테두리 경고가 나옵니다. "
+        "QA 그림에서 테두리에 잡힌 '배' 픽셀을 확인해 주십시오." + DONE)
     assert check["example"] is None
     assert {c["name"]: c["warning_categories"] for c in check["candidates"]} == {
         "파랑": ["배유"], "검정": ["배"], "흰색": ["배유"]}
@@ -241,5 +251,7 @@ def test_권고는_두세_문장이고_cp949_로_쓰이며_느낌표가_없다(s
         n = a.count(". ") + 1
         assert "!" not in a and a.endswith(DONE) and a.endswith("."), a
         # 예를 들 수 없는 갈래만 세 문장('경고가 나옵니다.' + '확인해 주십시오.' + DONE), 나머지는 두 문장.
-        assert n == (3 if w["details"]["backdrop_check"]["example"] is None else 2) <= pipeline.WARNING_MAX_SENTENCES, a
+        # 이 사진의 근거가 0 이면(level 'info') 예와 상관없이 세 문장입니다(독립 확인 VI-06).
+        three = w["details"]["backdrop_check"]["example"] is None or w["level"] == "info"
+        assert n == (3 if three else 2) <= pipeline.WARNING_MAX_SENTENCES, a
         assert "므로," not in a and "나오므로" not in a, a

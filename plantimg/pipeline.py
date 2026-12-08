@@ -23,13 +23,21 @@
        V-D1-01(2026-12-08 '추천안대로'): 표본색 구성만으로 걸리고 이 사진에 근거(details[EDGE_EVIDENCE_KEY] =
        배경과 A 사이 테두리에 낀 B 픽셀 수)가 0 이면 level 'info', banner '' 입니다(QA 그림의 주의 줄에서 빼고 화면
        에서만 '알림'). 근거가 1 이상이면 예전 그대로 level 'warning' 입니다. level 의 값은 WARNING_LEVELS 입니다.
-       근거는 띠 안 B 가운데 같은 물체의 A 까지 max(EDGE_BAND_PX, EDGE_BETWEEN_RATIO × 물체 안쪽 반지름) 이하인 것을
-       셉니다(EDGE_BETWEEN_DEFINITION, 독립 검증 VI-01: 번짐 고리가 두꺼워도 근거가 0 이 되지 않게).
+       근거는 띠 안 B 가운데 같은 물체의 A 까지 max(EDGE_BAND_PX, min(EDGE_BETWEEN_RATIO × 물체 안쪽 반지름,
+       EDGE_BETWEEN_MAX_PX)) 이하인 것을 셉니다(EDGE_BETWEEN_DEFINITION. 독립 검증 VI-01: 번짐 고리가 두꺼워도 근거가
+       0 이 되지 않게. 독립 확인 VR-01: 번짐 고리의 너비는 물체 크기가 아니라 광학(px)에 달렸으므로 px 상한을 둠).
+       근거 0 인 경고('알림')의 권고는 테두리가 흐린 사진에서 볼 곳과, 두껍게 낀 B 층은 근거로 세지 않는다는 것을
+       적습니다(독립 확인 VI-06, _midtone_advice. 2026-12-08 독립 확인 VE-02: 번짐이 상한보다 넓으면 근거가 0 이어도
+       거짓 면적이 클 수 있으므로 '확인할 것이 없다'고 단정하지 않음).
     D2 세 알·네 알 덩어리의 가운데 쐐기 조각: ImageJ 와 같이 따로 한 물체로 둡니다(값 그대로). 분리로 생긴
        물체마다 'outer_boundary_share'(바깥 경계 몫)를 세고, SPLIT_SUSPECT_SHARE 보다 작으면 flags 에
        'split_suspect' 를 더하고 'warnings' 에 'split_suspect' 하나를 넣습니다.
-    D4 최소 면적: 축척이 있으면 mm² 기본값(DEFAULT_MIN_AREA_MM2 = 50 × (25.4/600)² mm², 사용자 확인 대기),
-       축척이 없을 때만 50 px. 600 dpi 와 축척 없음에서는 결과가 예전과 같습니다.
+    D4 최소 면적: 축척이 있으면 mm² 기본값(DEFAULT_MIN_AREA_MM2 = 50 × (25.4/600)² mm², 2026-12-08 V-D4-01 과 함께 확정),
+       축척이 없을 때만 50 px. 분석 조건(conditions['min_area_used'])에 mm² 값(줄이지 않은 값, 0.0896…)과
+       이 영상의 px 문턱(px_equivalent)을 함께 남깁니다.
+    V-D4-01 구멍 처리(2026-12-08, '추천안대로'): 구멍 메우기를 켜면 ImageJ 'Include holes' 와 같은 뜻으로, 물체의
+       바깥 윤곽 안을 모두 그 물체로 칩니다(아래 '기본 순서' 3). 그래서 낟알 넓이가 dpi·최소 면적과 상관없습니다.
+       ImageJ 와 다른 곳은 하나뿐입니다(아래 'ImageJ 와 일부러 다르게 한 곳').
     D5 analyze_image 는 plantimg.api 의 여섯 번째 공개 함수입니다.
     축척이 없으면 analyze_image 의 'warnings' 에 'no_scale'(banner NO_SCALE_BANNER)을 넣습니다.
     경고의 순서는 WARNING_ORDER(no_scale → edge_midtone_category → split_suspect)입니다. banner 는 QA 그림에
@@ -42,23 +50,38 @@
 기본 순서와 그 뜻
     ImageJ 에서 'Binary > Watershed 뒤에 Analyze Particles' 를 하는 것과 같은 뜻을 따릅니다
     (SPEC 4장: 기본 정의는 ImageJ Analyze Particles, 5.3: Exclude on edges). 곧 분리를 먼저 하고,
-    가장자리 제외·구멍 메우기·크기 거르기는 '최종 물체마다' 적용합니다.
-    1) 잡티 제거: 입력 마스크의 8-연결 조각 가운데 최소 면적보다 작은 것을 먼저 뺍니다.
-       따로 떨어진 조각이라 다른 물체의 분리에는 영향이 없습니다(빠르게 하려는 것입니다).
+    가장자리 제외·구멍 메우기·크기 거르기는 '최종 물체마다' 적용합니다. 구멍 메우기를 켜면 ImageJ 의
+    'Include holes' 켬, 끄면 꺼짐과 같은 뜻입니다(V-D4-01, 2026-12-08).
+    낱말: 물체 A 의 '자기 구멍' H(A) 는 A 가 아닌 픽셀 가운데, A 가 아닌 픽셀만 지나는 4-연결 경로로 영상 밖에
+    닿지 못하는 픽셀 전부입니다. 벽은 A 하나뿐이고 다른 물체·분리선·배경은 모두 지나갈 수 있습니다
+    (scipy.ndimage.binary_fill_holes(A) 에서 A 를 뺀 것과 같음). F(A) = A ∪ H(A) 는 A 의 바깥 윤곽 안 전체이고,
+    경계 상자와 첫 픽셀(맨 윗줄의 가장 왼쪽)은 A 와 같습니다.
+    1) 잡티 제거: 입력 마스크의 8-연결 조각 c 가운데 최소 면적보다 작은 것을 먼저 뺍니다.
+       구멍 메우기를 켰으면 넓이는 c 혼자를 벽으로 한 |F(c)|(구멍까지 친 넓이)이고, 껐으면 픽셀 수 |c| 입니다.
+       |c| 가 문턱 이상이면 F 를 계산하지 않습니다(빠르게 하려는 것). 남을 물체 A ⊂ c 는 F(A) ⊂ F(c) 이므로
+       이 판정은 ImageJ 가 남길 물체를 빼지 않습니다. 따로 떨어진 조각이라 다른 물체의 분리에는 영향이 없습니다.
        뺀 잡티 자리는 배경이 되므로, 구멍 안에 든 잡티는 그 구멍의 일부가 됩니다.
     2) 분리가 켜져 있으면 split_touching_info(구멍을 메우지 않은 마스크), 꺼져 있으면 8-연결 번호 붙이기.
-    3) 구멍 처리: 1) 뒤 마스크의 구멍(영상 테두리와 4-연결로 이어지지 않은 배경 조각)마다, 그 구멍에
-       8-이웃으로 맞닿은 물체 픽셀의 라벨을 봅니다. 라벨이 하나뿐이면 그 물체의 구멍(반사광 자국 등)이고,
-       둘 이상이면 물체 사이에 갇힌 틈이거나 안에 든 다른 물체를 둘러싼 공간입니다. 구멍 메우기가
-       켜져 있으면 '라벨 하나뿐인 구멍'만 그 라벨로 채웁니다. 분리선 픽셀(원래 물체였다가 0 이 된 곳)은
-       구멍이 아니므로 그대로 0 이고, 라벨을 셀 때도 넣지 않습니다.
+    2.5) 분리 의심(D2)의 바깥 경계 몫은 3) 전에 2) 직후의 라벨로 셉니다(흡수된 픽셀을 그 물체로 세지 않게).
+    3) 구멍 처리(구멍 메우기를 켰을 때만): 라벨을 첫 픽셀의 래스터 순서로 돌며, 이미 흡수된 라벨은 건너뛰고,
+       라벨 A 마다 자기 구멍 H(A) 를 A 로 채웁니다. H(A) 안의 다른 라벨은 크기·색·개수와 상관없이 A 에 '흡수'되어
+       따로 세지 않습니다(겹 고리 A ⊃ B ⊃ C 는 B·C 모두 A 에). H(A) 안의 분리선 픽셀도 A 가 됩니다.
+       흡수는 5) 의 크기 판정과 상관없이 합니다(ImageJ 가 판정과 상관없이 ip.fill(mask) 를 하는 것과 같음).
+       예외 하나: 가장자리 제외가 켜져 있고 A 의 경계 상자가 영상 테두리에 닿으면(4) 에서 빠질 물체), H(A) 를
+       4-연결 조각으로 나눠 다른 라벨이 든 조각은 메우지 않고 그 라벨들을 '풀어 줍니다'(흡수하지 않음). 풀어 준
+       라벨은 래스터 순서로 뒤에 오므로 자기 차례에 같은 규칙으로 처리됩니다. 다른 라벨이 없는 조각만 A 로 채웁니다.
+       분리선을 거쳐 바깥이나 다른 라벨 쪽으로 4-연결되는 구멍과, 분리를 켰을 때 여러 라벨이 함께 둘러싼 틈(세 알
+       사이)은 어느 H 에도 들지 않으므로 0 으로 남습니다(ImageJ 와 같음). 분리를 끄면 맞닿은 세 알은 한 라벨이므로
+       그 틈은 그 라벨의 자기 구멍이 되어 메워집니다.
     4) 가장자리 제외가 켜져 있으면 영상 테두리에 닿은 최종 물체를 뺍니다.
-    5) 최소 면적: 3) 뒤의 넓이가 최소 면적보다 작은 최종 물체를 뺍니다(분리로 생긴 작은 조각 포함).
+    5) 최소 면적: 3) 뒤의 넓이(구멍 메우기를 켰으면 |F(A)|, 결과표 Area 와 같은 넓이)가 최소 면적보다 작은 최종
+       물체를 뺍니다(분리로 생긴 작은 조각 포함). 흡수된 라벨은 objects 에도 excluded 에도 넣지 않습니다.
        최소 면적은 settings 에 주지 않으면 축척이 있을 때 DEFAULT_MIN_AREA_MM2(mm²), 없을 때 50 px 입니다.
        mm² 는 이 영상의 px 문턱(mm² ÷ (mm/px)², 정수와 상대 1e-9 안이면 그 정수)으로 바꿔 1)·5) 에 씁니다.
     6) 남은 물체에 래스터 순서(measure.label_objects 와 같은 규칙: 맨 윗줄, 그 줄의 가장 왼쪽 픽셀)로
-       1 부터 다시 번호를 붙입니다. 서로 다른 라벨은 8-이웃으로 맞닿지 않으므로(분리선이 있음)
-       measure_labels(labels) 와 measure_objects(labels > 0) 의 순서와 값이 같습니다.
+       1 부터 다시 번호를 붙입니다. 흡수는 첫 픽셀을 앞당기지 않으므로 순서는 2) 뒤 첫 픽셀 순서 그대로입니다.
+       서로 다른 라벨은 8-이웃으로 맞닿지 않으므로(분리선이 있음) measure_labels(labels) 와
+       measure_objects(labels > 0) 의 순서와 값이 같습니다.
 
 segment.postprocess 와의 관계(중요)
     붙은 물체 분리를 할 때는 segment.postprocess 를 먼저 부르지 말고 이 흐름을 쓰십시오.
@@ -70,25 +93,37 @@ segment.postprocess 와의 관계(중요)
     - O-01: 가장자리 제외를 분리 앞에 하면 테두리에 닿은 낟알과 맞닿은 안쪽 낟알까지 함께 빠집니다
       (ImageJ 의 Watershed 뒤 Analyze Particles 와 다른 결과).
     - O-02: 잡티 제거가 분리 앞에서만 적용되어, 분리로 생긴 최소 면적 미만 조각이 결과에 남습니다.
-    분리를 하지 않을 때도 이 흐름은 postprocess 와 같거나(대부분의 영상) 위 G-01, 고리 안 물체의
-    경우에 더 맞는 결과를 냅니다. postprocess 는 지우지 않고 그대로 둡니다.
+    분리를 하지 않을 때도 이 흐름은 postprocess 와 같거나(대부분의 영상) 위 G-01 의 경우에 더 맞는 결과를
+    냅니다. postprocess 는 지우지 않고 그대로 둡니다.
 
-ImageJ 와 일부러 다르게 한 곳
-    - ImageJ 의 'Include holes' 는 물체 윤곽(다각형) 안 전체를 물체로 칩니다. 그래서 고리 안에 든 다른
-      물체도 바깥 물체에 들어가고, 가장자리로 빠진 물체의 구멍 안에 든 물체도 함께 지워집니다
-      (ij/plugin/filter/ParticleAnalyzer.java 의 analyzeParticle: ip.fill(mask)). 여기서는 라벨이
-      하나뿐인 구멍만 채우므로, 안에 든 물체는 따로 세고 바깥 물체의 넓이에 넣지 않습니다.
-      구멍 메우기를 끄면 ImageJ 의 기본(Include holes 꺼짐)과 같은 뜻입니다.
-    - 분리선은 ImageJ 처럼 배경(0)으로 남습니다. 분리로 생긴 작은 조각을 5) 에서 빼도 그 사이의 선
-      픽셀은 옆 물체에 돌려주지 않습니다.
+ImageJ 와 일부러 다르게 한 곳(하나)
+    - ImageJ 는 테두리로 빠진 물체 안의 물체도 함께 지우지만, 여기서는 풀어서 따로 판정합니다.
+      ImageJ 의 Include holes 는 물체를 측정한 뒤 판정과 상관없이 바깥 윤곽 안 전체를 지웁니다
+      (ij/plugin/filter/ParticleAnalyzer.java 의 analyzeParticle: ip.fill(mask)). 그래서 스캔 네 변에 밝은 띠가
+      찍히면(G-01, 분리 끔) 띠 안의 낟알이 모두 사라집니다. 여기서는 가장자리 제외로 빠질 물체만 안쪽 물체를
+      흡수하지 않습니다. 이 예외는 '어떤 물체를 목록에 넣는가'만 바꾸고, ImageJ 와 함께 남는 물체의 넓이는
+      바꾸지 않습니다. 그래서 가장자리 제외를 켜고 테두리 물체 안에 최소 면적 이상인 다른 물체가 있으면 물체 수가
+      ImageJ 보다 많을 수 있습니다. 풀어 준 물체는 'ImageJ 에서 테두리 물체가 없었다면 남았을 물체'와 넓이까지
+      같습니다(분리 끔·px 문턱에서 tests/crosscheck/test_imagej_include_holes.py 가 실제 ImageJ 1.54p 결과로 확인.
+      분리를 켠 경우와 mm² 문턱은 실제 ImageJ 로 확인하지 않음).
+    - (다른 점이 아니라 같은 점) 분리선은 ImageJ 처럼 배경(0)으로 남습니다. 분리로 생긴 작은 조각을 5) 에서
+      빼도 그 사이의 선 픽셀은 옆 물체에 돌려주지 않습니다.
 
 알아 둘 것
-    - 1) 은 조각의 픽셀 수로 판정합니다. 픽셀 수는 최소 면적보다 작지만 구멍까지 치면 넘는 가는 고리
-      모양 조각(예: 픽셀 40개로 구멍 100 px 을 둘러싼 고리, 최소 면적 50 px)도 1) 에서 빠집니다.
+    - 구멍 메우기를 켠 레시피(종자, 그리고 잎에서 메움을 켠 경우)에서는 물체의 바깥 윤곽 안에 든 것(반사광
+      구멍, 그 안의 먼지, 고리 안의 물체)이 크기와 상관없이 그 물체의 넓이에 들어가고 따로 세지 않습니다.
+      줄기 단면 사진을 종자 레시피로 돌리면 고리 안의 물체가 모두 흡수되어 물체가 1개만 나옵니다.
+      흡수된 물체 수는 counts['absorbed_objects'] 에 남습니다(화면에서 보여 줄 수 있게).
+    - 분리를 끈 채 맞닿은 낟알들이 고리 모양으로 다른 낟알을 둘러싸면 가운데 낟알이 덩어리에 흡수됩니다
+      (ImageJ 와 같음). 분리를 켜면 생기지 않습니다.
+    - 1) 은 구멍 메우기를 켜면 구멍까지 친 넓이로 판정합니다. 픽셀 수는 최소 면적보다 작지만 구멍까지 치면 넘는
+      가는 고리 모양 조각(예: 600 dpi 에서 픽셀 32개로 구멍까지 84 px 인 고리)은 물체로 남습니다(ImageJ 와 같음).
     - 분리를 켜면 메우지 않은 구멍이 거리 지도에 들어갑니다. 반사광 구멍이 하나 있는 낟알 300개를
       메우지 않고 분리에 넣었을 때 잘못 나뉜 것은 0개였습니다(1차 검증 hole_split.py). 9900 × 14000 합성
-      스캔(구멍 난 낟알 83개)에서도 낟알 수는 정답과 같았습니다. 구멍이 분리선 너머 두 물체에 맞닿으면
-      메우지 않고, 분리선과 한 물체에만 맞닿으면 그 물체로 채웁니다.
+      스캔(구멍 난 낟알 83개)에서도 낟알 수는 정답과 같았습니다. 반사광 구멍이 우연히 분리선에 닿아 분리선을
+      거쳐 바깥과 이어지면 그 구멍은 메우지 않습니다(ImageJ 와 같음. 맞닿은 두 알 260장 실험에서 8장, 1~9 px).
+    - 예전 구멍 규칙('맞닿은 라벨이 하나뿐인 구멍만 채움', _process_holes)은 지우지 않고 남겨 두었지만
+      separate_objects 는 쓰지 않습니다.
     - 결과 수치는 잰 그대로입니다. 보정·평활·추정을 하지 않습니다.
 """
 
@@ -122,6 +157,7 @@ __all__ = [
     "WARNING_LEVELS",
     "EDGE_EVIDENCE_KEY",
     "EDGE_BETWEEN_RATIO",
+    "EDGE_BETWEEN_MAX_PX",
     "EDGE_BETWEEN_DEFINITION",
     "EDGE_SPANS_LIMIT",
     "BACKDROP_EXAMPLES",
@@ -139,7 +175,8 @@ __all__ = [
 # - 축척이 있으면 mm² 기본값 DEFAULT_MIN_AREA_MM2 를 씁니다(세 레시피 모두 같은 값).
 # - 축척이 없을 때만 px 기본값 DEFAULT_MIN_AREA_PX(50 px)를 씁니다.
 # DEFAULT_MIN_AREA_MM2 는 '600 dpi 에서 지금까지의 50 px 와 같은 넓이' = 50 × (25.4 / 600)² mm²
-# (약 0.0896 mm²)입니다. **이 숫자는 사용자 확인 대기입니다.** 바뀌면 이 상수 하나만 고치십시오.
+# (약 0.0896 mm²)입니다. 이 숫자는 2026-12-08 V-D4-01(ImageJ Include holes 방식)과 함께 확정했습니다('나머지는
+# 추천안대로'). 바뀌면 이 상수 하나만 고치십시오.
 # 그래서 600 dpi(와 축척 없음)에서는 결과가 예전과 같고, 300 dpi 에서는 문턱이 12.5 px,
 # 1200 dpi 에서는 200 px 가 됩니다(docs/DECISIONS.md D4).
 DEFAULT_MIN_AREA_PX = 50
@@ -173,8 +210,9 @@ WARNING_ORDER = ("no_scale", "edge_midtone_category", "split_suspect")
 # level 만으로 '알림'을 고르면 축척 없음도 '알림'이 됩니다(축척 없음의 표시는 이 결정에 들지 않습니다).
 WARNING_LEVELS = ("warning", "info")
 # 흐린 테두리 경고(edge_midtone_category)에서 '이 사진의 근거' 수가 든 details 키. 물체 안 범주 B 픽셀 가운데 배경에서
-# EDGE_BAND_PX 안의 테두리에 있으면서, 같은 물체의 범주 A 픽셀까지의 거리가 max(EDGE_BAND_PX, EDGE_BETWEEN_RATIO ×
-# 그 물체의 안쪽 반지름) 이하인 수(배경과 A 사이에 낀 B, _edge_band_counts 의 'between_by_category')입니다.
+# EDGE_BAND_PX 안의 테두리에 있으면서, 같은 물체의 범주 A 픽셀까지의 거리가 max(EDGE_BAND_PX, min(EDGE_BETWEEN_RATIO ×
+# 그 물체의 안쪽 반지름, EDGE_BETWEEN_MAX_PX)) 이하인 수(배경과 A 사이에 얇게 낀 B, _edge_band_counts 의
+# 'between_by_category')입니다.
 # 이 값이 0 이면 level 'info', banner '' 입니다(V-D1-01). 정의 글은 details['between_definition'] 에 둡니다.
 # 예전에는 'category_px_in_band_near_from'(A 까지도 EDGE_BAND_PX 안)을 근거로 썼습니다. 그러면 번짐이 넓어 B 고리가
 # 4 px 보다 두꺼울 때(흐린 테두리가 가장 심할 때) 근거가 0 이 되어 경고가 QA 그림에서 빠졌습니다(독립 검증 VI-01).
@@ -200,7 +238,8 @@ MIN_AREA_SOURCE_USER = "사용자 설정"
 #   (min_area_px, min_area_mm2 가운데 어느 키도)을 주지 않으면 resolve_settings 가 이 둘 대신
 #   min_area_mm2 = DEFAULT_MIN_AREA_MM2 를 씁니다(사용자 결정 D4). 이 표의 모양은 그대로 두었습니다.
 # - 적용 순서: postprocess 는 마스크 전체에 적용하고, 여기서는 분리 뒤 '최종 물체마다' 적용합니다.
-# - fill: postprocess 는 모든 구멍을 메우고, 여기서는 라벨이 하나뿐인 구멍만 메웁니다(I-01, G-01).
+# - fill: postprocess 는 마스크 전체의 모든 구멍을 메우고, 여기서는 최종 물체마다 그 물체 하나를 벽으로 본 자기
+#   구멍을 메웁니다(ImageJ Include holes, V-D4-01. 세 알 사이의 틈 I-01 과 테두리 띠 G-01 의 예외는 첫머리 참고).
 RECIPE_DEFAULTS = {
     "종자": {
         "split": False,             # 붙은 물체 분리: 선택(기본 끔. SPEC 2장 '떨어뜨려 놓음'이 기본)
@@ -228,9 +267,12 @@ RECIPE_DEFAULTS = {
 SETTING_KEYS = ("split", "fill", "exclude_edges", "min_area_px", "min_area_mm2")
 
 ORDER_DESCRIPTION = [
-    "잡티 제거(분리 전 8-연결 조각의 픽셀 수 < 최소 면적)",
+    "잡티 제거(분리 전, 떨어진 조각마다 넓이가 최소 면적보다 작으면 뺌. 구멍 메우기를 켰으면 조각 안 구멍까지 친 "
+    "넓이로, 껐으면 픽셀 수로 판정)",
     "붙은 물체 분리(split_touching_info) 또는 8-연결 번호 붙이기",
-    "구멍 처리(4-연결 배경 구멍마다 맞닿은 라벨이 하나뿐이면 그 라벨로 채움. 메우기를 켰을 때만)",
+    "구멍 처리(메우기를 켰을 때만. ImageJ Include holes 와 같이 물체마다 바깥 윤곽 안의 자기 구멍을 그 물체로 채우고, "
+    "그 안의 다른 물체는 크기와 상관없이 흡수함. 예외: 가장자리 제외를 켰을 때 테두리에 닿은 물체는 다른 물체가 든 "
+    "구멍을 채우지 않고 그 물체를 풀어서 따로 판정함)",
     "가장자리 물체 제외(최종 물체가 영상 테두리에 닿으면 뺌. 켰을 때만)",
     "최소 면적(구멍 처리 뒤 최종 물체의 넓이 < 최소 면적이면 뺌)",
     "번호 다시 매기기(래스터 순서, measure.label_objects 와 같은 규칙)",
@@ -523,6 +565,134 @@ def _process_holes(labels, mask, windows, fill):
 
 
 # ---------------------------------------------------------------------------
+# 3) 구멍 처리: ImageJ Include holes 방식 + 테두리 예외 하나(사용자 결정 V-D4-01, 2026-12-08)
+# 위의 _process_holes(예전 규칙)는 지우지 않고 둡니다. separate_objects 는 아래 함수를 씁니다.
+# ---------------------------------------------------------------------------
+
+def _own_holes(is_a):
+    """경계 상자 안의 bool 영상 is_a(물체 A 의 픽셀) 하나만 벽으로 본 자기 구멍 H(A) 를 4-연결 조각으로 나눕니다.
+
+    'A 가 아닌 픽셀' 의 4-연결 조각 가운데 상자 테두리에 닿지 않은 것이 H(A) 의 조각입니다. 상자 밖은 A 가
+    아니므로 상자 테두리에 닿은 조각은 영상 밖까지 이어지고, 닿지 않은 조각은 A 를 지나지 않고는 나갈 수 없습니다.
+    그래서 scipy.ndimage.binary_fill_holes(is_a) & ~is_a(기본 구조 = 십자, 배열 밖 = 바깥)와 같은 픽셀입니다
+    (빠르게 하려고 OpenCV 로 셉니다).
+    돌려주는 값: (조각 수 + 1, 조각 번호 영상(0 = A 의 픽셀), 조각 통계, 조각마다 구멍인지 bool 배열)
+    """
+    h, w = is_a.shape
+    n, comp, stats, _ = cv2.connectedComponentsWithStats(
+        np.logical_not(is_a).view(np.uint8), connectivity=4, ltype=cv2.CV_32S
+    )
+    left = stats[:, cv2.CC_STAT_LEFT]
+    top = stats[:, cv2.CC_STAT_TOP]
+    is_hole = (left > 0) & (top > 0) & (left + stats[:, cv2.CC_STAT_WIDTH] < w) & (top + stats[:, cv2.CC_STAT_HEIGHT] < h)
+    is_hole[0] = False                                 # 0 번은 A 의 픽셀
+    return n, comp, stats, is_hole
+
+
+def _keep_by_outline(keep, cc, stats, cfg, scale):
+    """1) 잡티 제거(구멍 메우기를 켰을 때): 픽셀 수 |c| 가 문턱 미만인 조각만 c 혼자를 벽으로 한 |F(c)| 로 다시
+    판정해, 문턱 이상이면 keep 을 True 로 바꿉니다(제자리). |F(c)| 는 경계 상자 넓이를 넘지 않으므로, 상자 넓이가
+    문턱 미만이거나 상자 너비·높이가 3 미만(구멍이 생길 수 없음)인 조각은 계산하지 않습니다."""
+    cand = np.flatnonzero(~keep)
+    cand = cand[cand > 0]
+    if cand.size == 0:
+        return keep
+    w = stats[cand, cv2.CC_STAT_WIDTH].astype(np.int64)
+    h = stats[cand, cv2.CC_STAT_HEIGHT].astype(np.int64)
+    cand = cand[(w >= 3) & (h >= 3) & _area_ok(w * h, cfg, scale)]
+    for k in cand:
+        x, y, ww, hh = (int(v) for v in stats[k, :4])
+        _, _, st, is_hole = _own_holes(cc[y:y + hh, x:x + ww] == k)
+        if not is_hole.any():
+            continue
+        filled = int(stats[k, cv2.CC_STAT_AREA]) + int(st[is_hole, cv2.CC_STAT_AREA].sum())
+        if _area_ok(np.array([filled]), cfg, scale)[0]:
+            keep[k] = True
+    return keep
+
+
+def _mask_holes(mask, windows):
+    """마스크의 구멍(영상 테두리와 4-연결로 이어지지 않은 배경 조각)마다 (첫 픽셀 위치, 픽셀 수) 의 목록.
+
+    windows 는 덩어리(8-연결 성분)마다 경계 상자 (x, y, w, h) 입니다. 덩어리가 둘러싼 구멍은 그 덩어리의 상자 안쪽에
+    완전히 들어 있으므로 상자마다 찾으면 됩니다(_process_holes 와 같은 방법). 위치는 y × 너비 + x 이고, 같은 구멍은
+    한 번만 적습니다. counts['holes_between_objects'] 를 셀 때만 씁니다.
+    """
+    width = mask.shape[1]
+    found = {}
+    for x, y, w, h in windows:
+        if w < 3 or h < 3:
+            continue
+        n_bg, bg, stats, is_hole = _own_holes(mask[y:y + h, x:x + w])
+        for k in np.flatnonzero(is_hole):
+            t, lft = int(stats[k, cv2.CC_STAT_TOP]), int(stats[k, cv2.CC_STAT_LEFT])
+            row = bg[t, lft:lft + int(stats[k, cv2.CC_STAT_WIDTH])]
+            key = (y + t) * width + (x + lft + int(np.argmax(row == k)))
+            found.setdefault(key, int(stats[k, cv2.CC_STAT_AREA]))
+    return sorted(found.items())
+
+
+def _absorb_own_holes(labels, slices, order, exclude_edges):
+    """3) 구멍 처리(V-D4-01): 라벨마다 자기 구멍 H(A) 를 A 로 채우고 그 안의 다른 라벨을 흡수합니다(labels 를 고침).
+
+    labels : int32 라벨 영상(2) 직후. 0 = 배경과 분리선). 각 라벨은 8-연결이고 서로 다른 라벨은 8-이웃으로 맞닿지
+             않습니다. 그래서 다른 라벨 B 의 픽셀 하나가 H(A) 에 있으면 B 전체가 H(A) 안에 있습니다.
+    slices : ndimage.find_objects(labels) (2) 직후). H(A) 는 A 의 경계 상자 안쪽에만 있으므로 상자는 바뀌지 않습니다.
+    order  : 돌 라벨 번호(첫 픽셀의 래스터 순서). 바깥 물체의 첫 픽셀은 안쪽 물체보다 늘 앞섭니다.
+    exclude_edges : 참이면 예외(가)를 씁니다. 경계 상자가 영상 테두리에 닿은 라벨(4) 에서 빠질 물체)은 H(A) 의
+             4-연결 조각 가운데 다른 라벨이 든 것을 메우지 않고 그 라벨들을 풀어 줍니다(흡수하지 않음).
+             다른 라벨이 없는 조각만 채웁니다. 테두리 물체는 늘 빠지므로 남는 물체의 값은 바뀌지 않습니다.
+
+    돌려주는 값: dict
+        'filled'      : [(첫 픽셀 위치 y × 너비 + x, 그 조각 안에서 0 이었다가 A 가 된 픽셀 수, A)] 채운 H 조각마다
+        'absorbed'    : bool 배열(길이 라벨 수 + 1). 흡수된 라벨
+        'absorbed_px' : 흡수된 라벨의 픽셀 수 합(분리선 제외)
+        'released'    : 예외(가)에서 풀어 준 라벨 수(다른 라벨이 든 조각 안의 라벨 전부. 그 가운데 뒤에 다른 풀어 준
+                        물체에 흡수된 것도 셉니다)
+    """
+    height, width = labels.shape
+    absorbed = np.zeros(len(slices) + 1, dtype=bool)
+    absorbed_px = 0
+    released = 0
+    filled = []
+    for k in order:
+        k = int(k)
+        if absorbed[k]:
+            continue
+        sy, sx = slices[k - 1]
+        if sy.stop - sy.start < 3 or sx.stop - sx.start < 3:
+            continue                                   # 둘러쌀 수 없는 크기: H(A) 는 늘 비어 있음
+        sub = labels[sy, sx]
+        n, comp, stats, is_hole = _own_holes(sub == k)
+        if not is_hole.any():
+            continue
+        other = is_hole[comp] & (sub > 0)              # H(A) 안의 다른 라벨 픽셀
+        touches = sy.start == 0 or sx.start == 0 or sy.stop == height or sx.stop == width
+        if exclude_edges and touches:
+            has_other = np.zeros(n, dtype=bool)
+            has_other[comp[other]] = True
+            put_comp = is_hole & ~has_other
+            if has_other.any():
+                released += int(np.unique(sub[other]).size)
+        else:
+            put_comp = is_hole
+            if other.any():
+                absorbed[np.unique(sub[other])] = True
+                absorbed_px += int(np.count_nonzero(other))
+        if not put_comp.any():
+            continue
+        put = put_comp[comp]
+        zero = np.bincount(comp[put & (sub == 0)], minlength=n)
+        for j in np.flatnonzero(put_comp):
+            t, lft = int(stats[j, cv2.CC_STAT_TOP]), int(stats[j, cv2.CC_STAT_LEFT])
+            row = comp[t, lft:lft + int(stats[j, cv2.CC_STAT_WIDTH])]
+            key = (sy.start + t) * width + (sx.start + lft + int(np.argmax(row == j)))
+            filled.append((key, int(zero[j]), k))
+        sub[put] = k
+    return {"filled": sorted(filled), "absorbed": absorbed, "absorbed_px": absorbed_px, "released": released}
+
+
+# ---------------------------------------------------------------------------
 # 분리 의심 표시(사용자 결정 D2)
 # ---------------------------------------------------------------------------
 
@@ -543,10 +713,11 @@ def _outer_boundary_shares(labels, mask1, slices, info):
         맞닿은 두 알은 둘레의 대부분이 바깥 배경이라 몫이 큽니다. 세 알·네 알 덩어리의 가운데에
         생기는 쐐기 조각은 둘레가 거의 모두 분리선이라 몫이 0 에 가깝습니다.
 
-    labels : 구멍 처리 뒤의 라벨 영상(번호 바꾸기 전). 채운 구멍은 mask1 이 False 인 곳이므로
-             np.where(mask1, labels, 0) 이 분리 직후의 라벨 영상입니다.
+    labels : 분리 직후의 라벨 영상. V-D4-01(2026-12-08)부터 separate_objects 는 3) 구멍 처리(흡수) 전에 부릅니다.
+             흡수는 다른 라벨의 픽셀(mask1 이 True 인 곳)도 바꾸므로 구멍 처리 뒤에는 분리 직후 라벨을 되살릴 수
+             없습니다. np.where(mask1, labels, 0) 은 예전(구멍 처리 뒤에 부르던 때)과 같은 결과를 내도록 둔 것입니다.
     mask1  : 분리에 넣은 마스크(잡티를 뺀 것).
-    slices : ndimage.find_objects(labels) (구멍 처리 뒤). 덩어리의 경계 상자를 정하는 데만 씁니다.
+    slices : ndimage.find_objects(labels) (분리 직후). 덩어리의 경계 상자를 정하는 데만 씁니다.
              구멍은 덩어리 상자 안에 있고, 분리선 픽셀은 조각에서 2 픽셀 안에 있으므로 조각들의 상자를
              2 픽셀 넓히면 덩어리 전체와 그 바깥 한 줄이 들어옵니다.
     돌려주는 값: float64 배열(길이 라벨 수 + 1). 분리로 생기지 않은 라벨은 nan 입니다.
@@ -715,7 +886,14 @@ def _empty_result(shape, cfg, scale, recipe, source):
     }
 
 
-def _counts(n_specks, speck_px, n_parents, n_line_pixels, n_rejected_cuts, holes, excluded, cfg):
+def _counts(n_specks, speck_px, n_parents, n_line_pixels, n_rejected_cuts, holes, excluded, cfg,
+            absorbed_objects=0, absorbed_px=0, released_from_edge=0):
+    """단계별 개수(separate_objects 의 'counts').
+
+    holes['filled'] = [(위치, 픽셀 수, 라벨)] 은 3) 에서 채운 H 조각(픽셀 수는 그 안에서 0 이었다가 물체가 된 것),
+    holes['kept'] = [(위치, 픽셀 수, _)] 는 마스크 구멍 가운데 3) 뒤에도 모두 0 인 것입니다(V-D4-01).
+    예전 이름 holes_single_label(_px) 은 지우지 않고 holes_filled(_px) 와 같은 값을 넣습니다.
+    """
     return {
         "specks_removed": int(n_specks),
         "speck_px": int(speck_px),
@@ -730,7 +908,22 @@ def _counts(n_specks, speck_px, n_parents, n_line_pixels, n_rejected_cuts, holes
         "holes_between_objects_px": int(sum(a for _, a, _ in holes["kept"])),
         "excluded_edge": sum(1 for e in excluded if e["reason"] == "edge"),
         "excluded_small": sum(1 for e in excluded if e["reason"] == "small"),
+        "absorbed_objects": int(absorbed_objects),
+        "absorbed_px": int(absorbed_px),
+        "released_from_edge": int(released_from_edge),
     }
+
+
+# 분석 조건(conditions['hole_rule'])에 적는 구멍 규칙(V-D4-01, 2026-12-08). 예전 결과와 다시 맞춰 볼 수 있게 남깁니다.
+# 예전 글: '맞닿은(8-이웃) 물체 라벨이 하나뿐인 구멍만 그 라벨로 채움. 분리선 픽셀은 라벨로 세지 않음'
+HOLE_RULE = (
+    "V-D4-01(2026-12-08)부터: 구멍 메우기를 켜면 ImageJ Analyze Particles 의 Include holes 와 같이, 물체 A 하나만 "
+    "벽으로 보고 4-연결로 영상 밖에 닿지 못하는 A 아닌 픽셀(자기 구멍, 바깥 윤곽 안)을 A 로 채움. 그 안의 다른 물체는 "
+    "크기와 상관없이 A 에 흡수(따로 세지 않음, 넓이는 A 에 들어감). 분리선을 거쳐 바깥과 이어진 구멍과 여러 물체가 "
+    "함께 둘러싼 틈은 채우지 않음. 예외 하나: 가장자리 제외를 켰을 때 테두리에 닿은 물체는 다른 물체가 든 구멍을 "
+    "채우지 않고 그 물체를 풀어서 따로 판정함(ImageJ 는 함께 지움). 잡티 제거와 최소 면적은 구멍까지 친 넓이로 판정. "
+    "구멍 메우기를 끄면 Include holes 꺼짐과 같음"
+)
 
 
 def _conditions(recipe, cfg, scale, source):
@@ -746,7 +939,7 @@ def _conditions(recipe, cfg, scale, source):
         "unit": "mm" if scale is not None else "px",
         "object_connectivity": 8,
         "hole_connectivity": 4,
-        "hole_rule": "맞닿은(8-이웃) 물체 라벨이 하나뿐인 구멍만 그 라벨로 채움. 분리선 픽셀은 라벨로 세지 않음",
+        "hole_rule": HOLE_RULE,
         "edge_rule": "최종 물체의 픽셀이 영상의 네 변 가운데 하나에 있으면 가장자리 물체(ImageJ Exclude on edges 와 같은 기준)",
         "split_method": "plantimg.split.split_touching_info(ImageJ Binary > Watershed 규칙, 선 되돌리기, 끊는 선 확인)"
         if cfg["split"] else None,
@@ -788,12 +981,20 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
                          원은 0). 값(넓이·라벨)과는 상관없습니다.
         'excluded'  : 4)·5) 에서 뺀 물체마다 dict 하나(원래 위치 순서). 1) 의 잡티는 수만 'counts' 에 적습니다.
             'reason'   : 'edge'(가장자리) 또는 'small'(최소 면적 미만). 둘 다면 먼저 적용한 'edge'
-            'area_px', 'area_mm2'(축척이 없으면 None)
+            'area_px', 'area_mm2'(축척이 없으면 None). 가장자리 제외로 빠진 물체가 안쪽 물체를 풀어 주었으면
+                       넓이는 그 물체 + 다른 물체가 없는 자기 구멍만입니다(ImageJ 의 바깥 윤곽 안 넓이와 다름)
             'bbox'     : [x, y, 너비, 높이](픽셀)
             'centroid' : [X, Y](픽셀 좌표 평균 + 0.5, ImageJ 와 같은 약속)
             'first_pixel': [x, y](래스터 순서로 처음 만나는 픽셀. 화면에서 다시 찾을 때 씁니다)
             'touches_edge', 'split' : bool
         'counts'    : 단계별 개수(잡티 수·픽셀, 덩어리 수, 분리선 픽셀, 채운 구멍, 물체 사이에 남긴 구멍, 뺀 물체 수).
+                      구멍 처리(V-D4-01): 'holes_filled'(_px) = 3) 에서 채운 자기 구멍 조각 수와 그 안에서 0 이었다가
+                      물체가 된 픽셀 수(예전 이름 'holes_single_label'(_px) 도 같은 값), 'holes_between_objects'(_px)
+                      = 마스크의 구멍 가운데 3) 뒤에도 비어 있는 것(세 알 사이 틈 등), 'absorbed_objects'·'absorbed_px'
+                      = 다른 물체의 자기 구멍 안에 있어 흡수된 물체 수와 그 픽셀 수(분리선 제외),
+                      'released_from_edge' = 가장자리 제외로 빠질 테두리 물체가 흡수하지 않고 풀어 준 물체 수
+                      (풀어 준 물체가 뒤에 다른 풀어 준 물체에 흡수되거나 최소 면적으로 빠져도 셉니다. 그래서
+                      '풀려서 남은 물체 수'보다 클 수 있습니다).
         'conditions': 쓴 설정 전부(분석 조건 기록용. JSON 으로 바로 쓸 수 있는 값만 듭니다).
                       'min_area_used' = {'value', 'unit'('mm2'|'px'), 'px_equivalent'(이 영상의 px 문턱),
                       'source'('기본값(mm²)'|'기본값(px, 축척 없음)'|'사용자 설정')} 에 실제로 쓴 최소 면적을 남깁니다.
@@ -810,12 +1011,18 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
     if binary.size == 0 or not binary.any():
         return _empty_result(binary.shape, cfg, scale, recipe, source)
 
-    # 1) 잡티 제거(분리 전 8-연결 조각)
+    # 1) 잡티 제거(분리 전 8-연결 조각). 구멍 메우기를 켰으면 |c| < 문턱인 조각만 |F(c)| 로 다시 판정합니다.
     n_cc, cc, stats, _ = cv2.connectedComponentsWithStats(
         binary.view(np.uint8), connectivity=8, ltype=cv2.CV_32S
     )
     areas = stats[:, cv2.CC_STAT_AREA]
-    keep = _area_ok(areas, cfg, scale) if _min_area_on(cfg) else np.ones(n_cc, dtype=bool)
+    if _min_area_on(cfg):
+        keep = _area_ok(areas, cfg, scale)
+        keep[0] = False
+        if cfg["fill"]:
+            _keep_by_outline(keep, cc, stats, cfg, scale)
+    else:
+        keep = np.ones(n_cc, dtype=bool)
     keep[0] = False
     n_specks = int(n_cc - 1 - keep[1:].sum())
     speck_px = int(areas[1:][~keep[1:]].sum())
@@ -845,33 +1052,54 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         n_labels = n_cc - 1
     clock = _tick(timings, "split" if cfg["split"] else "label", clock)
 
-    # 3) 구멍 처리
-    if cfg["fill"]:
-        holes = _process_holes(labels, mask1, windows, fill=True)
-    else:
-        holes = {"filled": [], "kept": []}
-    clock = _tick(timings, "holes", clock)
-
-    # 4), 5) 최종 물체마다 가장자리·최소 면적
-    area = _bincount(labels, n_labels)
+    # 2) 직후 라벨의 경계 상자와 첫 픽셀(래스터 순서). 3) 의 차례와 6) 의 번호에 씁니다.
+    # 3) 은 남는 라벨의 경계 상자와 첫 픽셀을 바꾸지 않습니다(H(A) 는 A 의 상자 안쪽에만 있고 맨 윗줄에 들 수 없음).
     slices = ndimage.find_objects(labels, max_label=n_labels)
-
-    # 분리 의심(사용자 결정 D2): 분리로 생긴 라벨마다 바깥 경계 몫. 값(라벨)은 바꾸지 않습니다.
-    t_share = time.perf_counter()
-    share = _outer_boundary_shares(labels, mask1, slices, info) if info is not None else None
-    del mask1
-    timings["split_suspect"] = time.perf_counter() - t_share
-    present = area > 0
-    present[0] = False
-    touches = np.zeros(n_labels + 1, dtype=bool)
+    has = np.zeros(n_labels + 1, dtype=bool)
     top = np.zeros(n_labels + 1, dtype=np.int64)
     first_x = np.zeros(n_labels + 1, dtype=np.int64)
-    for k in np.flatnonzero(present):
-        sy, sx = slices[k - 1]
-        touches[k] = sy.start == 0 or sx.start == 0 or sy.stop == height or sx.stop == width
+    for k, sl in enumerate(slices, start=1):
+        if sl is None:
+            continue
+        sy, sx = sl
+        has[k] = True
         top[k] = sy.start
         row = labels[sy.start, sx.start:sx.stop]
         first_x[k] = sx.start + int(np.argmax(row == k))
+    _tick(timings, "first_pixels", clock)
+
+    # 2.5) 분리 의심(사용자 결정 D2): 분리로 생긴 라벨마다 바깥 경계 몫. 3) 의 흡수 전, 2) 직후의 라벨로 셉니다
+    # (흡수 뒤에 세면 흡수된 픽셀이 그 물체로 세어져 몫이 틀립니다). 값(라벨)은 바꾸지 않습니다.
+    t_share = time.perf_counter()
+    share = _outer_boundary_shares(labels, mask1, slices, info) if info is not None else None
+    timings["split_suspect"] = time.perf_counter() - t_share
+    clock = time.perf_counter()
+
+    # 3) 구멍 처리(ImageJ Include holes 방식 + 테두리 예외 하나, V-D4-01)
+    absorbed_objects = absorbed_px = released = 0
+    if cfg["fill"]:
+        mask_holes = _mask_holes(mask1, windows)
+        ids = np.flatnonzero(has)
+        result3 = _absorb_own_holes(labels, slices, ids[np.lexsort((first_x[ids], top[ids]))], cfg["exclude_edges"])
+        absorbed_objects = int(result3["absorbed"].sum())
+        absorbed_px = result3["absorbed_px"]
+        released = result3["released"]
+        # 마스크 구멍 하나는 통째로 어떤 H 조각 안에 들거나 어디에도 들지 않으므로 첫 픽셀만 보면 됩니다.
+        between = [(key, a, 0) for key, a in mask_holes if labels[key // width, key % width] == 0]
+        holes = {"filled": result3["filled"], "kept": between}
+    else:
+        holes = {"filled": [], "kept": []}
+    del mask1
+    clock = _tick(timings, "holes", clock)
+
+    # 4), 5) 최종 물체마다 가장자리·최소 면적. 흡수된 라벨은 픽셀이 없어 여기서 빠집니다.
+    area = _bincount(labels, n_labels)
+    present = area > 0
+    present[0] = False
+    touches = np.zeros(n_labels + 1, dtype=bool)
+    for k in np.flatnonzero(present):
+        sy, sx = slices[k - 1]
+        touches[k] = sy.start == 0 or sx.start == 0 or sy.stop == height or sx.stop == width
     drop_edge = present & touches if cfg["exclude_edges"] else np.zeros(n_labels + 1, dtype=bool)
     small = present & ~_area_ok(area, cfg, scale) if _min_area_on(cfg) else np.zeros(n_labels + 1, dtype=bool)
     drop_small = small & ~drop_edge
@@ -944,6 +1172,7 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         info["n_line_pixels"] if info is not None else 0,
         info["n_rejected_cuts"] if info is not None else 0,
         holes, excluded, cfg,
+        absorbed_objects=absorbed_objects, absorbed_px=absorbed_px, released_from_edge=released,
     )
     _tick(timings, "renumber", clock)
     return {
@@ -965,21 +1194,38 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
 EDGE_MIX_STEPS = 1001        # 섞는 비 t = 0, 0.001, ..., 1
 EDGE_BAND_PX = 2.0           # 테두리 띠: 배경 픽셀까지의 거리(픽셀 중심 사이 유클리드 거리)가 이 값 이하
 # 이 사진의 근거(details[EDGE_EVIDENCE_KEY], 사용자 결정 V-D1-01 의 '배경과 A 사이에 낀 B')를 셀 때, 띠 안 B 픽셀에서
-# 같은 물체의 A 픽셀까지 거리의 상한을 그 물체의 안쪽 반지름(물체 픽셀에서 물체 밖까지 거리의 최댓값)에 대한 이
-# 비율로 둡니다(작은 물체는 EDGE_BAND_PX). 근거 = '띠 안이면서 A 까지 max(EDGE_BAND_PX, 0.25 × 안쪽 반지름) 이하'.
-# 까닭(독립 검증 VI-01, 2026-12-08): 번짐으로 생기는 B 고리의 두께는 번짐의 표준편차 σ 의 약 1.1~1.5 배라 σ 에 따라
+# 같은 물체의 A 픽셀까지 거리의 상한은 max(EDGE_BAND_PX, min(EDGE_BETWEEN_RATIO × R, EDGE_BETWEEN_MAX_PX)) 입니다.
+# R 은 그 물체의 안쪽 반지름(물체 픽셀에서 물체 밖까지 거리의 최댓값)입니다. 곧 작은 물체(R < 4 × 10 = 40 px)는
+# 물체 크기에 대한 비율, 큰 물체는 10 px, 아주 작은 물체(R < 8 px)는 EDGE_BAND_PX 입니다.
+# 까닭 1(독립 검증 VI-01, 2026-12-08): 번짐으로 생기는 B 고리의 두께는 번짐의 표준편차 σ 의 약 1.1~1.5 배라 σ 에 따라
 # 커집니다. 예전처럼 A 까지도 2 px 안으로 세면, 고리가 4 px 보다 두꺼워질 때(600·1200 dpi 에서 σ 5 px 이상) 근거가
 # 0 이 되어 흐린 테두리가 가장 심할 때 경고가 QA 그림에서 빠졌습니다. 한편 심복백(투명부 낟알 한가운데의 백색부)은
-# 테두리와 백색부 사이에 투명부가 두껍게 있어(합성 장면에서 띠 안 투명부 → 백색부 거리 / 안쪽 반지름의 최솟값
-# 150 dpi 0.335, 300 dpi 0.467, 600 dpi 0.497, 1200 dpi 0.523) 근거가 0 이어야 합니다. 두 경우의 경계를 거리 하나로
-# 정할 수는 없으므로(300 dpi 심복백의 투명부 두께 ≈ 600 dpi σ 6 고리의 두께) 물체 크기에 대한 비율로 둡니다.
-# 0.25 이면 번짐 고리는 600 dpi σ 10, 1200 dpi σ 10, 300 dpi σ 6 까지 근거가 있고(합성 현미, 실행 값), 심복백 합성
-# 장면은 150~1200 dpi 에서 근거가 0 입니다. 이 비율은 구현에서 정한 값이며 사용자 확인 대기입니다(docs/DECISIONS.md).
+# 테두리와 백색부 사이에 투명부가 두껍게 있어 근거가 0 이어야 합니다. 300 dpi 심복백의 투명부 두께가 600 dpi σ 6
+# 고리의 두께와 비슷해, 작은 물체에서는 물체 크기에 대한 비율(0.25)로 둡니다.
+# 까닭 2(독립 확인 VR-01·VR-02, 2026-12-08): 비율만 두면 상한이 물체 크기에 비례해, 같은 두께의 진짜 B 층이 큰
+# 물체(잎)에서만 근거가 되고, 1200 dpi 의 백색부가 큰 심복백(투명부 약 14~17 px)도 'warning' 이 되었습니다. 번짐 고리의
+# 너비는 물체 크기가 아니라 광학(px)에 달렸으므로 px 상한 EDGE_BETWEEN_MAX_PX 를 둡니다. 또 R 은 상한을 넘는지만 알면
+# 되므로 4 × 10 px 까지만 줄 묶음으로 거리 변환을 합니다(139 MP 잎 한 장에서 경계 상자 전체의 실수 거리 변환과
+# 0.25R ≈ 1100 px 여유 때문에 늘었던 메모리·시간을 줄임).
+# 10 px 를 고른 근거(검증 VI-01 의 번짐 고리 장면: 배를 없앤 현미 세 알, 번짐 σ, 잡음 3 단계, 실행 값):
+#   지금(상한 없음)처럼 600·1200 dpi σ 1~8, 300 dpi σ 1~7 이 모두 근거 > 0 으로 남는 가장 작은 정수는 5 px 입니다
+#   (근거 600 dpi σ 8: 2, 1200 dpi σ 8: 1). 잡음 시드 20 개로 다시 세면 5 px 에서 600 dpi σ 8 이 20 번 가운데 11 번,
+#   1200 dpi σ 8 이 3 번 근거 0 이 되고, 6 px 부터는 20 번 모두 근거가 있습니다(최솟값 18, 50). 그 위의 가장 작은
+#   둥근 수(5 의 배수)가 10 px 입니다. 10 px 에서 600 dpi 는 σ 12 까지 근거가 있고 σ 13 부터 0(상한 없음과 같음),
+#   1200 dpi 는 σ 13 까지 근거가 있고 σ 14 부터 0(상한 없음에서는 σ 16 에도 근거 있음), 300 dpi 는 σ 7 까지(상한
+#   없음과 같음)입니다.
+#   진짜 층: R ≥ 40 px 인 물체의 바깥 t px 층은 크기와 상관없이 t ≤ 11 이면 근거가 있고 t ≥ 12 이면 0 입니다.
+#   심복백(번짐 1 px): 투명부 층 6.9·10.3 px 는 600·1200 dpi 모두 근거가 있고, 13.7 px 이상은 모두 0 입니다.
+#   남은 한계: R < 40 px 인 물체(300 dpi 현미 R ≈ 17 px, 600 dpi 현미 R ≈ 34 px)는 비율 상한이라 상한이 10 px 보다
+#   작습니다(300 dpi 심복백의 투명부 6.9 px 는 근거 0).
+# 비율 0.25 와 10 px 는 구현에서 정한 값이며 사용자 확인 대기입니다(docs/DECISIONS.md).
 EDGE_BETWEEN_RATIO = 0.25
+EDGE_BETWEEN_MAX_PX = 10
 EDGE_BETWEEN_DEFINITION = (
     "띠 안의 범주 B 픽셀 가운데, 같은 물체의 'from' 범주 픽셀까지의 거리(픽셀 중심 사이 유클리드 거리)가 "
-    "max(%g px, %g × 그 물체의 안쪽 반지름) 이하인 것(배경과 'from' 사이에 낀 B). 안쪽 반지름은 물체 픽셀에서 물체 "
-    "밖(영상 밖 포함)의 가장 가까운 픽셀까지 거리의 최댓값" % (EDGE_BAND_PX, EDGE_BETWEEN_RATIO))
+    "max(%g px, min(%g × 그 물체의 안쪽 반지름, %g px)) 이하인 것(배경과 'from' 사이에 얇게 낀 B). 안쪽 반지름은 "
+    "물체 픽셀에서 물체 밖(영상 밖 포함)의 가장 가까운 픽셀까지 거리의 최댓값"
+    % (EDGE_BAND_PX, EDGE_BETWEEN_RATIO, EDGE_BETWEEN_MAX_PX))
 # 경고 하나(범주 B 하나)의 details['spans'] 에 남기는 묶음 수의 상한. 표본이 많으면(배경 30개 × 범주 A 30개)
 # 표본 짝마다 하나씩 수천 개가 되어(독립 검증 V-D1-02), (배경 범주, 배경 표본, A, 모형) 묶음으로 줄이고 이 수에서
 # 자릅니다. (배경 범주, A) 짝의 전체 범위는 details['pairs'] 에 자르지 않고 남습니다.
@@ -1263,11 +1509,11 @@ def _edge_band_counts(cat, labels, bg_index, targets):
     targets: {범주 B 의 번호: (A 범주 번호들)}. B 마다 '물체 안 B 픽셀 수', '그 가운데 띠 안의 수',
     '띠 안이면서 A 범주 픽셀(라벨과 상관없이)에서도 EDGE_BAND_PX 안인 수'(예전 근거, details 의
     'category_px_in_band_near_from')를 셉니다. 줄 묶음으로 셉니다(큰 영상에서 임시 배열이 커지지 않게).
-    이 사진의 근거(EDGE_EVIDENCE_KEY, 배경과 A 사이에 낀 B)는 띠 안 B 픽셀이 있는 물체마다 _between_counts 로
-    셉니다(독립 검증 VI-01).
+    이 사진의 근거(EDGE_EVIDENCE_KEY, 배경과 A 사이에 얇게 낀 B)는 띠 안 B 픽셀이 있는 물체마다 _between_counts 로
+    셉니다(독립 검증 VI-01, 독립 확인 VR-01·VR-02).
 
     돌려주는 값: {'by_category': {B: (물체 안, 띠 안, 띠 안이면서 A 가까이)},
-                 'between_by_category': {B: 배경과 A 사이에 낀 B 픽셀 수(EDGE_BETWEEN_DEFINITION)},
+                 'between_by_category': {B: 배경과 A 사이에 얇게 낀 B 픽셀 수(EDGE_BETWEEN_DEFINITION)},
                  'object_px': 물체 픽셀 수, 'object_band_px': 띠 안의 물체 픽셀 수}
     """
     r = int(math.floor(EDGE_BAND_PX))
@@ -1319,8 +1565,17 @@ def _edge_band_counts(cat, labels, bg_index, targets):
             "object_px": n_obj, "object_band_px": n_band}
 
 
+def _in_set(values_img, values):
+    """values_img 의 값이 values 가운데 하나인 bool 영상(범주 번호 비교. np.isin 과 같고 임시 메모리가 작음)."""
+    values = list(values)
+    out = values_img == values[0]
+    for v in values[1:]:
+        out |= values_img == v
+    return out
+
+
 def _between_counts(cat, labels, bg_values, targets, with_band, kernel):
-    """이 사진의 근거(EDGE_EVIDENCE_KEY): 범주 B 마다 배경과 A 사이에 낀 B 픽셀 수(EDGE_BETWEEN_DEFINITION).
+    """이 사진의 근거(EDGE_EVIDENCE_KEY): 범주 B 마다 배경과 A 사이에 얇게 낀 B 픽셀 수(EDGE_BETWEEN_DEFINITION).
 
     with_band: {B: 띠 안 B 픽셀이 있는 물체 번호들}. 그 물체마다 경계 상자(배경 띠를 보려고 둘레 + kernel 반지름 + 1)
     안에서 셉니다.
@@ -1328,85 +1583,138 @@ def _between_counts(cat, labels, bg_values, targets, with_band, kernel):
                   _edge_band_counts 의 띠와 같음. 영상 밖은 배경으로 보지 않음).
         안쪽 반지름 R = 그 물체 픽셀에서 물체 밖(영상 밖 포함)의 가장 가까운 픽셀까지 거리의 최댓값.
         근거 픽셀 = 띠 안의 B 픽셀 가운데 같은 물체의 A 픽셀(targets[B] 범주)까지의 거리 d 가
-                  max(EDGE_BAND_PX, EDGE_BETWEEN_RATIO × R) 이하인 것.
+                  max(EDGE_BAND_PX, min(EDGE_BETWEEN_RATIO × R, EDGE_BETWEEN_MAX_PX)) 이하인 것.
     거리는 픽셀 중심 사이 유클리드 거리(cv2.distanceTransform, DIST_MASK_PRECISE)이고, 제곱한 정수로 비교합니다
-    (d² ≤ max(EDGE_BAND_PX², EDGE_BETWEEN_RATIO² × R²). 비율 0.25 와 2 px 에서는 부동소수 반올림 없이 정확합니다).
+    (d² ≤ max(EDGE_BAND_PX², min(EDGE_BETWEEN_RATIO² × R², EDGE_BETWEEN_MAX_PX²)). 비율 0.25, 2 px, 10 px 에서는
+    부동소수 반올림 없이 정확합니다).
     A 를 같은 물체로 묶는 것은 좁은 틈 건너 이웃 물체의 A 를 근거로 세지 않으려는 것입니다.
-    A 까지의 거리는 _count_near 가 줄 묶음으로 셉니다(사진 대부분을 차지하는 잎 한 장에서도 임시 배열이 커지지 않게).
+    메모리와 시간(독립 확인 VR-02): 경계 상자 전체의 배열을 만들지 않습니다. 경계 상자를 줄 묶음(_rows_per_chunk)으로
+    나누고, 묶음마다 위아래로 필요한 줄(띠는 kernel 반지름, A 까지의 거리는 ceil(√상한²) + 1)만 더 붙여 셉니다.
+    R 은 상한을 넘는지만 알면 되므로 _inner_radius_sq 가 R ≥ EDGE_BETWEEN_MAX_PX / EDGE_BETWEEN_RATIO(40 px)인 줄
+    묶음을 찾으면 멈춥니다. A 까지의 거리는 _count_near 가 B 픽셀 둘레만 봅니다. 센 수는 경계 상자 전체에서 한 번에
+    센 것과 같습니다(tests/unit/test_pipeline_midtone_between_cap.py).
     돌려주는 값: {B: 수}
     """
     out = {k: 0 for k in targets}
     wanted = sorted(set().union(*with_band.values())) if with_band else []
     if not wanted:
         return out
-    pad = kernel.shape[0] // 2 + 1
+    rr = kernel.shape[0] // 2
+    pad = rr + 1
     height, width = labels.shape
     slices = ndimage.find_objects(labels, max_label=int(wanted[-1]))
     band_sq = EDGE_BAND_PX * EDGE_BAND_PX
     ratio_sq = EDGE_BETWEEN_RATIO * EDGE_BETWEEN_RATIO
+    cap_sq = float(EDGE_BETWEEN_MAX_PX) * float(EDGE_BETWEEN_MAX_PX)
     for lab_id in wanted:
         sl = slices[lab_id - 1]
         if sl is None:
             continue
+        ks = [k for k in targets if lab_id in with_band[k]]
         y0, y1 = max(0, sl[0].start - pad), min(height, sl[0].stop + pad)
         x0, x1 = max(0, sl[1].start - pad), min(width, sl[1].stop + pad)
-        lab = labels[y0:y1, x0:x1]
-        c = cat[y0:y1, x0:x1]
-        own = lab == lab_id
-        # 안쪽 반지름 R. 거리 변환(실수 배열)을 먼저 하고 버려, 한 물체가 사진 대부분인 잎에서도 임시 배열을 줄입니다.
-        # 경계 상자 둘레에 여유 pad 가 있으면 물체 밖 픽셀이 이미 둘러싸고, 영상 끝에 닿은 쪽만 한 줄을 덧댑니다.
-        at_edge = y0 == 0 or x0 == 0 or y1 == height or x1 == width
-        src = np.pad(own, 1) if at_edge else own
-        inner = cv2.distanceTransform(src.view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-        r_sq = float(np.rint(float(inner.max()) ** 2))
-        del inner, src
-        limit_sq = max(band_sq, ratio_sq * r_sq)
-        band = np.isin(c, bg_values)
-        band &= lab == 0
-        band = cv2.dilate(band.view(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0).view(bool)
-        band &= own
-        for k, group in targets.items():
-            if lab_id not in with_band[k]:
+        r_sq = _inner_radius_sq(labels, lab_id, (y0, y1, x0, x1), cap_sq / ratio_sq)
+        limit_sq = max(band_sq, min(ratio_sq * r_sq, cap_sq))
+        margin = max(rr, int(math.ceil(math.sqrt(limit_sq))) + 1)
+        step = max(2 * margin, _rows_per_chunk(x1 - x0))
+        for a in range(y0, y1, step):
+            b = min(a + step, y1)
+            lo, hi = max(y0, a - margin), min(y1, b + margin)
+            core = slice(a - lo, b - lo)
+            lab = labels[lo:hi, x0:x1]
+            own = lab == lab_id
+            if not own[core].any():
                 continue
-            k_band = c == k
-            k_band &= band
-            if not k_band.any():
-                continue
-            from_px = np.isin(c, list(group))
-            from_px &= own
-            if from_px.any():
-                out[k] += _count_near(from_px, k_band, limit_sq)
-            del k_band, from_px
+            c = cat[lo:hi, x0:x1]
+            band = _in_set(c, bg_values)
+            band &= lab == 0
+            band = cv2.dilate(band.view(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0).view(bool)
+            band &= own
+            for k in ks:
+                hits = np.zeros_like(own)               # 이 묶음의 줄(core)에 있는 띠 안 B 만
+                np.equal(c[core], k, out=hits[core])
+                hits[core] &= band[core]
+                if not hits.any():
+                    continue
+                from_px = _in_set(c, targets[k])
+                from_px &= own
+                if from_px.any():
+                    out[k] += _count_near(from_px, hits, limit_sq)
+                del hits, from_px
+            del band, own
     return out
+
+
+def _inner_radius_sq(labels, lab_id, box, stop_sq):
+    """물체 lab_id 의 안쪽 반지름 R 의 제곱(rint(R²)). R² ≥ stop_sq 인 것을 알면 거기서 멈추고 그때까지 본 값을
+    돌려줍니다(stop_sq 이상. _between_counts 는 그 값이면 상한을 EDGE_BETWEEN_MAX_PX 로 둡니다).
+
+    box = (y0, y1, x0, x1): 물체의 경계 상자에 둘레 여유를 더한 것(영상 끝에 닿은 쪽을 빼면 물체 밖 픽셀이 둘러쌈).
+    줄 묶음마다 위아래로 m = ceil(√stop_sq) + 1 줄을 더 붙여 거리 변환을 하고, 묶음의 줄(붙인 줄 말고)에서만 최댓값을
+    봅니다. 묶음 안 픽셀의 참 거리가 m 이하이면 가장 가까운 물체 밖 픽셀이 붙인 줄 안에 있어 값이 정확하고, m 보다
+    크면 붙인 줄 안에서 잰 값도 m 보다 큽니다(물체 밖 픽셀 일부만 보고 잰 거리는 참 거리보다 작지 않음). 그래서
+    R ≤ m 이면 경계 상자 전체에서 잰 값과 같고, R > m 이면 stop_sq 보다 큰 값을 돌려줍니다.
+    영상 끝에 닿은 쪽(영상 밖은 물체 밖)에만 0 한 줄을 덧댑니다(cv2.distanceTransform 은 영상 밖을 0 으로 보지 않음).
+    """
+    y0, y1, x0, x1 = box
+    height, width = labels.shape
+    m = int(math.ceil(math.sqrt(stop_sq))) + 1
+    step = max(2 * m, _rows_per_chunk(x1 - x0))
+    left, right = int(x0 == 0), int(x1 == width)
+    best_sq = 0.0
+    for a in range(y0, y1, step):
+        b = min(a + step, y1)
+        lo, hi = max(y0, a - m), min(y1, b + m)
+        own = labels[lo:hi, x0:x1] == lab_id
+        if not own[a - lo:b - lo].any():
+            continue
+        top, bottom = int(lo == 0), int(hi == height)
+        src = np.pad(own, ((top, bottom), (left, right))) if (top or bottom or left or right) else own
+        d = cv2.distanceTransform(src.view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        v = float(d[top + a - lo:top + b - lo, left:left + (x1 - x0)].max())
+        del d, src, own
+        best_sq = max(best_sq, float(np.rint(v * v)))
+        if best_sq >= stop_sq:
+            break
+    return best_sq
 
 
 def _count_near(from_px, hits, limit_sq):
     """hits 픽셀 가운데 from_px 픽셀까지의 거리 d(픽셀 중심 사이 유클리드 거리)가 d² ≤ limit_sq 인 수.
 
-    hits 가 있는 줄·칸의 범위를 여유 m = ceil(√limit_sq) + 1 만큼 넓힌 곳만 보고, 줄 묶음(묶음 높이는 2m 와
-    _rows_per_chunk 가운데 큰 것)마다 위아래로 m 줄을 더 붙여 거리 변환을 합니다. 거리가 √limit_sq 이하인 from_px
-    픽셀은 언제나 그 안에 있으므로 센 수는 전체 영상에서 거리 변환을 한 것과 같습니다(더 먼 픽셀은 잘린 영상에서도
-    멀게 나옴).
+    m = ceil(√limit_sq) + 1. hits 가 있는 줄의 범위를 줄 묶음(묶음 높이는 2m 와 _rows_per_chunk 가운데 큰 것)으로
+    나누고, 묶음마다 hits 가 있는 칸을 좌우로 m 칸씩 넓힌 구간(겹치면 하나로 합침)만 위아래로 m 줄을 더 붙여 거리
+    변환을 합니다(큰 물체에서 B 픽셀이 테두리에만 있을 때 물체 안쪽을 보지 않게. 독립 확인 VR-02). 거리가 √limit_sq
+    이하인 from_px 픽셀은 언제나 그 안에 있고, 더 먼 픽셀은 잘린 영상에서도 멀게 나오므로(from_px 일부만 보고 잰
+    거리는 참 거리보다 작지 않음) 센 수는 전체 영상에서 거리 변환을 한 것과 같습니다. 구간은 서로 겹치지 않아
+    hits 픽셀 하나는 한 번만 셉니다.
     """
     rows = np.flatnonzero(hits.any(axis=1))
     if rows.size == 0:
         return 0
-    cols = np.flatnonzero(hits.any(axis=0))
     height, width = hits.shape
     m = int(math.ceil(math.sqrt(limit_sq))) + 1
     y0, y1 = int(rows[0]), int(rows[-1]) + 1
-    x0, x1 = max(0, int(cols[0]) - m), min(width, int(cols[-1]) + 1 + m)
-    step = max(2 * m, _rows_per_chunk(x1 - x0))
+    step = max(2 * m, _rows_per_chunk(width))
     n = 0
     for a in range(y0, y1, step):
         b = min(a + step, y1)
-        lo, hi = max(0, a - m), min(height, b + m)
-        near = from_px[lo:hi, x0:x1]
-        if not near.any():
+        cols = np.flatnonzero(hits[a:b].any(axis=0))
+        if cols.size == 0:
             continue
-        d = cv2.distanceTransform(np.ascontiguousarray(~near).view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-        d_sq = np.rint(d[a - lo:b - lo][hits[a:b, x0:x1]].astype(np.float64) ** 2)
-        n += int(np.count_nonzero(d_sq <= limit_sq))
+        lo, hi = max(0, a - m), min(height, b + m)
+        cut = np.flatnonzero(np.diff(cols) > 2 * m)
+        firsts = np.concatenate((cols[:1], cols[cut + 1]))
+        lasts = np.concatenate((cols[cut], cols[-1:]))
+        for first, last in zip(firsts.tolist(), lasts.tolist()):
+            c0, c1 = max(0, first - m), min(width, last + 1 + m)
+            near = from_px[lo:hi, c0:c1]
+            if not near.any():
+                continue
+            d = cv2.distanceTransform(np.ascontiguousarray(~near).view(np.uint8), cv2.DIST_L2,
+                                      cv2.DIST_MASK_PRECISE)
+            d_sq = np.rint(d[a - lo:b - lo][hits[a:b, c0:c1]].astype(np.float64) ** 2)
+            n += int(np.count_nonzero(d_sq <= limit_sq))
     return n
 
 
@@ -1477,17 +1785,21 @@ def _edge_midtone_warnings(spans, band, names, backdrop=None):
         (2) 면적 영향 : "테두리가 흐리면 'B' 면적이 실제보다 커질 수 있습니다."
         (3) 이 사진의 근거: "이 사진에서는 물체 안 'B' 픽셀 n개 가운데 m개(p %)가 배경에서 2 px 안의 테두리에 있습니다."
                         (물체 안에 B 픽셀이 없으면 "이 사진의 물체 안에는 'B' 픽셀이 없습니다.",
-                         B 픽셀은 있지만 근거가 0 이면 "이 사진에서는 배경과 'A' 사이의 테두리에 낀 'B' 픽셀이 없습니다."
-                         '배경과 'A'' 부분은 (1) 과 같은 말입니다.)
-    근거(사용자 결정 V-D1-01) = details[EDGE_EVIDENCE_KEY]('category_px_between_background_and_from', 배경과 A 사이에 낀
-    B 픽셀 수, band['between_by_category']. 정의는 EDGE_BETWEEN_DEFINITION: 띠 안 B 가운데 같은 물체의 A 까지
-    max(2 px, 0.25 × 물체 안쪽 반지름) 이하. 독립 검증 VI-01 로 'A 까지도 2 px 안'(예전 키 'category_px_in_band_near_from',
-    값은 그대로 남김)에서 바꿨습니다. 번짐 고리가 4 px 보다 두꺼우면 예전 정의로는 근거가 0 이 되었습니다).
+                         B 픽셀은 있지만 근거가 0 이면
+                         "이 사진에서는 배경과 'A' 사이의 테두리에 얇게 낀 'B' 픽셀이 없습니다."
+                         '배경과 'A'' 부분은 (1) 과 같은 말입니다. '얇게'는 근거의 거리 상한(EDGE_BETWEEN_DEFINITION)을
+                         넘는 두꺼운 층은 근거로 세지 않는다는 뜻입니다(독립 확인 VR-01).)
+    근거(사용자 결정 V-D1-01) = details[EDGE_EVIDENCE_KEY]('category_px_between_background_and_from', 배경과 A 사이에 얇게
+    낀 B 픽셀 수, band['between_by_category']. 정의는 EDGE_BETWEEN_DEFINITION: 띠 안 B 가운데 같은 물체의 A 까지
+    max(2 px, min(0.25 × 물체 안쪽 반지름, 10 px)) 이하. 독립 검증 VI-01 로 'A 까지도 2 px 안'(예전 키
+    'category_px_in_band_near_from', 값은 그대로 남김)에서 바꿨고(번짐 고리가 4 px 보다 두꺼우면 예전 정의로는 근거가
+    0 이 되었음), 독립 확인 VR-01 로 10 px 상한(EDGE_BETWEEN_MAX_PX)을 더했습니다(큰 물체에서 두꺼운 진짜 층을 세지 않게).
     근거가 1 이상이면 level 'warning' 과 banner(_midtone_banner)입니다. 근거가 0 이면 표본색 구성만으로 걸린 것이라
-    level 'info', banner '' 입니다(QA 그림의 주의 줄에 넣지 않고 화면에서만 '알림'으로 보임). message 의 (1)(2)와 advice,
+    level 'info', banner '' 입니다(QA 그림의 주의 줄에 넣지 않고 화면에서만 '알림'으로 보임). message 의 (1)(2)와
     details 는 근거와 상관없이 같은 규칙입니다.
-    섞는 비의 범위와 'A 가까이' 수는 details 에만 둡니다. advice 는 backdrop(_backdrop_check 의 결과)에 따라 셋
-    가운데 하나이고, 끝 문장은 언제나 '값은 보정하지 않았습니다.'(사용자 결정 D1)입니다(독립 검증 CORE-1, CORE-3).
+    섞는 비의 범위와 'A 가까이' 수는 details 에만 둡니다. advice 는 _midtone_advice 가 정하고, 끝 문장은 언제나
+    '값은 보정하지 않았습니다.'(사용자 결정 D1)입니다. 근거가 있으면 backdrop(_backdrop_check 의 결과)에 따라 셋 가운데
+    하나입니다(독립 검증 CORE-1, CORE-3).
         예가 있으면(두 문장)      : "배경을 'B'·'A' 모두와 다른 색(예: <예>)으로 바꿔 찍으면 줄어듭니다.
                                      값은 보정하지 않았습니다."
         예가 없고 바꿔도 경고가 나오는 후보가 있으면(세 문장):
@@ -1495,6 +1807,10 @@ def _edge_midtone_warnings(spans, band, names, backdrop=None):
                                      QA 그림에서 테두리에 잡힌 'B' 픽셀을 확인해 주십시오. 값은 보정하지 않았습니다."
         그 밖(backdrop 이 None 이거나 후보가 모두 지금 배경과 같은 이름. 두 문장):
                                      "배경을 'B'·'A' 모두와 다른 색으로 바꿔 찍으면 줄어듭니다. 값은 보정하지 않았습니다."
+    근거가 0 이면 backdrop 과 상관없이 한 가지입니다(세 문장. 독립 확인 VI-06·VE-02: 테두리가 흐린 사진에서 볼 곳 →
+    두꺼운 층은 근거로 세지 않음 → 보정하지 않음):
+                                     "테두리가 흐린 사진이면 QA 그림에서 테두리에 잡힌 'B' 픽셀을 확인해 주십시오.
+                                     두껍게 낀 'B' 층은 이 판정의 근거로 세지 않습니다. 값은 보정하지 않았습니다."
     글에 넣는 범주 이름은 _shown_name 으로 바꿉니다(비게 되면 '범주 N'). details 에는 원래 이름을 둡니다.
     backdrop 은 details['backdrop_check'] 에 그대로 넣습니다(None 이면 넣지 않습니다).
     """
@@ -1538,11 +1854,11 @@ def _edge_midtone_warnings(spans, band, names, backdrop=None):
             evidence = ("이 사진에서는 물체 안 %s 픽셀 %d개 가운데 %d개(%.1f %%)가 배경에서 %g px 안의 테두리에 있습니다."
                         % (qb, n_in, n_near, pct, EDGE_BAND_PX))
         else:
-            evidence = "이 사진에서는 %s 사이의 테두리에 낀 %s 픽셀이 없습니다." % (pairs_text, qb)
+            evidence = "이 사진에서는 %s 사이의 테두리에 얇게 낀 %s 픽셀이 없습니다." % (pairs_text, qb)
         fact = "%s 사이의 중간색이 %s%s 분류됩니다." % (pairs_text, qb, _ro(shown_b))
         effect = "테두리가 흐리면 %s 면적이 실제보다 커질 수 있습니다." % (qb,)
         message = " ".join((fact, effect, evidence))
-        advice = _midtone_advice(b, froms, backdrop, names=names)
+        advice = _midtone_advice(b, froms, backdrop, names=names, has_evidence=has_evidence)
         spans_kept, spans_total = _reduce_spans(mine, names)
         n_obj, n_obj_band = band["object_px"], band["object_band_px"]
         out.append({
@@ -1584,12 +1900,21 @@ def _edge_midtone_warnings(spans, band, names, backdrop=None):
     return out
 
 
-def _midtone_advice(b, froms, backdrop, names=None):
+def _midtone_advice(b, froms, backdrop, names=None, has_evidence=True):
     """edge_midtone_category 의 advice(두세 문장). 고르는 규칙은 _edge_midtone_warnings 의 설명에 있습니다.
 
     names(범주 이름 목록)를 주면 비게 되는 이름을 '범주 N' 으로 적을 때 N 을 그 안의 자리 + 1 로 씁니다(_shown_name).
+    has_evidence: 이 사진의 근거(details[EDGE_EVIDENCE_KEY])가 1 이상인지. 거짓이면(level 'info', banner '') backdrop 과
+    상관없이 '테두리가 흐린 사진에서 볼 곳 → 두꺼운 층은 근거로 세지 않음 → 보정하지 않음' 세 문장을 씁니다(독립 확인
+    VI-06. 예전에는 '경고가 나옵니다 … QA 그림에서 확인해 주십시오'로 QA 그림에 없는 것을 보라고 했음. 독립 확인
+    VE-02: 번짐이 근거 상한보다 넓으면 근거가 0 이어도 거짓 면적이 클 수 있으므로 '확인할 것이 없다'고 단정하지 않음).
+    참(기본값)이면 예전 세 갈래 그대로입니다.
     """
     done = " 값은 보정하지 않았습니다."
+    if not has_evidence:
+        shown = _quote(_shown_name(b, names))
+        return ("테두리가 흐린 사진이면 QA 그림에서 테두리에 잡힌 %s 픽셀을 확인해 주십시오. "
+                "두껍게 낀 %s 층은 이 판정의 근거로 세지 않습니다.%s" % (shown, shown, done))
     qnames = "·".join(_quote(_shown_name(n, names)) for n in [b] + list(froms))
     example = backdrop.get("example") if backdrop else None
     if example is not None:
@@ -1716,11 +2041,12 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                          가운데 배경에서 2 px 안의 테두리에 있는 수를 적습니다. advice 의 '예: 색'은 후보 배경색
                          (BACKDROP_EXAMPLES)으로 바꿔 같은 판정을 다시 해서 고르고, 그 판정을
                          details['backdrop_check'] 에 적습니다(_backdrop_check).
-                         level 과 banner 는 이 사진의 근거 details[EDGE_EVIDENCE_KEY](배경과 A 사이에 낀 B 픽셀 수.
-                         정의는 details['between_definition'] = EDGE_BETWEEN_DEFINITION)로
+                         level 과 banner 는 이 사진의 근거 details[EDGE_EVIDENCE_KEY](배경과 A 사이에 얇게 낀 B 픽셀
+                         수. 정의는 details['between_definition'] = EDGE_BETWEEN_DEFINITION)로
                          정합니다(사용자 결정 V-D1-01): 1 이상이면 level 'warning' 과 위의 banner, 0 이면 level 'info'
                          와 banner ''(QA 그림의 주의 줄에 넣지 않고 화면에서만 '알림'). 근거가 0 이어도 목록에는
-                         남기고 순서도 같습니다.
+                         남기고 순서도 같습니다. 근거가 0 이면 advice 는 테두리가 흐린 사진에서 볼 곳과, 두껍게 낀
+                         B 층은 근거로 세지 않는다는 것을 적습니다(독립 확인 VI-06·VE-02).
                        - 'split_suspect'(D2): separate_objects 의 것을 그대로 옮깁니다.
                        conditions['warnings'] 에는 [{'code', 'message'}] 만 같은 순서로 복사해 남깁니다(분석조건.json 용.
                        level 'info' 인 경고도 남깁니다. level 은 복사하지 않습니다).

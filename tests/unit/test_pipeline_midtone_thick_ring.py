@@ -8,8 +8,12 @@ VI-01: 근거를 '배경에서 2 px 안이면서 A 에서도 2 px 안인 B 픽�
 약속(plantimg/pipeline.py, 고친 뒤)
 - 근거 = details[EDGE_EVIDENCE_KEY] = details['category_px_between_background_and_from']:
   물체 안 범주 B 픽셀 가운데 배경에서 EDGE_BAND_PX(2 px) 안의 테두리에 있으면서, 같은 물체의 A 범주 픽셀까지의
-  거리(픽셀 중심 사이 유클리드 거리)가 max(EDGE_BAND_PX, EDGE_BETWEEN_RATIO × 그 물체의 안쪽 반지름) 이하인 수.
-  안쪽 반지름 = 물체 픽셀에서 물체 밖(영상 밖 포함)의 가장 가까운 픽셀까지 거리의 최댓값. EDGE_BETWEEN_RATIO = 0.25.
+  거리(픽셀 중심 사이 유클리드 거리)가 max(EDGE_BAND_PX, min(EDGE_BETWEEN_RATIO × 그 물체의 안쪽 반지름,
+  EDGE_BETWEEN_MAX_PX)) 이하인 수. 안쪽 반지름 = 물체 픽셀에서 물체 밖(영상 밖 포함)의 가장 가까운 픽셀까지 거리의
+  최댓값. EDGE_BETWEEN_RATIO = 0.25. px 상한 EDGE_BETWEEN_MAX_PX = 10 은 독립 확인 VR-01 로 더했습니다. 이 파일의
+  600 dpi 현미(안쪽 반지름 약 35 px)와 손으로 만든 띠(20 px)는 0.25 × 안쪽 반지름 < 10 px 라 그대로이고, 1200 dpi 현미
+  (약 70 px)는 상한 10 px 에 걸리지만 σ 5·6 의 근거 수는 상한 없음과 같습니다(3386, 3425. 실행 값). 상한의 시험은
+  tests/unit/test_pipeline_midtone_between_cap.py 에 있습니다.
 - 예전 키 'category_px_in_band_near_from'(A 까지 2 px 안, 라벨과 상관없이)은 값과 뜻을 그대로 둡니다.
 
 기대값의 출처

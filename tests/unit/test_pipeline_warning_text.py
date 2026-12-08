@@ -263,7 +263,11 @@ def test_한_문장에_한_뜻_검사는_목록과_따옴표_안_이름은_잡�
 
 
 def _all_branch_texts():
-    """세 code 와 권고의 세 갈래를 모두 낸 (code, message, advice) 목록."""
+    """세 code 와 권고의 세 갈래를 모두 낸 (code, message, advice) 목록.
+
+    아래 두 장면의 흐린 테두리 경고는 이 사진의 근거가 0 이라 level 'info' 이고, 권고는 근거 0 의 한 갈래입니다(독립
+    확인 VI-06). 근거가 있을 때의 갈래(예를 듦, 예를 들 수 없음)는 같은 경고의 details['backdrop_check'] 로
+    _midtone_advice 를 불러 냅니다(message 는 없음)."""
     out = []
     rgb, samples = cluster_scene(1)
     r = analyze_image(rgb, samples, settings=SPLIT)                       # 축척 없음 + 흐린 테두리(예) + 분리 의심
@@ -274,6 +278,14 @@ def _all_branch_texts():
     rgb2[20:40, 20:40] = c01["배유"]
     r2 = analyze_image(rgb2, c01, mm_per_px=S600, recipe="잎")
     out += [(w["code"], w["message"], w["advice"]) for w in r2["warnings"]]
+    for res in (r, r2):
+        for w in res["warnings"]:
+            if w["code"] == "edge_midtone_category":
+                d = w["details"]
+                froms = list(dict.fromkeys(p["from"] for p in d["pairs"]))
+                out.append(("edge_midtone_category", None,
+                            pipeline._midtone_advice(d["category"], froms, d["backdrop_check"],
+                                                     names=res["category_names"], has_evidence=True)))
     plain = pipeline._midtone_advice("배", ["배유"], None)                 # 예 없이 배경만 바꾸라는 갈래
     out.append(("edge_midtone_category", None, plain))
     return out
@@ -296,6 +308,8 @@ def test_세_code_와_권고의_세_갈래_모두_한_문장에_한_뜻이고_�
     assert ("이 표본색 조합은 파랑·검정·흰색 배경에서도 흐린 테두리 경고가 나옵니다. "
             "QA 그림에서 테두리에 잡힌 '배' 픽셀을 확인해 주십시오. 값은 보정하지 않았습니다.") in edge
     assert "배경을 '배'·'배유' 모두와 다른 색으로 바꿔 찍으면 줄어듭니다. 값은 보정하지 않았습니다." in edge
+    assert ("테두리가 흐린 사진이면 QA 그림에서 테두리에 잡힌 '배' 픽셀을 확인해 주십시오. "
+            "두껍게 낀 '배' 층은 이 판정의 근거로 세지 않습니다. 값은 보정하지 않았습니다.") in edge     # 근거 0(VI-06·VE-02)
     assert all(a.endswith(" 값은 보정하지 않았습니다.") for a in edge)
 
 
