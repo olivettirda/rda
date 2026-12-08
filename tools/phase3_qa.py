@@ -12,14 +12,29 @@
     2) 사진마다 read_image → read_dpi(있으면 mm/px) → plantimg.pipeline.analyze_image(자동 임계값 Otsu.
        사용자 표본색이 없으므로) → plantimg.qa.draw_qa → <out>/<원본 이름>_QA.jpg(write_image).
        이름이 같고 확장자만 다른 사진(낟알.png, 낟알.tif)은 확장자를 넣어 <원본 이름>_<확장자>_QA.jpg 로
-       씁니다(덮어쓰지 않게). analyze_image 가 돌려준 경고('warnings')의 banner 줄을 같은 글자는 한 번만
-       QA 그림 왼쪽 위에 씁니다(예: 축척이 없으면 'NO SCALE - values in px'. SPEC 11장 주의 표시. 한글 글꼴
-       파일이 아직 없어 영문으로 씁니다). 'warnings' 가 없는 예전 결과이면 예전처럼 축척이 없을 때만
-       NO_SCALE_BANNER 를 씁니다. 분리 의심 물체는 QA 그림에서 번호 뒤 노란 '?' 로 보입니다.
-    3) 표준 출력과 <out>/phase3_summary.csv(utf-8-sig)에 표를 냅니다. 사진마다 경고의 설명(message)과
-       권고(advice)를 표준 출력에 적습니다.
+       씁니다(덮어쓰지 않게).
+       QA 그림의 표시는 docs/DESIGN.md 2.4 를 따릅니다(그리는 것은 plantimg.qa.draw_qa 입니다).
+       - 흰 실선(양쪽에 검은 선) = 잰 물체. 번호 알약의 숫자는 결과표의 물체 번호와 같습니다.
+       - 흰·검 점선 + 번호 옆 '!' = 주의 물체(붙은 물체를 나눠 생긴 물체, 영상 테두리에 닿은 물체).
+       - 흰·검 점선 + 번호 옆 '?' = 분리 의심(사용자 결정 D2).
+       - 가는 점선 상자 + '테두리'·'작음' 알약 = 뺀 물체(재지 않은 물체).
+       - 왼쪽 위 상자 = 줄마다 '주의' 라벨 + 이유 한 줄(analyze_image 경고의 banner). 범주 지도를 그리면
+         그 아래에 표본색과 범주 이름이 붙습니다.
+       analyze_image 가 돌려준 경고('warnings')의 banner(이유 한 줄)를 나온 순서대로, 같은 글은 한 번만
+       draw_qa(banner=...) 에 넘깁니다. '주의' 라벨은 draw_qa 가 붙이므로 여기서는 붙이지 않습니다.
+       경고가 없으면 banner=None 입니다. 'warnings' 키가 없는 예전 결과이면 예전처럼 축척이 없을 때만
+       NO_SCALE_BANNER 를 넘깁니다. NO_SCALE_BANNER 는 plantimg.pipeline.NO_SCALE_BANNER 와 같은 객체입니다
+       (두 곳에 다른 글이 생기지 않게 그대로 가져다 씁니다).
+    3) 표준 출력과 <out>/phase3_summary.csv(utf-8-sig)에 표를 냅니다. 사진마다 주의의 설명(message)과
+       권고(advice)를 표준 출력에 적습니다. 주의 이름(축척 없음, 흐린 테두리, 분리 의심. WARNING_NAMES)은
+       표준 출력의 표에만 '주의' 칸으로 적고 CSV 에는 쓰지 않습니다(CLAUDE.md, DESIGN 6장 '주의'·11장: 주의는
+       화면과 QA 그림에만 보이고 산출 파일에는 쓰지 않습니다).
+       표준 출력에는 cp949 로 인코딩되는 글자만 씁니다(한국어 Windows 에서 출력을 파일·파이프로 돌리면 cp949
+       입니다). 파일·폴더 이름에 cp949 밖 글자(이모지 등)가 있으면 화면에는 그 글자를 '?'(CONSOLE_REPLACEMENT)로
+       적고 끝에 안내 한 줄(CONSOLE_REPLACED_NOTE)을 씁니다. 실제 파일 경로, QA 그림 파일 이름, CSV 의 '파일' 칸은
+       원래 이름 그대로입니다(검증 지적 V-03: 예전에는 UnicodeEncodeError 로 멈춰 CSV 가 만들어지지 않았습니다).
     4) '이상해 보이는 점' 칸에는 기계적으로 알 수 있는 것만 적습니다(물체 0개, 한 물체가 영상 넓이의 30 % 초과,
-       분리된 물체가 절반 이상, 합성 정답과 개수·넓이가 다름, 자동 임계값의 알림, analyze_image 경고의 code).
+       분리된 물체가 절반 이상, 합성 정답과 개수·넓이가 다름, 자동 임계값의 알림).
        고치지 않습니다(docs/PROMPTS.md Phase 3 의 4: 고치는 방법은 사용자가 그림을 본 뒤에 정합니다).
        이 표는 QA 요약표이며 결과표(개체별 값)가 아닙니다.
 
@@ -34,6 +49,7 @@
 """
 
 import argparse
+import codecs
 import csv
 import json
 import math
@@ -42,6 +58,7 @@ import struct
 import sys
 import time
 import traceback
+import unicodedata
 import zlib
 
 import numpy as np
@@ -50,8 +67,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from plantimg.api import read_image, write_image  # noqa: E402
-from plantimg.pipeline import analyze_image  # noqa: E402
-from plantimg.qa import EXCLUDED_TAGS, OUTLINE_COLORS, SUSPECT_COLOR, SUSPECT_FLAG, SUSPECT_MARK, draw_qa  # noqa: E402
+from plantimg.pipeline import DEFAULT_MIN_AREA_MM2, NO_SCALE_BANNER, analyze_image  # noqa: E402
+from plantimg.qa import (  # noqa: E402
+    CAUTION_MARK, EXCLUDED_TAGS, NOTICE_FOLD, NOTICE_LABEL, SUSPECT_FLAG, SUSPECT_MARK, draw_qa,
+)
 from plantimg.scale import mm_per_px_from_dpi, read_dpi  # noqa: E402
 
 IMAGE_EXTENSIONS = (".png", ".tif", ".tiff", ".jpg", ".jpeg", ".bmp")
@@ -63,10 +82,31 @@ DEFAULT_OUT = os.path.join(ROOT, "results", "phase3_QA")
 LARGE_OBJECT_FRACTION = 0.30      # 한 물체가 영상 넓이의 30 % 를 넘으면 이상한 점으로 적습니다.
 AREA_MISMATCH_FRACTION = 0.05     # 합성 정답과 물체 넓이 합이 5 % 넘게 다르면 적습니다.
 
+# QA 요약표의 열(phase3_summary.csv 와 표준 출력의 표). '뺀 물체' 의 이유 이름은 QA 그림의 알약 글자
+# (plantimg.qa.EXCLUDED_TAGS: '테두리', '작음')와 같게 씁니다.
 COLUMNS = [
     "파일", "합성 여부", "레시피", "크기(px)", "dpi", "물체 수", "분리로 생긴 물체 수",
-    "뺀 물체 수(가장자리·작은 것)", "걸린 시간(초)", "분석만(초)", "이상해 보이는 점",
+    "뺀 물체 수(테두리·작음)", "걸린 시간(초)", "분석만(초)", "이상해 보이는 점",
 ]
+# 표준 출력(화면)의 표에만 더하는 열. 주의는 화면과 QA 그림에만 보이고 CSV 에는 쓰지 않습니다(DESIGN 6·11장).
+NOTICE_COLUMN = "주의"
+TABLE_COLUMNS = COLUMNS + [NOTICE_COLUMN]
+
+# analyze_image 경고 code 의 한국어 짧은 이름(화면의 표와 사진별 설명 줄에 씁니다). 순서는
+# plantimg.pipeline.WARNING_ORDER 와 같습니다. 여기에 없는 code 는 code 그대로 적습니다.
+WARNING_NAMES = {
+    "no_scale": "축척 없음",
+    "edge_midtone_category": "흐린 테두리",
+    "split_suspect": "분리 의심",
+}
+
+# 표준 출력(화면)에 쓰는 글의 글자표. 한국어 Windows 에서 출력을 파일·파이프로 돌리면 cp949 이므로, 화면에는
+# cp949 로 인코딩되는 글자만 씁니다. 그렇지 않은 글자(사용자가 정한 파일 이름의 이모지 등)는 CONSOLE_REPLACEMENT
+# 로 바꿔 적고, 그런 일이 있었으면 끝에 CONSOLE_REPLACED_NOTE 를 한 번 씁니다(검증 지적 V-03).
+CONSOLE_ENCODING = "cp949"
+CONSOLE_REPLACEMENT = "?"
+CONSOLE_REPLACED_NOTE = ("파일·폴더 이름에서 화면에 쓸 수 없는 글자(이모지 등)는 '?'로 적었습니다. "
+                         "표 파일(CSV)의 '파일' 칸과 QA 그림 파일 이름은 원래 이름 그대로입니다.")
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +174,16 @@ def _components(mask):
 
 def _touches_border(mask):
     return bool(mask[0].any() or mask[-1].any() or mask[:, 0].any() or mask[:, -1].any())
+
+
+def default_min_area_px(dpi):
+    """그 dpi 에서 최소 면적 기본값(plantimg.pipeline.DEFAULT_MIN_AREA_MM2, 사용자 결정 D4)을 px 로 바꾼 값.
+
+    예: 600 dpi 50 px, 300 dpi 12.5 px, 1200 dpi 200 px. 합성 장면의 잡티를 이 문턱보다 넉넉히 작게 만들 때
+    씁니다(계측에는 쓰지 않습니다).
+    """
+    mm_per_px = 25.4 / float(dpi)
+    return DEFAULT_MIN_AREA_MM2 / (mm_per_px * mm_per_px)
 
 
 def make_seed_scan(seed=20261207):
@@ -215,7 +265,7 @@ def make_seed_scan(seed=20261207):
     # 반사광 구멍: 낟알 안의 지름 약 10 px 점을 배경과 같은 어두운 색으로(구멍 메우기로 채워져야 합니다)
     for hx, hy, r in holes:
         _paint(img, _disc(shape, hx, hy, r), bg)
-    # 잡티: 빈 칸에 최소 면적(50 px)보다 작은 먼지
+    # 잡티: 빈 칸에 최소 면적 기본값(600 dpi 에서 50 px)보다 작은 먼지
     specks = 0
     for c, r in empties:
         cx, cy = centre(c, r)
@@ -281,17 +331,32 @@ def make_leaf_scan(seed=20261208):
             px = cx + k * a * math.cos(t) - off * math.sin(t)
             py = cy + k * a * math.sin(t) + off * math.cos(t)
             _paint(img, _disc(shape, px, py, float(rng.uniform(6, 10))), (140, 105, 55))
-    # 부스러기 잡티 두 개(최소 면적 50 px 보다 작음)
-    _paint(img, _disc(shape, 600.0, 820.0, 3.0), (90, 120, 70))
-    _paint(img, _disc(shape, 1000.0, 120.0, 2.5), (90, 120, 70))
+    # 부스러기 잡티 두 개(최소 면적 기본값보다 작음). 넓이는 이 시범 dpi 에서의 기본 문턱(DEFAULT_MIN_AREA_MM2
+    # 를 px 로 바꾼 값, 300 dpi 에서 12.5 px)의 절반 이하로 만듭니다. 잡티 제거로 빠지는 것이 분명해야 합성 정답
+    # (잎 4장)과 맞습니다. 예전 잡티(반지름 3.0·2.5 px, 넓이 32·16 px)는 최소 면적이 mm² 기본값으로 바뀐 뒤
+    # (사용자 결정 D4) 300 dpi 문턱 12.5 px 를 넘어 물체로 남았습니다.
+    dpi = 300
+    speck_limit_px = 0.5 * default_min_area_px(dpi)
+    speck_areas = []
+    for sx, sy in ((600.0, 820.0), (1000.0, 120.0)):
+        region = _disc(shape, sx, sy, 1.0)
+        area = int(region[2].sum())
+        if not 0 < area <= speck_limit_px:
+            raise RuntimeError("합성 잎 영상의 잡티 넓이 %d px 가 최소 면적 기본값의 절반(%.2f px)을 넘습니다"
+                               "(생성기 오류)." % (area, speck_limit_px))
+        _paint(img, region, (90, 120, 70))
+        speck_areas.append(area)
     union = np.logical_or.reduce(masks)
     if _components(union) != 4:
         raise RuntimeError("합성 잎 영상의 잎 수가 설계와 다릅니다(생성기 오류).")
     truth = {
-        "description": "합성: 흰 배경의 잎 300 dpi(잎 4장, 그중 1장은 오른쪽 변에 닿음, 병반·잎맥, 잡티 2)",
+        "description": "합성: 흰 배경의 잎 300 dpi(잎 4장, 그중 1장은 오른쪽 변에 닿음, 병반·잎맥, "
+                       "잡티 2: 최소 면적 기본값보다 작음)",
         "recipe": "잎",
         "settings": {},
-        "dpi": 300,
+        "dpi": dpi,
+        "speck_area_px": speck_areas,
+        "min_area_default_px": round(default_min_area_px(dpi), 4),
         "n_objects": 4,
         "n_split_objects": 0,
         "n_excluded_edge": 0,
@@ -418,15 +483,18 @@ def _dpi_text(dpi):
     return "%g×%g" % (round(x, 2), round(y, 2))
 
 
-NO_SCALE_BANNER = "NO SCALE - values in px"   # QA 그림의 '축척 없음' 표시(ASCII 만 쓸 수 있음)
+# QA 그림의 '축척 없음' 주의 줄(이유 한 줄)입니다. plantimg.pipeline.NO_SCALE_BANNER 를 그대로 가져다 쓰므로
+# (위의 import) 이 도구와 analyze_image 의 글이 언제나 같습니다. 'warnings' 키가 없는 예전 결과에서만 직접 씁니다.
+# 예전 값은 영문 'NO SCALE - values in px' 였습니다(그때 draw_qa 는 ASCII 만 받았습니다).
 
 
 def banner_lines(res):
-    """analyze_image 결과에서 QA 그림 왼쪽 위에 쓸 주의 줄 목록을 만듭니다. 쓸 줄이 없으면 None.
+    """analyze_image 결과에서 QA 그림 왼쪽 위에 쓸 주의 줄(이유) 목록을 만듭니다. 쓸 줄이 없으면 None.
 
-    - res 에 'warnings' 가 있으면: 경고마다의 'banner' 를 나온 순서대로, 같은 글자는 한 번만 씁니다.
-      banner 가 비었거나 없는 경고는 건너뜁니다. 경고가 없으면(빈 목록) None 입니다.
+    - res 에 'warnings' 가 있으면: 경고마다의 'banner' 를 나온 순서대로, 같은 글은 한 번만 씁니다(앞뒤 빈칸은
+      지우고 비교합니다). banner 가 비었거나 없는 경고는 건너뜁니다. 경고가 없으면(빈 목록) None 입니다.
     - 'warnings' 가 없는 예전 결과이면: 예전처럼 단위가 'px'(축척 없음)일 때만 [NO_SCALE_BANNER] 입니다.
+    '주의' 라벨은 draw_qa 가 줄마다 붙이므로 여기서는 붙이지 않습니다.
     """
     warnings = res.get("warnings")
     if warnings is None:
@@ -434,7 +502,10 @@ def banner_lines(res):
     out = []
     for w in warnings:
         text = w.get("banner") if isinstance(w, dict) else None
-        if isinstance(text, str) and text.strip() and text not in out:
+        if not isinstance(text, str):
+            continue
+        text = text.strip()
+        if text and text not in out:
             out.append(text)
     return out or None
 
@@ -449,14 +520,33 @@ def warning_codes(res):
     return out
 
 
+def warning_name(code):
+    """경고 code 의 한국어 짧은 이름(WARNING_NAMES). 없으면 code 그대로."""
+    return WARNING_NAMES.get(code, str(code))
+
+
+def warning_names(res):
+    """analyze_image 결과의 주의 이름 목록(한국어 짧은 이름, 나온 순서, 같은 이름은 한 번)."""
+    out = []
+    for code in warning_codes(res):
+        name = warning_name(code)
+        if name not in out:
+            out.append(name)
+    return out
+
+
 def warning_text_lines(res):
-    """표준 출력에 사진마다 적을 경고 설명 줄(들여쓰기 포함). 'warnings' 가 없거나 비었으면 빈 목록."""
+    """표준 출력에 사진마다 적을 주의 설명 줄(들여쓰기 포함). 'warnings' 가 없거나 비었으면 빈 목록.
+
+    꼴: '    주의 - <짧은 이름>: <message>' 와, 권고가 있으면 그 아래 '      권고: <advice>'.
+    QA 그림의 주의 줄과 같이 경고의 level('info'·'warning')과 상관없이 '주의' 라벨을 씁니다.
+    """
     lines = []
     for w in res.get("warnings") or ():
         if not isinstance(w, dict):
             continue
-        kind = "알림" if w.get("level") == "info" else "경고"
-        lines.append("    [%s %s] %s" % (kind, w.get("code", ""), str(w.get("message", "")).strip()))
+        lines.append("    %s - %s: %s" % (NOTICE_LABEL, warning_name(w.get("code", "")),
+                                         str(w.get("message", "")).strip()))
         advice = str(w.get("advice") or "").strip()
         if advice:
             lines.append("      권고: %s" % advice)
@@ -536,11 +626,11 @@ def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
     if scale_note:
         notes.append(scale_note)
     if truth and truth.get("n_excluded_edge") is not None and n_ex_edge != truth["n_excluded_edge"]:
-        notes.append("가장자리로 뺀 물체가 합성 정답 %d개와 다름(%+d)"
+        notes.append("테두리에 닿아 뺀 물체가 합성 정답 %d개와 다름(%+d)"
                      % (truth["n_excluded_edge"], n_ex_edge - truth["n_excluded_edge"]))
+    # 분석의 주의(경고)는 '이상해 보이는 점'(CSV 에도 쓰는 칸)에 넣지 않고 화면의 '주의' 칸에만 둡니다.
     codes = warning_codes(res)
-    if codes:
-        notes.append("경고: %s" % ", ".join(codes))
+    names = warning_names(res)
     odd = odd_points(n, n_split, max(areas) if areas else 0, h * w,
                      object_area_sum=int(sum(areas)), truth=truth, notes=notes)
     row = {
@@ -551,10 +641,12 @@ def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
         "dpi": _dpi_text(dpi),
         "물체 수": n,
         "분리로 생긴 물체 수": n_split,
-        "뺀 물체 수(가장자리·작은 것)": "%d(가장자리 %d, 작음 %d)" % (n_ex_edge + n_ex_small, n_ex_edge, n_ex_small),
+        "뺀 물체 수(테두리·작음)": "%d(%s %d, %s %d)" % (n_ex_edge + n_ex_small, EXCLUDED_TAGS["edge"], n_ex_edge,
+                                                       EXCLUDED_TAGS["small"], n_ex_small),
         "걸린 시간(초)": "%.2f" % elapsed,
         "분석만(초)": "%.2f" % t_analysis,
         "이상해 보이는 점": "; ".join(odd) if odd else "",
+        NOTICE_COLUMN: ", ".join(names),        # 화면의 표에만 씁니다(CSV 에는 쓰지 않음)
     }
     extra = {
         "qa_path": qa_path,
@@ -564,21 +656,68 @@ def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
         "unit": res["unit"],
         "banner": banner,
         "warning_codes": codes,
+        "warning_names": names,
         "warning_lines": warning_text_lines(res),
         "split_suspect": sum(1 for o in objects if SUSPECT_FLAG in o.get("flags", ())),
     }
     return row, extra
 
 
+def _encodable(text, encodings):
+    """text 가 encodings 의 글자표 모두로 인코딩되면 True."""
+    for enc in encodings:
+        try:
+            text.encode(enc)
+        except UnicodeError:
+            return False
+    return True
+
+
+def _console_convert(text, encoding=None):
+    """console_text 의 본체. (바꾼 글, '?' 로 바꾼 글자 수)를 돌려줍니다."""
+    text = unicodedata.normalize("NFC", str(text))
+    encodings = [CONSOLE_ENCODING]
+    if isinstance(encoding, str) and encoding:
+        try:
+            name = codecs.lookup(encoding).name
+        except LookupError:            # 알 수 없는 글자표 이름이면 cp949 기준만 씁니다
+            name = None
+        if name and name != codecs.lookup(CONSOLE_ENCODING).name:
+            encodings.append(name)
+    if _encodable(text, encodings):
+        return text, 0
+    out = []
+    replaced = 0
+    for ch in text:
+        if _encodable(ch, encodings):
+            out.append(ch)
+        else:
+            out.append(CONSOLE_REPLACEMENT)
+            replaced += 1
+    return "".join(out), replaced
+
+
+def console_text(text, encoding=None):
+    """표준 출력(화면)에 쓸 글을 만듭니다. cp949(CONSOLE_ENCODING)로 인코딩되지 않는 글자는 '?' 로 바꿉니다.
+
+    - encoding: 내보낼 곳(stream)의 글자표 이름. 주면 그 글자표로 인코딩되지 않는 글자도 '?' 로 바꿉니다
+      (알 수 없는 이름이면 무시합니다).
+    - 맥에서 온 파일 이름처럼 한글 자모가 풀어진 글(NFD)은 먼저 합칩니다(NFC). 그래서 '?' 로 바뀌지 않습니다.
+    - 화면에 쓰는 글만 바꿉니다. 파일 경로, CSV 의 '파일' 칸, QA 그림 파일 이름에는 쓰지 않습니다.
+    """
+    return _console_convert(text, encoding)[0]
+
+
 def format_table(rows):
-    """마크다운 표 문자열."""
-    lines = ["| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+    """표준 출력(화면)에 낼 마크다운 표 문자열. 열은 TABLE_COLUMNS(CSV 의 COLUMNS + '주의')입니다."""
+    lines = ["| " + " | ".join(TABLE_COLUMNS) + " |", "|" + "---|" * len(TABLE_COLUMNS)]
     for r in rows:
-        lines.append("| " + " | ".join(str(r[c]) for c in COLUMNS) + " |")
+        lines.append("| " + " | ".join(str(r.get(c, "")).replace("|", "\\|") for c in TABLE_COLUMNS) + " |")
     return "\n".join(lines)
 
 
 def write_summary_csv(path, rows):
+    """QA 요약표를 CSV(utf-8-sig)로 씁니다. 열은 COLUMNS 뿐이고 '주의' 칸은 쓰지 않습니다(DESIGN 6·11장)."""
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
         writer.writeheader()
@@ -599,9 +738,42 @@ def list_images(folder):
     return [os.path.join(folder, n) for n in names]
 
 
+def legend_lines():
+    """표준 출력에 낼 'QA 그림 읽는 법' 줄 목록. 그림 규칙(docs/DESIGN.md 2.4, plantimg.qa)과 같은 말을 씁니다."""
+    fold = NOTICE_FOLD.replace("%d", "N")
+    return [
+        "QA 그림 읽는 법",
+        "  - 흰 실선(양쪽에 검은 선): 잰 물체입니다. 알약 안 숫자는 물체 번호이고 결과표의 번호와 같습니다.",
+        "  - 흰·검 점선 + 번호 옆 '%s': 주의 물체입니다. 붙은 물체를 나눠 생긴 물체이거나 영상 테두리에 닿은 "
+        "물체입니다." % CAUTION_MARK,
+        "  - 흰·검 점선 + 번호 옆 '%s': 분리 의심입니다. 덩어리 가운데에 생긴 낟알 아닌 조각일 수도, 사방이 다른 "
+        "낟알에 둘러싸인 낟알일 수도 있습니다. 그림을 보고 판단해 주십시오." % SUSPECT_MARK,
+        "  - 가는 점선 상자 + '%s'·'%s': 뺀 물체입니다(재지 않음). '%s'는 영상 테두리에 닿아서, '%s'은 최소 "
+        "면적보다 작아서 뺐습니다." % (EXCLUDED_TAGS["edge"], EXCLUDED_TAGS["small"], EXCLUDED_TAGS["edge"],
+                                     EXCLUDED_TAGS["small"]),
+        "  - 왼쪽 위 상자: 줄마다 '%s' 라벨과 이유 한 줄입니다. 범주 지도를 그리면 그 아래에 표본색과 범주 이름이 "
+        "붙습니다." % NOTICE_LABEL,
+        "  - 주의 줄이 많으면 마지막 줄 '%s'에 그림에 쓰지 못한 주의 수를 적습니다. 내용은 위의 사진별 주의 "
+        "설명에 있습니다." % fold,
+        "  - 값은 그림과 상관없이 잰 그대로입니다. 주의 표시는 값을 바꾸지 않습니다.",
+    ]
+
+
 def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream=None):
-    """표를 만들고 (rows, failures) 를 돌려줍니다. stream 이 있으면 진행 상황과 표를 씁니다."""
+    """표를 만들고 (rows, failures) 를 돌려줍니다. stream 이 있으면 진행 상황과 표를 씁니다.
+
+    stream 에 쓰는 글은 모두 console_text 를 거칩니다(cp949 로 인코딩되지 않는 글자는 '?'). 그래서 파일 이름에
+    이모지가 있어도 cp949 표준 출력에서 멈추지 않습니다(검증 지적 V-03). rows 와 CSV 는 원래 이름 그대로입니다.
+    """
     stream = stream if stream is not None else sys.stdout
+    encoding = getattr(stream, "encoding", None)
+    replaced = [0]
+
+    def say(text=""):
+        line, n = _console_convert(text, encoding)
+        replaced[0] += n
+        print(line, file=stream)
+
     made_demo = False
     if input_dir is None:
         samples = os.path.join(ROOT, "samples")
@@ -611,10 +783,10 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
             input_dir = make_demo_inputs(DEMO_DIR)
             made_demo = True
     if not os.path.isdir(input_dir):
-        raise SystemExit("입력 폴더가 없습니다: %s" % input_dir)
+        raise SystemExit(console_text("입력 폴더가 없습니다: %s. 폴더 경로를 확인해 주십시오." % input_dir))
     if _is_inside(out_dir, input_dir):
-        raise SystemExit("결과 폴더(%s)가 입력 폴더 안에 있습니다. 입력 폴더에는 아무것도 쓰지 않으므로 다른 곳을 "
-                         "주십시오." % out_dir)
+        raise SystemExit(console_text("결과 폴더(%s)가 입력 폴더 안에 있습니다. 입력 폴더에는 아무것도 쓰지 "
+                                      "않으므로 다른 곳을 주십시오." % out_dir))
     truth_all = {}
     truth_path = os.path.join(input_dir, TRUTH_FILE)
     if os.path.isfile(truth_path):
@@ -623,10 +795,10 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
 
     os.makedirs(out_dir, exist_ok=True)
     if made_demo:
-        print("samples/ 가 없어 합성 시범 영상 세 장을 만들었습니다(실제 사진이 아닙니다): %s" % input_dir, file=stream)
-    print("입력: %s" % input_dir, file=stream)
-    print("결과: %s" % out_dir, file=stream)
-    print("분리 방식: 자동 임계값(Otsu, 배경색은 영상 가장자리에서 추정). 사용자 표본색이 없어서입니다.", file=stream)
+        say("samples/ 가 없어 합성 시범 영상 세 장을 만들었습니다(실제 사진이 아닙니다): %s" % input_dir)
+    say("입력: %s" % input_dir)
+    say("결과: %s" % out_dir)
+    say("분리 방식: 자동 임계값(Otsu, 배경색은 영상 가장자리에서 추정). 사용자 표본색이 없어서입니다.")
 
     rows, failures = [], []
     paths = list_images(input_dir)
@@ -646,36 +818,32 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
             traceback.print_exc(file=sys.stderr)
             continue
         rows.append(row)
-        print("  %s → %s (물체 %s개, %s초)" % (name, os.path.basename(extra["qa_path"]), row["물체 수"],
-                                            row["걸린 시간(초)"]), file=stream)
+        say("  %s → %s (물체 %s개, %s초)" % (name, os.path.basename(extra["qa_path"]), row["물체 수"],
+                                          row["걸린 시간(초)"]))
         for line in extra["warning_lines"]:
-            print(line, file=stream)
+            say(line)
 
     csv_path = os.path.join(out_dir, SUMMARY_FILE)
     write_summary_csv(csv_path, rows)
-    print("", file=stream)
+    say()
     if any(r["합성 여부"] == "합성" for r in rows):
-        print("※ '합성' 표시 줄은 프로그램이 만든 합성 영상입니다. 실제 사진의 결과가 아닙니다.", file=stream)
-    print(format_table(rows), file=stream)
-    print("", file=stream)
-    print("QA 그림의 표시: 윤곽 하늘색 %s = 보통, 자홍 %s = 분리로 생긴 물체, 주황 %s = 테두리에 닿음, 빨강 %s = 둘 다;"
-          " 회색 점선 상자 = 뺀 물체(%s). 숫자 = 물체 번호(결과표의 번호와 같음)."
-          % (OUTLINE_COLORS["normal"], OUTLINE_COLORS["split"], OUTLINE_COLORS["edge"], OUTLINE_COLORS["split+edge"],
-             ", ".join("%s = %s" % (v, {"edge": "가장자리", "small": "최소 면적 미만"}[k])
-                       for k, v in EXCLUDED_TAGS.items())), file=stream)
-    print("번호 뒤 노란 '%s'(노랑 %s 번호) = 분리 의심: 붙은 덩어리를 나눈 뒤 따로 남은 조각일 수 있습니다(예: 세 알·네 알 "
-          "덩어리 가운데의 쐐기 조각). 값은 ImageJ 와 같이 한 물체로 둔 그대로이며, 그림을 보고 판단해 주십시오."
-          % (SUSPECT_MARK, SUSPECT_COLOR), file=stream)
-    print("왼쪽 위 노란 글자 = 그림 전체에 걸린 주의(분석에서 나온 경고). '%s' = 축척 없음(값이 px 단위). "
-          "줄이 많으면 마지막 줄 '...(+N)' 은 그림에 다 쓰지 못한 주의 N 줄이며, 내용은 위의 사진별 경고 설명에 "
-          "있습니다." % NO_SCALE_BANNER, file=stream)
-    print("걸린 시간(초) = 읽기부터 QA 그림 저장까지, 분석만(초) = analyze_image(분류·분리·계측).", file=stream)
-    print("표: %s" % csv_path, file=stream)
+        say("※ '합성' 표시 줄은 프로그램이 만든 합성 영상입니다. 실제 사진의 결과가 아닙니다.")
+    say(format_table(rows))
+    say()
+    for line in legend_lines():
+        say(line)
+    say("걸린 시간(초) = 읽기부터 QA 그림 저장까지, 분석만(초) = analyze_image(분류·분리·계측).")
+    say("'%s' 칸은 화면에만 보입니다. 표 파일(CSV)에는 쓰지 않습니다." % NOTICE_COLUMN)
+    say("표: %s" % csv_path)
     if failures:
-        print("", file=stream)
-        print("실패한 사진 %d장:" % len(failures), file=stream)
+        say()
+        say("실패한 사진 %d장(QA 그림을 만들지 못했습니다):" % len(failures))
         for name, msg in failures:
-            print("  - %s: %s" % (name, msg), file=stream)
+            say("  - %s: %s" % (name, msg))
+        say("사진 파일이 그림 프로그램에서 열리는지 확인한 뒤 다시 돌려 주십시오.")
+    if replaced[0]:
+        say()
+        say(CONSOLE_REPLACED_NOTE)
     return rows, failures
 
 
