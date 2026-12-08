@@ -217,7 +217,7 @@ def test_세_원_네_원_덩어리의_가운데_조각만_분리_의심이다(ra
     assert "(번호 %s)" % ", ".join(str(k) for k in sorted(flagged)) in warning["message"]   # 5개 이하는 모두
     # 몫이 0 에 가까운 조각은 가운데 쐐기일 수도, 둘러싸인 진짜 낟알일 수도 있습니다(V-D2-01). 둘 다 적습니다.
     assert "낟알 아닌 조각" in warning["message"] and "둘러싸인 낟알" in warning["message"]
-    assert "보정하지 않았습니다" in warning["advice"]
+    assert "보정하지 않고 ImageJ와 같이 한 물체로 두었습니다" in warning["advice"]
 
 
 GRAIN = {600: (59.0, 35.5), 300: (29.5, 17.5)}

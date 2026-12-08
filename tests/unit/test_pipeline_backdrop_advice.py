@@ -7,10 +7,13 @@
 - 권고의 '예: 색'은 BACKDROP_EXAMPLES(파랑, 검정, 흰색 순서)의 후보 가운데, (1) 배경 범주의 표본색을 모두 그 색
   하나로 바꾸고 같은 판정(_midtone_spans)을 다시 했을 때 흐린 테두리 경고가 하나도 나오지 않고, (2) 지금 배경
   표본색이 그 색 이름으로 불릴 만하지 않은(_color_name) 첫 후보입니다.
-- 그런 후보가 없으면 예를 들지 않습니다. 바꿔도 경고가 나오는 후보가 있으면 그 이름을 적고 QA 그림에서
-  테두리를 확인하라고 적습니다.
-- 두 번째 문장 '값은 보정하지 않았습니다.'(사용자 결정 D1)는 그대로입니다. 값(rows, labels, ratios, colors)은
-  권고와 상관없이 그대로입니다.
+- 그런 후보가 없으면 예를 들지 않습니다. 바꿔도 경고가 나오는 후보가 있으면 그 이름을 적은 문장과 QA 그림에서
+  테두리를 확인하라는 문장을 따로 씁니다(한 문장에 한 뜻, 독립 검증 CORE-3. f339e01 판은 '~나오므로,' 로 이은
+  한 문장이었습니다).
+- 끝 문장 '값은 보정하지 않았습니다.'(사용자 결정 D1)는 그대로입니다. 권고는 두세 문장(WARNING_MAX_SENTENCES 이하)
+  입니다. 값(rows, labels, ratios, colors)은 권고와 상관없이 그대로입니다.
+- 후보 색의 값은 색 상수 파일 plantimg/colors.py 의 BACKDROP_EXAMPLE_COLORS 에 있고(DESIGN 2.1·8장),
+  pipeline.BACKDROP_EXAMPLES 는 같은 값입니다.
 
 기대값의 출처
 - 섞은 색이 제삼의 범주로 가는지: tests/acceptance/test_a05_color_known_limits.py 의 mixed_colors_going_to
@@ -126,7 +129,7 @@ def test_흔한_배경색이_모두_걸리면_예를_들지_않고_걸리는_색
     assert srgb_hits(dict(colors, 배경=candidate("흰색"))) == {("배", "배유")}
     r = analyze_image(blurred_scene(colors["배경"], colors["배유"]), colors, mm_per_px=S600)
     (w,) = midtone_warnings(r)
-    assert w["advice"] == ("이 표본색 조합은 파랑·검정·흰색 배경에서도 흐린 테두리 경고가 나오므로, "
+    assert w["advice"] == ("이 표본색 조합은 파랑·검정·흰색 배경에서도 흐린 테두리 경고가 나옵니다. "
                            "QA 그림에서 테두리에 잡힌 '배' 픽셀을 확인해 주십시오." + DONE)
     check = w["details"]["backdrop_check"]
     assert check["example"] is None
@@ -150,7 +153,7 @@ def test_배경이_파랑_계열이면_파랑_후보가_통과해도_예로_들�
     r = analyze_image(blurred_scene(samples["배경"], samples["배유"]), samples, mm_per_px=S600)
     (w,) = midtone_warnings(r)
     assert "파랑" not in w["advice"], w["advice"]
-    assert w["advice"] == ("이 표본색 조합은 검정·흰색 배경에서도 흐린 테두리 경고가 나오므로, "
+    assert w["advice"] == ("이 표본색 조합은 검정·흰색 배경에서도 흐린 테두리 경고가 나옵니다. "
                            "QA 그림에서 테두리에 잡힌 '배' 픽셀을 확인해 주십시오." + DONE)
     check = w["details"]["backdrop_check"]
     assert check["example"] is None
@@ -176,6 +179,10 @@ def test_후보를_확인하지_않았거나_모두_지금_배경의_이름이�
 
 def test_후보_색은_자기_이름으로_불리고_흔한_배경색의_이름은_사실에_맞다():
     assert pipeline.BACKDROP_EXAMPLES == CANDIDATES
+    # 색 값은 색 상수 파일 하나에만 둡니다(DESIGN 2.1·8장). pipeline 의 이름은 그 값을 가리키는 공개 이름입니다.
+    from plantimg import colors
+    assert pipeline.BACKDROP_EXAMPLES is colors.BACKDROP_EXAMPLE_COLORS == CANDIDATES
+    assert "BACKDROP_EXAMPLES" in pipeline.__all__ and "BACKDROP_EXAMPLE_COLORS" in colors.__all__
     for name, color in CANDIDATES:
         assert pipeline._color_name(color) == name
     assert pipeline._color_name(synth.BLACK_BG_COLORS["배경"]) == "검정"         # 검정 천
@@ -226,9 +233,13 @@ def test_배경_범주가_여럿이면_모두_후보_색으로_바꿔_보고_어
     dict(synth.C01_COLORS),
     dict(synth.BLACK_BG_COLORS),
 ], ids=["파랑배경", "C01", "검정배경"])
-def test_권고는_두_문장이고_cp949_로_쓰이며_느낌표가_없다(samples):
+def test_권고는_두세_문장이고_cp949_로_쓰이며_느낌표가_없다(samples):
     r = analyze_image(blurred_scene(samples["배경"], samples["배유"]), samples, mm_per_px=S600)
     for w in midtone_warnings(r):
         a = w["advice"]
         a.encode("cp949")
-        assert "!" not in a and a.endswith(DONE) and a.count(". ") == 1 and a.endswith("."), a
+        n = a.count(". ") + 1
+        assert "!" not in a and a.endswith(DONE) and a.endswith("."), a
+        # 예를 들 수 없는 갈래만 세 문장('경고가 나옵니다.' + '확인해 주십시오.' + DONE), 나머지는 두 문장.
+        assert n == (3 if w["details"]["backdrop_check"]["example"] is None else 2) <= pipeline.WARNING_MAX_SENTENCES, a
+        assert "므로," not in a and "나오므로" not in a, a

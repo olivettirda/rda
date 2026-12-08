@@ -12,7 +12,10 @@
 
 2026-12-08 디자인 기준(docs/DESIGN.md 2.2, 6장 '주의', 7장)에 맞춘 글 약속: banner 는 '주의' 라벨 없이 한국어
 이유 한 줄(40자 이하, cp949, 느낌표 없음), 순서는 축척 없음 → 흐린 테두리 중간색 → 분리 의심, message·advice 는
-두 문장 이하. 이 약속은 tests/unit/test_pipeline_warning_text.py 에서 더 자세히 봅니다(a236d4a 판에서는 실패).
+각각 세 문장(WARNING_MAX_SENTENCES) 이하이고 한 문장에 한 뜻(독립 검증 CORE-3). 이 약속은
+tests/unit/test_pipeline_warning_text.py 에서 더 자세히 봅니다(a236d4a 판에서는 실패).
+흐린 테두리 경고의 details 는 키 전부와 손으로 센 장면의 값을 봅니다(독립 검증 V-09: 예전 시험은 'band_px' 줄을
+지운 변이를 놓쳤습니다).
 """
 
 import json
@@ -21,6 +24,7 @@ import re
 import numpy as np
 import pytest
 
+from plantimg import pipeline
 from plantimg.measure import measure_labels
 from plantimg.pipeline import BANNER_MAX_CHARS, NO_SCALE_BANNER, WARNING_ORDER, _midtone_spans, analyze_image
 from plantimg.ratio import category_ratios, mean_color
@@ -43,7 +47,8 @@ def sentences(text):
 
 def check_warning_shape(result):
     """경고 dict 의 약속: 키, level, 한국어 한 줄 banner(40자 이하, cp949, 느낌표·'주의' 라벨 없음),
-    두 문장 이하의 message·advice(cp949), JSON 으로 쓸 수 있는 details, WARNING_ORDER 순서."""
+    세 문장 이하이고 쉼표로 두 뜻을 잇지 않는 message·advice(cp949), JSON 으로 쓸 수 있는 details,
+    WARNING_ORDER 순서."""
     for w in result["warnings"]:
         assert set(w) == WARNING_KEYS
         assert w["level"] in ("warning", "info")
@@ -55,7 +60,8 @@ def check_warning_shape(result):
         b.encode("cp949")
         for text in (w["message"], w["advice"]):
             text.encode("cp949")
-            assert "!" not in text and sentences(text) <= 2, text
+            assert "!" not in text and sentences(text) <= pipeline.WARNING_MAX_SENTENCES == 3, text
+            assert re.search(r"[가-힣],", re.sub(r"'[^']*'", "''", text)) is None, text     # '~되어,' 꼴 없음
         assert json.loads(json.dumps(w["details"], ensure_ascii=False)) == w["details"]
     order = [WARNING_ORDER.index(w["code"]) for w in result["warnings"]]
     assert order == sorted(order)
@@ -202,6 +208,77 @@ def test_테두리_띠의_픽셀_수는_손으로_센_값과_같다():
     assert "92개 가운데 76개(82.6 %)" in w["message"]
 
 
+# 흐린 테두리 경고 details 의 키. 예전 키 14개(지우면 안 됨)와 2026-12-08 에 더한 키 6개.
+EDGE_DETAIL_KEYS_OLD = ("category", "category_index", "pairs", "mix_steps", "mix_models", "band_px",
+                        "category_px_in_objects", "category_px_in_band", "category_band_share_pct",
+                        "category_px_in_band_near_from", "object_px", "object_px_in_band", "object_band_share_pct",
+                        "band_definition")
+EDGE_DETAIL_KEYS_NEW = ("spans", "spans_total", "spans_sample_pairs", "spans_limit", "spans_definition",
+                        "backdrop_check")
+
+
+def test_흐린_테두리_경고의_details_는_키_전부와_손으로_센_값을_가진다():
+    # 독립 검증 V-09: 'band_px' 같은 키 하나를 지워도 예전 시험이 모두 통과했습니다. 키 전부와 값을 봅니다.
+    # 장면과 손으로 센 값은 바로 위 시험과 같습니다(20 × 20 의 테두리 '배' 76개 + 30 × 30 의 가운데 '배' 16개).
+    colors = synth.BLACK_BG_COLORS
+    rgb = np.empty((60, 100, 3), dtype=np.uint8)
+    rgb[...] = colors["배경"]
+    rgb[10:30, 10:30] = colors["배"]
+    rgb[11:29, 11:29] = colors["배유"]
+    rgb[10:40, 50:80] = colors["배유"]
+    rgb[23:27, 63:67] = colors["배"]
+    r = analyze_image(rgb, colors, mm_per_px=S600, recipe="잎")
+    (w,) = r["warnings"]
+    d = w["details"]
+    assert len(EDGE_DETAIL_KEYS_OLD) == 14 and set(d) == set(EDGE_DETAIL_KEYS_OLD) | set(EDGE_DETAIL_KEYS_NEW)
+    assert d["category"] == "배" and d["category_index"] == 2 == list(colors).index("배")
+    # pairs: (배경 범주, A) 짝 하나. 전체 범위 = 두 모형 범위의 합. sRGB 범위는 독립 계산과 0.005 안에서 같음.
+    (pair,) = d["pairs"]
+    assert set(pair) == {"background", "from", "t_min", "t_max", "by_model"}
+    assert (pair["background"], pair["from"]) == ("배경", "배유")
+    assert set(pair["by_model"]) == {"srgb", "linear"}
+    lo = [v[0] for v in pair["by_model"].values() if v is not None]
+    hi = [v[1] for v in pair["by_model"].values() if v is not None]
+    assert (pair["t_min"], pair["t_max"]) == (min(lo), max(hi))
+    ref = mixed_colors_going_to(colors, "배경", "배유", "배")
+    assert pair["by_model"]["srgb"] == pytest.approx(list(ref), abs=0.005)
+    assert 0.0 <= pair["t_min"] <= pair["t_max"] <= 1.0
+    assert d["mix_steps"] == pipeline.EDGE_MIX_STEPS == 1001
+    assert d["mix_models"] == {"srgb": "저장된 sRGB 값을 그대로 섞음",
+                               "linear": "선형광(sRGB 감마를 푼 값)으로 섞고 다시 sRGB 로 바꿈"}
+    assert d["band_px"] == pipeline.EDGE_BAND_PX == 2.0
+    # 손으로 센 값(바로 위 시험의 설명)
+    assert d["category_px_in_objects"] == 92
+    assert d["category_px_in_band"] == 76
+    assert d["category_band_share_pct"] == 100.0 * 76 / 92
+    assert d["category_px_in_band_near_from"] == 76
+    assert d["object_px"] == 1300
+    assert d["object_px_in_band"] == 368
+    assert d["object_band_share_pct"] == 100.0 * 368 / 1300
+    assert d["band_definition"] == (
+        "최종 물체의 픽셀 가운데, 라벨이 0 이고 배경 범주로 분류된 픽셀까지의 거리(픽셀 중심 사이 유클리드 거리)가 "
+        "2 px 이하인 픽셀. 'near_from' 은 그 가운데 'from' 범주 픽셀까지의 거리도 2 px 이하인 것")
+    # spans: 표본이 범주마다 하나라 자르지 않음. (배경 표본, A 표본, 모형) 짝 = 걸린 모형 수.
+    n_models = sum(v is not None for v in pair["by_model"].values())
+    assert d["spans_sample_pairs"] == n_models == d["spans_total"] == len(d["spans"])
+    assert d["spans_limit"] == pipeline.EDGE_SPANS_LIMIT == 64
+    for sp in d["spans"]:
+        assert set(sp) == {"background", "background_sample", "from", "to", "model", "t_min", "t_max",
+                           "n_from_samples", "n_steps_max"}
+        assert (sp["background"], sp["background_sample"], sp["from"], sp["to"]) == ("배경", 0, "배유", "배")
+        assert [sp["t_min"], sp["t_max"]] == pair["by_model"][sp["model"]] and sp["n_from_samples"] == 1
+        assert 0 < sp["n_steps_max"] <= 1001
+    assert d["spans_definition"] == (
+        "(배경 범주, 배경 표본 번호, from 범주, 모형) 묶음마다 from 범주의 표본들을 합친 섞는 비의 최소·최대. "
+        "앞에서부터 spans_limit 개만 남김. spans_sample_pairs 는 합치기 전 (배경 표본, from 표본, 모형) 짝의 수")
+    # backdrop_check: 검정 배경이라 '검정'은 지금 배경, 예는 '파랑'(test_pipeline_backdrop_advice.py 와 같음).
+    check = d["backdrop_check"]
+    assert set(check) == {"example", "candidates", "definition"} and check["example"] == "파랑"
+    assert [(c["name"], c["sample"], c["current_background"]) for c in check["candidates"]] == [
+        ("파랑", [40, 80, 200], False), ("검정", [20, 20, 22], True), ("흰색", [245, 245, 240], False)]
+    assert json.loads(json.dumps(d, ensure_ascii=False)) == d
+
+
 # ---------------------------------------------------------------------------
 # 축척 없음, 자동 임계값, 경고의 순서와 모양
 # ---------------------------------------------------------------------------
@@ -213,7 +290,7 @@ def test_축척이_없으면_no_scale_경고가_있고_banner_는_정해진_글�
     w = px["warnings"][0]
     assert w["level"] == "info" and w["banner"] == "축척 없음: 길이·면적이 px 단위입니다" == NO_SCALE_BANNER
     assert w["message"] == "축척이 없어 길이·면적을 px 단위로 냈습니다."
-    assert w["advice"] == "dpi나 자로 축척을 정하면 mm 단위로 냅니다."
+    assert w["advice"] == "mm 단위로 내려면 사진의 dpi를 입력하거나 자로 축척을 정해 주십시오."
     assert w["details"] == {}
     check_warning_shape(px)
     mm = analyze_image(rgb, colors, mm_per_px=25.4 / 300)

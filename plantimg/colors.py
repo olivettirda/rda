@@ -12,6 +12,9 @@ tests/unit/test_design_rules.py 가 이 약속을 자동으로 점검합니다(D
 - DESIGN.md 9장 그림·차트의 계열 색: 틸블루 단계(CHART_SERIES), 회색(CHART_GRAY) 등.
 - DESIGN.md 2.4 사진 위에 그리는 표시(영상 분석 화면·QA 그림 공통): 흰·검 2중 윤곽, 틸블루 선택선, 부분 영역
   35 % 채움, 번호 알약(검정 60 %). 그리는 코드가 쓰기 쉽게 (R, G, B) 정수 튜플로 둡니다.
+- 그리는 색이 아닌 판정용 색: BACKDROP_EXAMPLE_COLORS(흐린 테두리 경고의 권고에 '예: 색'으로 들 배경 후보의
+  가상 표본색. plantimg.pipeline.BACKDROP_EXAMPLES 가 이 값을 씁니다). 그림·화면에 칠하지 않습니다. 색 값을 이 파일
+  하나에 모으는 약속(DESIGN.md 2.1, 8장 자동 점검)에 따라 여기에 둡니다.
 
 값은 '#RRGGBB' 문자열(토큰·차트)과 (R, G, B) 튜플(사진 위 표시)로 둡니다. 서로 바꿀 때는 hex_to_rgb 를 씁니다.
 색을 바꿀 때는 DESIGN.md 를 먼저 고치고, 이 파일과 tokens.css 를 함께 고칩니다.
@@ -68,6 +71,7 @@ __all__ = [
     "PHOTO_LABEL_BG_ALPHA",
     "PHOTO_LABEL_FONT_PX",
     "PHOTO_LABEL_FONT_WEIGHT",
+    "BACKDROP_EXAMPLE_COLORS",
 ]
 
 
@@ -208,3 +212,16 @@ PHOTO_LABEL_BG = PHOTO_BLACK
 PHOTO_LABEL_BG_ALPHA = 0.60
 PHOTO_LABEL_FONT_PX = 11
 PHOTO_LABEL_FONT_WEIGHT = 600
+
+
+# ---------------------------------------------------------------------------
+# 그리는 색이 아닌 판정용 색
+# ---------------------------------------------------------------------------
+
+# 흐린 테두리 경고(plantimg.pipeline 의 edge_midtone_category, 사용자 결정 D1)의 권고에 '예: 색'으로 들 수 있는
+# 흔한 배경색 후보입니다. (이름, (R, G, B)) 를 이 순서로 봅니다(plantimg.pipeline._backdrop_check, 독립 검증 CORE-1).
+# 판정용 가상 배경 표본색이고 그리는 색이 아닙니다. 그림·화면에 칠하지 마십시오.
+# 값은 합성 장면의 배경과 같습니다: 파랑 = 검정 배경 현미를 파란 배경으로 바꾼 시험 장면의 배경(사용자 결정 D1 의
+# '예: 파랑'이 확인된 색), 검정 = 검정 천, 흰색 = 흰 스캐너 덮개(tests/acceptance/synth.py).
+# 값을 바꾸면 권고 글과 details['backdrop_check'] 가 바뀝니다(계측값은 바뀌지 않음).
+BACKDROP_EXAMPLE_COLORS = (("파랑", (40, 80, 200)), ("검정", (20, 20, 22)), ("흰색", (245, 245, 240)))

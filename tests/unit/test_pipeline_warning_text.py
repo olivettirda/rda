@@ -6,13 +6,23 @@
   "흐린 테두리가 '<범주 B 이름>' 범주로 잡힐 수 있습니다"(이름이 길면 앞부분 + '…'), split_suspect 는
   '분리 조각 n개는 낟알이 아닐 수 있습니다(번호 옆 ?)'.
 - 순서: no_scale → edge_midtone_category(범주 순서) → split_suspect. conditions['warnings'] 도 같은 순서.
-- message·advice: 두 문장 이하. 분리 의심 번호는 message 에 앞의 5개 + '외 n개', 전체는 details['labels'].
+- message·advice: 각각 WARNING_MAX_SENTENCES(3) 문장 이하이고 한 문장에 한 뜻(DESIGN 7장, 독립 검증 CORE-3).
+  한 문장에 한 뜻은 one_meaning 으로 봅니다: 따옴표 안 범주 이름을 빼고, 한글 바로 뒤에 쉼표가 오는 꼴(두 뜻을
+  쉼표로 잇는 '~되어,', '~므로,', '~하고,', '~하시고,', '~수도,')과 끝난 일 두 개를 잇는 '~었고/았고/였고/했고/시고'
+  가 없어야 합니다. code 마다 문장 수는 정해져 있습니다(EXPECTED_SENTENCES).
+  예전(f339e01) 글 "…'배'로 분류되어, 테두리가 흐리면 …", "…경고가 나오므로, QA 그림에서 …",
+  "QA 그림에서 확인하시고, …", "…한 물체로 두었고 보정하지 않았습니다." 는 이 검사에 걸립니다.
+- no_scale 의 advice 는 할 일을 시키는 꼴(DESIGN 7장 '어떻게 하면 되는지')입니다.
+- 범주 이름이 느낌표 등을 빼고 비거나 빈칸뿐이면 글에는 '범주 N'(N = details['category_index'] + 1)으로 적고
+  빈 따옴표('')를 쓰지 않습니다(독립 검증 V-11). details 에는 원래 이름 그대로.
+- 분리 의심 번호는 message 에 앞의 5개 + '외 n개', 전체는 details['labels'].
 - details['spans']: (배경 범주, 배경 표본, A, 모형) 묶음으로 줄이고 EDGE_SPANS_LIMIT(64)개에서 자름. 묶음의
   t 최소·최대는 줄이기 전 값과 같고, (배경 범주, A) 짝의 전체 범위는 details['pairs'] 에 그대로 남음.
 
 기대값의 출처: banner 글자는 이 약속(주 세션이 정한 글자)을 그대로 적은 것입니다. 섞는 비의 범위는
 _midtone_spans(줄이기 전 목록)와 tests/acceptance/test_a05_color_known_limits.py 의 독립 계산(sRGB 그대로 섞음)과
 견줍니다. 이 파일의 시험은 a236d4a 판(영문 banner, 색 → 분리 → 축척 순서, spans 수천 개)에서는 실패합니다.
+문장 수·한 문장에 한 뜻·'범주 N'·no_scale 권고를 보는 시험은 f339e01 판에서 실패합니다.
 """
 
 import json
@@ -21,6 +31,7 @@ import re
 import numpy as np
 import pytest
 
+from plantimg import pipeline
 from plantimg.pipeline import (
     BANNER_MAX_CHARS,
     EDGE_SPANS_LIMIT,
@@ -42,15 +53,43 @@ def sentences(text):
     return len([p for p in re.split(r"[.?!](?:\s+|$)", text) if p.strip()])
 
 
+# 한 문장에 두 뜻을 잇는 꼴(DESIGN 7장 '한 문장에 한 뜻'). 따옴표 안 범주 이름은 사용자가 정한 글이라 빼고 봅니다.
+#  - 한글 바로 뒤의 쉼표: '분류되어,', '나오므로,', '확인하시고,', '조각일 수도,' 처럼 쉼표로 절을 잇는 꼴.
+#    (번호 목록 '1, 2', 따옴표로 끝나는 이름 목록 "'배유', 배경(…)" 은 한글 뒤가 아니라 걸리지 않습니다.)
+#  - 끝난 일 두 개를 잇는 '~었고·았고·였고·했고·시고'(예: '두었고 보정하지 않았습니다').
+_COMMA_JOIN = re.compile(r"[가-힣],")
+_DONE_AND = re.compile(r"(?:었|았|였|했|시)고(?=[\s,])")
+
+
+def one_meaning_problems(text):
+    """한 문장에 한 뜻을 어기는 자리 목록(없으면 빈 목록)."""
+    bare = re.sub(r"'[^']*'", "''", text)
+    return [m.group(0) for m in _COMMA_JOIN.finditer(bare)] + [m.group(0) for m in _DONE_AND.finditer(bare)]
+
+
+# code(와 권고의 갈래)마다 문장 수: (message, advice)
+EXPECTED_SENTENCES = {
+    "no_scale": (1, 1),
+    "edge_midtone_category": (3, (2, 3)),        # advice: 예를 들거나 배경만 바꾸라는 갈래 2, 예를 들 수 없는 갈래 3
+    "split_suspect": (2, 3),
+}
+
+
 def check_text(w):
     b = w["banner"]
     assert isinstance(b, str) and 0 < len(b) <= BANNER_MAX_CHARS == 40, (len(b), b)
     assert "\n" not in b and "\r" not in b, b
     assert "!" not in b and "\uff01" not in b and not b.startswith("주의"), b
+    assert "''" not in b, b
     b.encode("cp949")
     for text in (w["message"], w["advice"]):
         text.encode("cp949")
-        assert "!" not in text and sentences(text) <= 2, text
+        assert "!" not in text and sentences(text) <= pipeline.WARNING_MAX_SENTENCES == 3, text
+        assert one_meaning_problems(text) == [], text
+        assert "''" not in text, text
+    n_msg, n_adv = EXPECTED_SENTENCES[w["code"]]
+    assert sentences(w["message"]) == n_msg, w["message"]
+    assert sentences(w["advice"]) in (n_adv if isinstance(n_adv, tuple) else (n_adv,)), w["advice"]
 
 
 def cluster_scene(n_clusters=1, colors=BLACK, body="배유"):
@@ -130,19 +169,23 @@ def test_범주_이름이_길거나_못_쓰는_글자가_있으면_줄이거나_
 # message·advice
 # ---------------------------------------------------------------------------
 
-def test_흐린_테두리_경고의_message_는_두_문장이고_근거는_details_에_있다():
+def test_흐린_테두리_경고의_message_는_세_문장이고_근거는_details_에_있다():
     scene = synth.scene_grains_black_bg(600)
     r = analyze_image(scene["rgb"], scene["colors"], mm_per_px=S600)
     (w,) = r["warnings"]
     d = w["details"]
-    assert sentences(w["message"]) == 2 and sentences(w["advice"]) == 2
-    assert w["message"].startswith("배경과 '배유' 사이의 중간색이 '배'로 분류되어")
-    assert ("물체 안 '배' 픽셀 %d개 가운데 %d개(%.1f %%)" % (d["category_px_in_objects"], d["category_px_in_band"],
-                                                       d["category_band_share_pct"])) in w["message"]
+    # 한 문장에 한 뜻: (1) 분류 사실 (2) 면적 영향 (3) 이 사진의 근거(독립 검증 CORE-3).
+    assert w["message"] == (
+        "배경과 '배유' 사이의 중간색이 '배'로 분류됩니다. "
+        "테두리가 흐리면 '배' 면적이 실제보다 커질 수 있습니다. "
+        "이 사진에서는 물체 안 '배' 픽셀 %d개 가운데 %d개(%.1f %%)가 배경에서 2 px 안의 테두리에 있습니다."
+        % (d["category_px_in_objects"], d["category_px_in_band"], d["category_band_share_pct"]))
+    assert sentences(w["message"]) == 3 and sentences(w["advice"]) == 2
     assert w["advice"] == "배경을 '배'·'배유' 모두와 다른 색(예: 파랑)으로 바꿔 찍으면 줄어듭니다. 값은 보정하지 않았습니다."
-    # 섞는 비의 범위와 'A 가까이' 수는 message 에서 빼고 details 에만 둡니다(예전 message 는 세 문장, 최대 316자).
+    # 섞는 비의 범위와 'A 가까이' 수는 message 에서 빼고 details 에만 둡니다(f339e01 이전 message 는 최대 316자).
     assert "섞는 비" not in w["message"] and len(w["message"]) <= 160
     assert {"pairs", "category_px_in_band_near_from", "band_definition"} <= set(d)
+    check_text(w)
 
 
 def test_분리_의심이_5개를_넘으면_message_에는_앞의_5개와_외_n개_details_에는_전체():
@@ -155,9 +198,134 @@ def test_분리_의심이_5개를_넘으면_message_에는_앞의_5개와_외_n�
     assert "물체 7개(번호 %s 외 2개)" % ", ".join(str(k) for k in labels[:5]) in w["message"]
     assert str(labels[5]) not in re.findall(r"\(번호 ([^)]*)\)", w["message"])[0].split(", ")
     assert w["banner"] == "분리 조각 7개는 낟알이 아닐 수 있습니다(번호 옆 ?)"
-    assert sentences(w["message"]) == 2 and sentences(w["advice"]) == 2
+    assert sentences(w["message"]) == 2 and sentences(w["advice"]) == 3
     assert "낟알 아닌 조각" in w["message"] and "둘러싸인 낟알" in w["message"]
-    assert "보정하지 않았습니다" in w["advice"]
+    assert w["message"].endswith(
+        "덩어리 가운데에 생긴 낟알 아닌 조각이거나 사방이 다른 낟알에 둘러싸인 낟알일 수 있습니다.")
+    assert w["advice"] == ("QA 그림에서 확인해 주십시오. 낟알이 아니면 화면에서 빼 주십시오. "
+                           "값은 보정하지 않고 ImageJ와 같이 한 물체로 두었습니다.")
+    check_text(w)
+
+
+# ---------------------------------------------------------------------------
+# 한 문장에 한 뜻(DESIGN 7장, 독립 검증 CORE-3)과 할 일을 시키는 권고
+# ---------------------------------------------------------------------------
+
+# f339e01 판의 글(이 판에서 고친 것). 검사 one_meaning_problems 가 이것들을 잡는지 먼저 봅니다.
+OLD_TEXTS = [
+    "배경과 '배유' 사이의 중간색이 '배'로 분류되어, 테두리가 흐리면 '배' 면적이 실제보다 커질 수 있습니다.",
+    "이 표본색 조합은 파랑·검정·흰색 배경에서도 흐린 테두리 경고가 나오므로, QA 그림에서 테두리에 잡힌 '배' 픽셀을 "
+    "확인해 주십시오. 값은 보정하지 않았습니다.",
+    "덩어리 가운데에 생긴 낟알 아닌 조각일 수도, 사방이 다른 낟알에 둘러싸인 낟알일 수도 있습니다.",
+    "QA 그림에서 확인하시고, 낟알이 아니면 화면에서 빼 주십시오.",
+    "값은 ImageJ와 같이 한 물체로 두었고 보정하지 않았습니다.",
+]
+
+
+@pytest.mark.parametrize("text", OLD_TEXTS)
+def test_한_문장에_한_뜻_검사는_예전_글의_두_뜻_연결을_잡는다(text):
+    assert one_meaning_problems(text) != [], text
+
+
+def test_한_문장에_한_뜻_검사는_목록과_따옴표_안_이름은_잡지_않는다():
+    ok = ["번호 옆 '?' 물체 7개(번호 1, 2, 3, 4, 5 외 2개)는 둘레의 대부분이 분리선이나 다른 조각과 맞닿아 있습니다.",
+          "배경과 '배유', 배경('그림자')과 '배유' 사이의 중간색이 '배'로 분류됩니다.",
+          "배경과 '배,유' 사이의 중간색이 '되어, 고'로 분류됩니다.",
+          "값은 보정하지 않고 ImageJ와 같이 한 물체로 두었습니다.",
+          "축척이 없어 길이·면적을 px 단위로 냈습니다."]
+    for text in ok:
+        assert one_meaning_problems(text) == [], text
+
+
+def _all_branch_texts():
+    """세 code 와 권고의 세 갈래를 모두 낸 (code, message, advice) 목록."""
+    out = []
+    rgb, samples = cluster_scene(1)
+    r = analyze_image(rgb, samples, settings=SPLIT)                       # 축척 없음 + 흐린 테두리(예) + 분리 의심
+    out += [(w["code"], w["message"], w["advice"]) for w in r["warnings"]]
+    c01 = dict(synth.C01_COLORS)                                          # 예를 들 수 없는 갈래
+    rgb2 = np.empty((60, 60, 3), np.uint8)
+    rgb2[...] = c01["배경"]
+    rgb2[20:40, 20:40] = c01["배유"]
+    r2 = analyze_image(rgb2, c01, mm_per_px=S600, recipe="잎")
+    out += [(w["code"], w["message"], w["advice"]) for w in r2["warnings"]]
+    plain = pipeline._midtone_advice("배", ["배유"], None)                 # 예 없이 배경만 바꾸라는 갈래
+    out.append(("edge_midtone_category", None, plain))
+    return out
+
+
+def test_세_code_와_권고의_세_갈래_모두_한_문장에_한_뜻이고_문장_수가_정해져_있다():
+    texts = _all_branch_texts()
+    advices = {}
+    for code, message, advice in texts:
+        n_msg, n_adv = EXPECTED_SENTENCES[code]
+        if message is not None:
+            assert sentences(message) == n_msg <= pipeline.WARNING_MAX_SENTENCES, message
+            assert one_meaning_problems(message) == [], message
+        assert sentences(advice) in (n_adv if isinstance(n_adv, tuple) else (n_adv,)), advice
+        assert sentences(advice) <= pipeline.WARNING_MAX_SENTENCES, advice
+        assert one_meaning_problems(advice) == [], advice
+        advices.setdefault(code, []).append(advice)
+    edge = advices["edge_midtone_category"]
+    assert "배경을 '배'·'배유' 모두와 다른 색(예: 파랑)으로 바꿔 찍으면 줄어듭니다. 값은 보정하지 않았습니다." in edge
+    assert ("이 표본색 조합은 파랑·검정·흰색 배경에서도 흐린 테두리 경고가 나옵니다. "
+            "QA 그림에서 테두리에 잡힌 '배' 픽셀을 확인해 주십시오. 값은 보정하지 않았습니다.") in edge
+    assert "배경을 '배'·'배유' 모두와 다른 색으로 바꿔 찍으면 줄어듭니다. 값은 보정하지 않았습니다." in edge
+    assert all(a.endswith(" 값은 보정하지 않았습니다.") for a in edge)
+
+
+def test_축척_없음의_권고는_할_일을_시키는_꼴이고_banner_는_그대로다():
+    rgb, samples = cluster_scene(1, colors={"배경": (40, 80, 200), "낟알": (205, 180, 120)}, body="낟알")
+    r = analyze_image(rgb, samples)
+    (w,) = r["warnings"]
+    assert w["code"] == "no_scale" and w["banner"] == NO_SCALE_BANNER == "축척 없음: 길이·면적이 px 단위입니다"
+    assert w["message"] == "축척이 없어 길이·면적을 px 단위로 냈습니다."
+    # DESIGN 7장의 예("…도구 막대의 축척에 dpi를 입력해 주세요.")처럼 할 일로 끝납니다. 이 경고는 화면·도구 어디서나
+    # 쓰이므로 특정 화면 자리 이름(도구 막대 등)은 넣지 않습니다.
+    assert w["advice"] == "mm 단위로 내려면 사진의 dpi를 입력하거나 자로 축척을 정해 주십시오."
+    assert w["advice"].endswith("주십시오.") and "도구 막대" not in w["advice"]
+    check_text(w)
+
+
+# ---------------------------------------------------------------------------
+# 비게 되는 범주 이름(독립 검증 V-11)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["!", "!!", "", " ", "\n\t", "!\n!", "！", "¡ ", "​"])
+def test_범주_이름이_비게_되면_빈_따옴표_대신_범주_번호로_적는다(name):
+    # '범주 N' 의 N = details['category_index'] + 1 = samples 에 넣은 순서(배경 포함)에서 1 부터 센 자리.
+    samples = {"배경": BLACK["배경"], "배유": BLACK["배유"], name: BLACK["배"]}
+    rgb, _ = cluster_scene(1)
+    r = analyze_image(rgb, samples, mm_per_px=S600)
+    (w,) = r["warnings"]
+    d = w["details"]
+    assert d["category"] == name and d["category_index"] == 2         # details 에는 원래 이름 그대로
+    assert w["banner"] == "흐린 테두리가 '범주 3' 범주로 잡힐 수 있습니다"
+    assert w["message"].startswith("배경과 '배유' 사이의 중간색이 '범주 3'(으)로 분류됩니다. "
+                                   "테두리가 흐리면 '범주 3' 면적이 실제보다 커질 수 있습니다. ")
+    assert w["advice"].startswith("배경을 '범주 3'·'배유' 모두와 다른 색")
+    for text in (w["banner"], w["message"], w["advice"]):
+        assert "''" not in text and "' '" not in text, text
+    check_text(w)
+
+
+def test_비게_되는_이름이_배경이나_A_범주여도_자기_자리_번호로_적는다():
+    # A 범주('!!', 2번째)와 B 범주(빈 글, 3번째)가 둘 다 비게 되는 이름이면 각자 자기 번호로 적습니다.
+    samples = {"배경": BLACK["배경"], "!!": BLACK["배유"], "": BLACK["배"]}
+    rgb, _ = cluster_scene(1)
+    r = analyze_image(rgb, samples, mm_per_px=S600)
+    (w,) = r["warnings"]
+    assert w["details"]["category"] == "" and w["details"]["pairs"][0]["from"] == "!!"
+    assert w["banner"] == "흐린 테두리가 '범주 3' 범주로 잡힐 수 있습니다"
+    assert w["message"].startswith("배경과 '범주 2' 사이의 중간색이 '범주 3'(으)로 분류됩니다.")
+    assert w["advice"].startswith("배경을 '범주 3'·'범주 2' 모두와 다른 색")
+    check_text(w)
+    # 배경 범주의 이름이 비게 되면 '배경('범주 1')' 로 적습니다(배경 범주가 '배경' 이 아닐 때의 꼴).
+    samples = {"!": BLACK["배경"], "배유": BLACK["배유"], "배": BLACK["배"]}
+    r = analyze_image(rgb, samples, mm_per_px=S600, background="!")
+    (w,) = [x for x in r["warnings"] if x["code"] == "edge_midtone_category"]
+    assert w["message"].startswith("배경('범주 1')과 '배유' 사이의 중간색이 '배'로 분류됩니다.")
+    assert w["details"]["pairs"][0]["background"] == "!"
     check_text(w)
 
 
