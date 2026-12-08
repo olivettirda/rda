@@ -2,50 +2,136 @@
 applyTo: "**/*.{html,css,jsx,tsx}"
 ---
 
-# DMRT 스타일 규칙 (UI 파일 자동 로드)
+# 디자인 규칙 — 흑백 + 틸블루 하나 (UI 파일 자동 로드. 파일 이름은 예전 그대로 dmrt-style)
 
 이 파일은 HTML/CSS/JSX 작업 시 자동으로 로드됩니다.
+원문은 `docs/DESIGN.md`(디자인 기준 — 애플식 흑백 + 틸블루 하나)입니다. 이 파일은 그 요약입니다. 둘이 다르면 원문을 따릅니다.
+구성 요소(버튼, 입력, 표, 알림 등)의 세부 스타일은 `docs/DESIGN_SYSTEM.md`에 있습니다.
 
 ## CSS 변수 표준
 
-웹앱 프로젝트의 모든 HTML/CSS 파일은 아래 변수를 `:root`에 포함합니다.
+웹앱 프로젝트의 모든 HTML/CSS 파일은 아래 토큰을 `:root`에 포함합니다. 블록은 원문 2.1에서 글자 하나 바꾸지 않고 복사합니다.
 
 ```css
 :root {
-  /* 라이트 테마 (기본 분석 도구용) */
-  --accent-1: #cce3dd;
-  --accent-2: #b2d9d8;
-  --accent-3: #8dccd3;
-  --accent-4: #54b7c6;
-  --accent-5: #00a1b8;
-  --accent-6: #017f97;
-  --accent-7: #0c3026;
-  
-  --error: #dc3545;
-  --text-primary: #1a1a1a;
-  --text-secondary: #5a6a62;
-  --border-color: #d0d8d4;
+  /* 바탕 */
+  --bg:             #FFFFFF;
+  --bg-secondary:   #F2F2F7;  /* 사이드바, 표 줄무늬, 보조 버튼 */
+  --bg-tertiary:    #E5E5EA;  /* 구획 버튼 바탕 */
+  --bg-raised:      #FFFFFF;  /* 구획 버튼의 선택 칸 */
+  --separator:      #D1D1D6;  /* 구분선, 입력 테두리 */
+  --hairline:       #E5E5EA;  /* 목록 행 사이 */
+  --band:           #1C1C1E;  /* 제목 띠(쓸 때만, 5장) */
+  --on-band:        #FFFFFF;
+
+  /* 글자 */
+  --text:           #1C1C1E;
+  --text-secondary: #6C6C70;
+  --text-tertiary:  #8E8E93;  /* 자리표시, 비활성 */
+
+  /* 강조: 틸블루 하나 */
+  --accent:         #017F97;  /* 글자, 아이콘, 선, 초점 링 */
+  --accent-fill:    #017F97;  /* 채운 버튼, 켜진 토글, 진행 막대 */
+  --accent-pressed: #01697D;  /* 채운 버튼의 호버·눌림(같은 색상, 조금 어둡게) */
+  --accent-tint:    #E1F0F3;  /* 틸블루 12 %: 선택한 행, 파일을 끌어 올린 영역 */
+  --on-accent:      #FFFFFF;
+
+  /* 오류 */
+  --danger:         #DC3545;
+
+  --shadow-float:   0 8px 30px rgba(0, 0, 0, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg:             #1C1C1E;
+    --bg-secondary:   #2C2C2E;
+    --bg-tertiary:    #3A3A3C;
+    --bg-raised:      #636366;
+    --separator:      #48484A;
+    --hairline:       #3A3A3C;
+    --band:           #2C2C2E;
+    --on-band:        #FFFFFF;
+    --text:           #FFFFFF;
+    --text-secondary: #AEAEB2;
+    --text-tertiary:  #8E8E93;
+    --accent:         #00A1B8;  /* #017F97은 어두운 바탕에서 글자로 쓰기에 대비가 모자람 */
+    --accent-fill:    #017F97;  /* 채운 버튼은 밝은 화면과 같은 색 + 흰 글자 */
+    --accent-pressed: #01697D;
+    --accent-tint:    #16373D;  /* #00A1B8 20 % */
+    --on-accent:      #FFFFFF;
+    --danger:         #FF6165;
+  }
 }
 ```
 
-## 그라데이션 헤더 표준
+- 색과 그림자 값은 이 토큰 블록에만 둡니다. 나머지 CSS는 `var(--…)`만 씁니다.
+- 단일 HTML 앱은 `<style>` 맨 위의 이 `:root` 블록을 그 파일의 토큰 파일로 봅니다.
+- 토큰에 없는 색 값을 새로 만들지 않습니다. 필요하면 사용자에게 확인을 받고 이름을 붙여 토큰 블록에 넣습니다.
+- 예전 변수(DMRT 진한 녹색, 청록 단계 등)를 새 토큰으로 옮기는 법은 `docs/UI_IMPROVEMENT_GUIDE.md` 3.1에 있습니다.
+
+## 강조색은 하나
+
+- 흑백이 기본입니다. 바탕은 흰색(어두운 화면은 검정 계열), 글자는 검정, 나머지는 회색 단계입니다.
+- 강조색은 틸블루 `#017F97` 하나입니다.
+- 링크, 글자 버튼, 선택 표시(✓·테두리), 초점 링, 태그 테두리는 `--accent`를 씁니다.
+- 주 버튼, 켜진 토글, 진행 막대는 `--accent-fill`로 채웁니다.
+- 틸블루로 채운 버튼은 한 화면에 하나이고, 지금 할 일(주 동작)에만 둡니다.
+- 선택한 표 행과 파일을 끌어 올린 영역만 `--accent-tint` 바탕을 씁니다.
+- 진한 색 면이나 색 띠를 깔지 않습니다. DMRT 진한 녹색 바탕은 쓰지 않습니다.
+- 머리 영역은 흰 바탕 + 큰 제목 + 아래 1 px 선입니다. 띠가 꼭 필요하면 `--band` 바탕에 `--on-band` 글자를 씁니다.
+- 틸블루의 밝은 단계는 어두운 화면 글자(`#00A1B8`)와 그림·차트(원문 9장)에만 씁니다.
+- 틸블루 작은 글자와 빨강 글자는 흰 바탕 위에만 씁니다. 회색 면 위에서는 대비가 4.5:1에 못 미칩니다(원문 2.3).
+
+## 그라데이션·글자 그림자 금지
+
+- 그라데이션, 무늬, 글자 그림자를 쓰지 않습니다. 채움은 단색입니다.
+- 제목도 단색 `--text`로 씁니다. 글자에 배경을 잘라 넣는 `background-clip: text` 방식을 쓰지 않습니다.
+- 그림자는 떠 있는 것(대화상자, 메뉴, 알림)에만 `--shadow-float`를 씁니다. 카드는 1 px `--separator` 테두리나 `--bg-secondary` 면으로 나눕니다.
+- 호버는 색만 바꿉니다. 크기·위치를 움직이지 않습니다.
+- 자동 점검: `linear-gradient`, `radial-gradient`, `text-shadow`가 하나라도 있으면 고칩니다(원문 8장).
+
+## 주의·오류·성공 표시
+
+- 성공·주의용 색은 따로 두지 않습니다.
+- 성공은 ✓ 기호와 글자(`--text`)로 나타냅니다.
+- 주의는 '주의' 글자 라벨(`--text` 600)과 이유 한 줄로 나타냅니다. 노랑·주황을 쓰지 않습니다.
+- `--danger`는 오류·실패 문구와 되돌릴 수 없는 동작(삭제 등)의 글자에만 씁니다. 강조나 주의에는 쓰지 않습니다.
+- 빨강으로 채우는 것은 확인 대화상자 안의 되돌릴 수 없는 동작 버튼뿐입니다.
+- 오류 문구에는 무엇이 안 됐는지와 어떻게 하면 되는지를 적습니다.
+- 실패 알림은 저절로 사라지지 않게 둡니다.
+- 색만으로 전하지 않습니다. 기호(✓ ● X), 글자, 선 모양을 함께 씁니다.
+- 이모지와 색 아이콘을 쓰지 않습니다. 아이콘은 프로젝트 안의 선 아이콘 한 세트(1.5 px 선)를 씁니다.
+
+## 글꼴 규칙
+
+- 화면 글꼴은 Pretendard입니다. 글꼴 파일을 프로젝트 안에 넣어 인터넷 없이 씁니다.
+- 글꼴을 CDN(Google Fonts 등) 링크로 불러오지 않습니다.
+- SF Pro는 넣지 않습니다.
+- 화면 안의 차트는 화면 글꼴을 씁니다. 보고서·논문용으로 파일로 내보내는 그림·차트만 KoPub돋움을 씁니다.
 
 ```css
-h1 { 
-  background: linear-gradient(135deg, var(--accent-5), var(--accent-7)); 
-  -webkit-background-clip: text; 
-  -webkit-text-fill-color: transparent; 
-  background-clip: text; 
+body {
+  font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  word-break: keep-all;
 }
+code, pre { font-family: 'D2Coding', 'Consolas', monospace; }
 ```
 
-## 폰트 import 표준
+- 대체 순서는 원문 3장 그대로입니다. 넷째 이름은 PC에 깔려 있을 때만 쓰이고, 따로 불러오지 않습니다.
+- 고정폭 글꼴은 원문에 규칙이 없어 인터넷 없이 되는 기존 순서를 씁니다.
+- 굵기는 본문 400, 버튼·값 500, 구역 제목 600, 화면 제목 700입니다. 화면에서는 300 이하를 쓰지 않습니다.
+- 크기/줄 높이(px)는 화면 제목 22/30, 구역 제목 16/24, 본문·표 14/22, 버튼·입력 14/20, 보조 설명 13/20, 작은 머리글 12/16(자간 0.06em), 단위·각주 11/16입니다.
+- 11 px보다 작은 글자는 쓰지 않습니다.
+- 기울임꼴을 쓰지 않습니다. 학명·유전자 기호만 예외입니다.
+- 숫자는 `font-variant-numeric: tabular-nums`로 자릿수를 맞추고, 표에서는 오른쪽 정렬합니다.
 
-```html
-<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700&family=Noto+Sans+KR:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-```
+## 간격·모양
 
-```css
-body { font-family: 'Noto Sans KR', sans-serif; }
-code, pre { font-family: 'JetBrains Mono', monospace; }
-```
+- 간격은 4의 배수만 씁니다: 4, 8, 12, 16, 24, 32, 48 px.
+- 모서리는 버튼·입력 8 px, 카드·묶음 12 px, 대화상자 14 px, 태그 999 px(알약)입니다.
+- 움직임은 150~200 ms이고, `prefers-reduced-motion`이면 끕니다.
+
+## 확인
+
+- 화면을 고치면 앱을 띄워 밝은 화면과 어두운 화면을 캡처하고, 원문 8장의 점검 항목으로 확인합니다.
