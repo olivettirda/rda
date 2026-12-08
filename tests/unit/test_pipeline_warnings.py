@@ -16,6 +16,8 @@
 tests/unit/test_pipeline_warning_text.py 에서 더 자세히 봅니다(a236d4a 판에서는 실패).
 흐린 테두리 경고의 details 는 키 전부와 손으로 센 장면의 값을 봅니다(독립 검증 V-09: 예전 시험은 'band_px' 줄을
 지운 변이를 놓쳤습니다).
+사용자 결정 V-D1-01: 이 사진의 근거(details[EDGE_EVIDENCE_KEY])가 0 인 흐린 테두리 경고는 level 'info', banner '' 입니다
+(check_warning_shape 가 이 경우만 빈 banner 를 받습니다. 자세한 시험은 tests/unit/test_pipeline_midtone_evidence.py).
 """
 
 import json
@@ -55,7 +57,13 @@ def check_warning_shape(result):
         assert isinstance(w["message"], str) and w["message"]
         assert isinstance(w["advice"], str)
         b = w["banner"]
-        assert isinstance(b, str) and b and len(b) <= BANNER_MAX_CHARS == 40, b
+        assert w["level"] in pipeline.WARNING_LEVELS == ("warning", "info")
+        if b == "":
+            # 사용자 결정 V-D1-01: banner 가 빈 글인 것은 이 사진의 근거가 0 인 흐린 테두리 경고(level 'info')뿐입니다.
+            assert w["code"] == "edge_midtone_category" and w["level"] == "info", w
+            assert w["details"][pipeline.EDGE_EVIDENCE_KEY] == 0, w["details"]
+        else:
+            assert isinstance(b, str) and b and len(b) <= BANNER_MAX_CHARS == 40, b
         assert "\n" not in b and "\r" not in b and "!" not in b and not b.startswith("주의"), b
         b.encode("cp949")
         for text in (w["message"], w["advice"]):
@@ -215,6 +223,8 @@ EDGE_DETAIL_KEYS_OLD = ("category", "category_index", "pairs", "mix_steps", "mix
                         "band_definition")
 EDGE_DETAIL_KEYS_NEW = ("spans", "spans_total", "spans_sample_pairs", "spans_limit", "spans_definition",
                         "backdrop_check")
+# 독립 검증 VI-01(2026-12-08)에 더한 키 2개: 이 사진의 근거(EDGE_EVIDENCE_KEY)와 그 정의 글.
+EDGE_DETAIL_KEYS_VI01 = ("category_px_between_background_and_from", "between_definition")
 
 
 def test_흐린_테두리_경고의_details_는_키_전부와_손으로_센_값을_가진다():
@@ -230,7 +240,8 @@ def test_흐린_테두리_경고의_details_는_키_전부와_손으로_센_값�
     r = analyze_image(rgb, colors, mm_per_px=S600, recipe="잎")
     (w,) = r["warnings"]
     d = w["details"]
-    assert len(EDGE_DETAIL_KEYS_OLD) == 14 and set(d) == set(EDGE_DETAIL_KEYS_OLD) | set(EDGE_DETAIL_KEYS_NEW)
+    assert len(EDGE_DETAIL_KEYS_OLD) == 14 and set(d) == (set(EDGE_DETAIL_KEYS_OLD) | set(EDGE_DETAIL_KEYS_NEW)
+                                                          | set(EDGE_DETAIL_KEYS_VI01))
     assert d["category"] == "배" and d["category_index"] == 2 == list(colors).index("배")
     # pairs: (배경 범주, A) 짝 하나. 전체 범위 = 두 모형 범위의 합. sRGB 범위는 독립 계산과 0.005 안에서 같음.
     (pair,) = d["pairs"]
@@ -252,6 +263,10 @@ def test_흐린_테두리_경고의_details_는_키_전부와_손으로_센_값�
     assert d["category_px_in_band"] == 76
     assert d["category_band_share_pct"] == 100.0 * 76 / 92
     assert d["category_px_in_band_near_from"] == 76
+    # 이 사진의 근거(VI-01): 띠 안 '배' 76 개는 모두 같은 물체의 '배유'에서 √2 px 안(거리 상한 max(2, 0.25 × 10) =
+    # 2.5 px, 20 × 20 사각형의 안쪽 반지름 10). 가운데 16 개는 띠 밖이라 세지 않음.
+    assert d[pipeline.EDGE_EVIDENCE_KEY] == 76 == d["category_px_between_background_and_from"]
+    assert d["between_definition"] == pipeline.EDGE_BETWEEN_DEFINITION
     assert d["object_px"] == 1300
     assert d["object_px_in_band"] == 368
     assert d["object_band_share_pct"] == 100.0 * 368 / 1300

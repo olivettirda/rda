@@ -5,6 +5,9 @@
   no_scale 은 NO_SCALE_BANNER('축척 없음: 길이·면적이 px 단위입니다') 그대로, edge_midtone_category 는
   "흐린 테두리가 '<범주 B 이름>' 범주로 잡힐 수 있습니다"(이름이 길면 앞부분 + '…'), split_suspect 는
   '분리 조각 n개는 낟알이 아닐 수 있습니다(번호 옆 ?)'.
+  단, 이 사진의 근거(details[EDGE_EVIDENCE_KEY])가 0 인 edge_midtone_category 는 level 'info', banner ''(사용자 결정
+  V-D1-01. 자세한 시험은 tests/unit/test_pipeline_midtone_evidence.py). 그래서 banner 글자를 보는 시험은 덩어리의
+  바깥 1 px 을 '배'로 칠한 판(cluster_scene(rim='배'), 근거 > 0)을 씁니다.
 - 순서: no_scale → edge_midtone_category(범주 순서) → split_suspect. conditions['warnings'] 도 같은 순서.
 - message·advice: 각각 WARNING_MAX_SENTENCES(3) 문장 이하이고 한 문장에 한 뜻(DESIGN 7장, 독립 검증 CORE-3).
   한 문장에 한 뜻은 one_meaning 으로 봅니다: 따옴표 안 범주 이름을 빼고, 한글 바로 뒤에 쉼표가 오는 꼴(두 뜻을
@@ -30,6 +33,7 @@ import re
 
 import numpy as np
 import pytest
+from scipy import ndimage as ndi
 
 from plantimg import pipeline
 from plantimg.pipeline import (
@@ -77,7 +81,12 @@ EXPECTED_SENTENCES = {
 
 def check_text(w):
     b = w["banner"]
-    assert isinstance(b, str) and 0 < len(b) <= BANNER_MAX_CHARS == 40, (len(b), b)
+    if b == "":
+        # 사용자 결정 V-D1-01: banner 가 빈 글인 것은 이 사진의 근거가 0 인 흐린 테두리 경고(level 'info')뿐입니다.
+        assert w["code"] == "edge_midtone_category" and w["level"] == "info", w
+        assert w["details"][pipeline.EDGE_EVIDENCE_KEY] == 0, w["details"]
+    else:
+        assert isinstance(b, str) and 0 < len(b) <= BANNER_MAX_CHARS == 40, (len(b), b)
     assert "\n" not in b and "\r" not in b, b
     assert "!" not in b and "\uff01" not in b and not b.startswith("주의"), b
     assert "''" not in b, b
@@ -92,8 +101,14 @@ def check_text(w):
     assert sentences(w["advice"]) in (n_adv if isinstance(n_adv, tuple) else (n_adv,)), w["advice"]
 
 
-def cluster_scene(n_clusters=1, colors=BLACK, body="배유"):
-    """세 원 덩어리(가운데 쐐기가 생김) n_clusters 개를 가로로 늘어놓은 장면. (rgb, 표본색)."""
+def cluster_scene(n_clusters=1, colors=BLACK, body="배유", rim=None):
+    """세 원 덩어리(가운데 쐐기가 생김) n_clusters 개를 가로로 늘어놓은 장면. (rgb, 표본색).
+
+    rim 에 범주 이름을 주면 덩어리의 바깥 1 px 테두리(8-이웃 침식으로 빠지는 픽셀)를 그 범주 색으로 칠합니다.
+    배경과 body 사이에 낀 rim 범주 픽셀이 생겨 흐린 테두리 경고의 근거(details[EDGE_EVIDENCE_KEY])가 0 보다 커집니다
+    (사용자 결정 V-D1-01: 근거가 있어야 level 'warning' 과 banner 가 붙음). rim 도 물체 범주라 물체 마스크는 같고,
+    그래서 분리·계측 결과도 rim 이 없을 때와 같습니다. rim 이 없으면(예전 그대로) 이 장면에는 근거가 없습니다.
+    """
     mask, _ = disc_scene(30, 3, 3, True)
     h, w = mask.shape
     big = np.zeros((h, w * n_clusters), dtype=bool)
@@ -102,6 +117,9 @@ def cluster_scene(n_clusters=1, colors=BLACK, body="배유"):
     rgb = np.empty(big.shape + (3,), dtype=np.uint8)
     rgb[...] = colors["배경"]
     rgb[big] = colors[body]
+    if rim is not None:
+        edge = big & ~ndi.binary_erosion(big, structure=np.ones((3, 3), dtype=bool), border_value=0)
+        rgb[edge] = colors[rim]
     return rgb, dict(colors)
 
 
@@ -113,7 +131,7 @@ SPLIT = {"split": True, "exclude_edges": False}
 # ---------------------------------------------------------------------------
 
 def test_세_경고가_모두_나오면_축척_색_분리_순서이고_banner_는_정해진_글자다():
-    rgb, samples = cluster_scene(1)
+    rgb, samples = cluster_scene(1, rim="배")      # 근거가 있는 판(V-D1-01)
     r = analyze_image(rgb, samples, settings=SPLIT)                       # 축척 없음
     assert tuple(w["code"] for w in r["warnings"]) == WARNING_ORDER == (
         "no_scale", "edge_midtone_category", "split_suspect")
@@ -137,10 +155,17 @@ def test_범주가_여럿이면_범주_순서로_하나씩이고_banner_마다_�
     spans = _midtone_spans(samples, list(samples), ["배경"])
     targets = sorted({s["to"] for s in spans}, key=list(samples).index)
     assert len(targets) >= 2
-    rgb, _ = cluster_scene(1)
+    # 범주마다 이 사진의 근거가 있게 합니다(V-D1-01: 근거가 없는 범주는 level 'info', banner ''):
+    # 덩어리의 바깥 1 px 은 '배'(배경과 '배유' 사이), 빈 자리의 12 × 12 '흰점' 네모는 바깥 1 px 을 '배유'(배경과
+    # '흰점' 사이)로 칠합니다.
+    rgb, _ = cluster_scene(1, rim="배")
+    assert (rgb[3:19, 153:169] == BLACK["배경"]).all()                # 네모(와 둘레 2 px)는 빈 배경 자리
+    rgb[5:17, 155:167] = BLACK["배유"]
+    rgb[6:16, 156:166] = samples["흰점"]
     r = analyze_image(rgb, samples, mm_per_px=S600)
     mids = [w for w in r["warnings"] if w["code"] == "edge_midtone_category"]
     assert [w["details"]["category"] for w in mids] == targets
+    assert all(w["details"][pipeline.EDGE_EVIDENCE_KEY] > 0 and w["level"] == "warning" for w in mids)
     for w in mids:
         assert w["banner"] == "흐린 테두리가 '%s' 범주로 잡힐 수 있습니다" % w["details"]["category"]
         assert "'%s'" % w["details"]["category"] in w["message"]
@@ -156,7 +181,7 @@ def test_범주가_여럿이면_범주_순서로_하나씩이고_banner_마다_�
 ])
 def test_범주_이름이_길거나_못_쓰는_글자가_있으면_줄이거나_바꿔_40자_안에_맞춘다(name, shown):
     samples = {"배경": BLACK["배경"], "배유": BLACK["배유"], name: BLACK["배"]}
-    rgb, _ = cluster_scene(1)
+    rgb, _ = cluster_scene(1, rim="배")      # 근거가 있는 판(V-D1-01)
     r = analyze_image(rgb, samples, mm_per_px=S600)
     (w,) = r["warnings"]
     assert w["details"]["category"] == name                          # details 에는 원래 이름 그대로
@@ -295,7 +320,7 @@ def test_축척_없음의_권고는_할_일을_시키는_꼴이고_banner_는_�
 def test_범주_이름이_비게_되면_빈_따옴표_대신_범주_번호로_적는다(name):
     # '범주 N' 의 N = details['category_index'] + 1 = samples 에 넣은 순서(배경 포함)에서 1 부터 센 자리.
     samples = {"배경": BLACK["배경"], "배유": BLACK["배유"], name: BLACK["배"]}
-    rgb, _ = cluster_scene(1)
+    rgb, _ = cluster_scene(1, rim="배")      # 근거가 있는 판(V-D1-01)
     r = analyze_image(rgb, samples, mm_per_px=S600)
     (w,) = r["warnings"]
     d = w["details"]
@@ -312,7 +337,7 @@ def test_범주_이름이_비게_되면_빈_따옴표_대신_범주_번호로_�
 def test_비게_되는_이름이_배경이나_A_범주여도_자기_자리_번호로_적는다():
     # A 범주('!!', 2번째)와 B 범주(빈 글, 3번째)가 둘 다 비게 되는 이름이면 각자 자기 번호로 적습니다.
     samples = {"배경": BLACK["배경"], "!!": BLACK["배유"], "": BLACK["배"]}
-    rgb, _ = cluster_scene(1)
+    rgb, _ = cluster_scene(1, rim="배")      # 근거가 있는 판(V-D1-01)
     r = analyze_image(rgb, samples, mm_per_px=S600)
     (w,) = r["warnings"]
     assert w["details"]["category"] == "" and w["details"]["pairs"][0]["from"] == "!!"

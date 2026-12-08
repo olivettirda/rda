@@ -20,6 +20,11 @@
        (_backdrop_check, 독립 검증 CORE-1). 표본색만으로 하는 두 판정(_midtone_spans, _backdrop_check)의 결과는
        표본색·범주 이름·배경 이름에만 달렸으므로, 같은 표본으로 여러 사진을 처리할 때 다시 계산하지 않게 내용 기반
        키의 작은 캐시(_MIDTONE_CACHE_MAX 개, 잠금으로 스레드 안전, 돌려줄 때마다 복사)를 둡니다(독립 검증 V-10).
+       V-D1-01(2026-12-08 '추천안대로'): 표본색 구성만으로 걸리고 이 사진에 근거(details[EDGE_EVIDENCE_KEY] =
+       배경과 A 사이 테두리에 낀 B 픽셀 수)가 0 이면 level 'info', banner '' 입니다(QA 그림의 주의 줄에서 빼고 화면
+       에서만 '알림'). 근거가 1 이상이면 예전 그대로 level 'warning' 입니다. level 의 값은 WARNING_LEVELS 입니다.
+       근거는 띠 안 B 가운데 같은 물체의 A 까지 max(EDGE_BAND_PX, EDGE_BETWEEN_RATIO × 물체 안쪽 반지름) 이하인 것을
+       셉니다(EDGE_BETWEEN_DEFINITION, 독립 검증 VI-01: 번짐 고리가 두꺼워도 근거가 0 이 되지 않게).
     D2 세 알·네 알 덩어리의 가운데 쐐기 조각: ImageJ 와 같이 따로 한 물체로 둡니다(값 그대로). 분리로 생긴
        물체마다 'outer_boundary_share'(바깥 경계 몫)를 세고, SPLIT_SUSPECT_SHARE 보다 작으면 flags 에
        'split_suspect' 를 더하고 'warnings' 에 'split_suspect' 하나를 넣습니다.
@@ -114,6 +119,10 @@ __all__ = [
     "NO_SCALE_BANNER",
     "BANNER_MAX_CHARS",
     "WARNING_ORDER",
+    "WARNING_LEVELS",
+    "EDGE_EVIDENCE_KEY",
+    "EDGE_BETWEEN_RATIO",
+    "EDGE_BETWEEN_DEFINITION",
     "EDGE_SPANS_LIMIT",
     "BACKDROP_EXAMPLES",
     "WARNING_MAX_SENTENCES",
@@ -153,6 +162,24 @@ SPLIT_SUSPECT_SHARE = 0.15
 # - 순서: WARNING_ORDER. 단위가 바뀌는 '축척 없음'을 맨 앞에 둡니다(QA 그림에서 줄이 접혀도 먼저 보이게).
 BANNER_MAX_CHARS = 40
 WARNING_ORDER = ("no_scale", "edge_midtone_category", "split_suspect")
+# 경고 dict 의 'level' 이 가질 수 있는 값(사용자 결정 V-D1-01, 2026-12-08 '추천안대로'). 다른 값은 내지 않습니다.
+# - 'warning': split_suspect 와, 이 사진의 근거(details[EDGE_EVIDENCE_KEY])가 1 이상인 edge_midtone_category.
+#              banner 가 언제나 있습니다.
+# - 'info'   : no_scale(예전부터 'info'. banner NO_SCALE_BANNER 가 있음)과, 이 사진의 근거가 0 인
+#              edge_midtone_category(banner '').
+# QA 그림의 주의 줄에 넣을지는 level 이 아니라 banner 로 정합니다: banner 가 '' 인 경고는 주의 줄로 그리지 않습니다
+# (plantimg.qa.draw_qa 의 _check_banner 와 tools/phase3_qa.py 의 banner_lines 가 빈 글을 건너뜁니다).
+# 결정 V-D1-01 의 '화면에서만 알림'은 level 'info' 이면서 banner 가 '' 인 경고입니다. no_scale 도 level 'info' 이므로
+# level 만으로 '알림'을 고르면 축척 없음도 '알림'이 됩니다(축척 없음의 표시는 이 결정에 들지 않습니다).
+WARNING_LEVELS = ("warning", "info")
+# 흐린 테두리 경고(edge_midtone_category)에서 '이 사진의 근거' 수가 든 details 키. 물체 안 범주 B 픽셀 가운데 배경에서
+# EDGE_BAND_PX 안의 테두리에 있으면서, 같은 물체의 범주 A 픽셀까지의 거리가 max(EDGE_BAND_PX, EDGE_BETWEEN_RATIO ×
+# 그 물체의 안쪽 반지름) 이하인 수(배경과 A 사이에 낀 B, _edge_band_counts 의 'between_by_category')입니다.
+# 이 값이 0 이면 level 'info', banner '' 입니다(V-D1-01). 정의 글은 details['between_definition'] 에 둡니다.
+# 예전에는 'category_px_in_band_near_from'(A 까지도 EDGE_BAND_PX 안)을 근거로 썼습니다. 그러면 번짐이 넓어 B 고리가
+# 4 px 보다 두꺼울 때(흐린 테두리가 가장 심할 때) 근거가 0 이 되어 경고가 QA 그림에서 빠졌습니다(독립 검증 VI-01).
+# 예전 키는 값과 뜻을 그대로 details 에 남깁니다.
+EDGE_EVIDENCE_KEY = "category_px_between_background_and_from"
 # message 와 advice 의 문장 수 상한(각각). 한 문장에 한 뜻만 적으므로(DESIGN 7장) 흐린 테두리 경고의 message 는
 # '분류 사실 → 면적 영향 → 이 사진의 근거' 세 문장, advice 는 길어야 '사실 → 할 일 → 보정하지 않음' 세 문장입니다.
 WARNING_MAX_SENTENCES = 3
@@ -937,6 +964,22 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
 
 EDGE_MIX_STEPS = 1001        # 섞는 비 t = 0, 0.001, ..., 1
 EDGE_BAND_PX = 2.0           # 테두리 띠: 배경 픽셀까지의 거리(픽셀 중심 사이 유클리드 거리)가 이 값 이하
+# 이 사진의 근거(details[EDGE_EVIDENCE_KEY], 사용자 결정 V-D1-01 의 '배경과 A 사이에 낀 B')를 셀 때, 띠 안 B 픽셀에서
+# 같은 물체의 A 픽셀까지 거리의 상한을 그 물체의 안쪽 반지름(물체 픽셀에서 물체 밖까지 거리의 최댓값)에 대한 이
+# 비율로 둡니다(작은 물체는 EDGE_BAND_PX). 근거 = '띠 안이면서 A 까지 max(EDGE_BAND_PX, 0.25 × 안쪽 반지름) 이하'.
+# 까닭(독립 검증 VI-01, 2026-12-08): 번짐으로 생기는 B 고리의 두께는 번짐의 표준편차 σ 의 약 1.1~1.5 배라 σ 에 따라
+# 커집니다. 예전처럼 A 까지도 2 px 안으로 세면, 고리가 4 px 보다 두꺼워질 때(600·1200 dpi 에서 σ 5 px 이상) 근거가
+# 0 이 되어 흐린 테두리가 가장 심할 때 경고가 QA 그림에서 빠졌습니다. 한편 심복백(투명부 낟알 한가운데의 백색부)은
+# 테두리와 백색부 사이에 투명부가 두껍게 있어(합성 장면에서 띠 안 투명부 → 백색부 거리 / 안쪽 반지름의 최솟값
+# 150 dpi 0.335, 300 dpi 0.467, 600 dpi 0.497, 1200 dpi 0.523) 근거가 0 이어야 합니다. 두 경우의 경계를 거리 하나로
+# 정할 수는 없으므로(300 dpi 심복백의 투명부 두께 ≈ 600 dpi σ 6 고리의 두께) 물체 크기에 대한 비율로 둡니다.
+# 0.25 이면 번짐 고리는 600 dpi σ 10, 1200 dpi σ 10, 300 dpi σ 6 까지 근거가 있고(합성 현미, 실행 값), 심복백 합성
+# 장면은 150~1200 dpi 에서 근거가 0 입니다. 이 비율은 구현에서 정한 값이며 사용자 확인 대기입니다(docs/DECISIONS.md).
+EDGE_BETWEEN_RATIO = 0.25
+EDGE_BETWEEN_DEFINITION = (
+    "띠 안의 범주 B 픽셀 가운데, 같은 물체의 'from' 범주 픽셀까지의 거리(픽셀 중심 사이 유클리드 거리)가 "
+    "max(%g px, %g × 그 물체의 안쪽 반지름) 이하인 것(배경과 'from' 사이에 낀 B). 안쪽 반지름은 물체 픽셀에서 물체 "
+    "밖(영상 밖 포함)의 가장 가까운 픽셀까지 거리의 최댓값" % (EDGE_BAND_PX, EDGE_BETWEEN_RATIO))
 # 경고 하나(범주 B 하나)의 details['spans'] 에 남기는 묶음 수의 상한. 표본이 많으면(배경 30개 × 범주 A 30개)
 # 표본 짝마다 하나씩 수천 개가 되어(독립 검증 V-D1-02), (배경 범주, 배경 표본, A, 모형) 묶음으로 줄이고 이 수에서
 # 자릅니다. (배경 범주, A) 짝의 전체 범위는 details['pairs'] 에 자르지 않고 남습니다.
@@ -1218,11 +1261,14 @@ def _edge_band_counts(cat, labels, bg_index, targets):
     분리선, 뺀 물체는 넣지 않습니다). 테두리 띠 = 최종 물체의 픽셀 가운데 배경 픽셀까지의 거리(픽셀 중심
     사이 유클리드 거리)가 EDGE_BAND_PX(2 px) 이하인 픽셀. 영상 밖은 배경으로 보지 않습니다.
     targets: {범주 B 의 번호: (A 범주 번호들)}. B 마다 '물체 안 B 픽셀 수', '그 가운데 띠 안의 수',
-    '띠 안이면서 A 범주 픽셀(라벨과 상관없이)에서도 EDGE_BAND_PX 안인 수(배경과 A 사이에 낀 B)'를 셉니다.
-    줄 묶음으로 셉니다(큰 영상에서 임시 배열이 커지지 않게).
+    '띠 안이면서 A 범주 픽셀(라벨과 상관없이)에서도 EDGE_BAND_PX 안인 수'(예전 근거, details 의
+    'category_px_in_band_near_from')를 셉니다. 줄 묶음으로 셉니다(큰 영상에서 임시 배열이 커지지 않게).
+    이 사진의 근거(EDGE_EVIDENCE_KEY, 배경과 A 사이에 낀 B)는 띠 안 B 픽셀이 있는 물체마다 _between_counts 로
+    셉니다(독립 검증 VI-01).
 
-    돌려주는 값: {'by_category': {B: (물체 안, 띠 안, 띠 안이면서 A 가까이)}, 'object_px': 물체 픽셀 수,
-                 'object_band_px': 띠 안의 물체 픽셀 수}
+    돌려주는 값: {'by_category': {B: (물체 안, 띠 안, 띠 안이면서 A 가까이)},
+                 'between_by_category': {B: 배경과 A 사이에 낀 B 픽셀 수(EDGE_BETWEEN_DEFINITION)},
+                 'object_px': 물체 픽셀 수, 'object_band_px': 띠 안의 물체 픽셀 수}
     """
     r = int(math.floor(EDGE_BAND_PX))
     yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
@@ -1244,6 +1290,7 @@ def _edge_band_counts(cat, labels, bg_index, targets):
     height, width = labels.shape
     step = _rows_per_chunk(width)
     by_cat = {k: [0, 0, 0] for k in targets}
+    with_band = {k: set() for k in targets}         # 띠 안 B 픽셀이 있는 물체 번호(근거를 셀 물체)
     n_obj = n_band = 0
     for a in range(0, height, step):
         b = min(a + step, height)
@@ -1263,10 +1310,104 @@ def _edge_band_counts(cat, labels, bg_index, targets):
             by_cat[k][0] += int(np.count_nonzero(is_k & obj))
             by_cat[k][1] += n_k_band
             if n_k_band:
+                with_band[k].update(int(v) for v in np.unique(labels[a:b][k_band]))
                 if group not in near_from:
                     near_from[group] = grow(in_set(cat[lo:hi], list(group)), a, b, lo)
                 by_cat[k][2] += int(np.count_nonzero(k_band & near_from[group]))
-    return {"by_category": {k: tuple(v) for k, v in by_cat.items()}, "object_px": n_obj, "object_band_px": n_band}
+    between = _between_counts(cat, labels, bg_values, targets, with_band, kernel)
+    return {"by_category": {k: tuple(v) for k, v in by_cat.items()}, "between_by_category": between,
+            "object_px": n_obj, "object_band_px": n_band}
+
+
+def _between_counts(cat, labels, bg_values, targets, with_band, kernel):
+    """이 사진의 근거(EDGE_EVIDENCE_KEY): 범주 B 마다 배경과 A 사이에 낀 B 픽셀 수(EDGE_BETWEEN_DEFINITION).
+
+    with_band: {B: 띠 안 B 픽셀이 있는 물체 번호들}. 그 물체마다 경계 상자(배경 띠를 보려고 둘레 + kernel 반지름 + 1)
+    안에서 셉니다.
+        띠      = 그 물체 픽셀 가운데 배경 픽셀(라벨 0 이고 배경 범주)까지의 거리가 EDGE_BAND_PX 이하(kernel 로 넓힘.
+                  _edge_band_counts 의 띠와 같음. 영상 밖은 배경으로 보지 않음).
+        안쪽 반지름 R = 그 물체 픽셀에서 물체 밖(영상 밖 포함)의 가장 가까운 픽셀까지 거리의 최댓값.
+        근거 픽셀 = 띠 안의 B 픽셀 가운데 같은 물체의 A 픽셀(targets[B] 범주)까지의 거리 d 가
+                  max(EDGE_BAND_PX, EDGE_BETWEEN_RATIO × R) 이하인 것.
+    거리는 픽셀 중심 사이 유클리드 거리(cv2.distanceTransform, DIST_MASK_PRECISE)이고, 제곱한 정수로 비교합니다
+    (d² ≤ max(EDGE_BAND_PX², EDGE_BETWEEN_RATIO² × R²). 비율 0.25 와 2 px 에서는 부동소수 반올림 없이 정확합니다).
+    A 를 같은 물체로 묶는 것은 좁은 틈 건너 이웃 물체의 A 를 근거로 세지 않으려는 것입니다.
+    A 까지의 거리는 _count_near 가 줄 묶음으로 셉니다(사진 대부분을 차지하는 잎 한 장에서도 임시 배열이 커지지 않게).
+    돌려주는 값: {B: 수}
+    """
+    out = {k: 0 for k in targets}
+    wanted = sorted(set().union(*with_band.values())) if with_band else []
+    if not wanted:
+        return out
+    pad = kernel.shape[0] // 2 + 1
+    height, width = labels.shape
+    slices = ndimage.find_objects(labels, max_label=int(wanted[-1]))
+    band_sq = EDGE_BAND_PX * EDGE_BAND_PX
+    ratio_sq = EDGE_BETWEEN_RATIO * EDGE_BETWEEN_RATIO
+    for lab_id in wanted:
+        sl = slices[lab_id - 1]
+        if sl is None:
+            continue
+        y0, y1 = max(0, sl[0].start - pad), min(height, sl[0].stop + pad)
+        x0, x1 = max(0, sl[1].start - pad), min(width, sl[1].stop + pad)
+        lab = labels[y0:y1, x0:x1]
+        c = cat[y0:y1, x0:x1]
+        own = lab == lab_id
+        # 안쪽 반지름 R. 거리 변환(실수 배열)을 먼저 하고 버려, 한 물체가 사진 대부분인 잎에서도 임시 배열을 줄입니다.
+        # 경계 상자 둘레에 여유 pad 가 있으면 물체 밖 픽셀이 이미 둘러싸고, 영상 끝에 닿은 쪽만 한 줄을 덧댑니다.
+        at_edge = y0 == 0 or x0 == 0 or y1 == height or x1 == width
+        src = np.pad(own, 1) if at_edge else own
+        inner = cv2.distanceTransform(src.view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        r_sq = float(np.rint(float(inner.max()) ** 2))
+        del inner, src
+        limit_sq = max(band_sq, ratio_sq * r_sq)
+        band = np.isin(c, bg_values)
+        band &= lab == 0
+        band = cv2.dilate(band.view(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0).view(bool)
+        band &= own
+        for k, group in targets.items():
+            if lab_id not in with_band[k]:
+                continue
+            k_band = c == k
+            k_band &= band
+            if not k_band.any():
+                continue
+            from_px = np.isin(c, list(group))
+            from_px &= own
+            if from_px.any():
+                out[k] += _count_near(from_px, k_band, limit_sq)
+            del k_band, from_px
+    return out
+
+
+def _count_near(from_px, hits, limit_sq):
+    """hits 픽셀 가운데 from_px 픽셀까지의 거리 d(픽셀 중심 사이 유클리드 거리)가 d² ≤ limit_sq 인 수.
+
+    hits 가 있는 줄·칸의 범위를 여유 m = ceil(√limit_sq) + 1 만큼 넓힌 곳만 보고, 줄 묶음(묶음 높이는 2m 와
+    _rows_per_chunk 가운데 큰 것)마다 위아래로 m 줄을 더 붙여 거리 변환을 합니다. 거리가 √limit_sq 이하인 from_px
+    픽셀은 언제나 그 안에 있으므로 센 수는 전체 영상에서 거리 변환을 한 것과 같습니다(더 먼 픽셀은 잘린 영상에서도
+    멀게 나옴).
+    """
+    rows = np.flatnonzero(hits.any(axis=1))
+    if rows.size == 0:
+        return 0
+    cols = np.flatnonzero(hits.any(axis=0))
+    height, width = hits.shape
+    m = int(math.ceil(math.sqrt(limit_sq))) + 1
+    y0, y1 = int(rows[0]), int(rows[-1]) + 1
+    x0, x1 = max(0, int(cols[0]) - m), min(width, int(cols[-1]) + 1 + m)
+    step = max(2 * m, _rows_per_chunk(x1 - x0))
+    n = 0
+    for a in range(y0, y1, step):
+        b = min(a + step, y1)
+        lo, hi = max(0, a - m), min(height, b + m)
+        near = from_px[lo:hi, x0:x1]
+        if not near.any():
+            continue
+        d = cv2.distanceTransform(np.ascontiguousarray(~near).view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        d_sq = np.rint(d[a - lo:b - lo][hits[a:b, x0:x1]].astype(np.float64) ** 2)
+        n += int(np.count_nonzero(d_sq <= limit_sq))
+    return n
 
 
 def _quote(name):
@@ -1335,7 +1476,16 @@ def _edge_midtone_warnings(spans, band, names, backdrop=None):
         (1) 분류 사실 : "배경과 'A' 사이의 중간색이 'B'로 분류됩니다."
         (2) 면적 영향 : "테두리가 흐리면 'B' 면적이 실제보다 커질 수 있습니다."
         (3) 이 사진의 근거: "이 사진에서는 물체 안 'B' 픽셀 n개 가운데 m개(p %)가 배경에서 2 px 안의 테두리에 있습니다."
-                        (물체 안에 B 픽셀이 없으면 "이 사진의 물체 안에는 'B' 픽셀이 없습니다.")
+                        (물체 안에 B 픽셀이 없으면 "이 사진의 물체 안에는 'B' 픽셀이 없습니다.",
+                         B 픽셀은 있지만 근거가 0 이면 "이 사진에서는 배경과 'A' 사이의 테두리에 낀 'B' 픽셀이 없습니다."
+                         '배경과 'A'' 부분은 (1) 과 같은 말입니다.)
+    근거(사용자 결정 V-D1-01) = details[EDGE_EVIDENCE_KEY]('category_px_between_background_and_from', 배경과 A 사이에 낀
+    B 픽셀 수, band['between_by_category']. 정의는 EDGE_BETWEEN_DEFINITION: 띠 안 B 가운데 같은 물체의 A 까지
+    max(2 px, 0.25 × 물체 안쪽 반지름) 이하. 독립 검증 VI-01 로 'A 까지도 2 px 안'(예전 키 'category_px_in_band_near_from',
+    값은 그대로 남김)에서 바꿨습니다. 번짐 고리가 4 px 보다 두꺼우면 예전 정의로는 근거가 0 이 되었습니다).
+    근거가 1 이상이면 level 'warning' 과 banner(_midtone_banner)입니다. 근거가 0 이면 표본색 구성만으로 걸린 것이라
+    level 'info', banner '' 입니다(QA 그림의 주의 줄에 넣지 않고 화면에서만 '알림'으로 보임). message 의 (1)(2)와 advice,
+    details 는 근거와 상관없이 같은 규칙입니다.
     섞는 비의 범위와 'A 가까이' 수는 details 에만 둡니다. advice 는 backdrop(_backdrop_check 의 결과)에 따라 셋
     가운데 하나이고, 끝 문장은 언제나 '값은 보정하지 않았습니다.'(사용자 결정 D1)입니다(독립 검증 CORE-1, CORE-3).
         예가 있으면(두 문장)      : "배경을 'B'·'A' 모두와 다른 색(예: <예>)으로 바꿔 찍으면 줄어듭니다.
@@ -1376,16 +1526,20 @@ def _edge_midtone_warnings(spans, band, names, backdrop=None):
             if p["from"] not in by_bg[p["background"]]:
                 by_bg[p["background"]].append(p["from"])
         n_in, n_near, n_between = band["by_category"].get(k, (0, 0, 0))
+        n_evidence = int(band.get("between_by_category", {}).get(k, 0))     # details[EDGE_EVIDENCE_KEY]
         pct = 100.0 * n_near / n_in if n_in else None
         shown_b = _shown_name(b, names)
         qb = _quote(shown_b)
-        if n_in:
+        pairs_text = ", ".join(_background_phrase(bg, a, names) for bg, a in by_bg.items())
+        has_evidence = n_evidence > 0          # details[EDGE_EVIDENCE_KEY] > 0 (V-D1-01, VI-01)
+        if not n_in:
+            evidence = "이 사진의 물체 안에는 %s 픽셀이 없습니다." % (qb,)
+        elif has_evidence:
             evidence = ("이 사진에서는 물체 안 %s 픽셀 %d개 가운데 %d개(%.1f %%)가 배경에서 %g px 안의 테두리에 있습니다."
                         % (qb, n_in, n_near, pct, EDGE_BAND_PX))
         else:
-            evidence = "이 사진의 물체 안에는 %s 픽셀이 없습니다." % (qb,)
-        fact = ("%s 사이의 중간색이 %s%s 분류됩니다."
-                % (", ".join(_background_phrase(bg, a, names) for bg, a in by_bg.items()), qb, _ro(shown_b)))
+            evidence = "이 사진에서는 %s 사이의 테두리에 낀 %s 픽셀이 없습니다." % (pairs_text, qb)
+        fact = "%s 사이의 중간색이 %s%s 분류됩니다." % (pairs_text, qb, _ro(shown_b))
         effect = "테두리가 흐리면 %s 면적이 실제보다 커질 수 있습니다." % (qb,)
         message = " ".join((fact, effect, evidence))
         advice = _midtone_advice(b, froms, backdrop, names=names)
@@ -1393,10 +1547,10 @@ def _edge_midtone_warnings(spans, band, names, backdrop=None):
         n_obj, n_obj_band = band["object_px"], band["object_band_px"]
         out.append({
             "code": "edge_midtone_category",
-            "level": "warning",
+            "level": "warning" if has_evidence else "info",
             "message": message,
             "advice": advice,
-            "banner": _midtone_banner(b, names),
+            "banner": _midtone_banner(b, names) if has_evidence else "",
             "details": {
                 "category": b,
                 "category_index": k,
@@ -1415,6 +1569,8 @@ def _edge_midtone_warnings(spans, band, names, backdrop=None):
                 "category_px_in_band": n_near,
                 "category_band_share_pct": pct,
                 "category_px_in_band_near_from": n_between,
+                EDGE_EVIDENCE_KEY: n_evidence,
+                "between_definition": EDGE_BETWEEN_DEFINITION,
                 "object_px": n_obj,
                 "object_px_in_band": n_obj_band,
                 "object_band_share_pct": 100.0 * n_obj_band / n_obj if n_obj else None,
@@ -1538,14 +1694,15 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         'timings_s'  : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다.
         'warnings'   : 경고 dict 의 목록(없으면 빈 목록). 화면과 QA 그림에 보여 주는 것이고 결과표(rows)에는
                        넣지 않습니다. 값은 바꾸지 않습니다. 원소 하나:
-                       {'code': str, 'level': 'warning' 또는 'info',
+                       {'code': str, 'level': WARNING_LEVELS 가운데 하나('warning' 또는 'info'),
                         'message': 한국어 존댓말 WARNING_MAX_SENTENCES(3) 문장 이하(무엇이 그런지. 근거 숫자는
                                    짧게. 한 문장에 한 뜻),
                         'advice': 한국어 존댓말 권고 WARNING_MAX_SENTENCES(3) 문장 이하(어떻게 하면 되는지. 한
                                   문장에 한 뜻) 또는 '',
                         'banner': QA 그림의 주의 줄(draw_qa 기본: 사진 아래 흰 여백)에 '주의' 라벨 뒤로 쓸
                                   이유 한 줄('주의' 는 넣지 않음.
-                                  BANNER_MAX_CHARS(40) 자 이하, 줄바꿈 없음, cp949 로 인코딩됨, 느낌표 없음),
+                                  BANNER_MAX_CHARS(40) 자 이하, 줄바꿈 없음, cp949 로 인코딩됨, 느낌표 없음)
+                                  또는 ''(QA 그림에 그리지 않는 경고. 지금은 근거 0 인 edge_midtone_category 뿐),
                         'details': JSON 으로 쓸 수 있는 dict(근거 숫자 전부)}
                        순서(WARNING_ORDER)와 code:
                        - 'no_scale'(축척이 없을 때, level 'info', banner NO_SCALE_BANNER). 단위가 바뀌는 주의라
@@ -1559,8 +1716,14 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                          가운데 배경에서 2 px 안의 테두리에 있는 수를 적습니다. advice 의 '예: 색'은 후보 배경색
                          (BACKDROP_EXAMPLES)으로 바꿔 같은 판정을 다시 해서 고르고, 그 판정을
                          details['backdrop_check'] 에 적습니다(_backdrop_check).
+                         level 과 banner 는 이 사진의 근거 details[EDGE_EVIDENCE_KEY](배경과 A 사이에 낀 B 픽셀 수.
+                         정의는 details['between_definition'] = EDGE_BETWEEN_DEFINITION)로
+                         정합니다(사용자 결정 V-D1-01): 1 이상이면 level 'warning' 과 위의 banner, 0 이면 level 'info'
+                         와 banner ''(QA 그림의 주의 줄에 넣지 않고 화면에서만 '알림'). 근거가 0 이어도 목록에는
+                         남기고 순서도 같습니다.
                        - 'split_suspect'(D2): separate_objects 의 것을 그대로 옮깁니다.
-                       conditions['warnings'] 에는 [{'code', 'message'}] 만 같은 순서로 복사해 남깁니다(분석조건.json 용).
+                       conditions['warnings'] 에는 [{'code', 'message'}] 만 같은 순서로 복사해 남깁니다(분석조건.json 용.
+                       level 'info' 인 경고도 남깁니다. level 은 복사하지 않습니다).
 
     결과 수치는 잰 그대로입니다. 메운 구멍의 픽셀은 색 범주가 '배경'으로 남아 비율의 분모에는 들어가고
     분자에는 들어가지 않습니다(plantimg.ratio.category_ratios).
