@@ -7,7 +7,9 @@
 - '가운데 조각'은 합성할 때 놓은 원의 중심을 하나도 품지 않은 조각입니다(중심을 품은 조각이 낟알).
 - 문턱(SPLIT_SUSPECT_SHARE = 0.15)은 자료로 정했습니다: 가운데 조각 146개의 몫은 0~0.028,
   맞닿은 쌍·일렬·T 자·물결 잡음 쌍·크기가 다른 쌍·테두리에 잘린 쌍 740개는 0.276~1.0.
+  뒤의 독립 검증(장면 3900개)에서 가운데 조각의 몫은 최대 0.0385 였습니다(pipeline 독스트링 '0.04 미만').
 이 파일의 시험은 bd4d3b5 판에서는 실패합니다('outer_boundary_share', 'warnings' 키가 없음).
+경고 글(banner·message)은 2026-12-08 디자인 기준의 한국어 약속을 따릅니다(a236d4a 판의 영문 banner 에서는 실패).
 """
 
 import json
@@ -211,7 +213,11 @@ def test_세_원_네_원_덩어리의_가운데_조각만_분리_의심이다(ra
         assert "split" in o["flags"]
     (warning,) = r["warnings"]
     assert warning["code"] == "split_suspect" and warning["details"]["labels"] == sorted(flagged)
-    assert warning["banner"] == "CHECK: %d split piece(s) may not be grains (?)" % len(flagged)
+    assert warning["banner"] == "분리 조각 %d개는 낟알이 아닐 수 있습니다(번호 옆 ?)" % len(flagged)
+    assert "(번호 %s)" % ", ".join(str(k) for k in sorted(flagged)) in warning["message"]   # 5개 이하는 모두
+    # 몫이 0 에 가까운 조각은 가운데 쐐기일 수도, 둘러싸인 진짜 낟알일 수도 있습니다(V-D2-01). 둘 다 적습니다.
+    assert "낟알 아닌 조각" in warning["message"] and "둘러싸인 낟알" in warning["message"]
+    assert "보정하지 않았습니다" in warning["advice"]
 
 
 GRAIN = {600: (59.0, 35.5), 300: (29.5, 17.5)}

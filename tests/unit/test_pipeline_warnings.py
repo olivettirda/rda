@@ -9,15 +9,20 @@
   tests/acceptance/synth.py 의 장면과 색입니다.
 값(라벨, rows, 범주 비율, 평균 색)은 경고와 상관없이 그대로여야 합니다. 이 파일의 시험은 bd4d3b5 판에서는
 실패합니다('warnings' 키와 _midtone_spans 가 없음).
+
+2026-12-08 디자인 기준(docs/DESIGN.md 2.2, 6장 '주의', 7장)에 맞춘 글 약속: banner 는 '주의' 라벨 없이 한국어
+이유 한 줄(40자 이하, cp949, 느낌표 없음), 순서는 축척 없음 → 흐린 테두리 중간색 → 분리 의심, message·advice 는
+두 문장 이하. 이 약속은 tests/unit/test_pipeline_warning_text.py 에서 더 자세히 봅니다(a236d4a 판에서는 실패).
 """
 
 import json
+import re
 
 import numpy as np
 import pytest
 
 from plantimg.measure import measure_labels
-from plantimg.pipeline import NO_SCALE_BANNER, _midtone_spans, analyze_image
+from plantimg.pipeline import BANNER_MAX_CHARS, NO_SCALE_BANNER, WARNING_ORDER, _midtone_spans, analyze_image
 from plantimg.ratio import category_ratios, mean_color
 from tests.acceptance import synth
 from tests.acceptance.test_a05_color_known_limits import mixed_colors_going_to
@@ -31,16 +36,29 @@ def codes(result):
     return [w["code"] for w in result["warnings"]]
 
 
+def sentences(text):
+    """마침표·물음표·느낌표 뒤에 빈칸이나 글 끝이 오는 곳으로 나눈 문장 수(82.6 같은 소수점은 나누지 않음)."""
+    return len([p for p in re.split(r"[.?!](?:\s+|$)", text) if p.strip()])
+
+
 def check_warning_shape(result):
-    """경고 dict 의 약속: 키, level, ASCII 한 줄 banner(60자 이하), JSON 으로 쓸 수 있는 details."""
+    """경고 dict 의 약속: 키, level, 한국어 한 줄 banner(40자 이하, cp949, 느낌표·'주의' 라벨 없음),
+    두 문장 이하의 message·advice(cp949), JSON 으로 쓸 수 있는 details, WARNING_ORDER 순서."""
     for w in result["warnings"]:
         assert set(w) == WARNING_KEYS
         assert w["level"] in ("warning", "info")
         assert isinstance(w["message"], str) and w["message"]
         assert isinstance(w["advice"], str)
         b = w["banner"]
-        assert isinstance(b, str) and b and len(b) <= 60 and "\n" not in b and b.isascii(), b
+        assert isinstance(b, str) and b and len(b) <= BANNER_MAX_CHARS == 40, b
+        assert "\n" not in b and "\r" not in b and "!" not in b and not b.startswith("주의"), b
+        b.encode("cp949")
+        for text in (w["message"], w["advice"]):
+            text.encode("cp949")
+            assert "!" not in text and sentences(text) <= 2, text
         assert json.loads(json.dumps(w["details"], ensure_ascii=False)) == w["details"]
+    order = [WARNING_ORDER.index(w["code"]) for w in result["warnings"]]
+    assert order == sorted(order)
     assert result["conditions"]["warnings"] == [{"code": w["code"], "message": w["message"]}
                                                 for w in result["warnings"]]
     json.dumps(result["conditions"], ensure_ascii=False)
@@ -122,6 +140,7 @@ def test_검정_배경_현미에서는_배_범주_경고가_나온다(dpi):
     assert [(p["background"], p["from"]) for p in w["details"]["pairs"]] == [("배경", "배유")]
     assert "'배'" in w["message"] and "'배유'" in w["message"] and "파랑" in w["advice"]
     assert "보정하지 않았습니다" in w["advice"]
+    assert w["banner"] == "흐린 테두리가 '배' 범주로 잡힐 수 있습니다"
     d = w["details"]
     assert 0 < d["category_px_in_band_near_from"] <= d["category_px_in_band"] <= d["category_px_in_objects"]
     check_warning_shape(r)
@@ -136,7 +155,8 @@ def test_C03_번짐_판에서는_옅은조직_경고가_나온다():
     r = analyze_image(scene["rgb"], scene["colors"], mm_per_px=S600, recipe="줄기 단면")
     assert codes(r) == ["edge_midtone_category"]
     assert r["warnings"][0]["details"]["category"] == "옅은조직"
-    assert r["warnings"][0]["banner"] == "WARN: blurred edges may inflate category #2"
+    assert r["warnings"][0]["banner"] == "흐린 테두리가 '옅은조직' 범주로 잡힐 수 있습니다"
+    assert r["warnings"][0]["details"]["category_index"] == 1               # 예전 키는 그대로
     check_warning_shape(r)
 
 
@@ -191,7 +211,9 @@ def test_축척이_없으면_no_scale_경고가_있고_banner_는_정해진_글�
     px = analyze_image(rgb, colors)
     assert codes(px) == ["no_scale"]
     w = px["warnings"][0]
-    assert w["level"] == "info" and w["banner"] == "NO SCALE - values in px" == NO_SCALE_BANNER
+    assert w["level"] == "info" and w["banner"] == "축척 없음: 길이·면적이 px 단위입니다" == NO_SCALE_BANNER
+    assert w["message"] == "축척이 없어 길이·면적을 px 단위로 냈습니다."
+    assert w["advice"] == "dpi나 자로 축척을 정하면 mm 단위로 냅니다."
     assert w["details"] == {}
     check_warning_shape(px)
     mm = analyze_image(rgb, colors, mm_per_px=25.4 / 300)
@@ -201,10 +223,10 @@ def test_축척이_없으면_no_scale_경고가_있고_banner_는_정해진_글�
     check_warning_shape(auto)
 
 
-def test_경고가_여럿이면_색_분리_축척_순서이고_결과표에는_들어가지_않는다():
+def test_경고가_여럿이면_축척_색_분리_순서이고_결과표에는_들어가지_않는다():
     scene = synth.scene_grains_black_bg(600)
     r = analyze_image(scene["rgb"], scene["colors"])
-    assert codes(r) == ["edge_midtone_category", "no_scale"]
+    assert codes(r) == ["no_scale", "edge_midtone_category"]
     check_warning_shape(r)
     for row in r["rows"]:
         assert not any("warn" in str(k).lower() or "경고" in str(k) for k in row)

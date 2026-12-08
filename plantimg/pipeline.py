@@ -14,14 +14,19 @@
 사용자 결정(2026-12-08, docs/DECISIONS.md)
     D1 흐린 테두리의 중간색: 값을 보정하지 않습니다. 표본색 분류에서 배경과 범주 A 사이의 중간색이 제삼의
        범주 B 로 가면 analyze_image 의 'warnings' 에 'edge_midtone_category' 를 넣습니다(_midtone_spans,
-       _edge_band_counts). 화면·QA 그림용이며 결과표(rows)에는 넣지 않습니다.
+       _edge_band_counts). 화면·QA 그림용이며 결과표(rows)에는 넣지 않습니다. 권고(advice)의 '예: 색'은
+       BACKDROP_EXAMPLES(파랑, 검정, 흰색) 가운데 배경 표본색을 그 색으로 바꿔 같은 판정을 다시 했을 때 경고가
+       없고 지금 배경과 같은 이름이 아닌 첫 색입니다(_backdrop_check, 독립 검증 CORE-1).
     D2 세 알·네 알 덩어리의 가운데 쐐기 조각: ImageJ 와 같이 따로 한 물체로 둡니다(값 그대로). 분리로 생긴
        물체마다 'outer_boundary_share'(바깥 경계 몫)를 세고, SPLIT_SUSPECT_SHARE 보다 작으면 flags 에
        'split_suspect' 를 더하고 'warnings' 에 'split_suspect' 하나를 넣습니다.
     D4 최소 면적: 축척이 있으면 mm² 기본값(DEFAULT_MIN_AREA_MM2 = 50 × (25.4/600)² mm², 사용자 확인 대기),
        축척이 없을 때만 50 px. 600 dpi 와 축척 없음에서는 결과가 예전과 같습니다.
     D5 analyze_image 는 plantimg.api 의 여섯 번째 공개 함수입니다.
-    축척이 없으면 analyze_image 의 'warnings' 에 'no_scale'(banner 'NO SCALE - values in px')을 넣습니다.
+    축척이 없으면 analyze_image 의 'warnings' 에 'no_scale'(banner NO_SCALE_BANNER)을 넣습니다.
+    경고의 순서는 WARNING_ORDER(no_scale → edge_midtone_category → split_suspect)입니다. banner 는 QA 그림에
+    '주의' 라벨 뒤에 붙일 한국어 이유 한 줄(BANNER_MAX_CHARS 자 이하, cp949 로 인코딩되는 글자, 느낌표 없음)입니다
+    (docs/DESIGN.md 2.2, 6장 '주의', 7장 문구).
 
 기본 순서와 그 뜻
     ImageJ 에서 'Binary > Watershed 뒤에 Analyze Particles' 를 하는 것과 같은 뜻을 따릅니다
@@ -76,6 +81,7 @@ ImageJ 와 일부러 다르게 한 곳
     - 결과 수치는 잰 그대로입니다. 보정·평활·추정을 하지 않습니다.
 """
 
+import copy
 import math
 import numbers
 import time
@@ -97,6 +103,9 @@ __all__ = [
     "DEFAULT_MIN_AREA_PX",
     "SPLIT_SUSPECT_SHARE",
     "NO_SCALE_BANNER",
+    "BANNER_MAX_CHARS",
+    "WARNING_ORDER",
+    "EDGE_SPANS_LIMIT",
     "resolve_settings",
     "separate_objects",
     "analyze_image",
@@ -126,8 +135,16 @@ _AREA_REL_TOL = 1e-9
 # 이 값보다 작으면 flags 에 'split_suspect' 를 더합니다. 값(라벨·계측)은 바꾸지 않습니다.
 SPLIT_SUSPECT_SHARE = 0.15
 
-# 축척이 없을 때 QA 그림 왼쪽 위에 쓰는 글(tools/phase3_qa.py 의 NO_SCALE_BANNER 와 같은 글자. ASCII 만)
-NO_SCALE_BANNER = "NO SCALE - values in px"
+# 경고(analyze_image 의 'warnings')의 글 약속(docs/DESIGN.md 2.2, 6장 '주의', 7장 문구)
+# - banner: QA 그림 왼쪽 위에 '주의' 라벨(그리는 쪽 plantimg.qa.draw_qa 가 붙임) 뒤에 쓸 이유 한 줄입니다.
+#   '주의' 라벨은 넣지 않습니다. BANNER_MAX_CHARS 자 이하, 줄바꿈 없음, cp949 로 인코딩되는 글자만, 느낌표 없음.
+# - 순서: WARNING_ORDER. 단위가 바뀌는 '축척 없음'을 맨 앞에 둡니다(QA 그림에서 줄이 접혀도 먼저 보이게).
+BANNER_MAX_CHARS = 40
+WARNING_ORDER = ("no_scale", "edge_midtone_category", "split_suspect")
+
+# 축척이 없을 때의 banner(이 글자 그대로. 2026-12-08 디자인 기준에 맞춰 한국어로 바꿨습니다.
+# 예전 값은 영문 ASCII 'NO SCALE - values in px' 였습니다)
+NO_SCALE_BANNER = "축척 없음: 길이·면적이 px 단위입니다"
 
 # 분석 조건(conditions['objects']['min_area_used']['source'])에 적는 말
 MIN_AREA_SOURCE_MM2 = "기본값(mm²)"
@@ -545,18 +562,66 @@ def _outer_boundary_shares(labels, mask1, slices, info):
     return share
 
 
+# ---------------------------------------------------------------------------
+# 경고 글(banner, message, advice)을 만드는 도움 함수
+# ---------------------------------------------------------------------------
+
+_ELLIPSIS = "\u2026"                     # '…'(cp949 로 인코딩됩니다)
+_EXCLAMATIONS = ("!", "\uff01", "\u00a1")  # 느낌표('!', 전각 '！', 거꾸로 '¡')는 글에서 뺍니다
+_MESSAGE_MAX_LABELS = 5                  # message 에 적는 물체 번호의 수(나머지는 '외 n개', 전체는 details)
+
+
+def _display_name(name):
+    """범주 이름을 경고 글에 넣을 꼴로 바꿉니다(details 에는 원래 이름을 그대로 둡니다).
+
+    줄바꿈·제어 문자는 빈칸으로, 느낌표는 빼고, cp949 로 인코딩되지 않는 글자는 '?' 로 바꿉니다.
+    QA 그림과 콘솔(cp949)에 그대로 쓸 수 있게 하려는 것입니다.
+    """
+    out = []
+    for ch in str(name):
+        if ch in _EXCLAMATIONS:
+            continue
+        if ch.isspace() or not ch.isprintable():
+            out.append(" ")
+            continue
+        try:
+            ch.encode("cp949")
+        except UnicodeEncodeError:
+            ch = "?"
+        out.append(ch)
+    return "".join(out)
+
+
+def _shorten(text, limit):
+    """글이 limit 자보다 길면 앞부분 + '…' 로 줄여 limit 자에 맞춥니다."""
+    if len(text) <= limit:
+        return text
+    return text[: max(limit - 1, 0)] + _ELLIPSIS
+
+
+def _number_list(labels):
+    """물체 번호 목록을 message 용 글로 만듭니다. 앞의 _MESSAGE_MAX_LABELS 개만 적고 나머지는 '외 n개'."""
+    shown = ", ".join(str(k) for k in labels[:_MESSAGE_MAX_LABELS])
+    rest = len(labels) - _MESSAGE_MAX_LABELS
+    return shown + (" 외 %d개" % rest if rest > 0 else "")
+
+
 def _split_suspect_warning(suspects):
-    """분리 의심 물체 목록 [(번호, 바깥 경계 몫)] 로 경고 dict 하나를 만듭니다."""
+    """분리 의심 물체 목록 [(번호, 바깥 경계 몫)] 로 경고 dict 하나를 만듭니다.
+
+    바깥 경계 몫이 0 에 가까운 조각은 세 알·네 알 덩어리의 가운데 쐐기일 수도 있고, 빽빽한 더미에서
+    사방이 다른 낟알에 둘러싸인 진짜 낟알일 수도 있습니다(독립 검증 V-D2-01). message 는 둘 다 적습니다.
+    """
     labels = [int(k) for k, _ in suspects]
-    numbers = ", ".join(str(k) for k in labels)
     return {
         "code": "split_suspect",
         "level": "warning",
-        "message": ("분리로 생긴 물체 %d개(번호 %s)는 둘레의 대부분이 분리선이나 다른 조각과 맞닿아 있습니다. "
-                    "세 알·네 알 덩어리의 가운데에 생긴 조각이라 낟알이 아닐 수 있습니다." % (len(labels), numbers)),
+        "message": ("번호 옆 '?' 물체 %d개(번호 %s)는 둘레의 대부분이 분리선이나 다른 조각과 맞닿아 있습니다. "
+                    "덩어리 가운데에 생긴 낟알 아닌 조각일 수도, 사방이 다른 낟알에 둘러싸인 낟알일 수도 있습니다."
+                    % (len(labels), _number_list(labels))),
         "advice": ("QA 그림에서 확인하시고, 낟알이 아니면 화면에서 빼 주십시오. "
-                   "값은 ImageJ 와 같이 따로 한 물체로 두었고 바꾸지 않았습니다."),
-        "banner": "CHECK: %d split piece(s) may not be grains (?)" % len(labels),
+                   "값은 ImageJ와 같이 한 물체로 두었고 보정하지 않았습니다."),
+        "banner": _shorten("분리 조각 %d개는 낟알이 아닐 수 있습니다(번호 옆 ?)" % len(labels), BANNER_MAX_CHARS),
         "details": {
             "labels": labels,
             "outer_boundary_share": [float(s) for _, s in suspects],
@@ -649,8 +714,11 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
             'outer_boundary_share' : 분리로 생긴 물체는 0~1 의 float, 아니면 None. 분리 직후의 라벨 영상에서
                          그 물체의 둘레(4-이웃 경계 쌍) 가운데 덩어리 바깥 배경(덩어리를 구멍까지 채운 모양의
                          바깥, 영상 밖 포함)에 닿은 몫입니다. 분리선·다른 조각·덩어리 안의 구멍에 닿은 쌍은
-                         바깥이 아닙니다. 맞닿은 두 알은 0.28 이상, 가운데 쐐기 조각은 0.03 이하였습니다
-                         (_outer_boundary_shares, SPLIT_SUSPECT_SHARE 의 근거). 값(넓이·라벨)과는 상관없습니다.
+                         바깥이 아닙니다. 맞닿은 두 알은 0.28 이상, 가운데 쐐기 조각은 0.04 미만이었습니다
+                         (문턱을 정한 자료에서 최댓값 0.028, 독립 검증 장면 3900개에서 최댓값 0.0385.
+                         _outer_boundary_shares, SPLIT_SUSPECT_SHARE 의 근거). 몫이 0 에 가까운 조각은 가운데
+                         쐐기일 수도, 사방이 다른 낟알에 둘러싸인 진짜 낟알일 수도 있습니다(7알 육각 밀집의 가운데
+                         원은 0). 값(넓이·라벨)과는 상관없습니다.
         'excluded'  : 4)·5) 에서 뺀 물체마다 dict 하나(원래 위치 순서). 1) 의 잡티는 수만 'counts' 에 적습니다.
             'reason'   : 'edge'(가장자리) 또는 'small'(최소 면적 미만). 둘 다면 먼저 적용한 'edge'
             'area_px', 'area_mm2'(축척이 없으면 None)
@@ -829,11 +897,27 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
 
 EDGE_MIX_STEPS = 1001        # 섞는 비 t = 0, 0.001, ..., 1
 EDGE_BAND_PX = 2.0           # 테두리 띠: 배경 픽셀까지의 거리(픽셀 중심 사이 유클리드 거리)가 이 값 이하
+# 경고 하나(범주 B 하나)의 details['spans'] 에 남기는 묶음 수의 상한. 표본이 많으면(배경 30개 × 범주 A 30개)
+# 표본 짝마다 하나씩 수천 개가 되어(독립 검증 V-D1-02), (배경 범주, 배경 표본, A, 모형) 묶음으로 줄이고 이 수에서
+# 자릅니다. (배경 범주, A) 짝의 전체 범위는 details['pairs'] 에 자르지 않고 남습니다.
+EDGE_SPANS_LIMIT = 64
 _MIX_MODELS = ("srgb", "linear")
 _MIX_MODEL_TEXT = {
     "srgb": "저장된 sRGB 값을 그대로 섞음",
     "linear": "선형광(sRGB 감마를 푼 값)으로 섞고 다시 sRGB 로 바꿈",
 }
+
+# 흐린 테두리 경고의 권고에 '예: 색'으로 들 수 있는 흔한 배경색(이름, 표본색 R, G, B). 판정용 가상 배경 표본색이며
+# 그림에 그리는 색이 아닙니다. 이 순서로 보고, 확인된 첫 색만 예로 듭니다(_backdrop_check, 독립 검증 CORE-1).
+# 값은 합성 장면의 배경과 같습니다: 파랑 = 검정 배경 현미를 파란 배경으로 바꾼 시험 장면의 배경(사용자 결정 D1 의
+# '예: 파랑'이 확인된 색), 검정 = 검정 천, 흰색 = 흰 스캐너 덮개(tests/acceptance/synth.py).
+BACKDROP_EXAMPLES = (("파랑", (40, 80, 200)), ("검정", (20, 20, 22)), ("흰색", (245, 245, 240)))
+# _color_name 의 문턱(HSV, 명도·채도는 0~1, 색상은 도). 색 이름으로 부를 때의 대략적인 범위입니다.
+_NAME_BLACK_MAX_VALUE = 0.25          # 명도가 이보다 작으면 '검정'
+_NAME_WHITE_MIN_VALUE = 0.85          # 명도가 이 이상이고
+_NAME_WHITE_MAX_SAT = 0.15            # 채도가 이보다 작으면 '흰색'
+_NAME_BLUE_MIN_SAT = 0.25             # 채도가 이 이상이고
+_NAME_BLUE_HUE = (180.0, 260.0)       # 색상이 이 범위(양 끝 포함)이면 '파랑'
 
 
 def _srgb_to_linear(values):
@@ -903,6 +987,81 @@ def _midtone_spans(samples, names, bg_names):
                     "n_steps": int(hit.sum()),
                 })
     return found
+
+
+def _color_name(color):
+    """표본색 하나(R, G, B, 0~255 실수)를 BACKDROP_EXAMPLES 의 이름('검정', '흰색', '파랑') 가운데 하나로 부를 수
+    있으면 그 이름을, 아니면 None 을 돌려줍니다.
+
+    HSV(명도 = 최댓값/255, 채도 = (최댓값 - 최솟값)/최댓값, 색상은 도)로 이 순서로 봅니다.
+        검정: 명도 < _NAME_BLACK_MAX_VALUE(0.25)
+        흰색: 명도 >= _NAME_WHITE_MIN_VALUE(0.85) 이고 채도 < _NAME_WHITE_MAX_SAT(0.15)
+        파랑: 채도 >= _NAME_BLUE_MIN_SAT(0.25) 이고 색상이 _NAME_BLUE_HUE(180~260도) 안
+    권고에서 지금 배경과 같은 이름의 색을 예로 들지 않으려는 것입니다(독립 검증 CORE-1). 회색·녹색·자홍 등은 None.
+    """
+    r, g, b = (float(v) for v in np.asarray(color, dtype=np.float64).reshape(3))
+    hi, lo = max(r, g, b), min(r, g, b)
+    value = hi / 255.0
+    if value < _NAME_BLACK_MAX_VALUE:
+        return "검정"
+    sat = (hi - lo) / hi if hi > 0 else 0.0
+    if value >= _NAME_WHITE_MIN_VALUE and sat < _NAME_WHITE_MAX_SAT:
+        return "흰색"
+    if sat < _NAME_BLUE_MIN_SAT:
+        return None
+    span = hi - lo
+    if hi == r:
+        hue = (60.0 * (g - b) / span) % 360.0
+    elif hi == g:
+        hue = 60.0 * (b - r) / span + 120.0
+    else:
+        hue = 60.0 * (r - g) / span + 240.0
+    return "파랑" if _NAME_BLUE_HUE[0] <= hue <= _NAME_BLUE_HUE[1] else None
+
+
+def _backdrop_check(samples, names, bg_names):
+    """흐린 테두리 경고의 권고에 들 배경색 예를 고릅니다(독립 검증 CORE-1: 배경이 이미 파랑인데 '예: 파랑').
+
+    BACKDROP_EXAMPLES 의 후보마다 배경 범주(bg_names)의 표본색을 모두 그 후보 색 하나로 바꾸고 _midtone_spans 와
+    같은 판정을 다시 합니다(배경이 아닌 범주의 표본색은 그대로). 흐린 테두리 경고가 나올 범주가 하나도 없고, 지금
+    배경 표본색 가운데 그 후보와 같은 이름(_color_name)으로 불리는 것이 없는 첫 후보를 예로 듭니다. 권고를 따라
+    배경을 바꾼 사진에서 같은 권고가 다시 나오지 않게 하려는 것입니다. 값은 바꾸지 않습니다.
+
+    돌려주는 값(JSON 으로 쓸 수 있는 dict. 경고의 details['backdrop_check'] 에 그대로 넣습니다):
+        {'example': 예로 든 이름 또는 None,
+         'candidates': [{'name', 'sample': [R, G, B], 'current_background': bool,
+                         'warning_categories': [경고가 나올 범주 이름(범주 순서)]}, ...] (BACKDROP_EXAMPLES 순서),
+         'definition': 판정 방법의 설명}
+    """
+    names = list(names)
+    bg_set = set(bg_names)
+    current = set()
+    for bg in bg_names:
+        for row in _sample_rows(samples, bg):
+            name = _color_name(row)
+            if name is not None:
+                current.add(name)
+    candidates = []
+    example = None
+    for name, color in BACKDROP_EXAMPLES:
+        trial = {n: (color if n in bg_set else samples[n]) for n in names}
+        hits = {s["to"] for s in _midtone_spans(trial, names, bg_names)}
+        entry = {
+            "name": name,
+            "sample": [int(v) for v in color],
+            "current_background": name in current,
+            "warning_categories": [n for n in names if n in hits],
+        }
+        candidates.append(entry)
+        if example is None and not entry["current_background"] and not entry["warning_categories"]:
+            example = name
+    return {
+        "example": example,
+        "candidates": candidates,
+        "definition": ("배경 범주의 표본색을 모두 후보 색 하나로 바꾸고 같은 판정(표본색끼리 섞은 색의 분류)을 다시 했을 때 "
+                       "흐린 테두리 경고가 나올 범주가 warning_categories. current_background 는 지금 배경 표본색 가운데 "
+                       "그 후보와 같은 이름(HSV 문턱)으로 불리는 것이 있다는 뜻. 둘 다 아닌 첫 후보를 권고의 예로 듭니다"),
+    }
 
 
 def _edge_band_counts(cat, labels, bg_index, targets):
@@ -977,8 +1136,65 @@ def _ro(name):
     return "로" if final in (0, 8) else "으로"           # 받침 없음 또는 ㄹ 받침
 
 
-def _edge_midtone_warnings(spans, band, names):
-    """(가)의 결과를 범주 B 마다 경고 하나로 묶습니다((배경 범주, A) 짝은 details 와 문구에 모두 적습니다)."""
+def _reduce_spans(mine, names):
+    """범주 B 하나의 (가) 결과(표본 짝마다 하나)를 (배경 범주, 배경 표본, A, 모형) 묶음마다 하나로 줄입니다.
+
+    묶음마다 섞는 비의 최소·최대(t_min, t_max)와, 그 묶음에서 B 로 가는 A 표본의 수(n_from_samples), 표본 하나의
+    가장 많은 단계 수(n_steps_max)를 남깁니다. 순서는 범주 순서(names) → 배경 표본 번호 → A → 모형('srgb',
+    'linear')입니다. 앞에서부터 EDGE_SPANS_LIMIT 개만 돌려줍니다.
+    돌려주는 값: (줄인 목록, 자르기 전 묶음 수)
+    """
+    groups = {}
+    for s in mine:
+        key = (s["background"], s["background_sample"], s["from"], s["model"])
+        g = groups.get(key)
+        if g is None:
+            groups[key] = {
+                "background": s["background"], "background_sample": s["background_sample"], "from": s["from"],
+                "to": s["to"], "model": s["model"], "t_min": s["t_min"], "t_max": s["t_max"],
+                "n_from_samples": 1, "n_steps_max": s["n_steps"],
+            }
+        else:
+            g["t_min"] = min(g["t_min"], s["t_min"])
+            g["t_max"] = max(g["t_max"], s["t_max"])
+            g["n_from_samples"] += 1
+            g["n_steps_max"] = max(g["n_steps_max"], s["n_steps"])
+    rank = {n: i for i, n in enumerate(names)}
+    order = sorted(groups, key=lambda k: (rank[k[0]], k[1], rank[k[2]], _MIX_MODELS.index(k[3])))
+    return [groups[k] for k in order[:EDGE_SPANS_LIMIT]], len(order)
+
+
+def _midtone_banner(b):
+    """edge_midtone_category 의 banner. 범주 이름을 넣고, 길면 앞부분 + '…' 로 줄여 BANNER_MAX_CHARS 자에 맞춥니다.
+
+    이름 뒤 조사를 이름에 따라 바꾸지 않도록 "'이름' 범주로" 꼴로 씁니다(줄인 이름에도 같은 꼴).
+    """
+    template = "흐린 테두리가 '%s' 범주로 잡힐 수 있습니다"
+    budget = BANNER_MAX_CHARS - len(template % "")
+    return template % _shorten(_display_name(b), budget)
+
+
+def _background_phrase(bg, froms):
+    """'배경과 '배유'·'겨'' 처럼 배경 범주 하나와 A 범주들을 잇는 말. 배경 범주 이름이 '배경' 이 아니면 괄호로 적습니다."""
+    head = "배경" if bg == "배경" else "배경(%s)" % _quote(_display_name(bg))
+    return "%s과 %s" % (head, "·".join(_quote(_display_name(a)) for a in froms))
+
+
+def _edge_midtone_warnings(spans, band, names, backdrop=None):
+    """(가)의 결과를 범주 B 마다 경고 하나로 묶습니다((배경 범주, A) 짝은 details['pairs'] 와 문구에 적습니다).
+
+    message 는 두 문장입니다: (1) 어느 중간색이 B 로 가서 B 면적이 커질 수 있는지, (2) 이 사진에서 센 근거
+    (물체 안 B 픽셀 가운데 배경에서 EDGE_BAND_PX 안의 테두리에 있는 수). 섞는 비의 범위와 'A 가까이' 수는
+    details 에만 둡니다. advice 는 두 문장입니다(사용자 결정 D1): (1) 어떻게 하면 되는지, (2) '값은 보정하지
+    않았습니다.'. (1) 은 backdrop(_backdrop_check 의 결과)에 따라 셋 가운데 하나입니다(독립 검증 CORE-1).
+        예가 있으면   : "배경을 'B'·'A' 모두와 다른 색(예: <예>)으로 바꿔 찍으면 줄어듭니다."
+        예가 없고 바꿔도 경고가 나오는 후보가 있으면:
+                        "이 표본색 조합은 <후보>·... 배경에서도 흐린 테두리 경고가 나오므로, QA 그림에서 테두리에
+                         잡힌 'B' 픽셀을 확인해 주십시오."
+        그 밖(backdrop 이 None 이거나 후보가 모두 지금 배경과 같은 이름):
+                        "배경을 'B'·'A' 모두와 다른 색으로 바꿔 찍으면 줄어듭니다."
+    backdrop 은 details['backdrop_check'] 에 그대로 넣습니다(None 이면 넣지 않습니다).
+    """
     names = list(names)
     out = []
     for b in names:
@@ -989,7 +1205,6 @@ def _edge_midtone_warnings(spans, band, names):
         for s in mine:
             grouped.setdefault((s["background"], s["from"]), []).append(s)
         pair_info = []
-        parts = []
         for (bg, a), items in grouped.items():
             t_min = min(s["t_min"] for s in items)
             t_max = max(s["t_max"] for s in items)
@@ -998,38 +1213,46 @@ def _edge_midtone_warnings(spans, band, names):
                 got = [s for s in items if s["model"] == m]
                 by_model[m] = ([min(s["t_min"] for s in got), max(s["t_max"] for s in got)] if got else None)
             pair_info.append({"background": bg, "from": a, "t_min": t_min, "t_max": t_max, "by_model": by_model})
-            parts.append("배경(%s)과 %s 사이의 중간색(%s 쪽으로 섞는 비 %.2f~%.2f)"
-                         % (_quote(bg), _quote(a), _quote(a), t_min, t_max))
         k = names.index(b)
         froms = []
+        by_bg = {}
         for p in pair_info:
             if p["from"] not in froms:
                 froms.append(p["from"])
+            by_bg.setdefault(p["background"], [])
+            if p["from"] not in by_bg[p["background"]]:
+                by_bg[p["background"]].append(p["from"])
         n_in, n_near, n_between = band["by_category"].get(k, (0, 0, 0))
         pct = 100.0 * n_near / n_in if n_in else None
+        qb = _quote(_display_name(b))
         if n_in:
-            evidence = ("이 사진에서 물체 안 %s 픽셀 %d개 가운데 %d개(%.1f %%)가 배경에서 %g px 안의 테두리에 있고, "
-                        "그 가운데 %d개는 %s에서도 %g px 안에 있습니다."
-                        % (_quote(b), n_in, n_near, pct, EDGE_BAND_PX, n_between,
-                           "·".join(_quote(n) for n in froms), EDGE_BAND_PX))
+            evidence = ("이 사진에서는 물체 안 %s 픽셀 %d개 가운데 %d개(%.1f %%)가 배경에서 %g px 안의 테두리에 있습니다."
+                        % (qb, n_in, n_near, pct, EDGE_BAND_PX))
         else:
-            evidence = "이 사진의 물체 안에는 %s 픽셀이 없습니다." % (_quote(b),)
-        message = ("%s이 %s%s 분류됩니다. 물체 테두리가 흐리면 %s 면적이 실제보다 커질 수 있습니다. %s"
-                   % (", ".join(parts), _quote(b), _ro(b), _quote(b), evidence))
-        advice = ("배경을 %s 어느 쪽과도 색이 겹치지 않는 색(예: 파랑)으로 바꿔 찍으십시오(SPEC 14장). "
-                  "값은 보정하지 않았습니다." % ("·".join(_quote(n) for n in [b] + froms),))
+            evidence = "이 사진의 물체 안에는 %s 픽셀이 없습니다." % (qb,)
+        message = ("%s 사이의 중간색이 %s%s 분류되어, 테두리가 흐리면 %s 면적이 실제보다 커질 수 있습니다. %s"
+                   % (", ".join(_background_phrase(bg, a) for bg, a in by_bg.items()), qb, _ro(_display_name(b)),
+                      qb, evidence))
+        advice = _midtone_advice(b, froms, backdrop)
+        spans_kept, spans_total = _reduce_spans(mine, names)
         n_obj, n_obj_band = band["object_px"], band["object_band_px"]
         out.append({
             "code": "edge_midtone_category",
             "level": "warning",
             "message": message,
             "advice": advice,
-            "banner": "WARN: blurred edges may inflate category #%d" % (k + 1),
+            "banner": _midtone_banner(b),
             "details": {
                 "category": b,
                 "category_index": k,
                 "pairs": pair_info,
-                "spans": mine,
+                "spans": spans_kept,
+                "spans_total": spans_total,
+                "spans_sample_pairs": len(mine),
+                "spans_limit": EDGE_SPANS_LIMIT,
+                "spans_definition": ("(배경 범주, 배경 표본 번호, from 범주, 모형) 묶음마다 from 범주의 표본들을 합친 "
+                                     "섞는 비의 최소·최대. 앞에서부터 spans_limit 개만 남김. spans_sample_pairs 는 "
+                                     "합치기 전 (배경 표본, from 표본, 모형) 짝의 수"),
                 "mix_steps": EDGE_MIX_STEPS,
                 "mix_models": dict(_MIX_MODEL_TEXT),
                 "band_px": EDGE_BAND_PX,
@@ -1045,15 +1268,31 @@ def _edge_midtone_warnings(spans, band, names):
                                     "픽셀까지의 거리도 %g px 이하인 것" % (EDGE_BAND_PX, EDGE_BAND_PX)),
             },
         })
+        if backdrop is not None:
+            out[-1]["details"]["backdrop_check"] = copy.deepcopy(backdrop)
     return out
+
+
+def _midtone_advice(b, froms, backdrop):
+    """edge_midtone_category 의 advice(두 문장). 고르는 규칙은 _edge_midtone_warnings 의 설명에 있습니다."""
+    done = " 값은 보정하지 않았습니다."
+    qnames = "·".join(_quote(_display_name(n)) for n in [b] + list(froms))
+    example = backdrop.get("example") if backdrop else None
+    if example is not None:
+        return "배경을 %s 모두와 다른 색(예: %s)으로 바꿔 찍으면 줄어듭니다.%s" % (qnames, example, done)
+    failing = [c["name"] for c in (backdrop or {}).get("candidates", []) if c["warning_categories"]]
+    if failing:
+        return ("이 표본색 조합은 %s 배경에서도 흐린 테두리 경고가 나오므로, QA 그림에서 테두리에 잡힌 %s 픽셀을 "
+                "확인해 주십시오.%s" % ("·".join(failing), _quote(_display_name(b)), done))
+    return "배경을 %s 모두와 다른 색으로 바꿔 찍으면 줄어듭니다.%s" % (qnames, done)
 
 
 def _no_scale_warning():
     return {
         "code": "no_scale",
         "level": "info",
-        "message": "축척이 없어 결과를 px 단위로 냈습니다(길이 px, 면적 px²).",
-        "advice": "mm 단위가 필요하시면 스캐너 해상도(dpi)가 적힌 파일을 쓰시거나 축척을 정해 주십시오(SPEC 10장).",
+        "message": "축척이 없어 길이·면적을 px 단위로 냈습니다.",
+        "advice": "dpi나 자로 축척을 정하면 mm 단위로 냅니다.",
         "banner": NO_SCALE_BANNER,
         "details": {},
     }
@@ -1136,17 +1375,25 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         'timings_s'  : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다.
         'warnings'   : 경고 dict 의 목록(없으면 빈 목록). 화면과 QA 그림에 보여 주는 것이고 결과표(rows)에는
                        넣지 않습니다. 값은 바꾸지 않습니다. 원소 하나:
-                       {'code': str, 'level': 'warning' 또는 'info', 'message': 한국어 설명,
-                        'advice': 한국어 권고 또는 '', 'banner': QA 그림 왼쪽 위에 쓸 ASCII 한 줄(60자 이하),
-                        'details': JSON 으로 쓸 수 있는 dict}
-                       순서와 code:
-                       - 'edge_midtone_category'(D1, 표본색 분류일 때만. 중간색이 가는 범주 B 마다 하나):
+                       {'code': str, 'level': 'warning' 또는 'info',
+                        'message': 한국어 존댓말 한두 문장(무엇이 그런지. 근거 숫자는 짧게),
+                        'advice': 한국어 존댓말 권고(어떻게 하면 되는지) 또는 '',
+                        'banner': QA 그림 왼쪽 위에 '주의' 라벨 뒤로 쓸 이유 한 줄('주의' 는 넣지 않음.
+                                  BANNER_MAX_CHARS(40) 자 이하, 줄바꿈 없음, cp949 로 인코딩됨, 느낌표 없음),
+                        'details': JSON 으로 쓸 수 있는 dict(근거 숫자 전부)}
+                       순서(WARNING_ORDER)와 code:
+                       - 'no_scale'(축척이 없을 때, level 'info', banner NO_SCALE_BANNER). 단위가 바뀌는 주의라
+                         맨 앞에 둡니다.
+                       - 'edge_midtone_category'(D1, 표본색 분류일 때만. 중간색이 가는 범주 B 마다 하나, 범주 순서):
                          배경 범주와 범주 A 의 표본색을 섞은 색(sRGB 그대로와 선형광, 1001 단계)을
                          classify_by_samples 로 분류해 제삼의 범주 B 로 가는 섞는 비가 있을 때.
-                         details 에 범위와, 물체 안 B 픽셀 가운데 배경에서 2 px 안의 테두리에 있는 수를 적습니다.
+                         banner 에 B 의 이름이 들어갑니다(길면 앞부분 + '…').
+                         details 에 범위('pairs' 는 전부, 'spans' 는 EDGE_SPANS_LIMIT 개까지)와, 물체 안 B 픽셀
+                         가운데 배경에서 2 px 안의 테두리에 있는 수를 적습니다. advice 의 '예: 색'은 후보 배경색
+                         (BACKDROP_EXAMPLES)으로 바꿔 같은 판정을 다시 해서 고르고, 그 판정을
+                         details['backdrop_check'] 에 적습니다(_backdrop_check).
                        - 'split_suspect'(D2): separate_objects 의 것을 그대로 옮깁니다.
-                       - 'no_scale'(축척이 없을 때, level 'info', banner 'NO SCALE - values in px').
-                       conditions['warnings'] 에는 [{'code', 'message'}] 만 복사해 남깁니다(분석조건.json 용).
+                       conditions['warnings'] 에는 [{'code', 'message'}] 만 같은 순서로 복사해 남깁니다(분석조건.json 용).
 
     결과 수치는 잰 그대로입니다. 메운 구멍의 픽셀은 색 범주가 '배경'으로 남아 비율의 분모에는 들어가고
     분자에는 들어가지 않습니다(plantimg.ratio.category_ratios).
@@ -1208,7 +1455,10 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         timings["mean_color"] = time.perf_counter() - t
 
     # 주의·경고(화면·QA 그림용. 결과표 rows 에는 넣지 않습니다. 값은 바꾸지 않습니다)
+    # 순서는 WARNING_ORDER: 축척 없음 → 흐린 테두리 중간색 → 분리 의심.
     warnings_out = []
+    if scale is None:
+        warnings_out.append(_no_scale_warning())
     if cat is not None:
         t = time.perf_counter()
         spans = _midtone_spans(samples, names, bg_names)
@@ -1220,11 +1470,10 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                     targets[names.index(b_name)] = tuple(froms)
             bg_index = [names.index(n) for n in bg_names]
             band = _edge_band_counts(cat, labels, bg_index, targets)
-            warnings_out.extend(_edge_midtone_warnings(spans, band, names))
+            backdrop = _backdrop_check(samples, names, bg_names)      # 권고에 들 배경색 예(CORE-1)
+            warnings_out.extend(_edge_midtone_warnings(spans, band, names, backdrop=backdrop))
         timings["edge_midtone"] = time.perf_counter() - t
     warnings_out.extend(seg["warnings"])
-    if scale is None:
-        warnings_out.append(_no_scale_warning())
     timings["total"] = time.perf_counter() - t0
 
     if scale is None:

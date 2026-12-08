@@ -746,7 +746,10 @@ def test_D1_배경_백색부_중간색이_투명부로_가는_경고와_이_장�
     assert d["category"] == "투명부" and {p["from"] for p in d["pairs"]} == {"백색부"}
     assert d["category_px_in_band_near_from"] == 0
     assert 0 < d["category_px_in_band"] < d["category_px_in_objects"]
-    assert w["banner"].isascii() and len(w["banner"]) <= 60
+    # banner: '주의' 라벨 없이 한국어 이유 한 줄(40자 이하, cp949), 범주 이름이 들어감(2026-12-08 디자인 기준)
+    assert w["banner"] == "흐린 테두리가 '투명부' 범주로 잡힐 수 있습니다"
+    assert len(w["banner"]) <= 40 and w["banner"].encode("cp949")
+    assert "'투명부'" in w["message"] and "'백색부'" in w["message"] and "보정하지 않았습니다" in w["advice"]
     assert result_new["conditions"]["warnings"] == [{"code": c, "message": x["message"]}
                                                     for c, x in zip(codes, result_new["warnings"])]
     # 경고는 결과표에 들어가지 않고 값은 그대로입니다(예전 흐름과 한 비트까지 같음은 10절에서 봅니다).
@@ -756,7 +759,9 @@ def test_D1_배경_백색부_중간색이_투명부로_가는_경고와_이_장�
 def test_축척이_없으면_no_scale_경고(scene):
     samples = {"배경": BG, "투명부": GRAIN, "백색부": CHALK}
     r = analyze_image(scene["rgb"], samples, recipe="종자", settings={"split": True})
-    assert [w["code"] for w in r["warnings"]][-1] == "no_scale"
-    assert r["warnings"][-1]["banner"] == "NO SCALE - values in px"
+    # 순서: 축척 없음 → 흐린 테두리 중간색(→ 분리 의심). 단위가 바뀌는 주의라 맨 앞입니다.
+    assert [w["code"] for w in r["warnings"]] == ["no_scale", "edge_midtone_category"]
+    assert [c["code"] for c in r["conditions"]["warnings"]] == ["no_scale", "edge_midtone_category"]
+    assert r["warnings"][0]["banner"] == "축척 없음: 길이·면적이 px 단위입니다"
     assert r["conditions"]["objects"]["min_area_used"] == {"value": 50, "unit": "px", "px_equivalent": 50,
                                                            "source": "기본값(px, 축척 없음)"}
