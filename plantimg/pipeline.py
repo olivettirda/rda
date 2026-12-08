@@ -147,7 +147,8 @@ _AREA_REL_TOL = 1e-9
 SPLIT_SUSPECT_SHARE = 0.15
 
 # 경고(analyze_image 의 'warnings')의 글 약속(docs/DESIGN.md 2.2, 6장 '주의', 7장 문구)
-# - banner: QA 그림 왼쪽 위에 '주의' 라벨(그리는 쪽 plantimg.qa.draw_qa 가 붙임) 뒤에 쓸 이유 한 줄입니다.
+# - banner: QA 그림의 주의 줄(draw_qa 기본: 사진 아래 흰 여백)에 '주의' 라벨(그리는 쪽 plantimg.qa.draw_qa 가
+#   붙임) 뒤에 쓸 이유 한 줄입니다.
 #   '주의' 라벨은 넣지 않습니다. BANNER_MAX_CHARS 자 이하, 줄바꿈 없음, cp949 로 인코딩되는 글자만, 느낌표 없음.
 # - 순서: WARNING_ORDER. 단위가 바뀌는 '축척 없음'을 맨 앞에 둡니다(QA 그림에서 줄이 접혀도 먼저 보이게).
 BANNER_MAX_CHARS = 40
@@ -1542,7 +1543,8 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                                    짧게. 한 문장에 한 뜻),
                         'advice': 한국어 존댓말 권고 WARNING_MAX_SENTENCES(3) 문장 이하(어떻게 하면 되는지. 한
                                   문장에 한 뜻) 또는 '',
-                        'banner': QA 그림 왼쪽 위에 '주의' 라벨 뒤로 쓸 이유 한 줄('주의' 는 넣지 않음.
+                        'banner': QA 그림의 주의 줄(draw_qa 기본: 사진 아래 흰 여백)에 '주의' 라벨 뒤로 쓸
+                                  이유 한 줄('주의' 는 넣지 않음.
                                   BANNER_MAX_CHARS(40) 자 이하, 줄바꿈 없음, cp949 로 인코딩됨, 느낌표 없음),
                         'details': JSON 으로 쓸 수 있는 dict(근거 숫자 전부)}
                        순서(WARNING_ORDER)와 code:

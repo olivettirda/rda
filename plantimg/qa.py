@@ -87,8 +87,8 @@
     - 상한 안에 빈자리가 없으면 글자를 3/4·1/2·11 px 로 차례로 줄여 같은 상한 안에서 다시 찾고, 그래도 없으면
       물체 안 첫 자리에 11 px 로(다른 알약·상자와 겹치지 않을 때만) 둡니다. 'overlay' 상자 밑 물체는 그다음 상자 밖
       가장 가까운 빈자리(거리 제한 없음)를 찾습니다. 끝까지 빈자리가 없으면 겹쳐 그리지 않고 그 알약을 빼며,
-      draw_qa(info=dict) 의 'pills_unplaced' 에 남깁니다(겹치지 않음을 우선. 빽빽한 합성 장면에서도 생기지 않음을
-      시험으로 확인).
+      draw_qa(info=dict) 의 'pills_unplaced' 에 남깁니다(겹치지 않음을 우선). 빽빽한 장면에서 드물게 생깁니다.
+      번호 알약을 먼저 두고 뺀 물체의 이유 알약('테두리'·'작음')은 그 뒤에 두므로, 빠지는 것은 대개 이유 알약입니다.
 
 글자
     plantimg/fonts 의 Pretendard(Regular 400, SemiBold 600, SIL OFL 1.1)를 Pillow 로 그립니다. 인터넷 없이 됩니다.
@@ -1293,13 +1293,29 @@ def _paint_categories(out, cat, col, n, alpha):
 # 왼쪽 위 안내 상자(주의 줄 + 범주 이름)
 # ---------------------------------------------------------------------------
 
+def _glue_symbol_words(text):
+    """text 를 빈칸으로 나눈 낱말 목록. 글자·숫자가 없는 기호만의 낱말('?)', '!)', ')' 등)은 앞 낱말에 빈칸과 함께
+    붙여 한 낱말로 둡니다. '(번호 옆 ?)' 를 줄 바꿀 때 '?)' 만 다음 줄에 떨어지지 않게 합니다(3차 확인 지적 R3C-01).
+    """
+    words = []
+    for word in text.split():
+        if words and not any(ch.isalnum() for ch in word):
+            words[-1] = words[-1] + " " + word
+        else:
+            words.append(word)
+    return words
+
+
 def _wrap_banner_line(text, fits):
-    """text 를 fits(조각) 가 참인 조각들로 나눕니다. 단어 사이에서 나누고, 한 단어가 너무 길면 글자 사이에서."""
+    """text 를 fits(조각) 가 참인 조각들로 나눕니다. 단어 사이에서 나누고, 한 단어가 너무 길면 글자 사이에서.
+
+    기호만의 낱말은 앞 낱말과 한 덩어리로 다룹니다(_glue_symbol_words).
+    """
     if fits(text):
         return [text]
     pieces = []
     current = ""
-    for word in text.split():
+    for word in _glue_symbol_words(text):
         candidate = word if not current else current + " " + word
         if fits(candidate):
             current = candidate
@@ -1864,7 +1880,8 @@ def _below_rows(width, m, cautions, hidden, cats, hidden_k):
     cautions : 쓸 주의 글 목록. hidden : 접은 주의 수('외 N건' 줄). cats : [(범주 순번, 이름, 색)].
     hidden_k : 접은 범주 수(CATEGORY_FOLD 줄). 돌려주는 값: (줄 목록, 여백 높이).
 
-    줄 넘김(DESIGN 3장 keep-all): 낱말 사이에서만 줄을 바꿉니다. '가' NOTICE_BELOW_LINE_CHARS 자보다 긴 낱말만 줄
+    줄 넘김(DESIGN 3장 keep-all): 낱말 사이에서만 줄을 바꿉니다. 기호만의 낱말('?)' 등)은 앞 낱말과 한 덩어리로
+    다룹니다(_glue_symbol_words). '가' NOTICE_BELOW_LINE_CHARS 자보다 긴 낱말만 줄
     너비에서 글자 사이로 나눕니다. 그보다 짧은 낱말이 라벨·네모 옆 줄에 들지 않으면 라벨·네모만 한 줄에 두고 글은
     다음 줄부터 여백 너비로 씁니다. 그래도 들지 않을 때만(11 px 에서 너비 약 60~80 px 아래의 아주 좁은 사진) 낱말
     안에서도 나눕니다. 어느 경우든 글을 쓰는 줄 너비는 '가' NOTICE_BELOW_MIN_LINE_CHARS 자 이상이어야 하고(한 줄에
@@ -1891,7 +1908,7 @@ def _below_rows(width, m, cautions, hidden, cats, hidden_k):
         if fits(text):
             return [text]
         tokens = []                                      # (조각, 앞 조각에 빈칸 없이 붙는가)
-        for word in text.split():
+        for word in _glue_symbol_words(text):            # 기호만의 낱말('?)')은 앞 낱말과 한 덩어리
             if fits(word):
                 tokens.append((word, False))
                 continue

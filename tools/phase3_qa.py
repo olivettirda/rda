@@ -100,6 +100,10 @@ from plantimg.qa import (  # noqa: E402
 from plantimg.scale import mm_per_px_from_dpi, read_dpi  # noqa: E402
 
 IMAGE_EXTENSIONS = (".png", ".tif", ".tiff", ".jpg", ".jpeg", ".bmp")
+# 입력 폴더에 읽을 사진이 한 장도 없을 때 화면에 쓰는 안내(무엇이 안 됐는지 + 할 일. 3차 검증 지적 TOOL-R3-3).
+# 예전처럼 빈 표 파일은 그대로 씁니다.
+NO_IMAGES_NOTE = ("이 폴더에서 사진(jpg·png·tif·bmp)을 찾지 못했습니다. 입력 폴더가 맞는지, 사진 확장자가 "
+                  "맞는지 확인해 주십시오.")
 TRUTH_FILE = "phase3_demo_truth.json"
 SUMMARY_FILE = "phase3_summary.csv"
 DEMO_DIR = os.path.join(ROOT, "results", "phase3_demo_input")
@@ -160,6 +164,12 @@ DPI_SOURCE_NONE = "없음"             # 축척 없음(px 단위)
 DPI_SAME_TOLERANCE = 0.5 * 0.0254
 # --dpi 값이 잘못됐을 때의 글(무엇이 안 됐는지 + 할 일, DESIGN 7장). %s 는 받은 값입니다.
 DPI_ERROR = "--dpi 값 '%s'은(는) 쓸 수 없습니다. 0보다 큰 숫자로 주십시오(예: --dpi 600)."
+# --dpi 로 받는 범위(dpi). 숫자가 터무니없으면 넓이 계산(mm/px 의 제곱)이 0 이나 무한대가 되어 엉뚱한 곳에서 실패하므로
+# 아무것도 쓰기 전에 멈춥니다(3차 검증 지적 VR3-03). 1 dpi = 25.4 mm/px, 1000000 dpi = 0.0254 마이크로미터/px(광학 현미경
+# 분해능보다 작음)로 이 도구가 다루는 종자·잎·줄기 단면 사진을 넉넉히 감쌉니다. 범위 밖 값의 글: DPI_RANGE_ERROR.
+DPI_MIN = 1.0
+DPI_MAX = 1000000.0
+DPI_RANGE_ERROR = "--dpi 값 '%s'은(는) 쓸 수 없습니다. %d~%d 사이의 숫자로 주십시오(예: --dpi 600)."
 # 'no_scale'(축척 없음) 경고의 권고 줄 다음에 덧붙이는, 이 도구에서 할 일
 NO_SCALE_TOOL_HINT = "이 도구에서는 --dpi 600처럼 스캔한 dpi를 주면 mm 단위로 냅니다."
 
@@ -545,7 +555,8 @@ def check_dpi(value):
     """--dpi 값을 확인해 float 로 돌려줍니다. None 이면 None(주지 않음)입니다.
 
     숫자나 숫자 글('600', ' 1200 ', '6e2')을 받습니다. 0 이하, 숫자가 아닌 값('600dpi', 빈 글, True 등), 무한대·NaN
-    이면 ValueError(DPI_ERROR: 무엇이 안 됐는지 + 할 일)입니다.
+    이면 ValueError(DPI_ERROR: 무엇이 안 됐는지 + 할 일)입니다. 0보다 크지만 DPI_MIN~DPI_MAX 밖이면
+    ValueError(DPI_RANGE_ERROR)입니다.
     """
     if value is None:
         return None
@@ -559,6 +570,8 @@ def check_dpi(value):
         number = float(value)
     if number is None or not math.isfinite(number) or number <= 0:
         raise ValueError(DPI_ERROR % (value,))
+    if not DPI_MIN <= number <= DPI_MAX:
+        raise ValueError(DPI_RANGE_ERROR % (value, int(DPI_MIN), int(DPI_MAX)))
     return number
 
 
@@ -946,9 +959,9 @@ def legend_lines():
         "물체입니다." % CAUTION_MARK,
         "  - 흰·검 점선 + 번호 옆 '%s': 분리 의심입니다. 덩어리 가운데에 생긴 낟알 아닌 조각이거나 사방이 다른 "
         "낟알에 둘러싸인 낟알일 수 있습니다. 그림을 보고 판단해 주십시오." % SUSPECT_MARK,
-        "  - 가는 점선 상자 + '%s'·'%s': 뺀 물체입니다(재지 않음). '%s'는 영상 테두리에 닿아서, '%s'은 최소 "
-        "면적보다 작아서 뺐습니다." % (EXCLUDED_TAGS["edge"], EXCLUDED_TAGS["small"], EXCLUDED_TAGS["edge"],
-                                     EXCLUDED_TAGS["small"]),
+        "  - 가는 점선 상자 + '%s'·'%s': 뺀 물체입니다(재지 않음). '%s'는 영상 테두리에 닿아서 뺐습니다. '%s'은 "
+        "최소 면적보다 작아서 뺐습니다." % (EXCLUDED_TAGS["edge"], EXCLUDED_TAGS["small"], EXCLUDED_TAGS["edge"],
+                                        EXCLUDED_TAGS["small"]),
         "  - 작은 물체이거나 번호가 몰린 곳에서는 번호 알약이 물체 밖 가까이(알약 높이의 %g배 안)에 놓일 수 "
         "있습니다. 물체와 잇는 선(지시선)은 없습니다." % PILL_MOVE_MAX,
         "  - 사진 아래 흰 여백: 줄마다 '%s' 라벨과 이유 한 줄입니다. 범주 지도를 그리면 그 아래에 표본색 네모와 "
@@ -1013,6 +1026,8 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
 
     rows, failures = [], []
     paths = list_images(input_dir)
+    if not paths:
+        say(NO_IMAGES_NOTE)
     for path, qa_name in zip(paths, qa_file_names(paths)):
         name = os.path.basename(path)
         truth = truth_all.get(name)
