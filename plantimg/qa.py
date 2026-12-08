@@ -11,11 +11,23 @@
 그림 안의 글자
     한글 글꼴 파일이 아직 묶음에 없어서 OpenCV 의 기본 글꼴(cv2.putText, Hershey)로 숫자와 영문만 씁니다.
     물체 번호는 숫자이고, 뺀 물체에는 이유를 영문 한 글자(E = 가장자리, S = 작음)로 붙입니다.
+    '분리 의심'(flags 의 'split_suspect') 물체는 번호 뒤에 '?' 를 붙여 노랑(SUSPECT_COLOR)으로 씁니다
+    (번호를 쓰지 않을 때는 '?' 만). 윤곽 색의 뜻은 그대로입니다.
+
+그림 전체에 걸린 주의 줄(banner)
+    왼쪽 위에 노랑 글자로 씁니다. 줄이 영상 너비를 넘거나 줄 묶음이 영상 높이의 BANNER_TARGET_HEIGHT_FRACTION
+    을 넘으면 글자를 줄이고(기본 크기의 BANNER_MIN_SCALE 배까지), 그래도 너비를 넘치면 단어 사이에서 줄을
+    나눕니다. 줄이 많으면 BANNER_MAX_LINES 줄까지만 쓰고 마지막 줄을 '...(+N)'(N = 끝까지 보이지 않은 주의 줄
+    수)으로 씁니다. 물체 번호를 너무 가리지 않게 하려는 것입니다. 분리 의심 표시는 주의 줄 위에 씁니다.
 
 색
     docs/DESIGN.md 가 아직 없어 아래 상수의 색은 임시 색입니다. 색을 바꿀 때는 이 파일 맨 위 상수만 고치면 됩니다.
     선과 글자에는 어두운 테두리(HALO_COLOR)를 먼저 두껍게 그리고 그 위에 색 선을 그립니다. 그래서 검정 배경
     (스캐너)과 흰 배경(잎) 모두에서 선이 보입니다.
+    글자의 테두리는 굵기를 키운 글자로 그리지 않고, 글자와 같은 굵기·자리로 그린 글자 모양을 text_halo px
+    넓혀(cv2.dilate) 칠합니다. OpenCV 5.x 의 cv2.putText 는 굵기 2 이상을 모두 같은 굵은 글꼴로 그려서,
+    굵기를 키운 테두리는 색 글자에 덮이거나(글자 굵기 2 이상) 어긋난 검정 글자가 되기(글자 굵기 1) 때문입니다
+    (_draw_text_halo).
 """
 
 import math
@@ -31,6 +43,13 @@ __all__ = [
     "HALO_COLOR",
     "TEXT_COLOR",
     "BANNER_COLOR",
+    "SUSPECT_COLOR",
+    "SUSPECT_FLAG",
+    "SUSPECT_MARK",
+    "BANNER_MAX_LINES",
+    "BANNER_TARGET_HEIGHT_FRACTION",
+    "BANNER_MAX_HEIGHT_FRACTION",
+    "BANNER_MIN_SCALE",
     "CATEGORY_PALETTE",
     "EXCLUDED_TAGS",
     "qa_style",
@@ -52,6 +71,13 @@ EXCLUDED_COLOR = (190, 190, 190)    # 회색 점선: 뺀 물체(가장자리·�
 HALO_COLOR = (0, 0, 0)              # 선과 글자 둘레의 어두운 테두리
 TEXT_COLOR = (255, 255, 255)        # 물체 번호
 BANNER_COLOR = (255, 230, 0)        # 노랑: 그림 전체에 걸린 주의(예: 축척 없음). 왼쪽 위에 씁니다
+SUSPECT_COLOR = BANNER_COLOR        # 노랑: '분리 의심' 물체의 번호와 '?' 표시
+SUSPECT_FLAG = "split_suspect"      # flags 안의 '분리 의심' 표시 이름(pipeline 의 'objects'[i]['flags'])
+SUSPECT_MARK = "?"                  # '분리 의심' 물체의 번호 뒤에 붙이는 글자(번호를 안 쓰면 이것만)
+BANNER_MAX_LINES = 4                # 주의 줄을 이 줄 수까지만 씁니다. 넘치면 마지막 줄을 '...(+N)' 으로
+BANNER_TARGET_HEIGHT_FRACTION = 0.10  # 주의 줄 묶음(위 여백 포함)을 이 높이(영상 높이 비율) 안에 두려고 글자를 줄입니다
+BANNER_MAX_HEIGHT_FRACTION = 0.25   # 줄인 하한 크기에서도 묶음이 이 높이를 넘으면 줄 수를 줄입니다(최소 2줄)
+BANNER_MIN_SCALE = 0.4              # 너비·높이에 맞추려 글자를 줄일 때의 하한(기본 글자 높이에 대한 비율, 10 px 이상)
 # 색 범주 반투명 겹치기의 기본 색(배경 범주를 뺀 범주에 차례로 씁니다).
 CATEGORY_PALETTE = (
     (255, 0, 0),
@@ -69,6 +95,7 @@ EXCLUDED_TAGS = {"edge": "E", "small": "S"}
 _FONT = cv2.FONT_HERSHEY_SIMPLEX
 _FONT_BASE_HEIGHT = cv2.getTextSize("0", _FONT, 1.0, 1)[0][1]   # 글자 크기 1 일 때 숫자 높이(px)
 _ROW_CHUNK = 1 << 22                                            # 줄 묶음 하나의 픽셀 수(큰 영상 메모리용)
+_HALO_KERNELS = {}                                              # 글자 테두리용 원판(반지름별로 한 번만 만듭니다)
 
 
 # ---------------------------------------------------------------------------
@@ -151,6 +178,7 @@ def qa_style(shape, median_diameter=None, line_width=None):
         테두리   = 선 양쪽에 max(1, round(선 굵기 / 2)) px 씩.
         글자 높이 = 물체 지름 × 0.35 를 [10 px, 긴 변 / 25] 안으로(물체가 없으면 긴 변 / 40 을 같은 범위로).
         점선 길이 = max(4, 선 굵기 × 4) px.
+        글자 테두리(text_halo) = max(1, round(글자 높이 / 10)) px. 글자 모양을 이만큼 넓혀 어둡게 칠합니다.
 
     돌려주는 값: {'line': 선 굵기, 'halo': 테두리 두께, 'text_height', 'font_scale', 'text_thickness',
                  'text_halo', 'dash'}
@@ -304,8 +332,64 @@ def _rect_points(x0, y0, x1, y1):
     return np.array(top + right + bottom + left, dtype=np.int64)
 
 
+def _halo_kernel(radius):
+    """반지름 radius px 의 원판(테두리를 넓힐 때 쓰는 구조 요소)."""
+    kernel = _HALO_KERNELS.get(radius)
+    if kernel is None:
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+        _HALO_KERNELS[radius] = kernel
+    return kernel
+
+
+def _draw_text_halo(img, text, org, scale, thick, halo):
+    """글자 둘레의 어두운 테두리(HALO_COLOR)만 그립니다(글자 자체는 그리지 않음). img 를 고칩니다.
+
+    org 는 cv2.putText 의 기준점(글자 줄의 왼쪽 아래)입니다. 글자와 같은 글꼴·크기·굵기·자리로 작은 판에
+    글자 모양을 그리고(LINE_AA 의 0~255 덮임 정도), 이것을 반지름 halo px 의 원판으로 넓힌(cv2.dilate, 이웃
+    최댓값) 값을 불투명도로 HALO_COLOR 를 섞습니다. 그래서 테두리는 글자와 같은 자리에서 글자 둘레로
+    halo px 씩 넓습니다.
+
+    굵기를 키운 cv2.putText 로 테두리를 그리지 않는 까닭: OpenCV 5.x(requirements.txt 의 고정 판 5.1)의
+    cv2.putText 는 굵기 2 이상을 모두 같은 굵은 글꼴로 그립니다. 그래서 굵기를 키운 테두리는 글자 굵기가
+    2 이상이면 색 글자와 픽셀까지 같아 완전히 덮이고, 글자 굵기가 1 이면 글자 폭이 다른 굵은 글꼴로 그려져
+    오른쪽으로 밀린 검정 글자(유령 글자)가 됩니다.
+    """
+    x, y = int(org[0]), int(org[1])
+    (tw, th), base = cv2.getTextSize(text, _FONT, scale, thick)
+    pad = 2 * halo + max(2, th // 4) + 2
+    while True:
+        x0, y0 = x - pad, y - th - pad
+        mask = np.zeros((th + base + 2 * pad, tw + 2 * pad), dtype=np.uint8)
+        cv2.putText(mask, text, (x - x0, y - y0), _FONT, scale, 255, thick, cv2.LINE_AA)
+        # 글자가 판 가장자리(테두리 폭 안)에 닿으면 넓힌 테두리가 판 밖으로 잘리므로 판을 키워 다시 그립니다.
+        e = halo + 1
+        touches = mask[:e].any() or mask[-e:].any() or mask[:, :e].any() or mask[:, -e:].any()
+        if not touches or pad > 4 * (tw + th + base + halo):
+            break
+        pad *= 2
+    ring = cv2.dilate(mask, _halo_kernel(int(halo)))
+    height, width = img.shape[:2]
+    ix0, iy0 = max(0, x0), max(0, y0)
+    ix1, iy1 = min(width, x0 + mask.shape[1]), min(height, y0 + mask.shape[0])
+    if ix0 >= ix1 or iy0 >= iy1:
+        return
+    a = ring[iy0 - y0:iy1 - y0, ix0 - x0:ix1 - x0]
+    sel = a > 0
+    if not sel.any():
+        return
+    part = img[iy0:iy1, ix0:ix1]
+    alpha = a[sel].astype(np.float32)[:, None] / 255.0
+    vals = part[sel].astype(np.float32)
+    dark = np.asarray(HALO_COLOR, dtype=np.float32)[None, :]
+    part[sel] = np.clip(np.rint(vals * (1.0 - alpha) + dark * alpha), 0, 255).astype(np.uint8)
+
+
 def _put_text(img, text, centre, style, color):
-    """centre(x, y)에 글자 가운데를 맞춰 테두리 있는 글자를 씁니다. 영상 밖으로 나가지 않게 옮깁니다."""
+    """centre(x, y)에 글자 가운데를 맞춰 테두리 있는 글자를 씁니다. 영상 밖으로 나가지 않게 옮깁니다.
+
+    테두리는 _draw_text_halo 로 글자 모양을 text_halo px 넓혀 먼저 칠하고, 그 위에 같은 자리·굵기로 색 글자를
+    씁니다.
+    """
     scale = style["font_scale"]
     thick = style["text_thickness"]
     halo = style["text_halo"]
@@ -315,7 +399,7 @@ def _put_text(img, text, centre, style, color):
     y = int(round(centre[1] + th / 2.0))
     x = min(max(x, halo), max(halo, w - tw - halo))
     y = min(max(y, th + halo), max(th + halo, h - base - halo))
-    cv2.putText(img, text, (x, y), _FONT, scale, HALO_COLOR, thick + 2 * halo, cv2.LINE_AA)
+    _draw_text_halo(img, text, (x, y), scale, thick, halo)
     cv2.putText(img, text, (x, y), _FONT, scale, color, thick, cv2.LINE_AA)
 
 
@@ -347,7 +431,10 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
         numbers  : True 이면 물체마다 라벨 번호를 물체 안쪽(경계에서 가장 먼 픽셀)에 씁니다.
         flags    : 주의 표시. pipeline 의 'objects' 목록([{'label': 번호, 'flags': ['split', 'edge']}, ...])
                    또는 {번호: ['split', ...]}. 'split'(분리로 생긴 물체), 'edge'(테두리에 닿음)는 윤곽 색을
-                   OUTLINE_COLORS 의 해당 색으로 바꿉니다. 다른 표시 이름은 무시합니다.
+                   OUTLINE_COLORS 의 해당 색으로 바꿉니다. 'split_suspect'(분리 의심. 예: 세 알·네 알 덩어리
+                   가운데에 따로 남은 쐐기 조각)는 윤곽 색을 바꾸지 않고, 번호 뒤에 '?' 를 붙여 번호와 함께
+                   노랑(SUSPECT_COLOR)으로 씁니다(numbers=False 이면 '?' 만 같은 자리에 씁니다). 의심 물체의
+                   표시는 다른 번호와 주의 줄보다 나중에 써서 가려지지 않게 합니다. 다른 표시 이름은 무시합니다.
         excluded : 뺀 물체. 회색 점선(EXCLUDED_COLOR)으로 그립니다.
                    - pipeline 의 'excluded' 목록([{'reason': 'edge'|'small', 'bbox': [x, y, 너비, 높이]}, ...]):
                      물체의 픽셀은 라벨 영상에 남아 있지 않으므로 경계 상자를 점선 사각형으로 그리고,
@@ -365,8 +452,15 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    영상 긴 변에 맞춥니다(qa_style 의 '물체가 없을 때' 규칙). 한글 글꼴이 없어 영문·숫자·기호
                    (ASCII)만 받습니다. 다른 글자가 있으면 ValueError 입니다. None 이나 빈 목록이면 아무것도
                    쓰지 않습니다(예전과 같은 그림).
+                   줄이 영상 너비를 넘거나 줄 묶음이 영상 높이의 BANNER_TARGET_HEIGHT_FRACTION 을 넘으면 모든
+                   줄의 글자를 함께 줄입니다(기본 높이의 BANNER_MIN_SCALE 배, 10 px 아래로는 줄이지 않음). 그래도
+                   너비를 넘는 줄은 단어 사이(단어가 너무 길면 글자 사이)에서 나눕니다. 나눈 줄까지 세어
+                   BANNER_MAX_LINES 줄(하한 크기에서도 영상 높이의 BANNER_MAX_HEIGHT_FRACTION 에 다 들어가지
+                   않으면 들어가는 줄 수, 최소 2)을 넘으면 앞의 줄들과 마지막 '...(+N)' 줄을 씁니다
+                   (N = 끝까지 보이지 않은 주의 줄 수).
 
-    그리는 순서: 범주 겹치기 → 뺀 물체 점선 → 물체 윤곽(먼저 모든 테두리, 그다음 색 선) → 번호 → 주의 줄.
+    그리는 순서: 범주 겹치기 → 뺀 물체 점선 → 물체 윤곽(먼저 모든 테두리, 그다음 색 선) → 번호 → 주의 줄 →
+    분리 의심 표시(번호 + '?'. 주의 줄 글자에도 가려지지 않게 맨 나중).
     윤곽은 물체의 바깥 경계 픽셀을 잇는 선이고, 선 굵기의 절반쯤이 물체 안팎으로 걸칩니다.
     물체 안의 구멍 둘레는 그리지 않습니다.
 
@@ -444,14 +538,24 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
         if key in groups:
             cv2.drawContours(out, groups[key], -1, OUTLINE_COLORS[key], lw, cv2.LINE_8)
 
-    # 4) 번호
-    if numbers:
-        for k, _, anchor, _ in shapes:
-            _put_text(out, str(k), (anchor[0] + 0.5, anchor[1] + 0.5), style, TEXT_COLOR)
+    # 4) 번호(분리 의심 물체는 6 에서 따로 씁니다)
+    suspects = []
+    for k, _, anchor, _ in shapes:
+        centre = (anchor[0] + 0.5, anchor[1] + 0.5)
+        if SUSPECT_FLAG in marks_by_label.get(k, ()):
+            suspects.append((k, centre))
+        elif numbers:
+            _put_text(out, str(k), centre, style, TEXT_COLOR)
 
-    # 5) 주의 줄(그림 전체에 걸린 주의). 물체 번호보다 나중에 써서 가려지지 않게 합니다.
+    # 5) 주의 줄(그림 전체에 걸린 주의). 보통 물체 번호보다 나중에 써서 가려지지 않게 합니다.
     if banner_lines:
         _draw_banner(out, banner_lines)
+
+    # 6) 분리 의심 표시: 번호 뒤 '?'(번호를 안 쓰면 '?' 만)를 노랑으로 맨 나중에 씁니다. 이웃 번호나 주의 줄
+    #    글자에 가려지지 않게 하려는 것입니다(의심 물체가 주의 줄 자리에 있어도 보입니다).
+    for k, centre in suspects:
+        text = (str(k) + SUSPECT_MARK) if numbers else SUSPECT_MARK
+        _put_text(out, text, centre, style, SUSPECT_COLOR)
     return out
 
 
@@ -472,16 +576,124 @@ def _check_banner(banner):
     return out
 
 
+def _banner_metrics(text_h):
+    """주의 줄 글자 높이 text_h(px)에 따른 글자 크기·굵기·테두리·여백·줄 간격."""
+    scale = text_h / float(_FONT_BASE_HEIGHT)
+    thick = max(1, int(round(text_h / 12.0)))
+    halo = max(1, int(round(text_h / 10.0)))
+    margin = max(4, int(round(text_h * 0.5)))
+    (_, th), _ = cv2.getTextSize("0", _FONT, scale, thick)
+    _, base = cv2.getTextSize("gjpqy", _FONT, scale, thick)     # 아래로 내려가는 글자까지의 깊이
+    pitch = th + base + 2 * halo + margin // 2
+    return {"font_scale": scale, "text_thickness": thick, "text_halo": halo, "margin": margin,
+            "cap_height": th, "pitch": pitch, "text_height": text_h}
+
+
+def _banner_text_width(text, m):
+    """테두리까지 넣은 글자 줄의 너비(px)."""
+    (tw, _), _ = cv2.getTextSize(text, _FONT, m["font_scale"], m["text_thickness"])
+    return tw + 2 * m["text_halo"]
+
+
+def _wrap_banner_line(text, fits):
+    """text 를 fits(조각) 가 참인 조각들로 나눕니다. 단어 사이에서 나누고, 한 단어가 너무 길면 글자 사이에서."""
+    if fits(text):
+        return [text]
+    pieces = []
+    current = ""
+    for word in text.split():
+        candidate = word if not current else current + " " + word
+        if fits(candidate):
+            current = candidate
+            continue
+        if current:
+            pieces.append(current)
+            current = ""
+        if fits(word):
+            current = word
+            continue
+        for ch in word:                      # 한 단어가 한 줄보다 길 때: 글자 사이에서 나눕니다
+            if current and not fits(current + ch):
+                pieces.append(current)
+                current = ""
+            current += ch
+    if current:
+        pieces.append(current)
+    return pieces or [text]
+
+
+def _banner_layout(shape, lines):
+    """주의 줄을 어떤 크기로 어디에 쓸지 정합니다(그리지는 않음).
+
+    규칙
+        1) 기본 글자 높이 h0 는 qa_style(shape, None) 의 text_height(영상 긴 변 / 40 을 [10, 긴 변 / 25] 로).
+        2) 가장 긴 줄이 (영상 너비 - 양쪽 여백)를 넘거나, min(줄 수, BANNER_MAX_LINES) 줄의 묶음(위 여백 포함)이
+           영상 높이 × BANNER_TARGET_HEIGHT_FRACTION 을 넘으면 모든 줄의 글자 높이를 5 % 씩 줄입니다.
+           하한은 max(10 px, h0 × BANNER_MIN_SCALE)(h0 가 그보다 작으면 h0)입니다.
+        3) 그 크기에서도 너비를 넘는 줄은 _wrap_banner_line 으로 나눕니다.
+        4) 나눈 줄까지 센 줄 수가 BANNER_MAX_LINES(영상 높이 × BANNER_MAX_HEIGHT_FRACTION 에 그만큼 들어가지
+           않으면 들어가는 줄 수, 최소 2)를 넘으면 앞 줄들과 마지막 '...(+N)' 줄만 씁니다. N 은 끝까지 보이지
+           않은 주의 줄(입력 줄) 수입니다.
+
+    돌려주는 값: {'lines': [(글자, x, 기준선 y), ...], 'hidden': N, 'font_scale', 'text_thickness',
+                 'text_halo', 'text_height', 'margin', 'pitch'}
+    """
+    height, width = int(shape[0]), int(shape[1])
+    h0 = qa_style((height, width), None, None)["text_height"]
+    h_min = min(h0, max(10.0, h0 * BANNER_MIN_SCALE))
+    n_target = min(len(lines), BANNER_MAX_LINES)
+    room_target = height * BANNER_TARGET_HEIGHT_FRACTION
+    room_h = height * BANNER_MAX_HEIGHT_FRACTION
+
+    def fits(m):
+        avail = width - 2 * m["margin"]
+        if any(_banner_text_width(t, m) > avail for t in lines):
+            return False
+        return m["margin"] + n_target * m["pitch"] <= room_target
+
+    h = h0
+    m = _banner_metrics(h)
+    while h > h_min and not fits(m):
+        h = max(h_min, h * 0.95)
+        m = _banner_metrics(h)
+
+    avail = width - 2 * m["margin"]
+    display = []                                    # (글자, 입력 줄 번호)
+    for i, line in enumerate(lines):
+        for piece in _wrap_banner_line(line, lambda t: _banner_text_width(t, m) <= avail):
+            display.append((piece, i))
+
+    n_fit = int((room_h - m["margin"]) // m["pitch"]) if m["pitch"] > 0 else BANNER_MAX_LINES
+    max_lines = min(BANNER_MAX_LINES, max(2, n_fit))
+    hidden = 0
+    if len(display) > max_lines:
+        kept = display[:max_lines - 1]
+        last = kept[-1][1] if kept else -1
+        last_complete = sum(1 for _, i in display if i == last) == sum(1 for _, i in kept if i == last)
+        shown_entries = last + 1 if last_complete else last
+        hidden = len(lines) - shown_entries
+        display = kept + [("...(+%d)" % hidden, None)]
+
+    placed = []
+    y_top = m["margin"]
+    for text, _ in display:
+        placed.append((text, m["margin"], y_top + m["cap_height"]))
+        y_top += m["pitch"]
+    out = dict(m)
+    out["lines"] = placed
+    out["hidden"] = hidden
+    return out
+
+
 def _draw_banner(img, lines):
-    """왼쪽 위부터 한 줄씩 노랑 글자를 씁니다. 글자 크기는 영상 긴 변에 맞춥니다."""
-    style = qa_style(img.shape, None, None)
-    halo = style["text_halo"]
-    margin = max(4, int(round(style["text_height"] * 0.5)))
-    y = margin
-    for line in lines:
-        (tw, th), base = cv2.getTextSize(line, _FONT, style["font_scale"], style["text_thickness"])
-        _put_text(img, line, (margin + tw / 2.0, y + th / 2.0), style, BANNER_COLOR)
-        y += th + base + 2 * halo + margin // 2
+    """왼쪽 위부터 한 줄씩 노랑 글자를 씁니다. 크기·줄 나눔·줄 수 상한은 _banner_layout 을 따릅니다."""
+    lay = _banner_layout(img.shape, lines)
+    scale, thick, halo = lay["font_scale"], lay["text_thickness"], lay["text_halo"]
+    # 모든 줄의 테두리를 먼저 칠하고 그다음 색 글자를 씁니다(아래 줄의 테두리가 윗줄 글자를 덮지 않게).
+    for text, x, y in lay["lines"]:
+        _draw_text_halo(img, text, (int(x), int(y)), scale, thick, halo)
+    for text, x, y in lay["lines"]:
+        cv2.putText(img, text, (int(x), int(y)), _FONT, scale, BANNER_COLOR, thick, cv2.LINE_AA)
 
 
 def make_preview(rgb, max_side):

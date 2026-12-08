@@ -12,12 +12,16 @@
     2) 사진마다 read_image → read_dpi(있으면 mm/px) → plantimg.pipeline.analyze_image(자동 임계값 Otsu.
        사용자 표본색이 없으므로) → plantimg.qa.draw_qa → <out>/<원본 이름>_QA.jpg(write_image).
        이름이 같고 확장자만 다른 사진(낟알.png, 낟알.tif)은 확장자를 넣어 <원본 이름>_<확장자>_QA.jpg 로
-       씁니다(덮어쓰지 않게). 축척이 없으면 QA 그림 왼쪽 위에 'NO SCALE' 줄을 씁니다(SPEC 11장 주의 표시.
-       한글 글꼴 파일이 아직 없어 영문으로 씁니다).
-    3) 표준 출력과 <out>/phase3_summary.csv(utf-8-sig)에 표를 냅니다.
+       씁니다(덮어쓰지 않게). analyze_image 가 돌려준 경고('warnings')의 banner 줄을 같은 글자는 한 번만
+       QA 그림 왼쪽 위에 씁니다(예: 축척이 없으면 'NO SCALE - values in px'. SPEC 11장 주의 표시. 한글 글꼴
+       파일이 아직 없어 영문으로 씁니다). 'warnings' 가 없는 예전 결과이면 예전처럼 축척이 없을 때만
+       NO_SCALE_BANNER 를 씁니다. 분리 의심 물체는 QA 그림에서 번호 뒤 노란 '?' 로 보입니다.
+    3) 표준 출력과 <out>/phase3_summary.csv(utf-8-sig)에 표를 냅니다. 사진마다 경고의 설명(message)과
+       권고(advice)를 표준 출력에 적습니다.
     4) '이상해 보이는 점' 칸에는 기계적으로 알 수 있는 것만 적습니다(물체 0개, 한 물체가 영상 넓이의 30 % 초과,
-       분리된 물체가 절반 이상, 합성 정답과 개수·넓이가 다름, 자동 임계값의 알림). 고치지 않습니다
-       (docs/PROMPTS.md Phase 3 의 4: 고치는 방법은 사용자가 그림을 본 뒤에 정합니다).
+       분리된 물체가 절반 이상, 합성 정답과 개수·넓이가 다름, 자동 임계값의 알림, analyze_image 경고의 code).
+       고치지 않습니다(docs/PROMPTS.md Phase 3 의 4: 고치는 방법은 사용자가 그림을 본 뒤에 정합니다).
+       이 표는 QA 요약표이며 결과표(개체별 값)가 아닙니다.
 
 레시피
     합성 시범 영상은 정답 파일에 적힌 레시피를 씁니다(현미: 종자 + 붙은 물체 분리 켬, 잎: 잎, 줄기: 줄기 단면).
@@ -47,7 +51,7 @@ sys.path.insert(0, ROOT)
 
 from plantimg.api import read_image, write_image  # noqa: E402
 from plantimg.pipeline import analyze_image  # noqa: E402
-from plantimg.qa import EXCLUDED_TAGS, OUTLINE_COLORS, draw_qa  # noqa: E402
+from plantimg.qa import EXCLUDED_TAGS, OUTLINE_COLORS, SUSPECT_COLOR, SUSPECT_FLAG, SUSPECT_MARK, draw_qa  # noqa: E402
 from plantimg.scale import mm_per_px_from_dpi, read_dpi  # noqa: E402
 
 IMAGE_EXTENSIONS = (".png", ".tif", ".tiff", ".jpg", ".jpeg", ".bmp")
@@ -417,6 +421,48 @@ def _dpi_text(dpi):
 NO_SCALE_BANNER = "NO SCALE - values in px"   # QA 그림의 '축척 없음' 표시(ASCII 만 쓸 수 있음)
 
 
+def banner_lines(res):
+    """analyze_image 결과에서 QA 그림 왼쪽 위에 쓸 주의 줄 목록을 만듭니다. 쓸 줄이 없으면 None.
+
+    - res 에 'warnings' 가 있으면: 경고마다의 'banner' 를 나온 순서대로, 같은 글자는 한 번만 씁니다.
+      banner 가 비었거나 없는 경고는 건너뜁니다. 경고가 없으면(빈 목록) None 입니다.
+    - 'warnings' 가 없는 예전 결과이면: 예전처럼 단위가 'px'(축척 없음)일 때만 [NO_SCALE_BANNER] 입니다.
+    """
+    warnings = res.get("warnings")
+    if warnings is None:
+        return [NO_SCALE_BANNER] if res.get("unit") == "px" else None
+    out = []
+    for w in warnings:
+        text = w.get("banner") if isinstance(w, dict) else None
+        if isinstance(text, str) and text.strip() and text not in out:
+            out.append(text)
+    return out or None
+
+
+def warning_codes(res):
+    """analyze_image 결과의 경고 code 목록(나온 순서, 같은 code 는 한 번). 'warnings' 가 없으면 빈 목록."""
+    out = []
+    for w in res.get("warnings") or ():
+        code = w.get("code") if isinstance(w, dict) else None
+        if code and code not in out:
+            out.append(str(code))
+    return out
+
+
+def warning_text_lines(res):
+    """표준 출력에 사진마다 적을 경고 설명 줄(들여쓰기 포함). 'warnings' 가 없거나 비었으면 빈 목록."""
+    lines = []
+    for w in res.get("warnings") or ():
+        if not isinstance(w, dict):
+            continue
+        kind = "알림" if w.get("level") == "info" else "경고"
+        lines.append("    [%s %s] %s" % (kind, w.get("code", ""), str(w.get("message", "")).strip()))
+        advice = str(w.get("advice") or "").strip()
+        if advice:
+            lines.append("      권고: %s" % advice)
+    return lines
+
+
 def qa_file_names(paths):
     """사진 경로 목록에 대해 겹치지 않는 QA 그림 파일 이름 목록을 돌려줍니다(같은 순서).
 
@@ -467,7 +513,7 @@ def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
     t1 = time.perf_counter()
     res = analyze_image(rgb, auto=True, mm_per_px=scale, recipe=recipe, settings=settings)
     t_analysis = time.perf_counter() - t1
-    banner = [NO_SCALE_BANNER] if res["unit"] == "px" else None
+    banner = banner_lines(res)
     qa = draw_qa(rgb, res["labels"], flags=res["objects"], excluded=res["excluded"], banner=banner)
     if qa_name is None:
         stem = os.path.splitext(os.path.basename(path))[0]
@@ -492,6 +538,9 @@ def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
     if truth and truth.get("n_excluded_edge") is not None and n_ex_edge != truth["n_excluded_edge"]:
         notes.append("가장자리로 뺀 물체가 합성 정답 %d개와 다름(%+d)"
                      % (truth["n_excluded_edge"], n_ex_edge - truth["n_excluded_edge"]))
+    codes = warning_codes(res)
+    if codes:
+        notes.append("경고: %s" % ", ".join(codes))
     odd = odd_points(n, n_split, max(areas) if areas else 0, h * w,
                      object_area_sum=int(sum(areas)), truth=truth, notes=notes)
     row = {
@@ -513,6 +562,10 @@ def process_one(path, out_dir, recipe, settings, truth=None, qa_name=None):
         "threshold": res["auto_info"].get("threshold") if res["auto_info"] else None,
         "object_area_sum": int(sum(areas)),
         "unit": res["unit"],
+        "banner": banner,
+        "warning_codes": codes,
+        "warning_lines": warning_text_lines(res),
+        "split_suspect": sum(1 for o in objects if SUSPECT_FLAG in o.get("flags", ())),
     }
     return row, extra
 
@@ -595,6 +648,8 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
         rows.append(row)
         print("  %s → %s (물체 %s개, %s초)" % (name, os.path.basename(extra["qa_path"]), row["물체 수"],
                                             row["걸린 시간(초)"]), file=stream)
+        for line in extra["warning_lines"]:
+            print(line, file=stream)
 
     csv_path = os.path.join(out_dir, SUMMARY_FILE)
     write_summary_csv(csv_path, rows)
@@ -608,7 +663,12 @@ def run(input_dir=None, out_dir=DEFAULT_OUT, recipe="종자", split=True, stream
           % (OUTLINE_COLORS["normal"], OUTLINE_COLORS["split"], OUTLINE_COLORS["edge"], OUTLINE_COLORS["split+edge"],
              ", ".join("%s = %s" % (v, {"edge": "가장자리", "small": "최소 면적 미만"}[k])
                        for k, v in EXCLUDED_TAGS.items())), file=stream)
-    print("왼쪽 위 노란 글자 '%s' = 축척 없음(값이 px 단위)." % NO_SCALE_BANNER, file=stream)
+    print("번호 뒤 노란 '%s'(노랑 %s 번호) = 분리 의심: 붙은 덩어리를 나눈 뒤 따로 남은 조각일 수 있습니다(예: 세 알·네 알 "
+          "덩어리 가운데의 쐐기 조각). 값은 ImageJ 와 같이 한 물체로 둔 그대로이며, 그림을 보고 판단해 주십시오."
+          % (SUSPECT_MARK, SUSPECT_COLOR), file=stream)
+    print("왼쪽 위 노란 글자 = 그림 전체에 걸린 주의(분석에서 나온 경고). '%s' = 축척 없음(값이 px 단위). "
+          "줄이 많으면 마지막 줄 '...(+N)' 은 그림에 다 쓰지 못한 주의 N 줄이며, 내용은 위의 사진별 경고 설명에 "
+          "있습니다." % NO_SCALE_BANNER, file=stream)
     print("걸린 시간(초) = 읽기부터 QA 그림 저장까지, 분석만(초) = analyze_image(분류·분리·계측).", file=stream)
     print("표: %s" % csv_path, file=stream)
     if failures:
