@@ -1,0 +1,1412 @@
+"""화면 흐름 통합 시험: 실제 서버와 실제 브라우저로 처음부터 끝까지 갑니다(docs/PHASE4_PLAN.md 13장, 15장 10단계).
+
+하는 일
+    1) 합성 사진 셋을 한글·공백·괄호가 든 폴더에 만듭니다(tools/phase4_scenes.py). 실제 사진이 아닙니다.
+    2) 화면 서버를 넷 띄웁니다(python -m plantimg.app --no-browser --port 0 --results <임시 폴더>).
+       첫째는 마우스 흐름, 둘째는 키보드만 쓰는 흐름·잘못된 경로·서버 끄기에 씁니다. 둘째 서버를 끈 뒤에는 흐름 도구가
+       같은 주소에 서버를 다시 띄워, 화면이 스스로 새로 열리고 목록이 비었다고 알리는지 봅니다(그 서버는 도구가 끕니다).
+       셋째는 검증 지적을 다시 보는 흐름입니다: 표의 칸 값·정의 바꾸기·정렬·여러 개 고르기, 캔버스 픽셀(윤곽선 단면,
+       화면 배율 150 %, 거친 단계 타일의 자리), 자로 축척 정하기, 보내지 않은 설정, 내보내는 동안 잠금, 연 뒤에 바뀐 원본,
+       받지 못한 타일.
+       넷째는 사진 두 장(합성 사본)으로 빠진 사진이 있는 내보내기, 두 장이 함께 바뀐 내보내기, 다시 읽은 뒤의 알림을 봅니다.
+    3) node 로 tools/phase4_e2e.js 를 돌립니다(Playwright 의 Chromium). 그 도구는 화면을 움직이고 본 것을 JSON 으로 적습니다.
+    4) 그 JSON 과 결과 폴더를 이 파일에서 확인합니다.
+node 나 Playwright(와 그 Chromium)가 없으면 이 파일의 시험은 건너뜁니다(쓰는 사람의 PC 등).
+환경 변수 PLANTIMG_REQUIRE_BROWSER=1 을 주면 건너뛰지 않고 실패합니다(화면 흐름을 꼭 돌려야 하는 확인 단계에서 씁니다).
+
+기대값의 출처
+    - 물체 수 36(레시피 기본)·40(붙은 물체 분리 켬), 프로그램이 뺀 물체 3: docs/PHASE4_PLAN.md 0장에서 잰 값
+    - 화면 문구: docs/PHASE4_PLAN.md 2.2 와 서버의 글(plantimg.app.session·server·dialogs·paths, plantimg.export)
+    - CSV 값: 같은 사진을 plantimg.api.analyze_image 로 이 파일 안에서 다시 잰 값(완전 일치)
+    - 열 이름: 이 파일 안에 따로 적은 목록(SPEC 11장·PHASE4_PLAN 8장 표)
+    - 표의 칸: 엔진으로 다시 잰 값을 소수 3자리(px 면적은 0자리)로 줄인 글. 화면은 잰 값의 자릿수만 줄여 보입니다
+      (자릿수 3 과 0 은 이 파일에 따로 적은 값이고, 서버 응답 columns[].digits 의 뜻과 같습니다).
+      줄이는 셈은 이 파일의 decimal 계산입니다(JS 의 toFixed 와 같은 규칙: 정확한 값에서 반올림, 반은 올림)
+    - 윤곽선의 굵기: docs/DESIGN.md 2.4(물체 윤곽 = 흰 선 2 px + 바깥 검은 선 1 px, 고른 물체 = 틸블루 3 px + 바깥 흰 선 1 px).
+      색은 화면이 tokens.css 에서 푼 값을 흐름 도구가 읽어 와 견줍니다(이 파일에 색 값을 적지 않습니다)
+
+[폴더 열기]는 실제 탐색기를 열지 않습니다. Linux 에서는 첫째 서버의 PATH 앞에 가짜 xdg-open(받은 경로를 파일에 적기만 함)을
+두고, 둘째 서버의 PATH 에는 xdg-open 이 없게 합니다(서버가 500 'reveal_failed' 를 주고 화면이 그 글을 보이는지 봄).
+그 밖의 운영체제에서는 [폴더 열기]를 누르지 않습니다.
+[파일 열기]는 파일 선택 창이 없는 환경(Windows 가 아니고 tkinter 가 없음)에서만 누릅니다. 창이 있는 PC 에서는 누르지 않습니다.
+
+걸린 시간과 단계별 화면을 남기려면 환경 변수 PLANTIMG_E2E_KEEP 에 폴더를 주십시오(보고 JSON 과 캡처가 그 폴더에 남습니다).
+"""
+
+import csv
+import decimal
+import hashlib
+import importlib.util
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from plantimg.api import analyze_image, read_image, write_image
+from plantimg.scale import mm_per_px_from_dpi, read_resolution
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+E2E_JS = os.path.join(ROOT, "tools", "phase4_e2e.js")
+SCENES_PY = os.path.join(ROOT, "tools", "phase4_scenes.py")
+URL_MARK = "PLANTIMG_URL "
+START_TIMEOUT = 60
+NODE_TIMEOUT = 300
+ON_LINUX = sys.platform.startswith("linux")
+
+# 시트 1 과 CSV 의 열 이름(축척 있음)과 값의 출처(엔진 행의 키, 또는 (분자, 분모)). 구현의 상수를 쓰지 않습니다.
+HEADER_MM = [
+    "영상 이름", "물체 번호", "면적_mm2(Area)",
+    "최대지름_Feret_mm(Feret)", "최소지름_Feret_mm(MinFeret)", "장폭비_Feret",
+    "장축_타원_mm(Major)", "단축_타원_mm(Minor)", "장폭비_타원(AR)",
+    "긴변_사각형_mm", "짧은변_사각형_mm", "장폭비_사각형",
+    "둘레_mm(Perim.)", "원형도(Circ.)", "충실도(Solidity)",
+    "둥글기(Round)", "무게중심X_mm(X)", "무게중심Y_mm(Y)",
+]
+SOURCE = [None, "Label", "Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Major", "Minor", "AR",
+          "RectL", "RectW", ("RectL", "RectW"), "Perim.", "Circ.", "Solidity", "Round", "X", "Y"]
+EXPORT_FILES = ["개체별_결과.xlsx", "개체별_결과_서식.xlsx", "개체별_결과.csv", "분석조건.json"]
+HEAD_MM = ["번호", "면적 mm²", "최대 지름 mm", "최소 지름 mm", "장폭비 Feret", "둘레 mm", "원형도", "충실도", "주의"]
+HEAD_PX = ["번호", "면적 px²", "최대 지름 px", "최소 지름 px", "장폭비 Feret", "둘레 px", "원형도", "충실도", "주의"]
+HEAD_ELLIPSE = ["번호", "면적 mm²", "장축 mm", "단축 mm", "장폭비 타원", "둘레 mm", "원형도", "충실도", "주의"]
+HEAD_RECT = ["번호", "면적 mm²", "긴 변 mm", "짧은 변 mm", "장폭비 사각형", "둘레 mm", "원형도", "충실도", "주의"]
+# 화면 표의 값 칸이 보이는 엔진 값(정의마다): 면적, 길이, 폭, 장폭비, 둘레, 원형도, 충실도
+CELLS = {
+    "Feret": ["Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Perim.", "Circ.", "Solidity"],
+    "타원": ["Area", "Major", "Minor", "AR", "Perim.", "Circ.", "Solidity"],
+    "사각형": ["Area", "RectL", "RectW", ("RectL", "RectW"), "Perim.", "Circ.", "Solidity"],
+}
+DISCONNECTED = "프로그램과 연결이 끊겼습니다. 실행.bat을 두 번 눌러 다시 열어 주십시오."
+DISCONNECTED_LOSS = "내보내지 않은 작업은 다시 열면 남아 있지 않습니다."
+EXPORT_BUSY = "내보내는 중에는 바꿀 수 없습니다. 내보내기가 끝난 뒤에 다시 해 주십시오."
+EXPORT_UNSENT = "아직 분석하지 않은 설정이 있어 내보내지 않았습니다."
+EXPORT_AFTER_ANALYSIS = "고친 값으로 먼저 다시 분석합니다. 끝나면 이어서 내보냅니다."
+REREAD_NOTE = "'%s'가 연 뒤에 바뀌어 새로 읽었습니다. 다시 분석해 주십시오."
+BATCH_NAMES = ["가.png", "나.png"]      # 넷째 흐름이 쓰는 합성 사본 둘(한 폴더)
+BATCH_DPI = 300                       # 넷째 흐름이 둘째 사진에 넣는 dpi
+REQUIRE_BROWSER = "PLANTIMG_REQUIRE_BROWSER"
+ODD_SIZE = (1597, 1099)        # 홀수 크기 합성 사진의 (가로, 세로): 2 와 4 로 나누어떨어지지 않습니다
+
+
+# ---------------------------------------------------------------------------
+# node·Playwright 가 있는지
+# ---------------------------------------------------------------------------
+
+def _node_env():
+    """node 와 전역 Playwright(와 그 Chromium)를 찾습니다. 돌려주는 값: (node 경로, 환경 변수 dict) 또는 (None, 까닭)."""
+    node = shutil.which("node")
+    if not node:
+        return None, "node 가 없습니다"
+    env = dict(os.environ)
+    if not env.get("NODE_PATH"):
+        npm = shutil.which("npm")
+        if npm:
+            try:
+                out = subprocess.run([npm, "root", "-g"], capture_output=True, text=True, timeout=60)
+                if out.returncode == 0 and out.stdout.strip():
+                    env["NODE_PATH"] = out.stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                pass
+    # 브라우저를 실제로 한 번 띄웠다 닫아 봅니다(깔려 있어도 뜨지 않는 PC 가 있습니다).
+    probe = ("let pw; try { pw = require('playwright'); } catch (e) { process.exit(5); }"
+             "pw.chromium.launch().then((b) => b.close()).then(() => process.exit(0), () => process.exit(4));")
+    try:
+        out = subprocess.run([node, "-e", probe], capture_output=True, text=True, timeout=120, env=env, cwd=ROOT)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, "node 를 돌리지 못했습니다(%s)" % e
+    if out.returncode == 5:
+        return None, "Playwright 를 불러오지 못했습니다"
+    if out.returncode != 0:
+        return None, "Playwright 의 Chromium 을 띄우지 못했습니다"
+    return node, env
+
+
+def _no_browser(reason):
+    """node·Playwright 가 없을 때: 보통은 건너뜁니다. PLANTIMG_REQUIRE_BROWSER=1 이면 건너뛰지 않고 실패합니다."""
+    if os.environ.get(REQUIRE_BROWSER) == "1":
+        pytest.fail("화면 흐름 시험을 돌리지 못했습니다: %s. %s=1 이므로 건너뛰지 않습니다." % (reason, REQUIRE_BROWSER))
+    pytest.skip("화면 흐름 시험을 건너뜁니다: %s." % reason)
+
+
+# ---------------------------------------------------------------------------
+# 서버 띄우기
+# ---------------------------------------------------------------------------
+
+class Server:
+    """python -m plantimg.app --no-browser --port 0 --results <폴더> 를 띄우고 주소를 읽습니다."""
+
+    def __init__(self, results, extra_env):
+        env = dict(os.environ)
+        env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
+        env.update(extra_env)
+        self.lines = []
+        self.url = None
+        self._found = threading.Event()
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "plantimg.app", "--no-browser", "--port", "0", "--results", results],
+            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+        if not self._found.wait(START_TIMEOUT) or self.url is None:
+            self.stop()
+            raise RuntimeError("서버가 뜨지 않았습니다: %s" % "".join(self.lines))
+
+    def _read(self):
+        for raw in self.proc.stdout:
+            line = raw.decode("utf-8", "replace")
+            self.lines.append(line)
+            if line.startswith(URL_MARK) and self.url is None:
+                self.url = line[len(URL_MARK):].strip()
+                self._found.set()
+        self._found.set()
+
+    @property
+    def pid(self):
+        return self.proc.pid
+
+    def stop(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(10)
+        self._reader.join(5)
+
+
+def _answers(url):
+    """그 주소의 서버가 살아 있는지(GET /api/ping 이 200 인지)."""
+    try:
+        with urllib.request.urlopen(url + "api/ping", timeout=3) as response:
+            return response.status == 200
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+
+def _stop_left_server(url, pid_file):
+    """흐름 도구가 다시 띄운 서버가 남아 있으면 끕니다(도구가 도중에 죽었을 때의 뒷정리). 돌려주는 값: 남아 있었는지.
+
+    그 주소가 아직 답할 때만 pid 파일에 적힌 프로세스를 끕니다(이미 끝난 번호를 다른 프로세스가 쓰고 있을 수 있습니다)."""
+    if not os.path.isfile(pid_file) or not _answers(url):
+        return False
+    try:
+        with open(pid_file, encoding="utf-8") as f:
+            os.kill(int(f.read().strip()), signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    return True
+
+
+def _folder_state(folder):
+    """폴더 안 모든 파일의 (상대 경로, 크기, 수정 시각 ns, SHA-256). 원본이 그대로인지 견줍니다."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(folder):
+        for name in sorted(dirnames):
+            p = os.path.join(dirpath, name)
+            out.append((os.path.relpath(p, folder), -1, os.stat(p).st_mtime_ns, ""))
+        for name in sorted(filenames):
+            p = os.path.join(dirpath, name)
+            st = os.stat(p)
+            with open(p, "rb") as f:
+                digest = hashlib.sha256(f.read()).hexdigest()
+            out.append((os.path.relpath(p, folder), st.st_size, st.st_mtime_ns, digest))
+    return sorted(out)
+
+
+def _fake_opener(folder, log_name):
+    """받은 경로를 log 파일에 한 줄 적기만 하는 가짜 xdg-open 을 folder 에 만듭니다."""
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "xdg-open")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write('#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$' + log_name + '"\n')
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return folder
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory):
+    """흐름을 한 번 돌리고 본 것을 모아 돌려줍니다. 이 파일의 시험이 모두 이 결과를 봅니다."""
+    node, env = _node_env()
+    if node is None:
+        _no_browser(env)
+    base = str(tmp_path_factory.mktemp("화면 흐름 (합성)"))
+    keep = os.environ.get("PLANTIMG_E2E_KEEP")
+    out_dir = os.path.abspath(keep) if keep else os.path.join(base, "보고")
+    os.makedirs(out_dir, exist_ok=True)
+
+    made = subprocess.run([sys.executable, SCENES_PY, os.path.join(base, "사진")], capture_output=True, cwd=ROOT,
+                          env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8"), timeout=120)
+    assert made.returncode == 0, made.stderr.decode("utf-8", "replace")
+    scenes = json.loads(made.stdout.decode("utf-8").strip().splitlines()[-1])
+    folders = [scenes["seed_folder"], scenes["noscale_folder"], scenes["suspect_folder"]]
+    before = {f: _folder_state(f) for f in folders}
+
+    # 셋째 흐름이 쓰는 합성 사진 둘: 열어 둔 뒤 덮어쓸 사본(원본 폴더의 사진은 건드리지 않습니다)과,
+    # 가로·세로가 4 의 배수가 아닌 조각(거친 단계 타일이 제자리에 그려지는지 봅니다).
+    changing = os.path.join(base, "바뀌는 사진 (합성)", "현미 바뀜.png")
+    os.makedirs(os.path.dirname(changing))
+    shutil.copyfile(scenes["seed"], changing)
+    odd = os.path.join(base, "홀수 크기 (합성)", "현미 홀수.png")
+    os.makedirs(os.path.dirname(odd))
+    write_image(odd, read_image(scenes["seed"])[:ODD_SIZE[1], :ODD_SIZE[0]].copy())
+    # 사진이 아닌 내용이 든 .png(읽지 못하는 사진): 열 수 있는 사진이 없을 때의 화면을 봅니다
+    broken = os.path.join(base, "깨진 사진 (합성)", "깨짐.png")
+    os.makedirs(os.path.dirname(broken))
+    with open(broken, "wb") as f:
+        f.write("이것은 PNG 가 아닙니다(시험).".encode("utf-8"))
+
+    # 넷째 흐름이 쓰는 합성 사본 둘(한 폴더). 흐름 도중에 둘 다 다른 합성 사진으로 덮어씁니다.
+    batch_folder = os.path.join(base, "두 장 (합성)")
+    os.makedirs(batch_folder)
+    batch_files = [os.path.join(batch_folder, name) for name in BATCH_NAMES]
+    for target in batch_files:
+        shutil.copyfile(scenes["seed"], target)
+
+    results_main = os.path.join(base, "결과 (첫째)")
+    results_second = os.path.join(base, "결과 (둘째)")
+    results_detail = os.path.join(base, "결과 (셋째)")
+    results_batch = os.path.join(base, "결과 (넷째)")
+    restart_pid_file = os.path.join(out_dir, "restarted.pid")
+    if os.path.isfile(restart_pid_file):
+        os.remove(restart_pid_file)
+    reveal_log = os.path.join(base, "reveal.log")
+    env_main, env_second = {}, {}
+    reveal_main = reveal_second = "skip"
+    if ON_LINUX:
+        fake = _fake_opener(os.path.join(base, "bin"), "PLANTIMG_E2E_REVEAL_LOG")
+        empty = os.path.join(base, "empty-bin")
+        os.makedirs(empty, exist_ok=True)
+        env_main = {"PATH": fake + os.pathsep + os.environ.get("PATH", ""), "PLANTIMG_E2E_REVEAL_LOG": reveal_log}
+        env_second = {"PATH": empty}
+        reveal_main, reveal_second = "opens", "fails"
+    no_dialog = sys.platform != "win32" and importlib.util.find_spec("tkinter") is None
+
+    servers = []
+    second_url = None
+    restart_left = False
+    try:
+        main = Server(results_main, env_main)
+        servers.append(main)
+        second = Server(results_second, env_second)
+        servers.append(second)
+        second_url = second.url
+        detail = Server(results_detail, {})
+        servers.append(detail)
+        batch = Server(results_batch, {})
+        servers.append(batch)
+        config = {
+            "main": {"url": main.url},
+            "second": {"url": second.url, "pid": second.pid},
+            "detail": {"url": detail.url},
+            "batch": {"url": batch.url, "folder": batch_folder, "first": batch_files[0], "second": batch_files[1]},
+            # 둘째 서버를 끈 뒤 같은 주소에 다시 띄울 때 쓸 것(흐름 도구가 띄우고 끕니다)
+            "restart": {"python": sys.executable, "results": results_second, "env": env_second,
+                        "pid_file": restart_pid_file},
+            "changing": changing,
+            "replace_with": scenes["noscale"],
+            "odd": odd,
+            "broken": broken,
+            "scenes": scenes,
+            "reveal_main": reveal_main,
+            "reveal_second": reveal_second,
+            "dialog": "none" if no_dialog else "skip",
+            "bad_path": os.path.join(base, "없는 폴더 (합성)", "없음.png"),
+            "shots": os.path.join(out_dir, "shots") if keep else None,
+        }
+        config_path = os.path.join(out_dir, "config.json")
+        report_path = os.path.join(out_dir, "report.json")
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False, indent=1)
+        started = time.monotonic()
+        done = subprocess.run([node, E2E_JS, "--config", config_path, "--report", report_path], cwd=ROOT, env=env,
+                              capture_output=True, timeout=NODE_TIMEOUT)
+        seconds = time.monotonic() - started
+        assert os.path.isfile(report_path), "보고 파일이 없습니다: %s" % done.stderr.decode("utf-8", "replace")
+        with open(report_path, encoding="utf-8") as f:
+            report = json.load(f)
+        second_exit = second.proc.poll()
+    finally:
+        for server in servers:
+            server.stop()
+        if second_url:
+            restart_left = _stop_left_server(second_url, restart_pid_file)
+    after = {f: _folder_state(f) for f in folders}
+    revealed = []
+    if os.path.isfile(reveal_log):
+        with open(reveal_log, encoding="utf-8") as f:
+            revealed = [line.rstrip("\n") for line in f if line.strip()]
+    return {"report": report, "steps": report["steps"], "scenes": scenes, "config": config, "seconds": seconds,
+            "node_exit": done.returncode, "node_stderr": done.stderr.decode("utf-8", "replace"),
+            "before": before, "after": after, "results_main": results_main, "results_second": results_second,
+            "results_detail": results_detail, "results_batch": results_batch, "revealed": revealed,
+            "second_exit": second_exit, "base": base, "restart_left": restart_left}
+
+
+@pytest.fixture(scope="module")
+def engine(run):
+    """같은 사진을 엔진으로 다시 잰 값(화면을 거치지 않음)."""
+    path = run["scenes"]["seed"]
+    rgb = read_image(path)
+    mm = mm_per_px_from_dpi(read_resolution(path)["dpi"])
+    return {
+        "mm": mm,
+        "rgb": rgb,
+        "otsu": analyze_image(rgb, auto=True, mm_per_px=mm, recipe="종자"),
+        "triangle": analyze_image(rgb, auto={"method": "triangle"}, mm_per_px=mm, recipe="종자"),
+        "split": analyze_image(rgb, auto=True, mm_per_px=mm, recipe="종자", settings={"split": True}),
+        "px": analyze_image(read_image(run["scenes"]["noscale"]), auto=True, mm_per_px=None, recipe="종자"),
+        # 넷째 흐름: 둘째 사진에 넣은 300 dpi 로 다시 잰 값
+        "dpi300": analyze_image(rgb, auto=True, mm_per_px=mm_per_px_from_dpi(BATCH_DPI), recipe="종자"),
+    }
+
+
+def step(run, name):
+    """그 단계에서 본 것. 흐름이 그 단계까지 가지 못했으면 멈춘 곳과 까닭을 보이며 실패합니다."""
+    if name not in run["steps"]:
+        pytest.fail("흐름이 '%s' 단계까지 가지 못했습니다. 멈춘 곳: %s\n%s"
+                    % (name, json.dumps(run["report"]["error"], ensure_ascii=False, indent=1), run["node_stderr"]))
+    return run["steps"][name]
+
+
+def errors(snap):
+    return [n for n in snap["notices"] if n["error"]]
+
+
+def shown(value, digits):
+    """화면 표가 보이는 글: 값을 소수 digits 자리로 줄입니다(정확한 값에서 반올림, 반은 올림. JS 의 toFixed 와 같습니다)."""
+    step_ = decimal.Decimal(1).scaleb(-digits)
+    return str(decimal.Decimal(value).quantize(step_, rounding=decimal.ROUND_HALF_UP))
+
+
+def want_cells(rows, definition, area_digits=3):
+    """엔진 행 → 화면 표의 칸(번호, 값 7칸). 장폭비 Feret·사각형은 표의 두 값으로 나눈 값입니다(CSV 와 같은 계산)."""
+    out = []
+    for row in rows:
+        line = [str(row["Label"])]
+        for i, source in enumerate(CELLS[definition]):
+            value = row[source[0]] / row[source[1]] if isinstance(source, tuple) else row[source]
+            line.append(shown(value, area_digits if i == 0 else 3))
+        out.append(line)
+    return out
+
+
+def value_cells(snap):
+    """화면에서 읽은 표의 칸에서 마지막 '주의' 칸을 뺀 것."""
+    return [line[:-1] for line in snap["cells"]]
+
+
+# ---------------------------------------------------------------------------
+# 흐름 전체
+# ---------------------------------------------------------------------------
+
+def test_두_흐름이_끝까지_갔다(run):
+    report = run["report"]
+    assert report["error"] is None, json.dumps(report["error"], ensure_ascii=False, indent=1)
+    assert report["done"] == ["main", "second", "detail", "batch"], "넷째 흐름(사진 두 장)까지 끝나야 합니다"
+    assert run["node_exit"] == 0, run["node_stderr"]
+
+
+def test_콘솔_오류와_실패한_요청이_없다(run):
+    """미리 알린 것(없는 경로 404, 창 없음 503, 폴더 열기 500, 서버를 끈 뒤의 요청) 말고는 하나도 없어야 합니다."""
+    step(run, "narrow")
+    main = run["report"]["watch"]["main"]
+    assert main["unexpected"] == []
+    assert main["pending"] == []
+    if run["config"]["reveal_main"] != "fails":
+        assert main["expected"] == [], "첫째 흐름에는 400 이상 응답이 없어야 합니다"
+    second = step(run, "server_down")["watchBeforeKill"]
+    assert second["unexpected"] == []
+    assert second["pending"] == []
+    assert run["report"]["watch"]["second"]["unexpected"] == []
+    # 셋째 흐름: 다른 창이 다른 사진을 연 뒤의 타일 409 만 기대한 것입니다(P-04)
+    detail = run["report"]["watch"]["detail"]
+    assert detail["unexpected"] == []
+    assert detail["pending"] == []
+    refused = [item["text"] for item in detail["expected"] if item["kind"] == "http"]
+    assert refused and all(re.match(r"409 GET /api/images/[^/]+/tiles/\d+/\d+_\d+\.jpg", text) for text in refused)
+    # 넷째 흐름: 400 이상 응답이 하나도 없습니다(바뀐 사진 때문에 막힌 내보내기는 작업의 오류로 옵니다)
+    batch = run["report"]["watch"]["batch"]
+    assert batch["unexpected"] == [] and batch["pending"] == [] and batch["expected"] == []
+    kinds = sorted(set(item["text"] for item in second["expected"] if item["kind"] == "http"))
+    want = ["404 POST /api/open"]
+    if run["config"]["dialog"] == "none":
+        want.append("503 POST /api/dialog")
+    if run["config"]["reveal_second"] == "fails":
+        want.append("500 POST /api/reveal")
+    assert kinds == sorted(want)
+
+
+def test_상태를_바꾸는_요청에는_모두_토큰_머리글이_붙는다(run):
+    """P-07: 화면이 보낸 POST·PUT 요청을 브라우저에서 지켜봅니다. 토큰 머리글(X-Plantimg-Token) 없이 나간 것이 없어야 합니다."""
+    step(run, "server_down")
+    for name in ("main", "second", "detail", "batch"):
+        watch = run["report"]["watch"][name]
+        assert watch["noToken"] == [], name
+        assert watch["withToken"] >= 5, (name, watch["withToken"])      # 열기·읽기·분석·편집·내보내기를 실제로 지켜봤는지
+
+
+def test_이_PC_밖으로_나가는_요청이_없다(run):
+    step(run, "server_down")
+    for name in ("main", "second", "detail", "batch"):
+        watch = run["report"]["watch"][name]
+        assert watch["external"] == [], name
+        assert watch["requests"] > 20, name          # 요청을 실제로 지켜봤는지
+
+
+# ---------------------------------------------------------------------------
+# (가) 빈 화면 → 경로 붙여넣기 → 사진 → 분석
+# ---------------------------------------------------------------------------
+
+def test_가_빈_화면은_할_일_한_문장과_채운_버튼_하나(run):
+    s = step(run, "empty")
+    assert s["view"] == "empty"
+    assert s["emptyTitle"] == "사진 파일이나 폴더를 열어 주십시오."
+    assert s["primary"] == ["empty-open-files-button"]
+    assert s["audit"]["filledButtons"] == ["empty-open-files-button"]
+    assert s["files"] == [] and s["notices"] == []
+
+
+def test_가_경로를_붙여_넣으면_사진이_보이고_채운_버튼은_분석(run):
+    s = step(run, "opened")
+    assert [f["name"] for f in s["files"]] == ["현미 600dpi.png"]
+    assert s["files"][0]["current"] is True and s["status"] == "ready"
+    assert len(s["tiles"]) >= 1 and set(s["tiles"]) == {200}, "타일 요청이 모두 200 이어야 합니다"
+    assert s["zoom"] is not None and 0 < s["zoom"] <= 1
+    assert s["chip"] == "축척 600 dpi · 0.04233 mm/px"
+    # 출처는 짧게 적고, 파일에 적힌 원래 값은 접힌 줄에 둡니다(D-09)
+    assert s["scaleSource"] == "출처: 파일" and s["scaleFileLine"] == "파일에 적힌 값: 599.9988 dpi"
+    assert s["tableMessage"] == "분석을 눌러 주십시오."
+    assert s["primary"] == ["analyze-button"] and s["audit"]["filledButtons"] == ["analyze-button"]
+    assert s["notices"] == []
+
+
+def test_가_분석하면_표_36행과_축척_글과_채운_버튼은_내보내기(run):
+    s = step(run, "analyzed")
+    assert s["status"] == "analyzed" and s["rowCount"] == 36 and s["app"]["rows"] == 36
+    assert s["order"] == list(range(1, 37))
+    assert s["head"] == HEAD_MM
+    assert s["chip"] == "축척 600 dpi · 0.04233 mm/px"
+    assert s["primary"] == ["export-button"] and s["audit"]["filledButtons"] == ["export-button"]
+    assert s["summary"].startswith("개수 36 평균 최대 지름(Feret) ")
+    assert "프로그램이 뺀 물체 3" in s["summary"] and "내가 뺀 물체 0" in s["summary"]
+    assert s["tableMessage"] == "" and s["notices"] == []
+    assert s["undoTitle"] == "분석 되돌리기" and s["undoDisabled"] is False
+    assert s["liveStatus"] == "분석이 끝났습니다. 물체 36개입니다.", "분석이 끝난 것을 화면 낭독기에도 알립니다(U-06)"
+
+
+# ---------------------------------------------------------------------------
+# (나) 사진의 물체 ↔ 표의 행
+# ---------------------------------------------------------------------------
+
+def test_나_사진에서_물체를_누르면_표의_그_행이_골라진다(run):
+    s = step(run, "photo_click")
+    assert s["selectedRows"] == [s["clicked"]] == [7]
+    assert s["viewerSelection"] == [7] and s["app"]["selection"] == [7]
+    assert s["tableCount"] == "물체 36개 · 고른 물체 1개"
+
+
+def test_나_표에서_행을_고르면_사진의_고른_물체가_바뀌고_화살표로_옮긴다(run):
+    s = step(run, "row_click")
+    assert s["selectedRows"] == [12] and s["viewerSelection"] == [12] and s["focus"] == "object-table"
+    down = step(run, "arrow_down")
+    assert down["selectedRows"] == [13] and down["viewerSelection"] == [13]
+    up = step(run, "arrow_up")
+    assert up["selectedRows"] == [11] and up["viewerSelection"] == [11]
+
+
+# ---------------------------------------------------------------------------
+# (다) 빼기 → 되돌리기 → 다시 하기
+# ---------------------------------------------------------------------------
+
+def test_다_Delete_로_빼고_CtrlZ_로_되돌리고_CtrlY_로_다시_한다(run):
+    d = step(run, "delete")
+    assert d["excludedRows"] == [11] and d["notes"] == [[11, "뺌"]]
+    assert d["rowCount"] == 36, "뺀 물체의 행은 지우지 않고 회색으로 둡니다"
+    assert d["summary"].startswith("개수 35 ") and "내가 뺀 물체 1" in d["summary"]
+    assert d["undoTitle"] == "11번 빼기 되돌리기"           # 서버의 글(undo_text) + ' 되돌리기'
+    u = step(run, "undo")
+    assert u["excludedRows"] == [] and u["summary"].startswith("개수 36 ") and "내가 뺀 물체 0" in u["summary"]
+    assert u["redoTitle"] == "11번 빼기 다시 하기" and u["redoDisabled"] is False
+    assert u["toast"] == "되돌렸습니다(11번 빼기)."
+    r = step(run, "redo")
+    assert r["excludedRows"] == [11] and r["summary"].startswith("개수 35 ")
+    assert r["redoDisabled"] is True and r["undoTitle"] == "11번 빼기 되돌리기"
+
+
+# ---------------------------------------------------------------------------
+# (라) 설정을 바꿔 다시 분석
+# ---------------------------------------------------------------------------
+
+def test_라_라벨이_같으면_뺀_물체를_그대로_둔다(run):
+    """임계값 방법을 Triangle 로 바꿔도 이 장면의 라벨은 Otsu 와 픽셀까지 같습니다(이 파일의 다른 시험이 엔진으로 확인)."""
+    s = step(run, "same_labels")
+    assert s["method"] == "triangle" and s["rowCount"] == 36
+    assert s["excludedRows"] == [11] and s["summary"].startswith("개수 35 ")
+    assert s["undoTitle"] == "다시 분석 되돌리기"
+    assert [n for n in s["notices"] if "풀렸습니다" in n["text"]] == []
+    back = step(run, "same_labels_undo")
+    assert back["method"] == "otsu" and back["excludedRows"] == [11] and back["rowCount"] == 36
+
+
+def test_라_붙은_물체_분리를_켜면_40행이고_뺀_물체가_풀렸다고_알린다(run):
+    s = step(run, "split")
+    assert s["split"] == "true" and s["rowCount"] == 40 and s["order"] == list(range(1, 41))
+    assert s["excludedRows"] == [] and s["summary"].startswith("개수 40 ") and "내가 뺀 물체 0" in s["summary"]
+    released = "다시 분석해 뺀 물체 1개가 풀렸습니다. Ctrl+Z로 되돌릴 수 있습니다."
+    assert s["toast"] == released
+    assert [n["text"] for n in s["notices"]] == ["알림 " + released]
+    marks = [note for _label, note in s["notes"]]
+    assert len(marks) == 7 and set(marks) == {"! 분리로 생김"}, "분리로 생긴 물체 7개에 '!' 가 붙습니다(계획 0장)"
+
+
+def test_라_CtrlZ_로_앞_결과와_뺀_물체가_돌아온다(run):
+    s = step(run, "split_undo")
+    assert s["split"] == "false" and s["method"] == "otsu" and s["rowCount"] == 36
+    assert s["excludedRows"] == [11] and s["summary"].startswith("개수 35 ")
+    assert s["toast"] == "되돌렸습니다(다시 분석)."
+    assert s["redoTitle"] == "다시 분석 다시 하기"
+    assert s["notices"] == [], "되돌린 뒤에는 '뺀 물체가 풀렸습니다' 알림이 남지 않아야 합니다"
+
+
+def test_라_이_장면에서_Triangle_과_Otsu_의_라벨은_같고_분리를_켜면_다르다(engine):
+    import numpy as np
+    assert engine["otsu"]["auto_info"]["method"] == "otsu" and engine["triangle"]["auto_info"]["method"] == "triangle"
+    assert engine["otsu"]["auto_info"]["threshold"] != engine["triangle"]["auto_info"]["threshold"], "임계값은 다릅니다"
+    assert np.array_equal(engine["otsu"]["labels"], engine["triangle"]["labels"])
+    assert len(engine["split"]["rows"]) == 40 and len(engine["otsu"]["rows"]) == 36
+
+
+# ---------------------------------------------------------------------------
+# (마) 내보내기
+# ---------------------------------------------------------------------------
+
+def test_마_내보내면_알림과_마지막_내보내기_줄이_보인다(run):
+    s = step(run, "export")
+    assert s["toast"] == "사진 1장, 물체 35개를 내보냈습니다.", "몇 장 몇 개가 나갔는지 함께 알립니다(U-03)"
+    assert s["exportName"].endswith("_종자_형태") and s["exportCount"] == "사진 1장 · 물체 35개 · 파일 5개"
+    assert s["focus"] == "reveal-button", "내보낸 뒤 초점은 [폴더 열기]로 갑니다(U-05)"
+    assert os.path.dirname(s["exportPath"]) == run["results_main"]
+    assert os.path.basename(s["exportPath"]) == s["exportName"]
+    assert s["revealShown"] is True and errors(s) == []
+    later = step(run, "noscale_analyzed")
+    assert later["toast"] == "", "잠깐 알림은 3초 뒤 사라집니다"
+    assert later["exportName"] == s["exportName"] and later["revealShown"] is True, "마지막 내보내기 줄은 남습니다"
+
+
+def test_마_폴더_열기는_서버가_만든_결과_폴더를_연다(run):
+    if run["config"]["reveal_main"] != "opens":
+        pytest.skip("이 운영체제에서는 실제 탐색기가 열리므로 누르지 않았습니다.")
+    s = step(run, "reveal")
+    assert errors(s) == []
+    assert run["revealed"] == [step(run, "export")["exportPath"]], "가짜 xdg-open 이 받은 경로"
+
+
+def test_마_결과_폴더에_파일_다섯_종류가_있다(run):
+    folder = step(run, "export")["exportPath"]
+    listed = []
+    for dirpath, _dirs, files in os.walk(folder):
+        listed += [os.path.relpath(os.path.join(dirpath, name), folder).replace(os.sep, "/") for name in files]
+    assert sorted(listed) == sorted(EXPORT_FILES + ["QA/현미 600dpi_QA.jpg"])
+    qa = read_image(os.path.join(folder, "QA", "현미 600dpi_QA.jpg"))
+    assert qa.shape[1] == 1600 and qa.shape[0] >= 1100 and qa.shape[2] == 3
+    with open(os.path.join(folder, "분석조건.json"), encoding="utf-8") as f:
+        cond = json.load(f)
+    image = cond["images"][0]
+    assert image["name"] == "현미 600dpi.png" and image["user_excluded"] == [11] and image["n_rows"] == 35
+    assert image["threshold"]["method"] == "otsu" and image["settings"]["split"] is False
+    assert image["folder"] == run["scenes"]["seed_folder"]
+
+
+def test_마_CSV_의_행과_값이_엔진으로_다시_잰_값과_완전히_같다(run, engine):
+    folder = step(run, "export")["exportPath"]
+    path = os.path.join(folder, "개체별_결과.csv")
+    with open(path, "rb") as f:
+        raw = f.read()
+    assert raw[:3] == b"\xef\xbb\xbf", "엑셀에서 한글이 깨지지 않게 utf-8-sig 로 씁니다"
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        table = list(csv.reader(f))
+    assert table[0] == HEADER_MM
+    want_rows = [row for row in engine["otsu"]["rows"] if row["Label"] != 11]
+    assert len(table) - 1 == len(want_rows) == 35
+    assert [int(line[1]) for line in table[1:]] == [row["Label"] for row in want_rows], "뺀 11번이 빠지고 번호는 그대로"
+    for line, row in zip(table[1:], want_rows):
+        assert line[0] == "현미 600dpi.png"
+        for cell, source in zip(line[2:], SOURCE[2:]):
+            want = row[source[0]] / row[source[1]] if isinstance(source, tuple) else row[source]
+            assert float(cell) == want, (row["Label"], source, cell, want)
+
+
+def test_마_원본_폴더는_바이트와_시각까지_그대로다(run):
+    step(run, "server_down")
+    for folder, before in run["before"].items():
+        assert run["after"][folder] == before, folder
+        assert len(before) == 1, "원본 폴더에는 사진 한 장만 있어야 합니다(결과·임시 파일이 생기지 않음)"
+
+
+# ---------------------------------------------------------------------------
+# (바) 축척 없는 사진
+# ---------------------------------------------------------------------------
+
+def test_바_축척_없는_사진은_주의와_px_머리글로_보인다(run):
+    opened = step(run, "noscale_opened")
+    assert opened["chip"] == "주의 축척 없음 · px 단위"
+    assert [f["name"] for f in opened["files"]] == ["현미 600dpi.png", "현미 축척없음.png"]
+    assert opened["primary"] == ["analyze-button"]
+    assert any("축척 없음: 길이·면적이 px 단위입니다" in t for t in opened["scaleNotices"])
+    s = step(run, "noscale_analyzed")
+    assert s["rowCount"] == 36 and s["head"] == HEAD_PX
+    assert s["chip"] == "주의 축척 없음 · px 단위"
+    assert "평균 최대 지름(Feret)" in s["summary"] and " px " in s["summary"] and " mm" not in s["summary"]
+
+
+def test_바_mm_사진과_함께_내보내면_막히고_서버의_글이_보인다(run):
+    s = step(run, "export_mixed")
+    found = [n for n in errors(s) if n["source"] == "export"]
+    assert len(found) == 1
+    assert "'현미 축척없음.png'에 축척이 없어 mm 표에 넣을 수 없습니다." in found[0]["text"]
+    assert "이 사진의 축척을 정해 주십시오." in found[0]["text"]
+    assert found[0]["text"].count("현미 축척없음.png") == 1, "글에 이미 있는 파일 이름을 아래에 한 번 더 적지 않습니다(D-09)"
+    assert "내보냈습니다." not in s["toast"]
+    assert s["exportName"] == step(run, "export")["exportName"], "막힌 내보내기는 마지막 내보내기 줄을 바꾸지 않습니다"
+    assert len(os.listdir(run["results_main"])) == 1, "막힌 내보내기는 결과 폴더를 만들지 않습니다"
+
+
+def test_바_dpi_를_넣으면_mm_로_바뀌고_다시_분석된다(run):
+    s = step(run, "dpi_applied")
+    assert s["chip"] == "축척 600 dpi · 0.04233 mm/px"
+    assert s["status"] == "analyzed" and s["rowCount"] == 36 and s["head"] == HEAD_MM
+    assert s["undoTitle"] == "축척 바꾸기 되돌리기"
+    assert " mm" in s["summary"] and " px " not in s["summary"]
+    assert s["scaleValue"] == "600 dpi · 0.04233 mm/px" and s["scaleError"] == ""
+    assert s["focus"] == "dpi-input", "dpi 칸에서 Enter 를 눌러도 초점이 그 칸에 남습니다(U-05)"
+
+
+# ---------------------------------------------------------------------------
+# (자) 분리 의심 '?'
+# ---------------------------------------------------------------------------
+
+def test_자_분리_의심은_표의_주의_칸과_인스펙터_주의에_보인다(run):
+    s = step(run, "suspect")
+    assert s["rowCount"] == 5 and s["split"] == "true"
+    notes = dict((label, note) for label, note in s["notes"])
+    assert s["marked"] in notes and notes[s["marked"]] == "? 분리로 생김, 분리 의심"
+    assert sorted(note for label, note in notes.items() if label != s["marked"]) == ["! 분리로 생김"] * 3
+    found = [n for n in s["notices"] if n["code"] == "split_suspect"]
+    assert len(found) == 1 and found[0]["kind"] == "주의" and found[0]["error"] is False
+    assert found[0]["text"].startswith("주의 분리 조각 1개는 낟알이 아닐 수 있습니다(번호 옆 ?)")
+    # 권고는 화면에서 할 수 있는 일입니다(D-04). 화면에 없는 'QA 그림'을 보라고 하지 않습니다.
+    assert "사진에서 번호 옆 ? 물체를 확인해 주십시오. 낟알이 아니면 빼 주십시오." in found[0]["text"]
+    assert "QA" not in found[0]["text"]
+    assert s["selectedRows"] == [s["marked"]] == s["viewerSelection"]
+
+
+# ---------------------------------------------------------------------------
+# (사) 키보드만으로
+# ---------------------------------------------------------------------------
+
+def test_사_키보드만으로_열고_분석한다(run):
+    opened = step(run, "kb_opened")
+    assert opened["tabs"][-1] == "empty-path-input"
+    assert opened["status"] == "ready" and opened["focus"] == "scale-chip"
+    analyzed = step(run, "kb_analyzed")
+    assert analyzed["tabs"][-1] == "analyze-button"
+    assert len(analyzed["tabs"]) <= 3, "축척 확인 뒤 Tab 몇 번으로 [분석]에 닿아야 합니다"
+    assert analyzed["rowCount"] == 36 and analyzed["focus"] == "object-table"
+
+
+def test_사_초점은_2px_틸블루_링으로_보인다(run):
+    for name in ("kb_opened", "kb_analyzed"):
+        ring = step(run, name)["ring"]
+        assert ring["style"] == "solid" and ring["width"] == "2px" and ring["offset"] == "2px", (name, ring)
+        assert ring["isAccent"] is True, (name, ring)
+
+
+def test_사_키보드만으로_빼고_되돌리고_내보낸다(run):
+    cursor = step(run, "kb_cursor")
+    assert cursor["selectedRows"] == [3] and cursor["viewerSelection"] == [3]
+    deleted = step(run, "kb_delete")
+    assert deleted["excludedRows"] == [3] and deleted["summary"].startswith("개수 35 ")
+    undone = step(run, "kb_undo")
+    assert undone["excludedRows"] == [] and undone["summary"].startswith("개수 36 ")
+    redone = step(run, "kb_redo")
+    assert redone["excludedRows"] == [3] and redone["summary"].startswith("개수 35 ")
+    exported = step(run, "kb_export")
+    assert exported["tabs"][-1] == "export-button" and exported["toast"] == "사진 1장, 물체 35개를 내보냈습니다."
+    assert exported["focus"] == "reveal-button", "내보내는 동안 잠긴 버튼에서 초점이 사라지지 않고 [폴더 열기]로 갑니다(U-05)"
+    folder = exported["exportPath"]
+    assert os.path.dirname(folder) == run["results_second"]
+    with open(os.path.join(folder, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
+        table = list(csv.reader(f))
+    assert len(table) - 1 == 35 and 3 not in [int(line[1]) for line in table[1:]]
+
+
+def test_사_폴더를_열지_못하면_서버의_글과_폴더_경로가_보인다(run):
+    if run["config"]["reveal_second"] != "fails":
+        pytest.skip("이 운영체제에서는 실제 탐색기가 열리므로 누르지 않았습니다.")
+    s = step(run, "kb_reveal")
+    found = [n for n in errors(s) if n["source"] == "reveal"]
+    assert len(found) == 1
+    assert "결과 폴더를 열지 못했습니다." in found[0]["text"]
+    assert "탐색기에서 결과 폴더를 직접 열어 주십시오." in found[0]["text"]
+    assert step(run, "kb_export")["exportPath"] in found[0]["text"]
+
+
+# ---------------------------------------------------------------------------
+# (아) 오류와 연결 끊김
+# ---------------------------------------------------------------------------
+
+def test_아_파일_선택_창이_없으면_서버의_안내를_보이고_경로_입력칸에_초점을_둔다(run):
+    if run["config"]["dialog"] != "none":
+        pytest.skip("파일 선택 창이 뜨는 PC 에서는 [파일 열기]를 누르지 않았습니다.")
+    s = step(run, "dialog")
+    found = [n for n in errors(s) if n["source"] == "open"]
+    assert len(found) == 1
+    assert "이 PC에서는 파일 선택 창을 열 수 없습니다." in found[0]["text"]
+    assert "파일이나 폴더 경로를 붙여 넣어 주십시오." in found[0]["text"]
+    assert s["focus"] == "path-input"
+
+
+def test_아_잘못된_경로의_오류_글은_알림_칸에_남는다(run):
+    s = step(run, "bad_path")
+    found = [n for n in errors(s) if n["source"] == "open"]
+    assert len(found) == 1
+    assert "이 경로에 파일이나 폴더가 없습니다." in found[0]["text"]
+    assert "경로를 다시 확인해 주십시오." in found[0]["text"]
+    assert [f["name"] for f in s["files"]] == ["현미 600dpi.png"], "잘못된 경로로는 목록이 바뀌지 않습니다"
+    later = step(run, "server_down")
+    assert later["secondsSinceError"] >= 3.2
+    assert [n["text"] for n in errors(later) if n["source"] == "open"] == [found[0]["text"]], "3초가 지나도 남습니다"
+
+
+def test_아_서버를_끄면_연결이_끊겼다는_글이_보인다(run):
+    s = step(run, "server_down")
+    assert s["alert"] == DISCONNECTED + " " + DISCONNECTED_LOSS, "다시 열면 무엇이 남지 않는지도 알립니다(U-11)"
+    assert s["app"]["offline"] is True
+    assert run["second_exit"] is not None, "둘째 서버는 흐름 도구가 껐어야 합니다"
+
+
+def test_아_프로그램을_다시_띄우면_화면이_새로_열리고_목록이_비었다고_알린다(run):
+    """U-11·R1-07: 끈 서버와 같은 주소에 새 서버를 띄웁니다(실행.bat 을 다시 누른 것과 같습니다).
+    화면은 스스로 새로 열리고, 빈 화면에 목록이 비었다는 것을 한 번 알립니다. 연결이 끊겼다는 글은 사라집니다."""
+    down = step(run, "server_down")
+    assert [f["name"] for f in down["files"]] == ["현미 600dpi.png"], "끄기 전에는 목록에 사진이 있었습니다"
+    s = step(run, "restarted")
+    assert s["view"] == "empty" and s["files"] == []
+    assert s["emptyNote"] == "프로그램이 다시 시작되어 목록이 비었습니다."
+    assert s["emptyTitle"] == "사진 파일이나 폴더를 열어 주십시오."
+    assert s["alert"] == "" and s["app"]["offline"] is False
+    assert s["primary"] == ["empty-open-files-button"]
+    restarted = run["report"]["restarted"]
+    assert restarted["url"] == run["config"]["second"]["url"], "같은 주소에 다시 띄웠습니다"
+    assert restarted["pid"] != run["config"]["second"]["pid"], "끈 서버가 아니라 새로 띄운 서버입니다"
+    assert restarted["stopped"] is True and run["restart_left"] is False, "다시 띄운 서버는 흐름 도구가 껐어야 합니다"
+
+
+# ---------------------------------------------------------------------------
+# 검증 지적 다시 보기(셋째 흐름): 표의 값, 정렬·고르기, 캔버스 픽셀, 자, 잠금, 바뀐 원본, 받지 못한 타일
+# ---------------------------------------------------------------------------
+
+def test_열_수_있는_사진이_없으면_할_일을_알리고_파일_열기를_채운다(run):
+    """U-10: 사진이 아닌 파일 하나만 열었습니다. 서버의 오류 글이 알림에 남고, 가운데에는 할 일 한 문장이 보입니다.
+    채운 버튼은 사이드바의 [파일 열기] 하나입니다(쓸 수 없는 [분석]·[내보내기]를 채우지 않습니다)."""
+    s = step(run, "no_openable")
+    assert s["view"] == "photo" and [(f["name"], f["status"], f["current"]) for f in s["files"]] == [("깨짐.png", "failed", False)]
+    assert s["stageMessage"] == "열 수 있는 사진이 없습니다. 파일이나 폴더를 다시 열어 주십시오."
+    assert s["primary"] == ["open-files-button"] == s["audit"]["filledButtons"]
+    found = [n for n in errors(s) if n["source"] == "load"]
+    assert len(found) == 1 and "이 파일을 사진으로 읽지 못했습니다." in found[0]["text"] and "깨짐.png" in found[0]["text"]
+    assert s["focus"] == "path-input", "빈 화면의 입력칸이 사라져도 초점이 옆의 경로 입력칸으로 갑니다(U-05)"
+    audit = s["audit"]
+    assert audit["contrastFailureCount"] == 0 and audit["offTokenCount"] == 0
+    assert audit["clipped"] == [] and audit["wrapped"] == []
+
+
+def test_표의_칸은_엔진으로_다시_잰_값을_자릿수만_줄인_것이다(run, engine):
+    """P-01: 표에 적힌 글 자체를 봅니다(행 수만 보지 않습니다). mm 사진은 소수 3자리입니다."""
+    want = want_cells(engine["otsu"]["rows"], "Feret")
+    assert len(want) == 36
+    for name in ("analyzed", "d_analyzed"):
+        s = step(run, name)
+        assert s["head"] == HEAD_MM and s["definition"] == "Feret", name
+        assert value_cells(s) == want, name
+    assert want[0][1] != shown(engine["otsu"]["rows"][0]["Area"], 2), "자릿수를 실제로 견주는지(3자리와 2자리는 다릅니다)"
+
+
+def test_축척_없는_사진의_표는_px_값이고_면적은_정수로_보인다(run, engine):
+    s = step(run, "noscale_analyzed")
+    want = want_cells(engine["px"]["rows"], "Feret", area_digits=0)
+    assert value_cells(s) == want
+    assert all("." not in line[1] for line in want), "px 면적은 소수점 없이 보입니다"
+    assert any(title.endswith("면적_px2(Area)") for title in s["headTitles"])
+
+
+@pytest.mark.parametrize("name, definition, head", [("def_ellipse", "타원", HEAD_ELLIPSE),
+                                                   ("def_rect", "사각형", HEAD_RECT)])
+def test_길이_폭_정의를_바꾸면_머리글과_값이_그_정의의_것이다(run, engine, name, definition, head):
+    """P-01: 타원(Major·Minor·AR)과 사각형(긴 변·짧은 변·둘의 비)은 Feret 과 값이 다릅니다. 한 표에 정의를 섞지 않습니다."""
+    s = step(run, name)
+    assert s["definition"] == definition and s["head"] == head
+    want = want_cells(engine["otsu"]["rows"], definition)
+    assert value_cells(s) == want
+    assert want != want_cells(engine["otsu"]["rows"], "Feret"), "이 장면에서 정의마다 값이 실제로 다른지"
+    assert s["rowCount"] == 36 and s["order"] == list(range(1, 37)), "정의를 바꿔도 다시 분석하지 않습니다"
+
+
+def test_머리글_풀이에_null_이_없고_ImageJ_에_없는_값은_그렇게_적는다(run):
+    """D-01·U-07: ImageJ 이름이 없는 열(장폭비 Feret, 사각형 세 열)의 풀이에 'null' 이 보이면 안 됩니다."""
+    for name in ("d_analyzed", "def_ellipse", "def_rect", "noscale_analyzed"):
+        titles = step(run, name)["headTitles"]
+        assert len(titles) == 9 and all(titles), name
+        assert all("null" not in title and "undefined" not in title for title in titles), (name, titles)
+    feret = step(run, "d_analyzed")["headTitles"]
+    assert feret[1] == "면적 · ImageJ 이름 Area · 결과표 열 면적_mm2(Area)"
+    assert feret[4] == "장폭비(Feret) · ImageJ에 없는 값 · 결과표 열 장폭비_Feret"
+    rect = step(run, "def_rect")["headTitles"]
+    assert [title.split(" · ")[1] for title in rect[2:5]] == ["ImageJ에 없는 값"] * 3
+    ellipse = step(run, "def_ellipse")["headTitles"]
+    assert [title.split(" · ")[1] for title in ellipse[2:5]] == ["ImageJ 이름 Major", "ImageJ 이름 Minor", "ImageJ 이름 AR"]
+
+
+def test_머리글을_누르면_오름차순_내림차순_번호순으로_바뀐다(run, engine):
+    """P-06: 면적 머리글을 세 번 누릅니다. 순서는 엔진 값으로 다시 정렬한 것과 같아야 합니다."""
+    area = dict((row["Label"], row["Area"]) for row in engine["otsu"]["rows"])
+    assert len(set(area.values())) == len(area), "이 장면의 면적은 모두 달라 순서가 하나로 정해집니다"
+    up = step(run, "sort_asc")
+    assert up["order"] == sorted(area, key=area.get)
+    assert up["ariaSort"] == ["none", "ascending"] + ["none"] * 7
+    assert [line[0] for line in up["cells"]] == [str(label) for label in up["order"]], "칸의 번호도 행과 함께 움직입니다"
+    down = step(run, "sort_desc")
+    assert down["order"] == sorted(area, key=area.get, reverse=True)
+    assert down["ariaSort"] == ["none", "descending"] + ["none"] * 7
+    back = step(run, "sort_reset")
+    assert back["order"] == list(range(1, 37)) and back["ariaSort"] == ["none"] * 9
+
+
+def test_Shift_로_이어_고르고_CtrlA_로_모두_고르고_Esc_로_푼다(run):
+    """P-06: 표에서 고른 것이 사진의 고른 물체와 늘 같습니다."""
+    ranged = step(run, "shift_range")
+    assert ranged["selectedRows"] == [3, 4, 5, 6, 7] == ranged["viewerSelection"]
+    assert ranged["tableCount"] == "물체 36개 · 고른 물체 5개"
+    everything = step(run, "select_all")
+    assert everything["selectedRows"] == list(range(1, 37)) == everything["viewerSelection"]
+    assert everything["tableCount"] == "물체 36개 · 고른 물체 36개"
+    nothing = step(run, "select_none")
+    assert nothing["selectedRows"] == [] == nothing["viewerSelection"] and nothing["tableCount"] == "물체 36개"
+
+
+def test_캔버스에_윤곽이_실제로_그려지고_끄면_지워진다(run):
+    """P-02: 윤곽 캔버스의 픽셀을 셉니다. 윤곽과 번호를 끄면 한 픽셀도 남지 않습니다(고른 물체·가리킨 물체 없음)."""
+    canvas = step(run, "canvas")
+    on, off = canvas["on"], canvas["off"]
+    assert on["dpr"] == 1 and on["viewerDpr"] == 1
+    assert on["tiles"] == on["css"] == on["overlay"], "화면 배율 100 % 에서는 캔버스 크기가 칸의 CSS 크기와 같습니다"
+    assert on["overlayPainted"] > 36 * 100, "물체 36개의 윤곽과 번호"
+    assert off["overlayPainted"] == 0
+    assert on["tilesPainted"] == off["tilesPainted"] > 0, "사진은 그대로입니다"
+    extent = canvas["extent"]
+    assert abs(extent["drawn"][0] - extent["expect"][0]) <= 1 and abs(extent["drawn"][1] - extent["expect"][1]) <= 1
+    # 사진(1600 × 1100)이 이 배율로 그려진 넓이만큼 칠해집니다(가장자리 반 픽셀 차이는 1 % 안)
+    assert on["tilesPainted"] == pytest.approx(1600 * 1100 * extent["zoom"] ** 2, rel=0.01)
+
+
+def test_화면_배율_150_에서_캔버스는_기기_픽셀_크기이고_사진은_제자리에_그려진다(run):
+    """P-02: 배율이 1.5 이면 캔버스는 칸의 1.5 배 픽셀이고, 사진의 오른쪽·아래 끝이 좌표 셈과 1픽셀 안에서 같습니다."""
+    info, extent = step(run, "dpr")["info"], step(run, "dpr")["extent"]
+    assert info["dpr"] == 1.5 and info["viewerDpr"] == 1.5
+    want = [round(info["rect"][0] * 1.5), round(info["rect"][1] * 1.5)]
+    assert info["tiles"] == want and info["overlay"] == want
+    assert abs(extent["drawn"][0] - extent["expect"][0]) <= 1 and abs(extent["drawn"][1] - extent["expect"][1]) <= 1
+    base = step(run, "canvas")["extent"]
+    assert extent["expect"][0] == pytest.approx(base["expect"][0] * 1.5), "같은 사진이 1.5 배 픽셀로 그려집니다"
+
+
+def test_거친_단계_타일은_단계의_실제_축소_비율로_제자리에_그려진다(run):
+    """P-02: 가로·세로가 4 의 배수가 아닌 사진(1597 × 1099)에서 가장 고운 단계의 타일을 막고 크게 확대합니다.
+    거친 단계(799 × 550)의 축소 비율은 2 가 아니라 1597/799 입니다. 2 로 그리면 사진 끝이 배율만큼(3 px 넘게) 어긋납니다."""
+    coarse = step(run, "coarse")
+    assert coarse["size"] == list(ODD_SIZE)
+    level = coarse["levels"][1]
+    assert [level["width"], level["height"]] == [799, 550]
+    assert level["scale_x"] == pytest.approx(ODD_SIZE[0] / 799) and level["scale_y"] == pytest.approx(ODD_SIZE[1] / 550)
+    assert coarse["zoom"] >= 3 and coarse["cornerInside"] is True
+    wrong = (799 * 2 - ODD_SIZE[0]) * coarse["zoom"]
+    assert wrong > 3, "비율을 2 로 잘못 쓰면 생길 어긋남(px)이 허용 오차 1 px 보다 커야 이 시험이 뜻이 있습니다"
+    assert abs(coarse["drawn"][0] - coarse["expect"][0]) <= 1, coarse
+    assert abs(coarse["drawn"][1] - coarse["expect"][1]) <= 1, coarse
+
+
+def _pixels(line):
+    """단면 한 줄 → 칸마다 색([r, g, b]) 또는 None(투명). 반쯤 투명한 픽셀(번진 선)이 있으면 실패합니다."""
+    out = []
+    for r, g, b, a in line:
+        assert a in (0, 255), "윤곽선이 번졌습니다(반투명 픽셀): %s" % (line,)
+        out.append([r, g, b] if a == 255 else None)
+    return out
+
+
+def test_윤곽선은_번지지_않고_DESIGN_의_굵기대로_그려진다(run):
+    """D-07: 화면 배율 100 %, 400 % 확대에서 세로 직선 윤곽의 가로 단면(기기 픽셀)을 봅니다.
+    단면의 가운데(n)가 물체 경계입니다. 왼쪽이 물체 밖, 오른쪽이 물체 안입니다. 색은 화면이 토큰에서 푼 값입니다."""
+    e = step(run, "edges")
+    tokens = e["tokens"]
+    n = 6
+    assert e["zoom"] == 4 and e["dpr"] == 1 and e["edge"]["length"] >= 8
+    line, outer = tokens["--photo-outline"], tokens["--photo-outline-outer"]
+    normal = _pixels(e["normal"])
+    assert normal == [None] * (n - 2) + [outer, line, line] + [None] * (n - 1), "흰 선 2 px + 바깥 검은 선 1 px"
+    picked, picked_outer = tokens["--photo-selected"], tokens["--photo-selected-outer"]
+    selected = _pixels(e["selected"])
+    assert selected == [None] * (n - 3) + [picked_outer, picked, picked, picked] + [None] * (n - 1), \
+        "틸블루 3 px + 바깥 흰 선 1 px"
+    assert picked != line and picked != outer, "고른 물체의 색이 실제로 다른 색인지"
+
+
+def test_내가_뺀_물체의_윤곽은_또렷한_점선이다(run):
+    """D-07: 뺀 물체는 가는 흰·검 점선입니다. 한 픽셀 폭으로 또렷하고(반투명 없음) 물체 안쪽은 칠하지 않습니다."""
+    e = step(run, "edges")
+    tokens = e["tokens"]
+    n = 6
+    light, dark = tokens["--photo-dash-light"], tokens["--photo-dash-dark"]
+    seen = []
+    assert len(e["excluded"]) == 9
+    for raw in e["excluded"]:
+        row = _pixels(raw)
+        assert row[n:] == [None] * n, "물체 안쪽에는 그리지 않습니다"
+        assert row[:n - 2] == [None] * (n - 2)
+        assert row[n - 2] == tokens["--photo-outline-outer"] and row[n - 1] in (light, dark), row
+        seen.append(row[n - 1])
+    assert light in seen and dark in seen, "세로로 9줄을 보면 점선의 밝은 토막과 어두운 토막이 모두 보입니다"
+    assert e["focusAfterExclude"] == "object-table", "[빼기]를 키보드로 눌러 버튼이 잠겨도 초점이 표로 갑니다(U-05)"
+
+
+def test_자의_두_점이_같은_자리면_안내가_바뀌고_적용을_쓸_수_없다(run):
+    """D-02: 거리 0 인 자는 서버에 보내지 않습니다. 오류 글이 남지 않고 할 일을 안내합니다."""
+    start = step(run, "ruler_start")
+    assert start["rulerGuide"] == "사진에서 자의 첫 눈금을 눌러 주십시오."
+    assert "ruler-apply-button" in start["disabled"] and start["scaleError"] == ""
+    same = step(run, "ruler_same")
+    assert same["rulerGuide"] == "두 점이 같은 자리입니다. 자의 두 눈금을 따로 찍어 주십시오."
+    assert "ruler-apply-button" in same["disabled"], "실제 길이를 넣어도 [적용]은 잠겨 있습니다"
+    assert same["scaleError"] == "" and errors(same) == []
+    assert same["scalePuts"] == 0, "길이 칸에서 Enter 를 눌러도 잠긴 [적용]을 지나쳐 서버로 가지 않습니다(R1-05)"
+    assert same["chip"] == "축척 600 dpi · 0.04233 mm/px", "축척은 바뀌지 않았습니다"
+
+
+def test_자로_정한_축척은_두_점_거리와_넣은_길이로_정해지고_표가_그_축척으로_바뀐다(run, engine):
+    """P-06: 사진의 (200, 300) 과 (1400, 800) 을 누르고 50.8 mm 를 넣습니다. 거리는 √(1200² + 500²) = 1300 px 입니다."""
+    points = step(run, "ruler_points")
+    assert points["rulerGuide"].startswith("두 점 사이는 1300 px입니다. 실제 길이를 넣어 주십시오.")
+    assert "ruler-apply-button" not in points["disabled"]
+    s = step(run, "ruler_applied")
+    scale = s["scale"]
+    assert scale["method"] == "points" and scale["real_length_mm"] == 50.8
+    (x0, y0), (x1, y1) = scale["points"]
+    assert (x0, y0, x1, y1) == pytest.approx((200, 300, 1400, 800), abs=0.01), "누른 자리의 사진 좌표"
+    mm = 50.8 / math.hypot(x1 - x0, y1 - y0)
+    assert scale["mm_per_px"] == pytest.approx(mm, rel=1e-12)
+    assert mm == pytest.approx(50.8 / 1300, rel=1e-6)
+    dpi = ("%.1f" % (25.4 / mm)).rstrip("0").rstrip(".")
+    assert s["chip"] == "축척 %s dpi · %.4g mm/px" % (dpi, mm) == "축척 650 dpi · 0.03908 mm/px"
+    assert s["undoTitle"] == "축척 바꾸기 되돌리기" and s["status"] == "analyzed" and s["head"] == HEAD_MM
+    again = analyze_image(engine["rgb"], auto=True, mm_per_px=scale["mm_per_px"], recipe="종자")
+    assert value_cells(s) == want_cells(again["rows"], "Feret"), "표는 새 축척으로 다시 잰 값입니다"
+    assert value_cells(s) != want_cells(engine["otsu"]["rows"], "Feret")
+    assert s["rulerGuide"] == "" and s["focus"] == "scale-ruler-button", "자 칸이 닫혀도 초점이 사라지지 않습니다(U-05)"
+    assert s["scaleSource"] == "출처: 두 점"
+    undone = step(run, "ruler_undo")
+    assert undone["chip"] == "축척 600 dpi · 0.04233 mm/px" and undone["toast"] == "되돌렸습니다(축척 바꾸기)."
+    assert value_cells(undone) == want_cells(engine["otsu"]["rows"], "Feret")
+
+
+def test_최소_면적_칸을_비워도_단위가_px_로_바뀌지_않는다(run):
+    """U-01: 칸을 비운 채 0.8초 둔 뒤 0.5 를 넣습니다. 서버가 받은 값은 0.5 mm² 여야 합니다(0.5 px 이 아님)."""
+    blank = step(run, "min_area_blank")
+    assert blank["minAreaValue"] == "" and blank["minAreaUnit"] == "mm²"
+    assert blank["status"] == "analyzed" and blank["rowCount"] == 36 and errors(blank) == []
+    typed = step(run, "min_area_typed")
+    assert typed["given"] == {"min_area_mm2": 0.5}
+    assert typed["minAreaValue"] == "0.5" and typed["minAreaUnit"] == "mm²"
+
+
+def test_수동_값_칸에는_지금_임계값이_들어_있고_그_값으로_분석한다(run, engine):
+    """U-04: [수동 값]을 고르면 칸이 비어 있지 않습니다. 값의 뜻을 한 줄로 알리고, Enter 를 누르면 그 값으로 분석합니다."""
+    threshold = engine["otsu"]["auto_info"]["threshold"]
+    s = step(run, "manual_shown")
+    assert s["method"] == "manual" and s["manualValue"] == shown(threshold, 2)
+    assert s["manualHelp"] == ("배경과의 색 차이입니다. 값이 클수록 배경과 뚜렷이 다른 곳만 물체로 봅니다. "
+                               "ImageJ의 0~255 값과 다릅니다.")
+    assert s["status"] == "analyzed" and s["rowCount"] == 36, "값을 정하기 전에는 다시 분석하지 않습니다"
+    assert s["manualPending"] == "Enter를 누르면 이 값으로 다시 분석합니다.", "무엇을 하면 분석되는지 한 줄로 알립니다(R1-01)"
+    applied = step(run, "manual_applied")
+    assert applied["settings"]["method"] == "manual" and applied["settings"]["value"] == float(s["manualValue"])
+    assert applied["threshold"]["method"] == "manual" and applied["threshold"]["value"] == float(s["manualValue"])
+    assert applied["status"] == "analyzed" and applied["rowCount"] == 36
+    assert applied["manualPending"] == "" and applied["tableDimmed"] is False
+    back = step(run, "settings_reset")
+    assert back["method"] == "otsu" and back["manualHelp"] == "" and back["manualPending"] == ""
+
+
+def test_수동_값만_고르고_분석하지_않은_동안에는_표가_흐리고_내보내지_않는다(run):
+    """R1-01: [수동 값]을 고르면 칸에 값이 채워지지만 아직 그 값으로 분석한 것이 아닙니다. 그동안 표는 '다시 분석 필요'로
+    흐리고 채운 버튼은 [분석]입니다. Ctrl+S 를 눌러도 내보내지 않고(요청 0건, 결과 폴더 그대로) 까닭과 할 일을 알립니다."""
+    before = step(run, "settings_reset")
+    assert before["tableDimmed"] is False and before["primary"] == ["export-button"]
+    s = step(run, "unsent")
+    assert s["method"] == "manual" and s["manualValue"] != ""
+    assert s["tableDimmed"] is True and s["tableCount"] == "다시 분석 필요 · 물체 36개"
+    assert s["primary"] == ["analyze-button"], "보이는 설정과 표가 다른 동안 채운 버튼은 [분석]입니다"
+    assert s["manualPending"] == "Enter를 누르면 이 값으로 다시 분석합니다."
+    assert s["status"] == "analyzed" and s["rowCount"] == 36 and errors(s) == []
+    blocked = step(run, "unsent_export")
+    assert blocked["exportPosts"] == 0, "내보내기 요청이 서버로 가지 않았습니다"
+    found = errors(blocked)
+    assert [n["source"] for n in found] == ["export-unsent"]
+    assert found[0]["text"] == "오류 " + EXPORT_UNSENT + " 분석을 누른 뒤 다시 내보내 주십시오."
+    assert "내보냈습니다." not in blocked["toast"]
+    assert blocked["exportName"] == before["exportName"], "'마지막 내보내기' 줄은 그대로입니다"
+    assert blocked["tableDimmed"] is True and blocked["primary"] == ["analyze-button"]
+    audit = blocked["audit"]
+    assert audit["filledButtons"] == ["analyze-button"]
+
+
+def test_수동_값만_고른_채_다른_설정을_바꾸면_보이는_값으로_함께_다시_분석한다(run, engine):
+    """R1-01: 그 상태에서 '붙은 물체 분리'를 켜면 바꾼 설정을 삼키지 않습니다. 칸에 보이는 수동 값과 함께 서버로 가고,
+    표는 그 설정으로 엔진이 다시 잰 값이 됩니다. 내보내지 못했다는 오류 글은 분석을 시작하면 사라집니다."""
+    value = float(step(run, "unsent")["manualValue"])
+    s = step(run, "unsent_split")
+    assert s["settings"]["method"] == "manual" and s["settings"]["value"] == value
+    assert s["settings"]["resolved"]["split"] is True
+    assert s["threshold"]["method"] == "manual" and s["threshold"]["value"] == value
+    assert s["split"] == "true" and s["method"] == "manual" and s["manualValue"] == step(run, "unsent")["manualValue"]
+    again = analyze_image(engine["rgb"], auto={"method": "manual", "value": value}, mm_per_px=engine["mm"],
+                          recipe="종자", settings={"split": True})
+    assert len(again["rows"]) != 36, "이 장면에서 분리를 켜면 물체 수가 실제로 달라집니다"
+    assert s["rowCount"] == len(again["rows"]) and value_cells(s) == want_cells(again["rows"], "Feret")
+    assert s["tableDimmed"] is False and s["tableCount"] == "물체 %d개" % len(again["rows"])
+    assert s["primary"] == ["export-button"] and s["manualPending"] == ""
+    assert errors(s) == [] and s["exportPosts"] == 0
+
+
+def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이어서_내보낸다(run, engine):
+    """R1-02: 최소 면적을 0.5 로 고치고 바로(값을 보내기까지 기다리는 0.5초 안에) Ctrl+S 를 누릅니다.
+    무슨 일을 하는지 바로 알리고, 고친 값으로 다시 분석한 뒤 이어서 내보냅니다. 내보낸 표는 고친 값으로 잰 것입니다."""
+    s = step(run, "export_typed")
+    first = s["first"]
+    assert first["toast"] == EXPORT_AFTER_ANALYSIS and first["live"] == EXPORT_AFTER_ANALYSIS
+    assert "export" not in first["busy"], "먼저 다시 분석합니다(내보내기는 아직 시작하지 않았습니다)"
+    assert s["given"] == {"min_area_mm2": 0.5} and s["minAreaValue"] == "0.5"
+    again = analyze_image(engine["rgb"], auto=True, mm_per_px=engine["mm"], recipe="종자",
+                          settings={"min_area_mm2": 0.5})
+    n = len(again["rows"])
+    assert s["rows"] == n == s["rowCount"]
+    assert s["exportPosts"] == 1, "내보내기는 한 번만 나갑니다"
+    assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다." % n
+    assert s["exportCount"] == "사진 1장 · 물체 %d개 · 파일 5개" % n and errors(s) == []
+    folder = s["exportPath"]
+    assert os.path.dirname(folder) == run["results_detail"]
+    with open(os.path.join(folder, "분석조건.json"), encoding="utf-8") as f:
+        image = json.load(f)["images"][0]
+    assert image["settings"]["min_area_mm2"] == 0.5 and image["n_rows"] == n
+    with open(os.path.join(folder, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
+        table = list(csv.reader(f))
+    assert [int(line[1]) for line in table[1:]] == [row["Label"] for row in again["rows"]]
+    assert [float(line[2]) for line in table[1:]] == [row["Area"] for row in again["rows"]], "고친 값으로 잰 면적"
+    # 막혔던 내보내기(보내지 않은 설정)는 결과 폴더를 만들지 않았습니다: 이 폴더와 그 뒤의 Ctrl+S 내보내기, 둘뿐입니다
+    assert sorted(os.listdir(run["results_detail"])) == sorted(
+        [os.path.basename(folder), os.path.basename(step(run, "export_lock")["exportPath"])])
+
+
+def test_최소_면적으로_지운_조각_수를_설정_칸에_보인다(run, engine):
+    """U-08: 엔진이 센 값(counts['specks_removed'])을 그대로 보입니다."""
+    removed = engine["otsu"]["counts"]["specks_removed"]
+    assert removed > 0, "이 장면에는 작은 조각이 있습니다"
+    for name in ("d_analyzed", "settings_reset"):
+        assert step(run, name)["minAreaRemoved"] == "최소 면적보다 작아 지운 조각 %d개" % removed, name
+
+
+def test_내보내는_동안에는_편집을_받지_않고_CtrlS_로_내보낸다(run):
+    """P-03·U-12: 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내는 동안 Delete 를 누릅니다.
+    빼기는 받지 않고 까닭을 알립니다. 내보낸 표에는 5번이 그대로 있습니다."""
+    s = step(run, "export_lock")
+    during = s["during"]
+    assert "export" in during["busy"]
+    for name in ("analyze-button", "export-button", "undo-button", "exclude-button", "split-toggle", "min-area-input",
+                 "dpi-input", "settings-reset-button"):
+        assert name in during["disabled"], name
+    assert during["toast"] == EXPORT_BUSY
+    assert s["toast"] == "사진 1장, 물체 36개를 내보냈습니다." and s["exportCount"] == "사진 1장 · 물체 36개 · 파일 5개"
+    assert s["excludedRows"] == [] and s["selectedRows"] == [5]
+    for name in ("analyze-button", "export-button", "undo-button", "exclude-button", "split-toggle", "min-area-input",
+                 "dpi-input", "settings-reset-button"):
+        assert name not in s["disabled"], "내보낸 뒤에는 다시 쓸 수 있습니다: %s" % name
+    assert s["focus"] == "object-table", "표에서 Ctrl+S 를 눌렀으면 초점은 표에 남습니다"
+    assert os.path.dirname(s["exportPath"]) == run["results_detail"]
+    with open(os.path.join(s["exportPath"], "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
+        table = list(csv.reader(f))
+    assert [int(line[1]) for line in table[1:]] == list(range(1, 37))
+
+
+def test_낮은_창에서_표가_사진을_밀어내지_않고_좁은_창에서_도구_막대가_넘치지_않는다(run):
+    """D-08: 창 높이 600 px 에서 표는 창의 35 %(210 px)이고 사진이 표보다 높습니다.
+    U-13: 창 폭 600 px 에서 도구 막대와 쪽이 가로로 넘치지 않습니다."""
+    small = step(run, "small_window")
+    low = small["low"]
+    assert low["window"] == [1280, 600]
+    assert low["table"] == round(600 * 0.35) == 210
+    assert low["photo"][1] > low["table"], low
+    slim = small["slim"]
+    assert slim["window"] == [600, 800]
+    assert slim["toolbar"][0] <= slim["toolbar"][1], "도구 막대의 내용 폭이 막대 폭을 넘지 않습니다"
+    assert slim["page"][0] <= slim["page"][1]
+    assert slim["table"] == 280, "창이 높으면 표는 280 px 그대로입니다"
+
+
+def test_연_뒤에_원본이_바뀌면_다시_읽기_버튼으로_새로_읽는다(run):
+    """U-02: 사본을 다른 합성 사진으로 덮어쓴 뒤 설정을 바꿉니다. 서버의 글과 [다시 읽기]가 보이고,
+    누르면 새 파일을 읽어 '분석 전'이 됩니다(프로그램을 다시 열지 않아도 됩니다)."""
+    changed = step(run, "changed")
+    found = [n for n in errors(changed) if n["source"] == "analyze"]
+    assert len(found) == 1
+    assert "'현미 바뀜.png'가 연 뒤에 바뀌었습니다." in found[0]["text"]
+    assert "다시 읽기" in changed["actions"]
+    assert found[0]["text"].count("현미 바뀜.png") == 1, "사진이 하나면 버튼 옆에 이름을 한 번 더 적지 않습니다"
+    assert changed["status"] == "analyzed" and changed["rowCount"] == 36, "앞 결과는 그대로 보입니다"
+    s = step(run, "reread")
+    assert errors(s) == [] and s["status"] == "ready" and s["app"]["rows"] == 0 and s["app"]["analyzed"] is False
+    note = "'현미 바뀜.png'가 연 뒤에 바뀌어 새로 읽었습니다. 다시 분석해 주십시오."
+    assert s["toast"] == note and [n["text"] for n in s["notices"]] == ["알림 " + note]
+    assert s["chip"] == "주의 축척 없음 · px 단위", "새 파일(축척 없는 합성 사진)의 축척을 다시 읽었습니다"
+    assert s["tableMessage"] == "분석을 눌러 주십시오." and s["primary"] == ["analyze-button"]
+    assert s["focus"] == "analyze-button", "누른 버튼이 사라져도 초점은 다음 할 일로 갑니다(U-05)"
+
+
+def test_받지_못한_타일은_세_번까지만_다시_받고_서버의_글과_다시_읽기를_보인다(run):
+    """P-04·P-06: 다른 창이 다른 사진을 열면 이 창의 타일 요청은 409 입니다. 타일마다 세 번 받아 보고 멈춥니다
+    (2.6초를 더 기다려도 늘지 않음). 화면은 서버의 글을 그대로 보이고, [다시 읽기]를 누르면 사진이 다시 그려집니다."""
+    s = step(run, "tiles_failed")
+    assert s["tries"] and set(s["tries"]) == {3}, s["tries"]
+    assert s["failedTiles"] == len(s["tries"]) == s["triedTiles"]
+    found = [n for n in errors(s) if n["source"] == "tiles"]
+    assert len(found) == 1
+    assert "이 사진은 아직 화면에 준비되지 않았습니다." in found[0]["text"]
+    assert "목록에서 사진을 다시 눌러 주십시오." in found[0]["text"]
+    assert "다시 읽기" in s["actions"]
+    after = step(run, "tiles_reread")
+    assert errors(after) == [] and after["status"] == "ready"
+    extent = after["extent"]
+    assert abs(extent["drawn"][0] - extent["expect"][0]) <= 1 and abs(extent["drawn"][1] - extent["expect"][1]) <= 1
+    assert after["focus"] == "photo-view", "누른 버튼이 사라져도 초점이 문서 맨 앞으로 떨어지지 않습니다(U-05)"
+
+
+# ---------------------------------------------------------------------------
+# 넷째 흐름: 사진 두 장. 빠진 사진이 있는 내보내기, 두 장이 함께 바뀐 내보내기, 다시 읽은 뒤의 알림
+# ---------------------------------------------------------------------------
+
+def _file_status(snap):
+    return [(f["name"], f["status"], f["current"]) for f in snap["files"]]
+
+
+def test_빠진_사진이_있는_내보내기는_알림과_마지막_내보내기_줄에_빠진_장수를_적는다(run, engine):
+    """U-03·R1-07: 둘째 사진의 축척을 300 dpi 로 바꿔 같은 폴더에 적용하면 첫째 사진은 '다시 분석 필요'가 됩니다.
+    그대로 내보내면 둘째 사진만 나가고, 알림과 '마지막 내보내기' 줄이 한 장이 빠졌다고 알립니다."""
+    stale = step(run, "left_stale")
+    assert _file_status(stale) == [("가.png", "stale", False), ("나.png", "analyzed", True)]
+    assert stale["toast"] == "같은 폴더의 사진 1장에 적용했습니다. 다시 분석해야 하는 사진은 1장입니다."
+    assert stale["chip"] == "축척 300 dpi · 0.08467 mm/px"
+    n = len(engine["dpi300"]["rows"])
+    assert stale["rowCount"] == n
+    s = step(run, "left_out")
+    assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다. 1장은 빠졌습니다." % n
+    assert s["exportCount"] == "사진 1장 · 물체 %d개 · 파일 5개 · 빠진 사진 1장" % n
+    notes = [item for item in s["notices"] if item["source"] == "export"]
+    assert len(notes) == 1 and notes[0]["error"] is False
+    assert notes[0]["text"].startswith("알림 내보내지 않은 사진 1개 가.png: ") and errors(s) == []
+    folder = s["exportPath"]
+    assert os.path.dirname(folder) == run["results_batch"]
+    with open(os.path.join(folder, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
+        table = list(csv.reader(f))
+    assert set(line[0] for line in table[1:]) == {"나.png"} and len(table) - 1 == n
+    assert [float(line[2]) for line in table[1:]] == [row["Area"] for row in engine["dpi300"]["rows"]]
+
+
+def test_빠진_사진_장수는_새로_내보내기_전까지_마지막_내보내기_줄에_남는다(run):
+    """R1-03: 새로 내보내지 않고 지금 사진만 다시 분석해도, 화면을 새로 열어도(서버가 기억한 값) '빠진 사진 1장'이 남습니다."""
+    s = step(run, "left_out")
+    assert s["exportCount"].endswith(" · 빠진 사진 1장")
+    for name in ("left_out_kept", "left_out_reload"):
+        later = step(run, name)
+        assert later["exportName"] == s["exportName"], name
+        assert later["exportPath"] == s["exportPath"], name
+        assert later["exportCount"] == s["exportCount"], "%s: 새로 내보내지 않았으므로 그대로여야 합니다" % name
+    assert os.listdir(run["results_batch"]) == [s["exportName"]], "그 사이에 새로 내보내지 않았습니다"
+    assert step(run, "left_out_reload")["status"] == "analyzed"
+
+
+def test_연_뒤에_바뀐_사진이_여럿이면_한_번에_알리고_사진마다_다시_읽기를_보인다(run):
+    """R1-06: 두 사본을 모두 다른 합성 사진으로 덮어쓴 뒤 내보냅니다. 오류 글 하나에 두 장의 [다시 읽기]가 함께 보입니다.
+    한 장을 다시 읽어도 나머지 사진의 버튼은 남습니다. 막힌 내보내기는 결과 폴더를 만들지 않습니다."""
+    s = step(run, "two_changed")
+    found = errors(s)
+    assert [n["source"] for n in found] == ["export"]
+    assert found[0]["text"].startswith("오류 연 뒤에 바뀐 사진이 있습니다. 사진을 다시 열어 분석해 주십시오.")
+    assert found[0]["buttons"] == ["가.png 다시 읽기", "나.png 다시 읽기"]
+    for name in BATCH_NAMES:
+        assert found[0]["text"].count(name) == 1, "사진 이름은 [다시 읽기] 옆에 한 번만 적습니다: %s" % name
+    assert _file_status(s) == [("가.png", "analyzed", True), ("나.png", "analyzed", False)]
+    assert "내보냈습니다." not in s["toast"]
+    assert s["exportName"] == step(run, "left_out")["exportName"], "막힌 내보내기는 '마지막 내보내기' 줄을 바꾸지 않습니다"
+    assert os.listdir(run["results_batch"]) == [s["exportName"]], "막힌 내보내기는 결과 폴더를 만들지 않습니다"
+    after = step(run, "two_changed_reread")
+    assert _file_status(after) == [("가.png", "ready", True), ("나.png", "analyzed", False)]
+    left = errors(after)
+    assert [n["source"] for n in left] == ["export"], "나머지 사진의 오류 글은 남습니다"
+    assert left[0]["buttons"] == ["나.png 다시 읽기"]
+    assert "나.png" in left[0]["text"] and "가.png" not in left[0]["text"]
+    notes = [item["text"] for item in after["notices"] if item["source"] == "load"]
+    assert notes == ["알림 " + REREAD_NOTE % "가.png"]
+    assert after["focus"] == "analyze-button", "누른 버튼이 사라져도 초점은 다음 할 일로 갑니다(U-05)"
+
+
+def test_다시_읽은_사진을_분석하면_다시_분석하라는_알림이_사라진다(run):
+    """R1-04: '…새로 읽었습니다. 다시 분석해 주십시오.'는 그 사진의 분석이 끝나면 지웁니다(이미 한 일을 또 하라고 하지 않습니다).
+    다른 사진의 오류 글은 그대로 남습니다."""
+    s = step(run, "reread_analyzed")
+    assert _file_status(s) == [("가.png", "analyzed", True), ("나.png", "analyzed", False)]
+    assert [item for item in s["notices"] if item["source"] == "load"] == []
+    assert all("다시 분석해 주십시오" not in item["text"] for item in s["notices"])
+    left = errors(s)
+    assert [n["source"] for n in left] == ["export"] and left[0]["buttons"] == ["나.png 다시 읽기"]
+
+
+def test_이미_열린_바뀐_사진의_경로를_다시_붙이면_그_사진으로_옮겨_새로_읽는다(run):
+    """R1-04: 열려 있고 그 뒤에 바뀐 사진의 경로를 다시 붙여 넣으면 그 사진으로 옮겨 가 새로 읽습니다. 새로 읽었다는 알림만
+    보이고 '이미 열린 사진입니다'는 함께 보이지 않습니다. 새로 읽었으므로 그 사진의 [다시 읽기] 오류 글도 사라집니다."""
+    s = step(run, "repaste_changed")
+    assert _file_status(s) == [("가.png", "analyzed", False), ("나.png", "ready", True)]
+    assert [item["text"] for item in s["notices"] if item["source"] == "load"] == ["알림 " + REREAD_NOTE % "나.png"]
+    assert [item for item in s["notices"] if item["source"] == "open"] == []
+    assert all("이미 열린 사진입니다" not in item["text"] for item in s["notices"])
+    assert errors(s) == []
+    assert s["tableMessage"] == "분석을 눌러 주십시오." and s["primary"] == ["analyze-button"]
+
+
+def test_건너뛰지_말라는_환경_변수가_있으면_브라우저가_없을_때_실패한다(monkeypatch):
+    """P-07: node·Playwright 가 없으면 보통은 건너뛰지만, PLANTIMG_REQUIRE_BROWSER=1 이면 실패합니다
+    (화면 흐름을 돌리지 못한 것을 '통과'로 잘못 읽지 않게 합니다). 이 시험은 브라우저가 없어도 돕니다."""
+    monkeypatch.delenv(REQUIRE_BROWSER, raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        _no_browser("node 가 없습니다")
+    monkeypatch.setenv(REQUIRE_BROWSER, "1")
+    with pytest.raises(pytest.fail.Exception) as caught:
+        _no_browser("node 가 없습니다")
+    assert "node 가 없습니다" in str(caught.value) and "건너뛰지 않습니다" in str(caught.value)
+    monkeypatch.setenv(REQUIRE_BROWSER, "0")
+    with pytest.raises(pytest.skip.Exception):
+        _no_browser("node 가 없습니다")
+    # node 를 찾지 못하게 PATH 를 비우면 찾는 함수가 까닭을 돌려줍니다
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("NODE_PATH", raising=False)
+    node, why = _node_env()
+    assert node is None and why == "node 가 없습니다"
+
+
+# ---------------------------------------------------------------------------
+# DESIGN 8장: 화면에서 잰 것
+# ---------------------------------------------------------------------------
+
+# 화면을 잰 단계: 빈 화면, 분석 전, 분석함, 물체 뺌, 내보낸 뒤, 축척 없음, 오류(막힌 내보내기), 분리 의심(물체 고름),
+# 어두운 화면, 1100 px(3단 화면의 가장 좁은 폭), 1099 px(인스펙터 접힘),
+# 보내지 않은 설정 때문에 막힌 내보내기(수동 값 안내 줄 + 오류), 바뀐 사진 두 장의 [다시 읽기]
+AUDITED = ("empty", "opened", "analyzed", "delete", "export", "noscale_analyzed", "export_mixed", "suspect", "dark",
+           "min_width", "narrow", "unsent_export", "two_changed")
+
+
+@pytest.mark.parametrize("name", AUDITED)
+def test_디자인_틸블루로_채운_버튼은_상태마다_하나다(run, name):
+    audit = step(run, name)["audit"]
+    assert len(audit["filledButtons"]) == 1, audit["filledButtons"]
+    assert audit["filledButtons"] == audit["primaryClass"]
+
+
+@pytest.mark.parametrize("name", AUDITED)
+def test_디자인_화면에_쓰인_색은_토큰_값뿐이다(run, name):
+    audit = step(run, name)["audit"]
+    assert audit["offTokenCount"] == 0, audit["offToken"]
+    assert len(audit["coloursUsed"]) >= 4
+    assert all(item["token"] for item in audit["coloursUsed"])
+
+
+@pytest.mark.parametrize("name", AUDITED)
+def test_디자인_글꼴은_Pretendard_로_실제로_그려진다(run, name):
+    audit = step(run, name)["audit"]
+    assert [family for family, _n in audit["fontFamilies"]] == ["Pretendard"]
+    assert audit["renderedFonts"] and all(key.startswith("Pretendard") for key in audit["renderedFonts"])
+    used = sorted(int(weight) for weight, _n in audit["fontWeights"])
+    assert audit["fontCheck"] == [[weight, True] for weight in used], "쓰인 굵기의 Pretendard 가 모두 불러와졌는지"
+    loaded = sorted(face["weight"] for face in audit["fontFaces"] if face["status"] == "loaded")
+    assert set(loaded) <= {"400", "500", "600", "700"} and len(loaded) >= 2
+    assert audit["italics"] == [] and audit["smallFonts"] == []
+    assert set(weight for weight, _n in audit["fontWeights"]) <= {"400", "500", "600", "700"}
+
+
+@pytest.mark.parametrize("name", AUDITED)
+def test_디자인_글자_대비가_기준을_넘고_잘리거나_넘치지_않는다(run, name):
+    audit = step(run, name)["audit"]
+    assert audit["contrastFailureCount"] == 0, audit["contrastFailures"]
+    assert audit["contrastMin"]["ratio"] >= 4.5 - 0.005 or audit["contrastMin"]["need"] == 3
+    # 비활성 글자(못 쓰는 버튼, 뺀 물체의 행)는 DESIGN 6장대로 --text-tertiary 이고 4.5:1 기준에서 뺍니다
+    inactive = audit["contrastMinDisabled"]
+    assert inactive is None or "--text-tertiary" in inactive["token"].split(), inactive
+    assert audit["clipped"] == [], "잘린 버튼·제목"
+    assert audit["wrapped"] == [], "여러 줄로 꺾인 버튼·작은 제목"
+    assert audit["pageOverflow"][0] <= 0 and audit["pageOverflow"][1] <= 0
+
+
+@pytest.mark.parametrize("name", AUDITED)
+def test_디자인_그라데이션_글자_그림자_이모지가_없고_값을_상자에_넣지_않는다(run, name):
+    audit = step(run, name)["audit"]
+    assert audit["gradients"] == [] and audit["textShadows"] == []
+    assert audit["emoji"] == 0
+    assert audit["valueBoxes"] == []
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_디자인_호버와_눌림_상태에서도_글자가_읽히고_색은_토큰_값이다(run, scheme):
+    """보이는 버튼·구획 칸·파일 줄·표의 행에 마우스를 올리고 버튼은 눌러도 본 값입니다(DESIGN 8장 4번)."""
+    hover = step(run, "hover")[scheme]
+    assert hover["hovered"] >= 20 and hover["pressed"] >= 10, "버튼을 실제로 올려 보고 눌러 봤는지"
+    assert hover["failures"] == []
+    assert hover["offToken"] == []
+    assert hover["contrastMin"]["ratio"] >= 4.5 - 0.005
+
+
+def test_디자인_어두운_화면과_좁은_창(run):
+    dark = step(run, "dark")["audit"]
+    assert dark["dark"] is True and dark["tokens"]["--bg"] != step(run, "analyzed")["audit"]["tokens"]["--bg"]
+    assert step(run, "min_width")["audit"]["viewport"][0] == 1100
+    narrow = step(run, "narrow")
+    assert narrow["audit"]["viewport"][0] == 1099
+    assert narrow["folded"] == {"toggle": True, "inspectorOnScreen": False}, "1100 px 보다 좁으면 인스펙터를 접습니다"
+    assert narrow["opened"] == {"expanded": "true", "inspectorOnScreen": True}, "[설정]을 누르면 인스펙터가 열립니다"
+
+
+def test_흐름은_오래_걸리지_않는다(run):
+    """네 흐름을 브라우저 한 번으로 묶어 돌립니다. 2026-12-09 에 잰 값은 두 흐름 약 38초, 셋째 흐름(검증 지적 다시 보기)을
+    더한 뒤 약 60초였습니다(목표 60초 안팎). 그 가운데 약 17초는 호버·눌림 점검(버튼마다 올려 보고 눌러 봄)이고,
+    약 7초는 받지 못한 타일을 세 번까지만 다시 받아 보는지 기다리는 시간입니다.
+    같은 날 2차 검증 지적의 단계(보내지 않은 설정, 숫자를 고치자마자 Ctrl+S, 서버 다시 띄우기, 넷째 흐름)를 더한 뒤에는
+    약 78초였습니다(첫째 33초, 둘째 9초, 셋째 27초, 넷째 9초).
+    다른 시험과 함께 도는 느린 PC 를 생각해 여기서는 처음 목표(60초)의 두 배까지 봅니다."""
+    assert run["report"]["seconds"] < 120, run["report"]["seconds"]
