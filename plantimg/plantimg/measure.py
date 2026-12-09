@@ -4,6 +4,7 @@
 - label_objects(mask)                    : 물체(8-연결)에 ImageJ 와 같은 순서로 번호를 붙인 라벨 영상
 - measure_labels(labels, mm_per_px=None) : 이미 번호가 붙은 라벨 영상을 잽니다
 - measure_objects(mask, mm_per_px=None)  : 위 둘을 이어 붙인 것(plantimg.api 가 내보내는 함수)
+- outline_polygons(labels)               : 물체마다 바깥 윤곽 다각형(화면에 윤곽을 그릴 때. 2026-12-09 더함)
 
 ImageJ 설정으로 말하면 'Analyze Particles, 8-연결, Include holes 꺼짐' 입니다.
 - 면적(Area)은 물체 픽셀 수입니다. 물체 안의 구멍과, 구멍 안에 든 다른 물체는 들어가지 않습니다.
@@ -22,9 +23,9 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
-from ._measure_imagej import measure_one
+from ._measure_imagej import measure_one, trace_outline
 
-__all__ = ["label_objects", "measure_labels", "measure_objects"]
+__all__ = ["label_objects", "measure_labels", "measure_objects", "outline_polygons"]
 
 # 단위 환산: 길이 × mm_per_px, 면적 × mm_per_px². 나머지(비율, 각도)는 그대로 둡니다.
 _LENGTH_KEYS = (
@@ -129,6 +130,76 @@ def measure_labels(labels, mm_per_px=None):
         boxes.append((index + 1, sx.start, sy.start, sx.stop - sx.start, sy.stop - sy.start))
     rows = _measure_boxes(arr, boxes, check_connected=True, names=names)
     return _apply_scale(rows, scale)
+
+
+def outline_polygons(labels):
+    """라벨 영상의 물체마다 바깥 윤곽 다각형을 돌려줍니다(화면의 윤곽 그리기·누른 자리 판정용).
+
+    윤곽은 둘레·Feret 를 잴 때와 같은 ImageJ Wand 추적(_measure_imagej.trace_outline)입니다. 새로 짜지 않았습니다.
+    물체마다 경계 상자로 잘라 추적하고 좌표를 원본 영상 좌표로 되돌립니다.
+
+    매개변수
+        labels : 2차원 정수 배열(bool 도 됨). 0 은 배경, 양의 정수가 물체 번호입니다. 번호 하나는 8-연결 한
+                 덩어리여야 합니다(measure_labels 와 같은 약속). 바꾸지 않습니다.
+
+    돌려주는 값: dict {라벨 번호(int): (xs, ys)}. 번호가 작은 것부터 들어 있고 라벨 0 은 넣지 않습니다.
+        xs, ys : int32 1차원 배열(길이가 같음). 원본 영상 좌표의 꼭짓점이고, 꼭짓점은 픽셀 모서리의 정수 좌표입니다.
+                 픽셀 (열 c, 행 r) 은 [c, c+1) × [r, r+1) 입니다(ImageJ 와 같은 약속).
+                 바깥 윤곽만 있고 구멍 둘레는 없습니다. 닫힌 다각형이며 마지막 꼭짓점 다음은 첫 꼭짓점입니다
+                 (첫 꼭짓점을 끝에 다시 넣지 않음). 꼭짓점은 방향이 바뀌는 곳에만 있습니다.
+        예: 1픽셀 물체 (c, r) 는 한 변 1 인 정사각형의 네 꼭짓점입니다. 구멍 없는 물체의 다각형 넓이는 픽셀 수와
+        같습니다.
+
+    예외
+        ValueError : 2차원이 아니거나, 정수 배열이 아니거나, 음수 번호가 있거나, 한 번호가 두 덩어리 이상으로
+                     떨어져 있을 때(measure_labels 와 같은 문구).
+    """
+    arr = np.asarray(labels)
+    if arr.ndim != 2:
+        raise ValueError(
+            "라벨 영상은 2차원 배열이어야 합니다. 받은 배열의 모양: %s" % (arr.shape,)
+        )
+    if arr.dtype == np.bool_:
+        arr = arr.view(np.uint8)
+    elif not np.issubdtype(arr.dtype, np.integer):
+        raise ValueError(
+            "라벨 영상은 정수 배열이어야 합니다. 받은 자료형: %s" % arr.dtype
+        )
+    out = {}
+    if arr.size == 0:
+        return out
+    if np.issubdtype(arr.dtype, np.signedinteger) and int(arr.min()) < 0:
+        raise ValueError(
+            "라벨 영상에 음수 번호가 있습니다. 배경은 0, 물체는 양의 정수로 주십시오."
+        )
+    names = None
+    if int(arr.max()) > _MAX_DIRECT_LABEL:
+        # measure_labels 와 같이, 아주 큰 번호는 있는 번호만 1, 2, 3, ... 으로 줄여서 찾고 원래 번호로 적습니다.
+        values, inverse = np.unique(arr, return_inverse=True)
+        arr = inverse.reshape(arr.shape).astype(np.int32)
+        if values[0] != 0:
+            arr += 1
+            names = [None] + [int(v) for v in values]
+        else:
+            names = [int(v) for v in values]
+    for index, found in enumerate(ndimage.find_objects(arr)):
+        if found is None:
+            continue
+        sy, sx = found
+        label = index + 1
+        obj = arr[sy, sx] == label
+        name = names[label] if names is not None else label
+        pieces, _ = cv2.connectedComponents(
+            np.ascontiguousarray(obj).view(np.uint8), connectivity=8, ltype=cv2.CV_32S
+        )
+        if pieces - 1 != 1:
+            raise ValueError(
+                "라벨 %d 번이 %d 덩어리로 떨어져 있습니다. 번호 하나는 8-연결 한 덩어리여야 "
+                "합니다. 떨어진 덩어리에는 다른 번호를 붙여 주십시오." % (name, pieces - 1)
+            )
+        xs, ys = trace_outline(obj)
+        out[int(name)] = ((xs + sx.start).astype(np.int32), (ys + sy.start).astype(np.int32))
+    return out
 
 
 # ---------------------------------------------------------------------------
