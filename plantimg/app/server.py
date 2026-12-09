@@ -240,7 +240,13 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
         return resp
 
     def body_json():
-        data = request.get_json(silent=True)
+        try:
+            data = request.get_json(silent=True)
+        except RecursionError:
+            # 아주 깊게 겹친 JSON('[' 를 수만 번)은 풀다가 파이썬의 겹침 한도를 넘습니다. silent=True 는 ValueError 만
+            # 받으므로 여기서 받아 '뜻밖의 오류'(500)가 아니라 읽지 못한 요청(400)으로 답합니다.
+            raise SessionError("bad_request", *ERRORS["bad_request"], status=400,
+                               detail="JSON 이 너무 깊게 겹쳐 있습니다.") from None
         if data is None and not request.get_data():
             return {}
         if not isinstance(data, dict):
@@ -379,7 +385,11 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
 
     @app.route("/api/images/<image_id>/load", methods=["POST"])
     def load(image_id):
-        return ok(session.request_load(image_id), 202)
+        # 본문은 없어도 됩니다. {'reload': true} 이면 지금 보는 사진이어도 파일을 다시 읽습니다(검증 U-02).
+        reload = body_json().get("reload", False)
+        if not isinstance(reload, bool):
+            raise SessionError("bad_request", *ERRORS["bad_request"], status=400)
+        return ok(session.request_load(image_id, reload=reload), 202)
 
     @app.route("/api/images/<image_id>")
     def image_info(image_id):

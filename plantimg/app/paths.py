@@ -12,10 +12,15 @@
   형식은 plantimg.api.read_image 가 파일 내용으로 다시 판별합니다(이 모듈은 사진을 읽지 않습니다).
 - 폴더 안의 순서는 이름순이고, 이름 안의 숫자는 수 크기대로 비교합니다(자연 정렬: 현미_2 < 현미_10).
 - 같은 파일은 한 번만 넣습니다. Windows 는 대소문자를 가리지 않으므로 그 규칙(ntpath.normcase)으로 비교합니다.
-- 프로그램의 결과 폴더(results) 안의 사진은 열지 않습니다. 원본 폴더 안에 결과를 쓰게 되는 것을 막으려는 것입니다.
-- 거꾸로 결과 폴더가 사진의 폴더 안에 있으면(예: 사진을 실행.bat 옆, 곧 프로그램 폴더에 넣음) 그 사진도 열지
-  않습니다('holds_results'). 그런 사진은 결과를 원본 폴더 밖에 쓸 수 없어 내보내기가 언제나 막히기 때문입니다
-  (검증 V4-03). 열기 전에 알려 사진을 옮기게 합니다.
+- 결과 폴더와 사진 폴더의 사이는 plantimg.export.source_out_relation 한 함수로 봅니다(내보내기도 같은 함수로
+  막습니다. docs/DECISIONS.md P4-13). 열지 않는 경우는 셋입니다.
+  (1) 사진 폴더가 결과 폴더와 같음, (3) 사진이 결과 폴더(results) 안에 있음 → 'in_results'.
+      원본 폴더 안에 결과를 쓰게 되는 것을 막으려는 것입니다.
+  (2) 결과 폴더가 사진 폴더 바로 아래에 있음(예: 사진을 실행.bat 옆, 곧 프로그램 폴더에 넣음) → 'holds_results'.
+      그런 사진은 내보내기가 언제나 막히므로(검증 V4-03) 열기 전에 알려 사진을 새 폴더에 넣게 합니다.
+  결과 폴더가 사진 폴더의 두 단계 이상 아래이면(예: 사진은 바탕 화면, 프로그램은 바탕 화면\\plantimg) 엽니다.
+  사진 폴더 자체에는 아무것도 생기지 않기 때문입니다. 다만 거기까지 가는 폴더가 아직 없어서 결과 폴더를 만들면 사진
+  폴더 바로 아래에 새 폴더가 생기는 경우는 열지 않습니다('holds_results_path'. 기본 배치에서는 생기지 않음).
 - 열지 않은 것은 이유와 함께 'skipped' 에 적습니다. 이 모듈은 어떤 파일도 쓰거나 고치지 않습니다
   (make_result_folder 가 결과 폴더 하나를 만드는 것만 예외입니다).
 """
@@ -35,6 +40,9 @@ __all__ = [
     "EMPTY_TEXT_MESSAGE",
     "EMPTY_TEXT_ADVICE",
     "SKIP_TEXT",
+    "HOLDS_RESULTS_ADVICE",
+    "RELATION_SKIP_CODES",
+    "results_skip_code",
     "split_pasted",
     "normalize_path",
     "clean_pasted_paths",
@@ -67,6 +75,16 @@ NO_IMAGES_NOTE = _NO_IMAGES_REASON + " " + _NO_IMAGES_ADVICE
 EMPTY_TEXT_MESSAGE = "붙여 넣은 글에서 경로를 찾지 못했습니다."
 EMPTY_TEXT_ADVICE = "파일이나 폴더 경로를 붙여 넣어 주십시오."
 
+# 결과 폴더가 사진 폴더에 붙어 있을 때의 할 일(화면의 내보내기 오류 'out_in_source' 도 같은 글을 씁니다).
+HOLDS_RESULTS_ADVICE = "사진을 새 폴더에 넣은 뒤 그 폴더를 열어 주십시오."
+# plantimg.export.source_out_relation 이 돌려준 사이 → 열지 않는 까닭 코드(결정 P4-13)
+RELATION_SKIP_CODES = {
+    "same": "in_results",
+    "source_in_out": "in_results",
+    "out_under_source": "holds_results",
+    "out_made_in_source": "holds_results_path",
+}
+
 # 열지 않은 까닭: 코드 → (무엇이 안 됐는지, 할 일). 할 일이 없으면 빈 글입니다.
 SKIP_TEXT = {
     "not_found": ("이 경로에 파일이나 폴더가 없습니다.", "경로를 다시 확인해 주십시오."),
@@ -75,8 +93,9 @@ SKIP_TEXT = {
     "subfolder": ("폴더 안의 폴더는 열지 않습니다.", "그 폴더를 따로 열어 주십시오."),
     "hidden": ("숨김 파일이라 열지 않았습니다.", ""),
     "in_results": ("프로그램의 결과 폴더 안에 있는 사진입니다.", "원본 사진이 있는 폴더를 열어 주십시오."),
-    "holds_results": ("이 사진의 폴더 안에 프로그램의 결과 폴더가 있습니다.",
-                      "사진을 프로그램 폴더 밖의 다른 폴더로 옮긴 뒤 다시 열어 주십시오."),
+    # 검증 R-01: 사진이 어디에 있든 따라 할 수 있는 권고로 둡니다(새 폴더는 결과 폴더를 담지 않음).
+    "holds_results": ("프로그램이 결과 폴더를 두는 폴더에 있는 사진입니다.", HOLDS_RESULTS_ADVICE),
+    "holds_results_path": ("프로그램이 결과 폴더를 만들면 사진이 있는 폴더에 새 폴더가 생깁니다.", HOLDS_RESULTS_ADVICE),
     "duplicate": ("이미 목록에 넣은 사진입니다.", ""),
     "already_open": ("이미 열린 사진입니다.", ""),
     "folder_unreadable": ("이 폴더를 읽지 못했습니다.", "폴더를 열 권한이 있는지 확인해 주십시오."),
@@ -334,6 +353,31 @@ def is_inside(child, parent):
     return c.startswith(p.rstrip(os.sep) + os.sep)
 
 
+def results_skip_code(folder, results_dir):
+    """사진 폴더(folder)의 사진을 열지 않는 까닭 코드('in_results', 'holds_results', 'holds_results_path')나 None.
+
+    판정은 plantimg.export.source_out_relation(folder, results_dir) 하나로 합니다(내보내기와 같은 함수, 결정 P4-13).
+    results_dir 이 None 이면 보지 않고 None 을 돌려줍니다.
+    """
+    if results_dir is None:
+        return None
+    from ..export import source_out_relation          # 무거운 엔진 모듈이라 부를 때만 불러옵니다
+    return RELATION_SKIP_CODES.get(source_out_relation(folder, results_dir))
+
+
+def _file_skip_code(path, results_dir):
+    """사진 파일 하나를 열지 않는 까닭 코드나 None. 파일의 폴더로 판정합니다(results_skip_code).
+
+    파일이 링크이면 실제 파일이 결과 폴더 안에 있는지도 봅니다(결과 폴더 안의 그림을 가리키는 링크를 열지 않게)."""
+    if results_dir is None:
+        return None
+    code = results_skip_code(os.path.dirname(os.path.abspath(path)), results_dir)
+    if code is None and os.path.islink(path):
+        if results_skip_code(os.path.dirname(os.path.realpath(path)), results_dir) == "in_results":
+            code = "in_results"
+    return code
+
+
 def _skip(code, path, name=None):
     reason, advice = SKIP_TEXT[code]
     return {"name": name if name is not None else (os.path.basename(path) or path), "path": path,
@@ -352,17 +396,18 @@ def list_folder_images(folder, results_dir=DEFAULT_RESULTS_DIR):
     돌려주는 값: (images, skipped)
         images  : 사진 전체 경로 목록(자연 정렬).
         skipped : 열지 않은 것 [{'name', 'path', 'code', 'reason', 'advice'}](자연 정렬). code 는 SKIP_TEXT 의 열쇠
-                  ('subfolder', 'hidden', 'not_image', 'in_results', 'folder_unreadable', 'no_images').
+                  ('subfolder', 'hidden', 'not_image', 'in_results', 'holds_results', 'holds_results_path',
+                  'folder_unreadable', 'no_images').
                   사진이 하나도 없으면 폴더 자신을 'no_images' 로 넣습니다(Phase 3 도구와 같은 안내).
     '.' 으로 시작하는 이름(macOS 가 USB 에 남기는 '._현미.tif' 등)은 'hidden' 입니다.
-    폴더가 results_dir 안이면 그 폴더 하나를 'in_results' 로, results_dir 이 이 폴더 안이면 'holds_results' 로 적고
-    끝냅니다. results_dir=None 이면 보지 않습니다.
+    폴더가 results_dir 과 같거나 그 안이면 그 폴더 하나를 'in_results' 로, results_dir 이 이 폴더 바로 아래이면
+    'holds_results' 로 적고 끝냅니다(results_skip_code, 결정 P4-13). results_dir 이 이 폴더의 두 단계 이상 아래이면
+    엽니다. results_dir=None 이면 보지 않습니다.
     """
     folder = os.path.abspath(folder)
-    if results_dir is not None and is_inside(folder, results_dir):
-        return [], [_skip("in_results", folder)]
-    if results_dir is not None and is_inside(results_dir, folder):
-        return [], [_skip("holds_results", folder)]
+    code = results_skip_code(folder, results_dir)
+    if code is not None:
+        return [], [_skip(code, folder)]
     try:
         with os.scandir(folder) as it:
             entries = {e.name: e for e in it}       # Windows 에서는 파일 종류를 목록과 함께 받아 네트워크 폴더에서 빠릅니다
@@ -397,8 +442,9 @@ def collect_images(paths, results_dir=DEFAULT_RESULTS_DIR, known_keys=()):
 
     매개변수
         paths      : 경로 문자열 목록(대화상자 결과나 clean_pasted_paths 결과). 지금 운영체제 규칙으로 다시 정리합니다.
-        results_dir: 이 폴더 안의 사진('in_results')과, 이 폴더를 안에 담은 폴더의 사진('holds_results')은 열지
-                     않습니다(기본: 프로젝트의 results). None 이면 보지 않습니다.
+        results_dir: 이 폴더 안의 사진('in_results')과, 이 폴더를 바로 아래에 둔 폴더의 사진('holds_results')은 열지
+                     않습니다(기본: 프로젝트의 results. 판정은 results_skip_code, 결정 P4-13). 이 폴더가 사진 폴더의
+                     두 단계 이상 아래이면 엽니다. None 이면 보지 않습니다.
         known_keys : 이미 열린 사진의 same_file_key 모음. 여기 있는 사진은 'already_open' 으로 건너뜁니다.
 
     돌려주는 값: dict
@@ -435,12 +481,12 @@ def collect_images(paths, results_dir=DEFAULT_RESULTS_DIR, known_keys=()):
         elif os.path.isfile(path):
             if not is_image_name(path):
                 skipped.append(_skip("not_image", path))
-            elif results_dir is not None and is_inside(path, results_dir):
-                skipped.append(_skip("in_results", path))
-            elif results_dir is not None and is_inside(results_dir, os.path.dirname(os.path.abspath(path))):
-                skipped.append(_skip("holds_results", path))
             else:
-                add(path, False)
+                code = _file_skip_code(path, results_dir)
+                if code is not None:
+                    skipped.append(_skip(code, path))
+                else:
+                    add(path, False)
         else:
             skipped.append(_skip("not_found", path))
     return {"images": images, "skipped": skipped}

@@ -15,7 +15,8 @@
 - 잰 값을 반올림·보정하지 않습니다. 다시 재지 않고 analyze_image 의 'rows' 를 그대로 씁니다.
   xlsx 의 실수는 openpyxl 이 유효숫자 16자리로 저장합니다(분석 조건에 적음). CSV 는 완전한 값입니다.
 - 주의·경고 글은 엑셀·CSV 에 넣지 않습니다. 분석조건.json 에만 남깁니다(결정 V-07, P4-6).
-- 사용자의 원본 폴더에는 아무것도 쓰지 않습니다. 결과 폴더가 원본 폴더 안이면 막습니다.
+- 사용자의 원본 폴더에는 아무것도 쓰지 않습니다. 결과 폴더가 원본 사진 폴더와 같거나 바로 아래이면 막습니다
+  (source_out_relation, 결정 P4-13).
 - 영상은 plantimg.api.read_image / write_image 로만 읽고 씁니다.
 - 내보낼 때 원본 파일을 다시 읽어 SHA-256 이 열 때와 같은지 확인합니다.
 """
@@ -45,6 +46,9 @@ from .recipes import DEFINITIONS
 __all__ = [
     "ExportError",
     "export_results",
+    "source_out_relation",
+    "OUT_IN_SOURCE_TEXT",
+    "OUT_IN_SOURCE_ADVICE",
     "export_folder_name",
     "make_export_folder",
     "qa_file_names",
@@ -528,24 +532,95 @@ def _check_blocks(items):
         seen[key] = it
 
 
-def _real(path):
-    return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+def _real(path, pathmod=os.path):
+    return pathmod.normcase(pathmod.realpath(pathmod.abspath(path)))
 
 
-def _inside(child, parent):
+def _inside(child, parent, pathmod=os.path):
     try:
-        return os.path.commonpath([child, parent]) == parent
+        return pathmod.commonpath([child, parent]) == parent
     except ValueError:                      # Windows 에서 드라이브가 다를 때
         return False
 
 
+def _first_new_folder(root, pathmod, exists):
+    """out_root 를 만들 때(os.makedirs) 새로 생기는 폴더 가운데 맨 위의 것. out_root 가 이미 있으면 None."""
+    made = None
+    cur = root
+    while not exists(cur):
+        parent = pathmod.dirname(cur)
+        if parent == cur:                   # 뿌리까지 없음(없는 드라이브 등). 폴더를 만들 때 따로 실패합니다
+            return None
+        made, cur = cur, parent
+    return made
+
+
+def source_out_relation(source_folder, out_root, pathmod=None, exists=None):
+    """원본 사진 폴더와 결과 폴더(out_root)가 어떤 사이인지 봅니다(docs/DECISIONS.md P4-13).
+
+    화면에서 사진을 열 때(plantimg.app.paths)와 내보낼 때(export_results)가 이 함수 하나로 판정합니다.
+
+    돌려주는 값
+        'same'               결과 폴더가 사진 폴더와 같음
+        'out_under_source'   결과 폴더가 사진 폴더 바로 아래에 있음(예: 사진을 프로그램 폴더에 둠)
+        'source_in_out'      사진 폴더가 결과 폴더 안에 있음(깊이와 상관없이)
+        'out_made_in_source' 결과 폴더는 사진 폴더의 두 단계 이상 아래인데, 거기까지 가는 폴더가 아직 없어서 결과 폴더를
+                             만들면 사진 폴더 바로 아래에 새 폴더가 생김
+        None                 위의 어느 것도 아님. 결과 폴더가 사진 폴더의 두 단계 이상 아래이고 가는 길의 폴더가 이미
+                             있으면(예: 사진은 바탕 화면, 프로그램은 바탕 화면\\plantimg) 사진 폴더 자체에는 아무것도
+                             생기지 않으므로 None 입니다.
+
+    비교 규칙: 절대 경로로 바꾸고 링크를 따라간 실제 경로를 그 운영체제 규칙으로 비교합니다(normcase. Windows 는
+    대소문자를 가리지 않고 '/' 와 '\\' 를 같게 봄). 끝의 구분자는 상관없습니다.
+    pathmod : 경로 규칙 모듈(None 이면 os.path). ntpath 를 주면 Linux 에서도 Windows 경로를 글자로만 비교해 볼 수
+              있습니다(시험용. 파일 시스템을 보지 않음).
+    exists  : 경로가 있는지 보는 함수. None 이고 pathmod 도 None 이면 os.path.exists 입니다. pathmod 만 주면
+              'out_made_in_source' 는 보지 않습니다(그 경로가 이 컴퓨터의 것이 아닐 수 있으므로).
+    경로를 읽지 못하면(OSError, ValueError) None 입니다.
+    """
+    pm = pathmod if pathmod is not None else os.path
+    try:
+        src = _real(source_folder, pm)
+        root = _real(out_root, pm)
+    except (OSError, ValueError):
+        return None
+    if root == src:
+        return "same"
+    if pm.dirname(root) == src:
+        return "out_under_source"
+    if _inside(src, root, pm):
+        return "source_in_out"
+    if exists is None and pathmod is None:
+        exists = os.path.exists
+    if exists is not None and _inside(root, src, pm):
+        made = _first_new_folder(root, pm, exists)
+        if made is not None and pm.dirname(made) == src:
+            return "out_made_in_source"
+    return None
+
+
+# 내보내기를 막는 사이와 그 글. 'source_in_out'(사진이 결과 폴더 안)은 원본 폴더에 쓰는 일이 아니라 여기서 막지 않습니다.
+# 화면은 그런 사진을 열 때 막습니다(plantimg.app.paths 의 'in_results').
+OUT_IN_SOURCE_TEXT = {
+    "same": "결과 폴더가 원본 사진 폴더와 같아 내보내지 않았습니다.",
+    "out_under_source": "결과 폴더가 원본 사진 폴더 바로 아래라 내보내지 않았습니다.",
+    "out_made_in_source": "결과 폴더를 만들면 원본 사진 폴더에 새 폴더가 생겨 내보내지 않았습니다.",
+}
+OUT_IN_SOURCE_ADVICE = "원본 폴더 밖의 결과 폴더를 골라 주십시오."
+
+
 def _check_out_root(out_root, items):
-    root = _real(out_root)
     for it in items:
-        src = _real(os.path.dirname(it["path"]))
-        if _inside(root, src):
-            raise ExportError("out_in_source", "결과 폴더가 원본 사진 폴더 안이라 내보내지 않았습니다.",
-                              "원본 폴더 밖의 결과 폴더를 골라 주십시오.", names=[it["name"]])
+        relation = source_out_relation(os.path.dirname(it["path"]), out_root)
+        if relation in OUT_IN_SOURCE_TEXT:
+            raise ExportError("out_in_source", OUT_IN_SOURCE_TEXT[relation], OUT_IN_SOURCE_ADVICE,
+                              names=[it["name"]])
+
+
+# 연 뒤에 원본이 바뀐 사진의 글. 한 장이면 이름을 글에 넣고, 여러 장이면 names 에 모두 담아 한 번에 알립니다(R1-06).
+SOURCE_CHANGED_TEXT = "'%s' 파일이 연 뒤에 바뀌었습니다."
+SOURCE_CHANGED_MANY_TEXT = "연 뒤에 바뀐 사진이 있습니다."
+SOURCE_CHANGED_ADVICE = "사진을 다시 열어 분석해 주십시오."
 
 
 def _file_sha256(path):
@@ -572,8 +647,8 @@ def _check_source(it):
                           "파일이 다른 프로그램에서 쓰이고 있는지 확인해 주십시오.", names=[it["name"]],
                           detail=str(e)) from e
     if digest != it["sha256"]:
-        raise ExportError("source_changed", "'%s' 파일이 연 뒤에 바뀌었습니다." % it["name"],
-                          "사진을 다시 열어 분석해 주십시오.", names=[it["name"]])
+        raise ExportError("source_changed", SOURCE_CHANGED_TEXT % it["name"], SOURCE_CHANGED_ADVICE,
+                          names=[it["name"]])
     return size
 
 
@@ -779,18 +854,26 @@ def _banner_lines(result):
     return out or None
 
 
-def _qa_image(it, rgb, labels=None):
-    """QA 그림 배열. 사용자가 뺀 물체는 라벨 사본에서 지우고 점선 상자 + 'N 뺌' 알약으로 그립니다.
+def _qa_image(it, rgb, labels=None, in_place=False):
+    """QA 그림 배열. 사용자가 뺀 물체는 그리지 않고 점선 상자 + 'N 뺌' 알약으로 그립니다.
 
-    labels 를 주지 않으면 _labels_of(it) 로 얻습니다."""
+    labels 를 주지 않으면 _labels_of(it) 로 얻습니다.
+    in_place 가 거짓이면 라벨 사본에서 뺀 물체를 지웁니다(받은 배열을 건드리지 않음).
+    in_place 가 참이면 받은 배열에서 뺀 물체의 자리만 잠깐 0 으로 두고 그린 뒤 되돌립니다. 라벨 전체를 한 벌 더
+    두지 않으므로 큰 사진에서 최대 메모리가 라벨 한 장(int32)만큼 줄어듭니다(검증 P-05). 그리는 동안 다른 곳에서
+    같은 배열을 읽지 않을 때만 씁니다(labels_loader 로 이 사진만을 위해 방금 푼 라벨). 쓸 수 없는 배열이면 사본을 씁니다.
+    """
     result = it["result"]
     if labels is None:
         labels = _labels_of(it)
     user = it["user_excluded"]
     lab = labels
     extra = []
+    erased = []                                  # [(라벨 조각(보기), 그 물체 자리(bool), 번호)] 되돌릴 것
     if user:
-        lab = labels.copy()
+        in_place = bool(in_place) and isinstance(labels, np.ndarray) and labels.flags.writeable
+        if not in_place:
+            lab = labels.copy()
         slices = ndimage.find_objects(labels, max_label=max(user))
         for k in user:
             sl = slices[k - 1]
@@ -798,13 +881,20 @@ def _qa_image(it, rgb, labels=None):
                 continue
             sy, sx = sl
             sub = lab[sy, sx]
-            sub[sub == k] = 0
+            where = sub == k
+            if in_place:
+                erased.append((sub, where, k))
+            sub[where] = 0
             extra.append({"bbox": [int(sx.start), int(sy.start), int(sx.stop - sx.start), int(sy.stop - sy.start)],
                           "tag": USER_EXCLUDED_TAG % k})
     gone = set(user)
     flags = [o for o in result["objects"] if int(o["label"]) not in gone]
     excluded = list(result["excluded"]) + extra
-    return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below")
+    try:
+        return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below")
+    finally:
+        for sub, where, k in erased:
+            sub[where] = k
 
 
 # OpenCV 가 메모리를 얻지 못했을 때의 오류 표시(cv2.Error.StsNoMem = -4). plantimg.io 는 cv2.error 를 이 글이 든
@@ -841,8 +931,8 @@ def _read_rgb(it):
                           "파일이 옮겨졌거나 다른 프로그램에서 쓰이고 있는지 확인해 주십시오.", names=[it["name"]],
                           detail=str(e)) from e
     if tuple(rgb.shape[:2]) != it["shape"]:
-        raise ExportError("source_changed", "'%s' 파일이 연 뒤에 바뀌었습니다." % it["name"],
-                          "사진을 다시 열어 분석해 주십시오.", names=[it["name"]])
+        raise ExportError("source_changed", SOURCE_CHANGED_TEXT % it["name"], SOURCE_CHANGED_ADVICE,
+                          names=[it["name"]])
     return rgb
 
 
@@ -922,9 +1012,13 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             'unit_mixed'     mm 사진과 px(축척 없음) 사진이 섞임. names = px 사진
             'scale_changed'  scale['mm_per_px'] 가 분석에 쓴 축척과 다름
             'same_name'      다른 폴더에 같은 파일 이름(대소문자 무시). 'duplicate_image' 같은 파일이 두 번
-            'out_in_source'  결과 폴더(out_root)가 원본 사진 폴더이거나 그 안
+            'out_in_source'  결과 폴더(out_root)가 원본 사진 폴더와 같거나 바로 아래에 있음. 또는 결과 폴더를 만들면
+                             원본 사진 폴더 바로 아래에 새 폴더가 생김(source_out_relation, 결정 P4-13).
+                             결과 폴더가 원본 폴더의 두 단계 이상 아래이고 가는 길의 폴더가 이미 있으면 막지 않습니다
             'source_missing', 'source_unreadable', 'source_changed'  원본을 다시 읽어 보니 없음·못 읽음·SHA-256 다름
                              (QA 그림을 그리려고 원본을 다시 읽다 실패해도 'source_unreadable' 입니다)
+                             'source_changed' 의 names 에는 바뀐 사진이 모두 들어 있습니다(한 장에서 멈추지 않음).
+                             없거나 못 읽는 사진은 처음 만난 한 장만 알립니다
             'folder_failed'  결과 폴더를 만들지 못함(쓸 권한 없음, 디스크 가득 등. detail 에 운영체제 오류 글)
             'write_failed'   결과 파일을 쓰지 못함(detail 에 운영체제 오류 글). 이때 이번에 만든 파일과 폴더는 지웁니다.
         MemoryError : 메모리가 모자람(OpenCV 가 원본을 풀다 메모리를 얻지 못한 경우 포함). 만든 파일과 폴더는 지웁니다.
@@ -948,10 +1042,24 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             progress(step[0], total, text)
 
     # 1) 원본 다시 읽기(SHA-256). 파일을 하나라도 쓰기 전에 모두 봅니다.
+    #    연 뒤에 바뀐 사진은 처음 만난 한 장에서 멈추지 않고 모두 모아 한 번에 알립니다(검증 R1-06). 같은 이름으로
+    #    여러 장을 다시 스캔해 덮어쓴 경우, 바뀐 장 수만큼 내보내기를 되풀이하지 않게 합니다.
+    changed = []
     for i, it in enumerate(items):
         tell("'%s' 사진의 원본을 확인하고 있습니다" % it["name"])
-        it["size_now"] = _check_source(it)
+        try:
+            it["size_now"] = _check_source(it)
+        except ExportError as e:
+            if e.code != "source_changed":
+                if changed:
+                    break                        # 먼저 만난 '바뀐 사진'부터 알립니다
+                raise
+            changed.append(it["name"])
         step[0] += 1
+    if len(changed) == 1:
+        raise ExportError("source_changed", SOURCE_CHANGED_TEXT % changed[0], SOURCE_CHANGED_ADVICE, names=changed)
+    if changed:
+        raise ExportError("source_changed", SOURCE_CHANGED_MANY_TEXT, SOURCE_CHANGED_ADVICE, names=changed)
 
     unit = items[0]["result"]["unit"]
     cols = sheet1_columns(unit, definition)
@@ -999,7 +1107,8 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             tell("'%s' 사진의 QA 그림을 그리고 있습니다" % it["name"])
             rgb = _read_rgb(it)
             labels = _labels_of(it)              # labels_loader 이면 이 사진의 라벨만 지금 풉니다(V4-01)
-            qa = _qa_image(it, rgb, labels)
+            # 방금 푼 라벨은 사본을 만들지 않고 뺀 물체의 자리만 잠깐 지웠다가 되돌립니다(검증 P-05).
+            qa = _qa_image(it, rgb, labels, in_place=it["labels"] is None)
             del rgb, labels
             written.append(current)
             write_image(os.path.join(qa_dir, qa_name), qa)
