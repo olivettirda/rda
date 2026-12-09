@@ -1,0 +1,112 @@
+"""화면 서버가 쓰는 엔진 함수를 한 곳에서 가져옵니다(docs/DECISIONS.md P4-8 (나)).
+
+화면 서버(plantimg.app 의 server·session·jobs)는 plantimg 의 엔진 모듈을 직접 불러오지 않고 이 파일만 거칩니다.
+그래서 화면이 엔진의 무엇에 기대는지가 이 파일 하나에 모입니다. SPEC 8장('화면은 api.py 만 부른다')과 다른 점이며,
+결정 P4-8 에 적었습니다. plantimg/api.py 와 그 시험(tests/unit/test_api.py)은 바꾸지 않습니다.
+
+- 사진 읽기·쓰기는 여기서도 plantimg.api.read_image / write_image 만 씁니다(CLAUDE.md '함정').
+- 이 파일은 이름을 옮겨 줄 뿐이고 값을 바꾸지 않습니다. 새로 만든 함수는 min_area_preview 와 library_versions
+  둘이고, 둘 다 엔진 함수를 그대로 부릅니다.
+"""
+
+import importlib.metadata
+import platform
+
+import numpy as np
+
+from .. import __version__
+from ..api import analyze_image, read_image, write_image
+from ..export import (
+    COLUMN_SPECS,
+    ExportError,
+    column_definitions,
+    export_results,
+    sheet1_columns,
+)
+from ..io import ImageNotFoundError, ImageReadError, ImageValueChangeWarning
+from ..measure import outline_polygons
+from ..pipeline import (
+    DEFAULT_MIN_AREA_MM2,
+    NO_SCALE_BANNER,
+    RECIPE_DEFAULTS,
+    SETTING_KEYS,
+    resolve_settings,
+    separate_objects,
+)
+from ..qa import EXCLUDED_TAGS
+from ..recipes import DEFINITIONS, THRESHOLD_METHODS, RecipeError, load_recipe
+from ..scale import (
+    MM_PER_INCH,
+    NonSquarePixelError,
+    ScaleError,
+    mm_per_px_from_dpi,
+    mm_per_px_from_points,
+    read_resolution,
+)
+
+__all__ = [
+    "VERSION",
+    "read_image",
+    "write_image",
+    "analyze_image",
+    "ImageReadError",
+    "ImageNotFoundError",
+    "ImageValueChangeWarning",
+    "read_resolution",
+    "mm_per_px_from_dpi",
+    "mm_per_px_from_points",
+    "ScaleError",
+    "NonSquarePixelError",
+    "MM_PER_INCH",
+    "resolve_settings",
+    "RECIPE_DEFAULTS",
+    "SETTING_KEYS",
+    "NO_SCALE_BANNER",
+    "DEFAULT_MIN_AREA_MM2",
+    "outline_polygons",
+    "export_results",
+    "ExportError",
+    "sheet1_columns",
+    "column_definitions",
+    "COLUMN_SPECS",
+    "load_recipe",
+    "RecipeError",
+    "DEFINITIONS",
+    "THRESHOLD_METHODS",
+    "EXCLUDED_TAGS",
+    "min_area_preview",
+    "library_versions",
+]
+
+VERSION = __version__
+
+
+def min_area_preview(engine_recipe, settings=None, mm_per_px=None):
+    """분석 전에 '이 사진에서 쓸 최소 면적'을 엔진과 같은 값으로 미리 봅니다(계획 7장 끝 줄).
+
+    엔진의 separate_objects 를 1×1 빈 마스크로 불러, 그 분석 조건의 'min_area_used' 를 그대로 돌려줍니다.
+    그래서 mm² 를 px 로 바꾸는 규칙(정수 px 와 상대 1e-9 안이면 그 정수로 봄)을 화면 쪽에서 다시 짜지 않습니다.
+
+    돌려주는 값: {'value', 'unit'('mm2' 또는 'px'), 'px_equivalent', 'source'} (엔진 그대로)
+    예외: ValueError(설정이 엔진 규칙에 맞지 않을 때. resolve_settings 와 같음)
+    """
+    seg = separate_objects(np.zeros((1, 1), dtype=bool), recipe=engine_recipe, settings=settings,
+                           mm_per_px=mm_per_px)
+    return dict(seg["conditions"]["min_area_used"])
+
+
+def library_versions():
+    """분석조건.json 의 'app' 에 남길 판 정보: 프로그램, 파이썬, 운영체제, Flask·Werkzeug."""
+    libs = {}
+    for dist in ("flask", "werkzeug"):
+        try:
+            libs[dist.capitalize()] = importlib.metadata.version(dist)
+        except importlib.metadata.PackageNotFoundError:
+            pass
+    return {
+        "program": "plantimg",
+        "version": __version__,
+        "python": platform.python_version(),
+        "os": platform.platform(),
+        "libraries": libs,
+    }
