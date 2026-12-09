@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="plantimg-token" content="__PLANTIMG_TOKEN__">
+<title>식물 영상 분석기</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/viewer.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body data-view="empty" data-busy="false">
+
+<!-- 도구 막대: 레시피 이름, 축척, 되돌리기·다시 하기, 분석, 내보내기 (docs/PHASE4_PLAN.md 2.1) -->
+<header class="toolbar">
+  <h1 class="app-title">식물 영상 분석기</h1>
+  <span class="recipe-name" id="recipe-name"></span>
+  <button type="button" class="scale-chip" id="scale-chip" hidden>
+    <span class="chip-label" id="scale-chip-label">축척</span>
+    <span class="chip-value" id="scale-chip-value"></span>
+  </button>
+  <span class="toolbar-space"></span>
+  <button type="button" class="btn" id="undo-button" title="되돌리기" aria-keyshortcuts="Control+Z" disabled>
+    <span class="icon icon-undo" aria-hidden="true"></span><span class="btn-text">되돌리기</span>
+  </button>
+  <button type="button" class="btn" id="redo-button" title="다시 하기" aria-keyshortcuts="Control+Y" disabled>
+    <span class="icon icon-redo" aria-hidden="true"></span><span class="btn-text">다시 하기</span>
+  </button>
+  <span class="toolbar-gap"></span>
+  <button type="button" class="btn btn-main" id="analyze-button" disabled>분석</button>
+  <button type="button" class="btn btn-main" id="export-button" title="내보내기(Ctrl+S)"
+          aria-keyshortcuts="Control+S" disabled>내보내기</button>
+  <button type="button" class="btn narrow-only" id="inspector-toggle" aria-expanded="false"
+          aria-controls="inspector-panel">설정</button>
+  <div class="progress-bar" id="progress-bar" role="progressbar" aria-label="작업 진행" aria-valuemin="0"
+       aria-valuemax="100" hidden>
+    <div class="progress-fill" id="progress-fill"></div>
+  </div>
+</header>
+
+<div class="layout">
+
+  <!-- 사이드바: 열기 버튼 둘, 경로 입력, 레시피, 파일 목록 -->
+  <aside class="sidebar" aria-label="사진 열기와 목록">
+    <div class="sidebar-open">
+      <button type="button" class="btn btn-side" id="open-files-button">파일 열기</button>
+      <button type="button" class="btn btn-side" id="open-folder-button">폴더 열기</button>
+    </div>
+    <label class="small-head" for="path-input">경로 붙여넣기</label>
+    <textarea class="path-input" id="path-input" rows="1" autocomplete="off" autocapitalize="off"
+              spellcheck="false" wrap="off" placeholder="경로를 붙여 넣고 Enter"></textarea>
+    <div class="sidebar-recipe">
+      <span class="small-head">레시피</span>
+      <span class="sidebar-recipe-name" id="sidebar-recipe"></span>
+    </div>
+    <div class="small-head" id="file-list-head">사진</div>
+    <div class="file-list" id="file-list" role="listbox" tabindex="0" aria-labelledby="file-list-head"></div>
+  </aside>
+
+  <!-- 가운데: 사진 보기와 개체별 표 -->
+  <main class="work" id="work-area">
+    <div class="view-tools" id="view-tools" role="toolbar" aria-label="사진 보기 도구">
+      <button type="button" class="btn btn-quiet" id="zoom-fit-button">맞춤</button>
+      <button type="button" class="btn btn-quiet" id="zoom-actual-button">100 %</button>
+      <button type="button" class="btn btn-quiet btn-icon" id="zoom-out-button" aria-label="축소" title="축소">
+        <span class="icon icon-minus" aria-hidden="true"></span>
+      </button>
+      <button type="button" class="btn btn-quiet btn-icon" id="zoom-in-button" aria-label="확대" title="확대">
+        <span class="icon icon-plus" aria-hidden="true"></span>
+      </button>
+      <span class="zoom-readout" id="zoom-readout" aria-live="off"></span>
+      <span class="tools-line" aria-hidden="true"></span>
+      <button type="button" class="btn btn-quiet btn-toggle" id="show-outlines-button" aria-pressed="true">윤곽</button>
+      <button type="button" class="btn btn-quiet btn-toggle" id="show-numbers-button" aria-pressed="true">번호</button>
+      <button type="button" class="btn btn-quiet btn-toggle" id="show-excluded-button" aria-pressed="false">뺀 물체 보기</button>
+    </div>
+
+    <div class="photo-stage" id="photo-stage">
+      <div class="photo-view" id="photo-view" tabindex="0" role="group" aria-label="사진 보기"
+           aria-describedby="photo-view-help"></div>
+      <p class="visually-hidden" id="photo-view-help">휠로 확대하고 끌어서 옮깁니다. 키보드는 더하기, 빼기, 0, 화살표를 씁니다.</p>
+
+      <!-- 빈 화면(계획 2.2): 할 일 한 문장, 그 아래 열기 버튼 둘과 경로 입력칸 -->
+      <div class="empty-state" id="empty-state">
+        <p class="empty-title">사진 파일이나 폴더를 열어 주십시오.</p>
+        <p class="note" id="empty-note" role="status" hidden></p>
+        <div class="empty-actions">
+          <button type="button" class="btn btn-main is-primary" id="empty-open-files-button">파일 열기</button>
+          <button type="button" class="btn btn-main" id="empty-open-folder-button">폴더 열기</button>
+        </div>
+        <label class="small-head" for="empty-path-input">경로 붙여넣기</label>
+        <textarea class="path-input" id="empty-path-input" rows="1" autocomplete="off" autocapitalize="off"
+                  spellcheck="false" wrap="off" placeholder="경로를 붙여 넣고 Enter"></textarea>
+      </div>
+
+      <p class="stage-message" id="stage-message" hidden></p>
+      <div class="progress-box" id="progress-box" hidden>
+        <span id="progress-text"></span>
+      </div>
+    </div>
+
+    <div class="splitter" id="table-splitter" role="separator" aria-orientation="horizontal"
+         aria-label="표 높이 조절" tabindex="0"></div>
+
+    <section class="table-pane" id="table-pane" aria-label="개체별 표">
+      <div class="table-tools">
+        <span class="small-head" id="definition-head">길이·폭 정의</span>
+        <div class="segmented" id="definition-control" role="radiogroup" aria-labelledby="definition-head"></div>
+        <span class="tools-space"></span>
+        <div class="table-actions">
+          <span class="table-count" id="table-count"></span>
+          <button type="button" class="btn" id="exclude-button" title="고른 물체 빼기" aria-keyshortcuts="Delete"
+                  disabled>빼기</button>
+          <button type="button" class="btn" id="include-button" title="고른 물체 되살리기" disabled>되살리기</button>
+        </div>
+      </div>
+      <div class="table-scroll" id="table-scroll">
+        <table class="object-table" id="object-table" role="grid" tabindex="0" aria-multiselectable="true"
+               aria-label="개체별 표" aria-describedby="object-table-help">
+          <thead><tr id="object-table-head"></tr></thead>
+          <tbody id="object-table-body"></tbody>
+        </table>
+        <p class="visually-hidden" id="object-table-help">위아래 화살표로 물체를 고릅니다. Delete로 고른 물체를 뺍니다.</p>
+        <p class="table-message" id="table-message" hidden></p>
+      </div>
+    </section>
+  </main>
+
+  <!-- 인스펙터: 축척, 물체 분리 설정, 결과 요약, 주의·알림, 고른 물체, 마지막 내보내기 -->
+  <aside class="inspector" id="inspector-panel" aria-label="설정과 결과">
+
+    <section class="insp-section" id="scale-section" aria-labelledby="scale-head" hidden>
+      <h2 class="section-head" id="scale-head">축척</h2>
+      <p class="scale-now" id="scale-value"></p>
+      <p class="note is-centered" id="scale-source"></p>
+      <details class="more" id="scale-file-box" hidden>
+        <summary id="scale-file-line"></summary>
+        <p class="note" id="scale-file-note"></p>
+      </details>
+      <p class="note" id="scale-resolution-error" hidden></p>
+      <div class="inline-row" id="scale-exif-box" hidden>
+        <span class="note" id="scale-exif-line"></span>
+        <button type="button" class="btn" id="scale-exif-button">이 값 쓰기</button>
+      </div>
+      <div class="notice-list scale-warnings" id="scale-warnings"></div>
+
+      <div class="field-row">
+        <label class="field-label" for="dpi-input">dpi</label>
+        <input class="text-input" id="dpi-input" type="text" inputmode="decimal" autocomplete="off"
+               spellcheck="false">
+        <button type="button" class="btn" id="dpi-apply-button">적용</button>
+      </div>
+      <div class="button-row">
+        <button type="button" class="btn" id="scale-ruler-button" aria-pressed="false">자로 정하기</button>
+        <button type="button" class="btn" id="scale-file-button">파일 값 쓰기</button>
+        <button type="button" class="btn" id="scale-none-button">축척 없이 쓰기(px)</button>
+        <button type="button" class="btn" id="scale-folder-button">같은 폴더에 적용</button>
+      </div>
+
+      <div class="ruler-box" id="ruler-box" hidden>
+        <p class="note" id="ruler-guide"></p>
+        <div class="field-row">
+          <label class="field-label" for="ruler-length-input">실제 길이</label>
+          <input class="text-input" id="ruler-length-input" type="text" inputmode="decimal" autocomplete="off"
+                 spellcheck="false">
+          <span class="unit">mm</span>
+          <button type="button" class="btn" id="ruler-apply-button" disabled>적용</button>
+        </div>
+        <div class="button-row">
+          <button type="button" class="btn" id="ruler-cancel-button">그만두기</button>
+        </div>
+      </div>
+
+      <p class="error-text" id="scale-error" role="alert" hidden></p>
+    </section>
+
+    <section class="insp-section" id="settings-section" aria-labelledby="settings-head" hidden>
+      <h2 class="section-head" id="settings-head">물체 분리 설정</h2>
+      <div class="small-head" id="method-head">임계값 방법</div>
+      <div class="segmented" id="method-control" role="radiogroup" aria-labelledby="method-head">
+        <button type="button" class="seg" role="radio" aria-checked="false" data-value="otsu" tabindex="-1">Otsu</button>
+        <button type="button" class="seg" role="radio" aria-checked="false" data-value="triangle" tabindex="-1">Triangle</button>
+        <button type="button" class="seg" role="radio" aria-checked="false" data-value="manual" tabindex="-1">수동 값</button>
+      </div>
+      <div class="field-row" id="manual-row" hidden>
+        <label class="field-label" for="manual-input">수동 임계값</label>
+        <input class="text-input" id="manual-input" type="text" inputmode="decimal" autocomplete="off"
+               spellcheck="false" aria-describedby="manual-help">
+      </div>
+      <!-- 수동 값을 골랐지만 아직 그 값으로 분석하지 않았을 때 할 일을 한 줄로 알립니다(검증 R1-01) -->
+      <p class="note" id="manual-pending" role="status" hidden></p>
+      <p class="note" id="manual-help" hidden>배경과의 색 차이입니다. 값이 클수록 배경과 뚜렷이 다른 곳만 물체로 봅니다. ImageJ의 0~255 값과 다릅니다.</p>
+      <p class="pair"><span class="pair-name">지금 임계값</span><span class="pair-value" id="threshold-value"></span></p>
+
+      <div class="toggle-row">
+        <span class="toggle-name" id="split-name">붙은 물체 분리</span>
+        <span class="toggle-state" id="split-state" aria-hidden="true"></span>
+        <button type="button" class="toggle" id="split-toggle" role="switch" aria-checked="false"
+                aria-labelledby="split-name" data-key="split"><span class="toggle-knob"></span></button>
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-name" id="fill-name">구멍 메우기</span>
+        <span class="toggle-state" id="fill-state" aria-hidden="true"></span>
+        <button type="button" class="toggle" id="fill-toggle" role="switch" aria-checked="false"
+                aria-labelledby="fill-name" data-key="fill"><span class="toggle-knob"></span></button>
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-name" id="edges-name">가장자리 물체 제외</span>
+        <span class="toggle-state" id="edges-state" aria-hidden="true"></span>
+        <button type="button" class="toggle" id="edges-toggle" role="switch" aria-checked="false"
+                aria-labelledby="edges-name" data-key="exclude_edges"><span class="toggle-knob"></span></button>
+      </div>
+
+      <div class="field-row">
+        <label class="field-label" for="min-area-input">최소 면적</label>
+        <input class="text-input" id="min-area-input" type="text" inputmode="decimal" autocomplete="off"
+               spellcheck="false">
+        <span class="unit" id="min-area-unit"></span>
+      </div>
+      <p class="note" id="min-area-note"></p>
+      <p class="note" id="min-area-removed" hidden></p>
+      <div class="button-row">
+        <button type="button" class="btn" id="settings-reset-button">기본값 쓰기</button>
+      </div>
+      <p class="note">ImageJ의 자동 임계값과 값이 같지 않을 수 있습니다.</p>
+    </section>
+
+    <section class="insp-section" id="summary-section" aria-labelledby="summary-head" hidden>
+      <h2 class="section-head" id="summary-head">결과 요약</h2>
+      <div class="value-row" id="summary-line"></div>
+    </section>
+
+    <section class="insp-section" id="notice-section" aria-labelledby="notice-head" hidden>
+      <h2 class="section-head" id="notice-head">주의·알림</h2>
+      <div class="notice-list" id="notice-list" aria-live="polite"></div>
+    </section>
+
+    <section class="insp-section" id="selected-section" aria-labelledby="selected-head" hidden>
+      <h2 class="section-head" id="selected-head">고른 물체</h2>
+      <div id="selected-box"></div>
+    </section>
+
+    <section class="insp-section" id="export-section" aria-labelledby="export-head" hidden>
+      <h2 class="section-head" id="export-head">마지막 내보내기</h2>
+      <p class="export-name" id="export-folder-name"></p>
+      <p class="note" id="export-file-count"></p>
+      <p class="note path-text" id="export-folder-path"></p>
+      <div class="button-row">
+        <button type="button" class="btn" id="reveal-button">폴더 열기</button>
+      </div>
+    </section>
+  </aside>
+</div>
+
+<!-- 잠깐 알림(화면 아래 가운데, 3초)과 연결 끊김 알림(사라지지 않음). DESIGN 6장 '알림' -->
+<div class="toast toast-error" id="connection-alert" role="alert" hidden></div>
+<div class="toast" id="toast-box" role="status" aria-live="polite" hidden></div>
+<div class="visually-hidden" id="live-status" aria-live="polite"></div>
+
+</body>
+</html>

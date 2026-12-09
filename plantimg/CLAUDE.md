@@ -7,7 +7,8 @@ ImageJ 대신 쓰는 식물 영상 계측 도구다. 종자·잎·줄기 사진�
 - 전체 테스트: `python -m pytest -q`
 - 기준(골든) 테스트만: `python -m pytest tests/golden -q`
 - 한 파일만: `python -m pytest tests/golden/test_02_measure_imagej.py -q`
-- 앱 실행: (Phase 4에서 정해지면 이 줄을 실제 명령으로 바꾼다)
+- 화면까지 확인: `PLANTIMG_REQUIRE_BROWSER=1 python -m pytest -q` (node·Playwright가 없으면 화면 시험이 건너뛰어지는데, 이 변수를 주면 건너뛰지 않고 실패한다. 보고에는 skipped 수도 적는다)
+- 앱 실행: `실행.bat`을 두 번 누른다(같은 명령: `python -m plantimg.app`. 127.0.0.1에서만 뜨고 브라우저가 열린다. 시험용: `python -m plantimg.app --no-browser --port 0`)
 
 ## 코드만 봐서는 알 수 없는 결정
 - 형태 계측값의 기준은 ImageJ 1.x다. 기준값은 `tests/fixtures/imagej_reference.csv`(ImageJ 1.54u로 생성), 정의는 `docs/SPEC.md` 4장.

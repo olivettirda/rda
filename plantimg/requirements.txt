@@ -2,6 +2,8 @@
 # 2026-12-07 이 세션에서 같은 고정 판으로 Python 3.11.18 과 3.13.18 두 환경 모두
 # python -m pytest -q 전체(862 passed, 1 xfailed)를 확인했습니다. Windows 에서는 아직 돌려 보지 않았습니다.
 # numpy 2.5·scipy 1.18·tifffile 2026.11 이후 판은 Python 3.12 이상만 지원하므로 올리지 않습니다.
+# 2026-12-09 PyPI 에서 확인: numpy 2.4.6·scipy 1.17.1·scikit-image 0.26.0 의 Windows 64비트 파일은 Python 3.11~3.14 용만 있습니다(3.15 용 없음).
+# 같은 날 Python 3.12.3 에서도 같은 고정 판으로 전체 시험을 확인했습니다(Linux).
 numpy==2.4.6
 scipy==1.17.1
 opencv-python-headless==5.1.0.95

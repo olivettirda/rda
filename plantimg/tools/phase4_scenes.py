@@ -1,0 +1,120 @@
+"""Phase 4 화면 흐름 시험과 캡처에 쓰는 합성 사진을 만듭니다(docs/PHASE4_PLAN.md 13장, 결정 P4-1).
+
+실제 사진이 아닙니다. 이 사진으로 만든 캡처와 보고서에는 '합성'이라고 적습니다.
+
+쓰는 법(저장소 뿌리에서)
+    python tools/phase4_scenes.py <바탕 폴더>
+<바탕 폴더> 아래에 한글·공백·괄호가 든 폴더 셋을 만들고, 만든 경로를 JSON 한 줄로 출력합니다.
+    시범 사진 (합성)/현미 600dpi.png      합성 현미 스캔(tools/phase3_qa.py 의 make_seed_scan, 1600×1100, 600 dpi)
+    축척 없는 사진 (합성)/현미 축척없음.png  같은 픽셀, 해상도 정보 없음(축척 없음 · px 단위 장면)
+    분리 의심 (합성)/세 원 600dpi.png      서로 맞닿은 원 셋(붙은 물체 분리를 켜면 가운데 조각에 '?' 가 붙는 장면)
+<바탕 폴더>가 이미 있으면 위 세 폴더만 새로 만듭니다(다른 것은 건드리지 않습니다).
+"""
+
+import importlib.util
+import json
+import math
+import os
+import shutil
+import sys
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from plantimg.api import write_image  # noqa: E402
+
+__all__ = ["make_scenes", "make_three_discs", "SEED_FOLDER", "SEED_NAME", "NO_SCALE_FOLDER", "NO_SCALE_NAME",
+           "SUSPECT_FOLDER", "SUSPECT_NAME", "DPI"]
+
+DPI = 600
+SEED_FOLDER = "시범 사진 (합성)"
+SEED_NAME = "현미 600dpi.png"
+NO_SCALE_FOLDER = "축척 없는 사진 (합성)"
+NO_SCALE_NAME = "현미 축척없음.png"
+SUSPECT_FOLDER = "분리 의심 (합성)"
+SUSPECT_NAME = "세 원 600dpi.png"
+
+
+def _phase3_tool():
+    """tools/phase3_qa.py 를 모듈로 불러옵니다(합성 현미 장면과 PNG 해상도 끼워 넣기를 다시 씁니다)."""
+    spec = importlib.util.spec_from_file_location("plantimg_phase3_qa", os.path.join(ROOT, "tools", "phase3_qa.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def make_three_discs(radius=120, overlap=8, seed=20261209):
+    """검정 배경에 서로 붙은 원 셋(600 dpi 로 볼 때 지름 약 10 mm)과 떨어진 원 하나. 돌려주는 값: (H, W, 3) uint8.
+
+    이웃한 두 원은 overlap 픽셀 겹치고, 세 원 사이의 틈도 물체로 칠합니다(틈 없이 뭉친 세 알).
+    붙은 물체 분리를 켜면 가운데 조각이 따로 나뉘어 '분리 의심'이 됩니다(사용자 결정 D2.
+    tests/unit/test_pipeline_split_suspect.py 의 disc_scene(…, fill=True) 와 같은 배치).
+    분리를 끄면 물체 2개, 켜면 5개(조각 3 + 가운데 조각 1 + 떨어진 원 1)입니다.
+    """
+    rng = np.random.default_rng(seed)
+    d = 2 * radius - overlap
+    pad = radius + 60
+    centres = [(pad, pad), (pad + d, pad), (pad + d / 2.0, pad + d * math.sqrt(3) / 2.0)]
+    lone = (pad + d + 3 * radius, pad + d / 2.0)
+    width = int(lone[0] + pad)
+    height = int(pad + d * math.sqrt(3) / 2.0 + pad)
+    yy, xx = np.mgrid[0:height, 0:width]
+    px, py = xx + 0.5, yy + 0.5
+    solid = np.zeros((height, width), dtype=bool)
+    for cx, cy in centres + [lone]:
+        solid |= (px - cx) ** 2 + (py - cy) ** 2 <= radius ** 2
+    # 세 원의 중심을 이은 삼각형 안을 칠하면 세 원 사이의 틈이 메워집니다(삼각형 가운데 원 밖인 곳이 바로 그 틈).
+    inside = np.ones((height, width), dtype=bool)
+    for i in range(3):
+        (ax, ay), (bx, by) = centres[i], centres[(i + 1) % 3]
+        inside &= (bx - ax) * (py - ay) - (by - ay) * (px - ax) >= 0
+    solid |= inside
+    img = np.empty((height, width, 3), dtype=np.uint8)
+    img[...] = (10, 10, 12)
+    img[solid] = (196, 160, 104)
+    noise = rng.integers(-3, 4, size=img.shape, dtype=np.int16)
+    return np.clip(img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+
+def make_scenes(base):
+    """base 아래에 합성 사진 셋을 만들고 경로를 돌려줍니다.
+
+    돌려주는 값: {'base', 'seed_folder', 'seed', 'noscale_folder', 'noscale', 'suspect_folder', 'suspect', 'dpi',
+    'note'}. 폴더 셋은 지우고 새로 만듭니다.
+    """
+    tool = _phase3_tool()
+    base = os.path.abspath(base)
+    out = {"base": base, "dpi": DPI, "note": "합성 사진입니다(실제 사진이 아닙니다)."}
+    rgb, _truth = tool.make_seed_scan()
+    plan = (
+        ("seed", SEED_FOLDER, SEED_NAME, rgb, DPI),
+        ("noscale", NO_SCALE_FOLDER, NO_SCALE_NAME, rgb, None),
+        ("suspect", SUSPECT_FOLDER, SUSPECT_NAME, make_three_discs(), DPI),
+    )
+    for key, folder_name, file_name, pixels, dpi in plan:
+        folder = os.path.join(base, folder_name)
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        path = os.path.join(folder, file_name)
+        write_image(path, pixels)
+        if dpi is not None:
+            tool._add_png_dpi(path, dpi)
+        out[key + "_folder"] = folder
+        out[key] = path
+    return out
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 1:
+        sys.stderr.write("쓰는 법: python tools/phase4_scenes.py <바탕 폴더>\n")
+        return 2
+    sys.stdout.write(json.dumps(make_scenes(args[0]), ensure_ascii=False) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
