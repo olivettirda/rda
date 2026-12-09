@@ -1,0 +1,13 @@
+{
+  "format": "plantimg.recipe/1",
+  "name": "종자 형태",
+  "engine_recipe": "종자",
+  "definition": "Feret",
+  "segmentation": {
+    "kind": "auto_threshold",
+    "default_method": "otsu",
+    "methods": ["otsu", "triangle", "manual"]
+  },
+  "settings": {},
+  "note": "붙은 물체 분리, 구멍 메우기, 가장자리 물체 제외, 최소 면적의 기본값은 엔진 레시피(plantimg.pipeline.RECIPE_DEFAULTS['종자'])에서 옵니다. 두 곳에 값이 생기지 않게 여기에 다시 적지 않습니다. 표본색(스포이트) 분리는 Phase 5에 넣습니다."
+}

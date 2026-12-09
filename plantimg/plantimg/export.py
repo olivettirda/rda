@@ -1,0 +1,1116 @@
+"""결과 폴더 쓰기(docs/SPEC.md 11장, docs/PHASE4_PLAN.md 8장, docs/DECISIONS.md P4-3·P4-4·P4-5·P4-6·P4-11).
+
+화면 서버(Phase 4)와 일괄 처리(Phase 7)가 같은 함수를 씁니다. 공개 함수는 export_results 입니다.
+
+결과 폴더: <out_root>/<YYYYMMDD_HHMMSS>_<레시피 이름(빈칸은 _)>/. 같은 초에 다시 내보내면 _2, _3 을 붙입니다.
+    개체별_결과.xlsx        시트 셋('개체별 값', '영상별 요약', '분석 조건'). 글꼴·채우기·테두리를 지정하지 않습니다.
+                            1행은 머리글이고 제목 행은 없습니다(DESIGN 11장).
+    개체별_결과_서식.xlsx   같은 값. 머리글 굵게, 첫 행 고정, 자동 필터(DESIGN 11장).
+    개체별_결과.csv         시트 1과 같은 내용. utf-8-sig, 줄 끝 CRLF, 실수는 repr(다시 읽으면 같은 값).
+    QA/<원본 이름>_QA.jpg   plantimg.qa.draw_qa(notice_area='below') + plantimg.api.write_image.
+                            사용자가 뺀 물체는 라벨에서 지운 사본을 그리고, 점선 상자 + '5 뺌' 알약으로 표시합니다.
+    분석조건.json           재현에 필요한 기록 전부(PHASE4_PLAN 8장 '분석조건.json에 넣는 것').
+
+지키는 것
+- 잰 값을 반올림·보정하지 않습니다. 다시 재지 않고 analyze_image 의 'rows' 를 그대로 씁니다.
+  xlsx 의 실수는 openpyxl 이 유효숫자 16자리로 저장합니다(분석 조건에 적음). CSV 는 완전한 값입니다.
+- 주의·경고 글은 엑셀·CSV 에 넣지 않습니다. 분석조건.json 에만 남깁니다(결정 V-07, P4-6).
+- 사용자의 원본 폴더에는 아무것도 쓰지 않습니다. 결과 폴더가 원본 폴더 안이면 막습니다.
+- 영상은 plantimg.api.read_image / write_image 로만 읽고 씁니다.
+- 내보낼 때 원본 파일을 다시 읽어 SHA-256 이 열 때와 같은지 확인합니다.
+"""
+
+import csv
+import datetime
+import hashlib
+import json
+import math
+import os
+import platform
+import sys
+import warnings
+
+import numpy as np
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
+from scipy import ndimage
+
+from . import __version__
+from .api import read_image, write_image
+from .qa import draw_qa
+from .recipes import DEFINITIONS
+
+__all__ = [
+    "ExportError",
+    "export_results",
+    "export_folder_name",
+    "make_export_folder",
+    "qa_file_names",
+    "sheet1_columns",
+    "summary_columns",
+    "column_definitions",
+    "DEFINITIONS",
+    "COLUMN_SPECS",
+    "SHEET_NAMES",
+    "XLSX_FILE",
+    "XLSX_FORMATTED_FILE",
+    "CSV_FILE",
+    "JSON_FILE",
+    "QA_DIR",
+    "COMMON_IMAGE_NAME",
+    "USER_EXCLUDED_TAG",
+    "XLSX_DIGITS_NOTE",
+    "LABEL_FORMULA",
+]
+
+XLSX_FILE = "개체별_결과.xlsx"
+XLSX_FORMATTED_FILE = "개체별_결과_서식.xlsx"
+CSV_FILE = "개체별_결과.csv"
+JSON_FILE = "분석조건.json"
+QA_DIR = "QA"
+SHEET_NAMES = ("개체별 값", "영상별 요약", "분석 조건")
+# '분석 조건' 시트에서 사진 하나가 아니라 내보내기 전체에 대한 줄의 '영상 이름' 칸
+COMMON_IMAGE_NAME = "(공통)"
+# QA 그림에서 사용자가 뺀 물체의 알약 글(번호를 넣음. 예: '5 뺌')
+USER_EXCLUDED_TAG = "%d 뺌"
+XLSX_DIGITS_NOTE = ("엑셀 파일의 실수는 유효숫자 16자리로 저장되어 마지막 자리가 다를 수 있습니다. "
+                    "완전한 값은 %s에 있습니다." % CSV_FILE)
+SUMMARY_NOTE = ("평균과 표준편차는 개체별 값에서 그대로 계산했습니다. 표준편차는 n−1로 나눈 값입니다(엑셀 STDEV.S와 같음). "
+                "물체가 1개이면 표준편차를 비웠습니다. 무게중심은 요약하지 않았습니다.")
+EXCLUDED_NOTE = "내가 뺀 물체와 프로그램이 뺀 물체(테두리·작음)는 개체별 값에 넣지 않았습니다."
+COLUMN_ORDER_NOTE = ("길이·폭·장폭비는 세 정의를 모두 적었습니다. 레시피의 기본 정의를 먼저 두고 나머지 정의는 뒤에 "
+                     "두었습니다(docs/SPEC.md 11장). 한 묶음 안에서 정의를 섞지 않았습니다.")
+LABEL_FORMULA = ("1부터 매긴 물체 번호(물체의 첫 픽셀을 래스터 순서로 만난 차례). ImageJ 결과표의 행 번호에 해당합니다. "
+                 "ImageJ 의 'Label' 열(영상 제목)과는 다릅니다.")
+_FORMAT = "plantimg.export/1"
+_HASH_CHUNK = 1 << 20
+
+# 시트 1(개체별 값)의 열 정의. 열 이름과 ImageJ 키를 이곳 한 곳에만 둡니다(docs/PHASE4_PLAN.md 8장 표, 결정 P4-4).
+#   id      : 열을 가리키는 이름(엔진 행의 키와 같거나, 계산한 열은 새 이름)
+#   name    : 열 이름 틀. {L} 은 길이 단위(mm 또는 px), {A} 는 넓이 단위(mm2 또는 px2)
+#   kind    : 'text'(영상 이름), 'int'(물체 번호), 'area', 'length', 'ratio'(단위 없음)
+#   key     : 값을 가져올 엔진 행(plantimg.measure 4장 키)의 키. 계산한 열은 None
+#   imagej  : ImageJ 결과표의 열 이름. ImageJ 열이 아니면 None(RectL·RectW 는 plantimg 추가 항목, SPEC 4장)
+#   ratio   : 계산한 장폭비의 (분자 열 id, 분모 열 id). 엔진 행에 장폭비 키가 없어 이 표의 두 열 값으로 나눕니다
+#   group   : 길이·폭·장폭비 정의 묶음(DEFINITIONS 의 하나) 또는 None
+#   summary : '영상별 요약'에 평균·표준편차를 낼지(무게중심과 이름·번호는 내지 않음, 결정 P4-3)
+COLUMN_SPECS = (
+    {"id": "image", "name": "영상 이름", "kind": "text", "key": None, "imagej": None, "group": None,
+     "summary": False},
+    # 물체 번호는 ImageJ 결과표의 이름 없는 행 번호에 해당합니다. ImageJ 의 'Label' 열은 영상 제목(+ROI 이름)이라
+    # 대응하는 ImageJ 열 이름이 없습니다(imagej=None, 검증 V-VAL-01).
+    {"id": "Label", "name": "물체 번호", "kind": "int", "key": "Label", "imagej": None, "group": None,
+     "summary": False},
+    {"id": "Area", "name": "면적_{A}(Area)", "kind": "area", "key": "Area", "imagej": "Area", "group": None,
+     "summary": True},
+    {"id": "Feret", "name": "최대지름_Feret_{L}(Feret)", "kind": "length", "key": "Feret", "imagej": "Feret",
+     "group": "Feret", "summary": True},
+    {"id": "MinFeret", "name": "최소지름_Feret_{L}(MinFeret)", "kind": "length", "key": "MinFeret",
+     "imagej": "MinFeret", "group": "Feret", "summary": True},
+    {"id": "AR_Feret", "name": "장폭비_Feret", "kind": "ratio", "key": None, "imagej": None,
+     "ratio": ("Feret", "MinFeret"), "group": "Feret", "summary": True},
+    {"id": "Major", "name": "장축_타원_{L}(Major)", "kind": "length", "key": "Major", "imagej": "Major",
+     "group": "타원", "summary": True},
+    {"id": "Minor", "name": "단축_타원_{L}(Minor)", "kind": "length", "key": "Minor", "imagej": "Minor",
+     "group": "타원", "summary": True},
+    {"id": "AR", "name": "장폭비_타원(AR)", "kind": "ratio", "key": "AR", "imagej": "AR", "group": "타원",
+     "summary": True},
+    {"id": "RectL", "name": "긴변_사각형_{L}", "kind": "length", "key": "RectL", "imagej": None,
+     "group": "사각형", "summary": True},
+    {"id": "RectW", "name": "짧은변_사각형_{L}", "kind": "length", "key": "RectW", "imagej": None,
+     "group": "사각형", "summary": True},
+    {"id": "AR_Rect", "name": "장폭비_사각형", "kind": "ratio", "key": None, "imagej": None,
+     "ratio": ("RectL", "RectW"), "group": "사각형", "summary": True},
+    {"id": "Perim.", "name": "둘레_{L}(Perim.)", "kind": "length", "key": "Perim.", "imagej": "Perim.",
+     "group": None, "summary": True},
+    {"id": "Circ.", "name": "원형도(Circ.)", "kind": "ratio", "key": "Circ.", "imagej": "Circ.", "group": None,
+     "summary": True},
+    {"id": "Solidity", "name": "충실도(Solidity)", "kind": "ratio", "key": "Solidity", "imagej": "Solidity",
+     "group": None, "summary": True},
+    {"id": "Round", "name": "둥글기(Round)", "kind": "ratio", "key": "Round", "imagej": "Round", "group": None,
+     "summary": True},
+    {"id": "X", "name": "무게중심X_{L}(X)", "kind": "length", "key": "X", "imagej": "X", "group": None,
+     "summary": False},
+    {"id": "Y", "name": "무게중심Y_{L}(Y)", "kind": "length", "key": "Y", "imagej": "Y", "group": None,
+     "summary": False},
+)
+_SPEC_BY_ID = {s["id"]: s for s in COLUMN_SPECS}
+_UNIT_TEXT = {
+    "mm": {"length": "mm", "area": "mm²", "L": "mm", "A": "mm2"},
+    "px": {"length": "px", "area": "px²", "L": "px", "A": "px2"},
+}
+
+
+class ExportError(Exception):
+    """내보내기를 막거나 실패했을 때 냅니다. 화면에 그대로 보일 수 있는 글을 담습니다.
+
+    code    : 'no_images', 'unit_mixed', 'same_name', 'duplicate_image', 'scale_changed', 'source_missing',
+              'source_unreadable', 'source_changed', 'out_in_source', 'folder_failed', 'write_failed' 가운데 하나
+    message : 무엇이 안 됐는지(한국어 존댓말)
+    advice  : 할 일(한국어 존댓말)
+    names   : 관련된 사진 파일 이름 목록(없으면 빈 목록)
+    detail  : 운영체제 오류 글 등 덧붙일 것(없으면 '')
+    """
+
+    def __init__(self, code, message, advice, names=(), detail=""):
+        super().__init__("%s %s" % (message, advice))
+        self.code = code
+        self.message = message
+        self.advice = advice
+        self.names = list(names)
+        self.detail = detail
+
+
+# ---------------------------------------------------------------------------
+# 열과 이름
+# ---------------------------------------------------------------------------
+
+def _check_unit(unit):
+    if unit not in _UNIT_TEXT:
+        raise ValueError("unit 은 'mm' 또는 'px' 여야 합니다. 받은 값: %r" % (unit,))
+    return unit
+
+
+def _check_definition(definition):
+    if definition not in DEFINITIONS:
+        raise ValueError("definition 은 %s 가운데 하나여야 합니다. 받은 값: %r" % (list(DEFINITIONS), definition))
+    return definition
+
+
+def _ordered_specs(definition):
+    """기본 정의 묶음을 먼저, 나머지 정의는 DEFINITIONS 순서로 둔 열 정의 목록(SPEC 11장 '기본 정의 먼저')."""
+    groups = [definition] + [d for d in DEFINITIONS if d != definition]
+    head = [s for s in COLUMN_SPECS if s["group"] is None and s["id"] in ("image", "Label", "Area")]
+    tail = [s for s in COLUMN_SPECS if s["group"] is None and s["id"] not in ("image", "Label", "Area")]
+    middle = [s for g in groups for s in COLUMN_SPECS if s["group"] == g]
+    return head + middle + tail
+
+
+def _resolved(spec, unit):
+    text = _UNIT_TEXT[unit]
+    out = dict(spec)
+    out["name"] = spec["name"].replace("{L}", text["L"]).replace("{A}", text["A"])
+    if spec["kind"] == "length":
+        out["unit"] = text["length"]
+    elif spec["kind"] == "area":
+        out["unit"] = text["area"]
+    else:
+        out["unit"] = None
+    return out
+
+
+def sheet1_columns(unit="mm", definition="Feret"):
+    """시트 1(개체별 값)과 CSV 의 열 목록. 원소: COLUMN_SPECS 의 dict 에 'name'(단위를 넣은 열 이름)과
+    'unit'('mm', 'mm²', 'px', 'px²' 또는 None)을 채운 새 dict 입니다.
+
+    unit       : 'mm'(축척 있음) 또는 'px'(축척 없음. _mm → _px, _mm2 → _px2).
+    definition : 기본 정의(DEFINITIONS 의 하나). 그 묶음을 먼저 둡니다.
+    """
+    unit = _check_unit(unit)
+    definition = _check_definition(definition)
+    return [_resolved(s, unit) for s in _ordered_specs(definition)]
+
+
+def summary_columns(unit="mm", definition="Feret"):
+    """시트 2(영상별 요약)의 열 이름 목록: 영상 이름, 개수, 그리고 요약하는 열마다 '평균_<열 이름>',
+    '표준편차_<열 이름>'(시트 1 열 순서, 무게중심 제외. 결정 P4-3)."""
+    names = ["영상 이름", "개수"]
+    for col in sheet1_columns(unit, definition):
+        if col["summary"]:
+            names.append("평균_" + col["name"])
+            names.append("표준편차_" + col["name"])
+    return names
+
+
+def _formula(col, cols_by_id):
+    if col.get("ratio"):
+        num, den = col["ratio"]
+        return "%s ÷ %s(이 표의 '%s' 열 값 ÷ '%s' 열 값)" % (
+            _SPEC_BY_ID[num]["key"], _SPEC_BY_ID[den]["key"], cols_by_id[num]["name"], cols_by_id[den]["name"])
+    if col["id"] == "image":
+        return "사진 파일 이름(확장자 포함)"
+    if col["id"] == "Label":
+        return LABEL_FORMULA
+    if col["imagej"] is None:
+        return "%s(plantimg 추가 항목, ImageJ 열 아님. docs/SPEC.md 4장)" % col["key"]
+    return "ImageJ %s" % col["imagej"]
+
+
+def column_definitions(unit="mm", definition="Feret"):
+    """열 정의 목록(분석 조건 기록용): [{'name', 'id', 'imagej', 'engine_key', 'unit', 'formula'}] 시트 1 열 순서."""
+    cols = sheet1_columns(unit, definition)
+    by_id = {c["id"]: c for c in cols}
+    return [{"name": c["name"], "id": c["id"], "imagej": c["imagej"], "engine_key": c["key"], "unit": c["unit"],
+             "formula": _formula(c, by_id)} for c in cols]
+
+
+def export_folder_name(recipe_name, now):
+    """결과 폴더 이름(뒤의 _2 같은 겹침 번호는 빼고): '<YYYYMMDD_HHMMSS>_<레시피 이름>'.
+
+    레시피 이름의 빈칸은 '_' 로 바꿉니다. Windows 파일 이름에 쓸 수 없는 글자(<>:"/\\|?* 와 제어 문자)도 '_' 로
+    바꿉니다.
+    """
+    if not isinstance(recipe_name, str) or not recipe_name.strip():
+        raise ValueError("recipe_name 은 빈 글이 아닌 문자열이어야 합니다. 받은 값: %r" % (recipe_name,))
+    safe = []
+    for ch in recipe_name.strip():
+        if ch.isspace() or ch in '<>:"/\\|?*' or ord(ch) < 32:
+            safe.append("_")
+        else:
+            safe.append(ch)
+    return "%s_%s" % (now.strftime("%Y%m%d_%H%M%S"), "".join(safe).rstrip(". "))
+
+
+def make_export_folder(out_root, recipe_name, now=None):
+    """out_root 아래에 결과 폴더를 새로 만들고 (전체 경로, 이름)을 돌려줍니다.
+
+    이름은 export_folder_name 규칙입니다. 같은 이름이 이미 있으면 '_2', '_3', … 을 붙입니다(만드는 순간에
+    확인하므로 동시에 두 번 불러도 같은 폴더를 함께 쓰지 않습니다). out_root 가 없으면 만듭니다.
+    export_results 와 plantimg.app.paths.make_result_folder 가 이 함수를 씁니다(규칙을 한 곳에 둠, 검증 V4-10).
+    now: datetime.datetime 또는 None(지금 시각).
+    예외: OSError(폴더를 만들 수 없을 때), ValueError(레시피 이름이나 now 가 맞지 않을 때).
+    """
+    return _make_folder(out_root, export_folder_name(recipe_name, _now_local(now)))
+
+
+def qa_file_names(paths):
+    """사진 경로 목록에 대해 겹치지 않는 QA 그림 파일 이름 목록을 돌려줍니다(같은 순서).
+
+    tools/phase3_qa.py 의 qa_file_names 와 같은 규칙입니다(그 함수는 그대로 둡니다).
+    보통은 <원본 이름>_QA.jpg 입니다. 확장자만 다른 사진이 함께 있으면 그 사진들은 <원본 이름>_<확장자>_QA.jpg
+    로 씁니다. 윈도우는 파일 이름의 대소문자를 가리지 않으므로 대소문자를 무시하고 겹침을 봅니다. 그래도
+    겹치면(예: 낟알.png 와 낟알.PNG) 뒤에 _2, _3 을 붙입니다.
+    """
+    stems = [os.path.splitext(os.path.basename(p))[0] for p in paths]
+    counts = {}
+    for s in stems:
+        counts[s.casefold()] = counts.get(s.casefold(), 0) + 1
+    used = set()
+    names = []
+    for p, s in zip(paths, stems):
+        if counts[s.casefold()] > 1:
+            ext = os.path.splitext(p)[1].lstrip(".").lower()
+            base = "%s_%s" % (s, ext)
+        else:
+            base = s
+        name = base + "_QA.jpg"
+        k = 2
+        while name.casefold() in used:
+            name = "%s_%d_QA.jpg" % (base, k)
+            k += 1
+        used.add(name.casefold())
+        names.append(name)
+    return names
+
+
+# ---------------------------------------------------------------------------
+# 값
+# ---------------------------------------------------------------------------
+
+def _finite(value):
+    """유한한 실수면 float, 아니면 None(빈 칸)."""
+    if value is None:
+        return None
+    v = float(value)
+    return v if math.isfinite(v) else None
+
+
+def _row_values(cols, name, row):
+    """엔진 행 하나를 시트 1 의 값 목록으로 바꿉니다(반올림 없음)."""
+    values = {}
+    out = []
+    for col in cols:
+        if col["kind"] == "text":
+            v = name
+        elif col["kind"] == "int":
+            v = int(row[col["key"]])
+        elif col["key"] is not None:
+            v = _finite(row[col["key"]])
+        else:
+            num, den = values[col["ratio"][0]], values[col["ratio"][1]]
+            v = _finite(num / den) if (num is not None and den is not None and den != 0.0) else None
+        values[col["id"]] = v
+        out.append(v)
+    return out
+
+
+def _mean_sd(values):
+    """평균과 n−1 표준편차. 값이 없으면 (None, None), 하나면 (값, None)."""
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return None, None
+    n = len(vals)
+    mean = math.fsum(vals) / n
+    if n < 2:
+        return mean, None
+    var = math.fsum((v - mean) ** 2 for v in vals) / (n - 1)
+    return mean, math.sqrt(var)
+
+
+def _csv_text(value):
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value)
+    return str(value)
+
+
+def _json_value(value):
+    """JSON 으로 쓸 수 있는 값으로 바꿉니다(numpy 값·튜플·배열, NaN·무한대는 None)."""
+    if isinstance(value, dict):
+        return {str(k): _json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return [_json_value(v) for v in value.tolist()]
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
+def _on_off(value):
+    return "켬" if value else "끔"
+
+
+def _number_list(numbers):
+    return ", ".join(str(int(n)) for n in numbers) if numbers else "없음"
+
+
+# ---------------------------------------------------------------------------
+# 입력 확인과 막는 경우
+# ---------------------------------------------------------------------------
+
+_REQUIRED_KEYS = ("path", "sha256", "result")
+_RESULT_KEYS = ("rows", "unit", "objects", "excluded", "counts", "conditions", "warnings")
+
+
+def _label_source(img, result, i):
+    """사진 하나의 라벨을 어디서 얻을지 정합니다. 돌려주는 값: (라벨 배열 또는 None, 불러오는 함수 또는 None, 모양).
+
+    'labels_loader' 를 주면 라벨을 지금 풀지 않고 모양(labels_shape)만 확인합니다. QA 그림을 그릴 때 그 사진의 라벨만
+    불러 쓰고 버립니다(사진 여러 장의 라벨을 한꺼번에 메모리에 두지 않음, 검증 V4-01).
+    """
+    loader = img.get("labels_loader")
+    if loader is not None:
+        if not callable(loader):
+            raise ValueError("images[%d] 의 labels_loader 는 함수여야 합니다." % i)
+        shape = img.get("labels_shape")
+        if (not isinstance(shape, (list, tuple)) or len(shape) != 2
+                or not all(isinstance(v, (int, np.integer)) and not isinstance(v, bool) and v > 0 for v in shape)):
+            raise ValueError("images[%d] 에 labels_loader 를 주면 labels_shape(세로, 가로 양의 정수)도 주십시오. "
+                             "받은 값: %r" % (i, shape))
+        return None, loader, (int(shape[0]), int(shape[1]))
+    if "labels" not in result:
+        raise ValueError("images[%d]['result'] 에 'labels' 가 없습니다. 라벨을 따로 주려면 images[%d] 에 "
+                         "labels_loader 와 labels_shape 를 주십시오." % (i, i))
+    labels = np.asarray(result["labels"])
+    if labels.ndim != 2:
+        raise ValueError("images[%d] 의 라벨 영상은 2차원이어야 합니다." % i)
+    return labels, None, (int(labels.shape[0]), int(labels.shape[1]))
+
+
+def _labels_of(it):
+    """QA 그림에 쓸 사진 하나의 라벨(2차원 정수 배열). labels_loader 이면 지금 불러 모양을 확인합니다."""
+    if it["labels"] is not None:
+        return it["labels"]
+    labels = np.asarray(it["labels_loader"]())
+    if labels.ndim != 2 or (int(labels.shape[0]), int(labels.shape[1])) != it["shape"]:
+        raise ValueError("'%s' 의 labels_loader 가 돌려준 라벨 모양 %s 가 labels_shape %s 와 다릅니다."
+                         % (it["name"], labels.shape, it["shape"]))
+    return labels
+
+
+def _prepare(images):
+    """입력을 확인하고 사진마다 쓸 값을 정리합니다. 구조가 약속과 다르면 ValueError(부르는 쪽 잘못)."""
+    if not isinstance(images, (list, tuple)):
+        raise ValueError("images 는 사진마다 dict 하나인 목록이어야 합니다. 받은 것: %s" % type(images).__name__)
+    if not images:
+        raise ExportError("no_images", "내보낼 사진이 없습니다.", "사진을 분석한 뒤 내보내 주십시오.")
+    prepared = []
+    for i, img in enumerate(images):
+        if not isinstance(img, dict):
+            raise ValueError("images[%d] 는 dict 여야 합니다." % i)
+        missing = [k for k in _REQUIRED_KEYS if k not in img]
+        if missing:
+            raise ValueError("images[%d] 에 %s 키가 없습니다." % (i, missing))
+        result = img["result"]
+        if not isinstance(result, dict) or any(k not in result for k in _RESULT_KEYS):
+            raise ValueError("images[%d]['result'] 는 analyze_image 가 돌려준 dict 여야 합니다(키 %s)."
+                             % (i, list(_RESULT_KEYS)))
+        path = os.path.abspath(str(img["path"]))
+        name = str(img.get("name") or os.path.basename(path))
+        folder = str(img.get("folder") or os.path.dirname(path))
+        labels, loader, shape = _label_source(img, result, i)
+        row_labels = {int(r["Label"]) for r in result["rows"]}
+        excluded = img.get("user_excluded") or []
+        user = sorted({int(k) for k in excluded})
+        unknown = [k for k in user if k not in row_labels]
+        if unknown:
+            raise ValueError("images[%d] 의 user_excluded 에 결과에 없는 물체 번호 %s 가 있습니다." % (i, unknown))
+        sha = str(img["sha256"]).strip().lower()
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            raise ValueError("images[%d] 의 sha256 은 16진 64자리여야 합니다. 받은 값: %r" % (i, img["sha256"]))
+        rgb = img.get("rgb")
+        if rgb is not None:
+            rgb = np.asarray(rgb)
+            if tuple(rgb.shape[:2]) != shape:
+                raise ValueError("images[%d] 의 rgb 크기 %s 가 라벨 크기 %s 와 다릅니다." % (i, rgb.shape, shape))
+        scale = img.get("scale")
+        if scale is not None and not isinstance(scale, dict):
+            raise ValueError("images[%d] 의 scale 은 dict 나 None 이어야 합니다." % i)
+        notes = img.get("read_notes") or []
+        prepared.append({
+            "index": i,
+            "path": path,
+            "name": name,
+            "folder": folder,
+            "sha256": sha,
+            "size_bytes": img.get("size_bytes"),
+            "analyzed_at": img.get("analyzed_at"),
+            "result": result,
+            "labels": labels,
+            "labels_loader": loader,
+            "shape": shape,
+            "user_excluded": user,
+            "scale": dict(scale) if scale is not None else None,
+            "read_notes": [str(n) for n in notes],
+            "rgb": rgb,
+        })
+    return prepared
+
+
+def _result_scale(result):
+    cond = result.get("conditions") or {}
+    scale = cond.get("scale") or {}
+    if "mm_per_px" in scale:
+        return scale["mm_per_px"]
+    return (cond.get("objects") or {}).get("mm_per_px")
+
+
+def _check_blocks(items):
+    """막는 경우(파일을 읽지 않고 알 수 있는 것): 단위 섞임, 축척 바뀜, 같은 이름."""
+    units = {it["result"]["unit"] for it in items}
+    if len(units) > 1:
+        px = [it["name"] for it in items if it["result"]["unit"] == "px"]
+        quoted = ", ".join("'%s'" % n for n in px)
+        raise ExportError(
+            "unit_mixed", "%s에 축척이 없어 mm 표에 넣을 수 없습니다." % quoted,
+            "이 사진의 축척을 정해 주십시오." if len(px) == 1 else "이 사진들의 축척을 정해 주십시오.", names=px)
+    for it in items:
+        used = _result_scale(it["result"])
+        given = (it["scale"] or {}).get("mm_per_px")
+        if it["scale"] is not None and "mm_per_px" in it["scale"] and given != used:
+            raise ExportError("scale_changed", "'%s'의 축척이 분석할 때와 다릅니다." % it["name"],
+                              "다시 분석한 뒤 내보내 주십시오.", names=[it["name"]])
+    seen = {}
+    for it in items:
+        key = it["name"].casefold()
+        if key in seen:
+            other = seen[key]
+            same_file = (os.path.normcase(os.path.abspath(other["path"]))
+                         == os.path.normcase(os.path.abspath(it["path"])))
+            if same_file:
+                raise ExportError("duplicate_image", "'%s' 사진이 두 번 들어 있습니다." % it["name"],
+                                  "같은 사진은 한 번만 넣어 주십시오.", names=[it["name"]])
+            raise ExportError(
+                "same_name", "'%s' 사진과 이름이 같은 사진이 다른 폴더에도 있어 표에서 구별되지 않습니다." % it["name"],
+                "한 폴더씩 내보내 주십시오.", names=[other["name"], it["name"]])
+        seen[key] = it
+
+
+def _real(path):
+    return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+
+
+def _inside(child, parent):
+    try:
+        return os.path.commonpath([child, parent]) == parent
+    except ValueError:                      # Windows 에서 드라이브가 다를 때
+        return False
+
+
+def _check_out_root(out_root, items):
+    root = _real(out_root)
+    for it in items:
+        src = _real(os.path.dirname(it["path"]))
+        if _inside(root, src):
+            raise ExportError("out_in_source", "결과 폴더가 원본 사진 폴더 안이라 내보내지 않았습니다.",
+                              "원본 폴더 밖의 결과 폴더를 골라 주십시오.", names=[it["name"]])
+
+
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(_HASH_CHUNK)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _check_source(it):
+    """원본을 다시 읽어 SHA-256 이 열 때와 같은지 봅니다. 돌려주는 값: 지금 파일 크기(바이트)."""
+    try:
+        digest = _file_sha256(it["path"])
+        size = os.path.getsize(it["path"])
+    except FileNotFoundError:
+        raise ExportError("source_missing", "'%s' 파일을 찾지 못했습니다." % it["name"],
+                          "사진이 옮겨졌거나 지워졌는지 확인해 주십시오.", names=[it["name"]]) from None
+    except OSError as e:
+        raise ExportError("source_unreadable", "'%s' 파일을 읽지 못했습니다." % it["name"],
+                          "파일이 다른 프로그램에서 쓰이고 있는지 확인해 주십시오.", names=[it["name"]],
+                          detail=str(e)) from e
+    if digest != it["sha256"]:
+        raise ExportError("source_changed", "'%s' 파일이 연 뒤에 바뀌었습니다." % it["name"],
+                          "사진을 다시 열어 분석해 주십시오.", names=[it["name"]])
+    return size
+
+
+# ---------------------------------------------------------------------------
+# 표 만들기
+# ---------------------------------------------------------------------------
+
+def _sheet1_rows(it, cols):
+    user = set(it["user_excluded"])
+    return [_row_values(cols, it["name"], r) for r in it["result"]["rows"] if int(r["Label"]) not in user]
+
+
+def _summary_row(it, cols, rows):
+    out = [it["name"], len(rows)]
+    for j, col in enumerate(cols):
+        if not col["summary"]:
+            continue
+        mean, sd = _mean_sd([r[j] for r in rows])
+        out.append(mean)
+        out.append(sd)
+    return out
+
+
+def _versions(items, app_info):
+    libs = {}
+    for it in items:
+        libs.update((it["result"].get("conditions") or {}).get("versions") or {})
+    libs["plantimg"] = __version__
+    libs["openpyxl"] = _openpyxl_version()
+    try:
+        from importlib.metadata import version as _dist_version
+        libs["Flask"] = _dist_version("flask")
+    except Exception:                        # Flask 가 없으면(일괄 처리) 적지 않습니다
+        pass
+    if isinstance(app_info, dict):
+        for k, v in (app_info.get("libraries") or {}).items():
+            libs[str(k)] = v
+    return libs
+
+
+def _openpyxl_version():
+    import openpyxl
+    return openpyxl.__version__
+
+
+def _scale_rows(scale, unit, mm_per_px):
+    rows = [("단위", unit)]
+    if mm_per_px is None:
+        rows.append(("축척(mm/px)", "없음"))
+    else:
+        rows.append(("축척(mm/px)", float(mm_per_px)))
+    if scale:
+        if scale.get("source"):
+            rows.append(("축척 출처", str(scale["source"])))
+        if scale.get("method"):
+            rows.append(("축척 방법", str(scale["method"])))
+        dpi = scale.get("dpi")
+        if dpi is not None:
+            if isinstance(dpi, (list, tuple)):
+                rows.append(("dpi", " × ".join(repr(float(v)) for v in dpi)))
+            else:
+                rows.append(("dpi", float(dpi)))
+        raw = scale.get("raw")
+        if raw is not None:
+            raw_text = " × ".join(repr(v) for v in raw) if isinstance(raw, (list, tuple)) else repr(raw)
+            unit_text = scale.get("raw_unit")
+            rows.append(("축척 파일 원값", raw_text + (" " + str(unit_text) if unit_text else "")))
+        points = scale.get("points")
+        if points:
+            rows.append(("축척 두 점(px)", "; ".join(", ".join(repr(float(c)) for c in p) for p in points)))
+        if scale.get("real_length_mm") is not None:
+            rows.append(("축척 두 점 사이 실제 길이(mm)", float(scale["real_length_mm"])))
+    return rows
+
+
+# 분석 조건 시트에 쓰는 이름(json 에는 엔진 값을 그대로 둡니다)
+_THRESHOLD_NAMES = {"otsu": "Otsu", "triangle": "Triangle", "manual": "수동 값"}
+_BACKGROUND_SOURCES = {"border": "가장자리 띠에서 추정", "given": "지정한 색"}
+
+
+def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, n_rows):
+    """시트 3(분석 조건): (영상 이름, 항목, 값) 목록. 주의·경고 글은 넣지 않습니다(V-07)."""
+    common = COMMON_IMAGE_NAME
+    rows = [
+        (common, "프로그램", "식물 영상 분석기(plantimg) %s" % __version__),
+        (common, "파이썬", platform.python_version()),
+        (common, "운영체제", platform.platform()),
+        (common, "라이브러리", ", ".join("%s %s" % (k, v) for k, v in libs.items())),
+        (common, "레시피", recipe_name),
+        (common, "기본 정의(열 순서)", definition),
+        (common, "열 순서", COLUMN_ORDER_NOTE),
+        (common, "내보낸 시각", exported_at),
+        (common, "사진 수", len(items)),
+        (common, "개체별 값 행 수", n_rows),
+        (common, "뺀 물체", EXCLUDED_NOTE),
+        (common, "요약 계산", SUMMARY_NOTE),
+        (common, "엑셀 자릿수", XLSX_DIGITS_NOTE),
+    ]
+    for d in column_definitions(unit, definition):
+        rows.append((common, "열 정의: %s" % d["name"], d["formula"]))
+    for it, qa_name in zip(items, qa_names):
+        res = it["result"]
+        cond = res.get("conditions") or {}
+        obj = cond.get("objects") or {}
+        seg = cond.get("segmentation") or {}
+        auto = res.get("auto_info") or {}
+        counts = res.get("counts") or {}
+        image = cond.get("image") or {}
+        name = it["name"]
+        lines = [
+            ("폴더", it["folder"]),
+            ("파일 크기(바이트)", it["size_now"]),
+            ("SHA-256", it["sha256"]),
+        ]
+        if image:
+            lines.append(("영상 크기(가로×세로 px)", "%d×%d" % (int(image.get("width", 0)), int(image.get("height", 0)))))
+        lines.append(("분석 시각", it["analyzed_at"] or "기록 없음"))
+        lines.append(("읽기 변환", "; ".join(it["read_notes"]) if it["read_notes"] else "없음"))
+        lines.extend(_scale_rows(it["scale"], res["unit"], _result_scale(res)))
+        lines.append(("분리 방식", seg.get("method", "")))
+        if auto:
+            method = auto.get("method")
+            lines.append(("임계값 방법", _THRESHOLD_NAMES.get(method, str(method))))
+            thr = auto.get("threshold")
+            lines.append(("임계값(배경과의 색 차이 ΔE*ab)", float(thr) if thr is not None else "없음"))
+            if auto.get("background_rgb") is not None:
+                source = auto.get("background_source")
+                lines.append(("배경색 R, G, B(%s)" % _BACKGROUND_SOURCES.get(source, str(source)),
+                              ", ".join(repr(v) for v in _json_value(auto["background_rgb"]))))
+        lines.append(("엔진 레시피", str(obj.get("recipe", ""))))
+        lines.append(("붙은 물체 분리", _on_off(obj.get("split"))))
+        lines.append(("구멍 메우기", _on_off(obj.get("fill"))))
+        lines.append(("가장자리 물체 제외", _on_off(obj.get("exclude_edges"))))
+        used = obj.get("min_area_used") or {}
+        if used:
+            lines.append(("최소 면적", used.get("value") if used.get("value") is not None else "끔"))
+            lines.append(("최소 면적 단위", str(used.get("unit"))))
+            lines.append(("최소 면적(이 사진의 px)", used.get("px_equivalent")))
+            lines.append(("최소 면적 출처", str(used.get("source"))))
+        lines.append(("구멍 규칙", str(obj.get("hole_rule", ""))))
+        lines.append(("구멍 안 물체를 바깥 물체에 넣은 수", int(counts.get("absorbed_objects", 0))))
+        lines.append(("테두리 물체의 구멍 안에서 풀려 따로 센 물체 수", int(counts.get("released_kept", 0))))
+        lines.append(("분석에서 잰 물체 수", len(res["rows"])))
+        lines.append(("개체별 값 행 수", len(it["rows1"])))
+        lines.append(("내가 뺀 물체 수", len(it["user_excluded"])))
+        lines.append(("내가 뺀 물체 번호", _number_list(it["user_excluded"])))
+        auto_ex = res.get("excluded") or []
+        lines.append(("프로그램이 뺀 물체 수", len(auto_ex)))
+        lines.append(("프로그램이 뺀 물체: 테두리", sum(1 for e in auto_ex if e.get("reason") == "edge")))
+        lines.append(("프로그램이 뺀 물체: 작음", sum(1 for e in auto_ex if e.get("reason") == "small")))
+        lines.append(("잡티로 지운 조각 수", int(counts.get("specks_removed", 0))))
+        lines.append(("QA 그림", "%s/%s" % (QA_DIR, qa_name)))
+        rows.extend((name, k, v) for k, v in lines)
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# 파일 쓰기
+# ---------------------------------------------------------------------------
+
+def _cell(ws, value, bold=False):
+    c = WriteOnlyCell(ws, value=value)
+    if isinstance(value, str):
+        c.data_type = "s"                    # '=' 로 시작하는 파일 이름을 수식으로 읽지 않게
+    if bold:
+        c.font = Font(bold=True)
+    return c
+
+
+def _write_xlsx(path, sheets, formatted):
+    """sheets: [(시트 이름, 머리글 목록, 행 목록)]. formatted 이면 머리글 굵게·첫 행 고정·자동 필터."""
+    wb = Workbook(write_only=True)
+    for title, header, rows in sheets:
+        ws = wb.create_sheet(title)
+        if formatted:
+            ws.freeze_panes = "A2"
+            ws.auto_filter.ref = "A1:%s%d" % (get_column_letter(len(header)), len(rows) + 1)
+        ws.append([_cell(ws, h, bold=formatted) for h in header])
+        for row in rows:
+            ws.append([_cell(ws, v) for v in row])
+    wb.save(path)
+
+
+def _write_csv(path, header, rows):
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, lineterminator="\r\n")
+        w.writerow(header)
+        for row in rows:
+            w.writerow([_csv_text(v) for v in row])
+
+
+def _banner_lines(result):
+    """QA 그림 아래 여백에 쓸 주의 줄: 경고의 'banner' 를 나온 순서대로, 같은 글은 한 번(빈 글은 건너뜀).
+    tools/phase3_qa.py 의 banner_lines 와 같은 규칙입니다."""
+    out = []
+    for w in result.get("warnings") or ():
+        text = w.get("banner") if isinstance(w, dict) else None
+        if not isinstance(text, str):
+            continue
+        text = text.strip()
+        if text and text not in out:
+            out.append(text)
+    return out or None
+
+
+def _qa_image(it, rgb, labels=None):
+    """QA 그림 배열. 사용자가 뺀 물체는 라벨 사본에서 지우고 점선 상자 + 'N 뺌' 알약으로 그립니다.
+
+    labels 를 주지 않으면 _labels_of(it) 로 얻습니다."""
+    result = it["result"]
+    if labels is None:
+        labels = _labels_of(it)
+    user = it["user_excluded"]
+    lab = labels
+    extra = []
+    if user:
+        lab = labels.copy()
+        slices = ndimage.find_objects(labels, max_label=max(user))
+        for k in user:
+            sl = slices[k - 1]
+            if sl is None:
+                continue
+            sy, sx = sl
+            sub = lab[sy, sx]
+            sub[sub == k] = 0
+            extra.append({"bbox": [int(sx.start), int(sy.start), int(sx.stop - sx.start), int(sy.stop - sy.start)],
+                          "tag": USER_EXCLUDED_TAG % k})
+    gone = set(user)
+    flags = [o for o in result["objects"] if int(o["label"]) not in gone]
+    excluded = list(result["excluded"]) + extra
+    return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below")
+
+
+# OpenCV 가 메모리를 얻지 못했을 때의 오류 표시(cv2.Error.StsNoMem = -4). plantimg.io 는 cv2.error 를 이 글이 든
+# ImageReadError 로 바꿔 내므로, 글로 알아봅니다(검증 SEC-04).
+_CV_NO_MEMORY_TEXT = "(-4:Insufficient memory)"
+
+
+def _out_of_memory(exc):
+    """exc(또는 그 원인)가 OpenCV 의 메모리 부족이면 True."""
+    seen = 0
+    while exc is not None and seen < 5:
+        if type(exc).__module__ == "cv2" and getattr(exc, "code", None) == -4:
+            return True
+        if _CV_NO_MEMORY_TEXT in str(exc):
+            return True
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+    return False
+
+
+def _read_rgb(it):
+    if it["rgb"] is not None:
+        return it["rgb"]
+    try:
+        with warnings.catch_warnings():
+            # 16비트 축소·투명도 무시 알림은 열 때 이미 read_notes 로 받았습니다.
+            warnings.simplefilter("ignore")
+            rgb = read_image(it["path"])
+    except OSError as e:
+        # 원본을 읽다가 실패한 것은 결과 파일 쓰기 실패('write_failed')가 아닙니다.
+        if _out_of_memory(e):
+            raise MemoryError(str(e)) from e
+        raise ExportError("source_unreadable", "'%s' 파일을 읽지 못했습니다." % it["name"],
+                          "파일이 옮겨졌거나 다른 프로그램에서 쓰이고 있는지 확인해 주십시오.", names=[it["name"]],
+                          detail=str(e)) from e
+    if tuple(rgb.shape[:2]) != it["shape"]:
+        raise ExportError("source_changed", "'%s' 파일이 연 뒤에 바뀌었습니다." % it["name"],
+                          "사진을 다시 열어 분석해 주십시오.", names=[it["name"]])
+    return rgb
+
+
+def _now_local(now):
+    if now is None:
+        now = datetime.datetime.now()
+    if not isinstance(now, datetime.datetime):
+        raise ValueError("now 는 datetime.datetime 이나 None 이어야 합니다. 받은 값: %r" % (now,))
+    return now
+
+
+def _make_folder(out_root, base):
+    os.makedirs(out_root, exist_ok=True)
+    k = 1
+    while True:
+        name = base if k == 1 else "%s_%d" % (base, k)
+        folder = os.path.join(out_root, name)
+        try:
+            os.mkdir(folder)
+            return folder, name
+        except FileExistsError:
+            k += 1
+
+
+def export_results(images, out_root, recipe_name="종자 형태", definition="Feret", app_info=None, now=None,
+                   progress=None, recipe=None):
+    """분석한 사진들을 결과 폴더 하나로 내보냅니다(결정 P4-5: 이번에 분석한 사진 모두를 한 폴더로).
+
+    매개변수
+        images : 사진마다 dict 하나인 목록(이 순서대로 표에 씁니다).
+            'path'          (필수) 원본 파일 경로. 읽기만 합니다.
+            'sha256'        (필수) 열 때 센 원본 파일의 SHA-256(16진 64자리). 내보낼 때 다시 세어 비교합니다.
+            'result'        (필수) plantimg.api.analyze_image 가 돌려준 dict 그대로('labels', 'rows', 'unit',
+                            'objects', 'excluded', 'counts', 'auto_info', 'conditions', 'warnings').
+                            'labels_loader' 를 주면 'labels' 는 없어도 되고, 있어도 쓰지 않습니다.
+            'labels_loader' (선택) 인자 없이 부르면 이 사진의 라벨 영상(2차원 정수)을 돌려주는 함수. 주면 라벨을 QA
+                            그림을 그릴 때만 사진마다 하나씩 불러 쓰고 버립니다(사진 여러 장의 라벨을 한꺼번에 메모리에
+                            두지 않음). 표는 'rows' 만으로 만들므로 라벨이 필요하지 않습니다.
+            'labels_shape'  labels_loader 를 줄 때 필수. 라벨 영상의 (세로, 가로). 불러온 라벨의 모양과 다르면
+                            ValueError 입니다.
+            'name'          파일 이름(없으면 path 의 끝 이름). 표의 '영상 이름'입니다.
+            'folder'        원본 폴더(없으면 path 의 폴더). 기록용입니다.
+            'size_bytes'    열 때의 파일 크기(기록용. 없어도 됨. 표에는 내보낼 때 잰 크기를 씁니다).
+            'user_excluded' 사용자가 뺀 물체 번호 목록(없으면 빈 목록). 결과의 번호여야 합니다.
+            'scale'         축척 기록 dict 또는 None(축척 없음). 키(모두 선택): 'mm_per_px'(분석에 쓴 값과 같아야
+                            함), 'source'(출처 글. 예: '파일(PNG pHYs 청크)', '사용자 입력', '두 점'), 'method'
+                            ('dpi'·'points'·'none' 등), 'dpi'(수 또는 (가로, 세로)), 'raw'·'raw_unit'(파일에 적힌 원값과
+                            단위, scale.read_resolution 그대로), 'points'([(x, y), (x, y)]), 'real_length_mm'.
+                            JSON 으로 쓸 수 있는 다른 키도 분석조건.json 에 그대로 남깁니다.
+            'read_notes'    읽기 알림 글 목록(16비트 축소·투명도 무시 등. 분석 조건에 남깁니다).
+            'analyzed_at'   분석 시각(ISO 8601 문자열).
+            'rgb'           (선택) 이미 메모리에 있는 원본 (H, W, 3) uint8. 없으면 QA 그림을 그릴 때 다시 읽습니다.
+        out_root    : 결과 폴더를 만들 상위 폴더(보통 프로젝트의 results). 없으면 만듭니다.
+        recipe_name : 레시피 이름. 결과 폴더 이름과 분석 조건에 씁니다(빈칸은 폴더 이름에서 _).
+        definition  : 기본 정의(DEFINITIONS: 'Feret', '타원', '사각형'). 열 순서를 정합니다.
+        app_info    : 분석조건.json 의 'app' 에 그대로 남길 dict(서버 판 등). 'libraries' 키({이름: 판})가 있으면
+                      라이브러리 판에도 더합니다.
+        now         : 내보낸 시각(datetime, 시간대 없으면 이 PC 의 시각). None 이면 지금.
+        progress    : 진행 알림 함수 progress(done, total, text) 또는 None. done 은 끝낸 단계 수(0 부터),
+                      total 은 전체 단계 수(사진 수 × 2 + 4), text 는 지금 하는 일(한국어. 마침표·쌍점 없이
+                      "'현미.png' 사진의 원본을 확인하고 있습니다" 꼴)입니다. 지금 하는 단계의 번호는 done + 1 이고,
+                      마지막 알림(done = total)의 글은 '내보내기를 마쳤습니다' 입니다.
+        recipe      : load_recipe 가 돌려준 레시피 dict(선택). 분석조건.json 에 그대로 남깁니다.
+
+    돌려주는 값: dict
+        'folder'      : 만든 결과 폴더의 절대 경로
+        'folder_name' : 결과 폴더 이름(예: '20261209_153000_종자_형태' 또는 끝에 '_2')
+        'files'       : 결과 폴더 안에 쓴 파일의 상대 경로 목록(쓴 순서. QA 는 'QA/<이름>_QA.jpg')
+        'n_rows'      : 개체별 값 행 수(모든 사진)
+        'images'      : [{'name', 'n_rows', 'qa_file'}] 사진 순서
+        'exported_at' : 내보낸 시각(ISO 8601, 시간대 포함)
+        (export_id 는 서버가 붙입니다.)
+
+    예외
+        ExportError : 막는 경우와 쓰기 실패(code·message·advice·names). 파일을 쓰기 전에 막는 경우를 모두 봅니다.
+            'no_images'      사진이 없음
+            'unit_mixed'     mm 사진과 px(축척 없음) 사진이 섞임. names = px 사진
+            'scale_changed'  scale['mm_per_px'] 가 분석에 쓴 축척과 다름
+            'same_name'      다른 폴더에 같은 파일 이름(대소문자 무시). 'duplicate_image' 같은 파일이 두 번
+            'out_in_source'  결과 폴더(out_root)가 원본 사진 폴더이거나 그 안
+            'source_missing', 'source_unreadable', 'source_changed'  원본을 다시 읽어 보니 없음·못 읽음·SHA-256 다름
+                             (QA 그림을 그리려고 원본을 다시 읽다 실패해도 'source_unreadable' 입니다)
+            'folder_failed'  결과 폴더를 만들지 못함(쓸 권한 없음, 디스크 가득 등. detail 에 운영체제 오류 글)
+            'write_failed'   결과 파일을 쓰지 못함(detail 에 운영체제 오류 글). 이때 이번에 만든 파일과 폴더는 지웁니다.
+        MemoryError : 메모리가 모자람(OpenCV 가 원본을 풀다 메모리를 얻지 못한 경우 포함). 만든 파일과 폴더는 지웁니다.
+        ValueError  : 입력 구조가 약속과 다름(부르는 쪽 잘못. 키 빠짐, 없는 물체 번호, 모르는 정의,
+                      labels_loader 가 돌려준 라벨의 모양이 labels_shape 와 다름 등).
+    """
+    definition = _check_definition(definition)
+    stamp = _now_local(now)
+    base_name = export_folder_name(recipe_name, stamp)
+    if progress is not None and not callable(progress):
+        raise ValueError("progress 는 함수이거나 None 이어야 합니다.")
+    items = _prepare(images)
+    _check_blocks(items)
+    _check_out_root(out_root, items)
+    n = len(items)
+    total = 2 * n + 4
+    step = [0]
+
+    def tell(text):
+        if progress is not None:
+            progress(step[0], total, text)
+
+    # 1) 원본 다시 읽기(SHA-256). 파일을 하나라도 쓰기 전에 모두 봅니다.
+    for i, it in enumerate(items):
+        tell("'%s' 사진의 원본을 확인하고 있습니다" % it["name"])
+        it["size_now"] = _check_source(it)
+        step[0] += 1
+
+    unit = items[0]["result"]["unit"]
+    cols = sheet1_columns(unit, definition)
+    header1 = [c["name"] for c in cols]
+    for it in items:
+        it["rows1"] = _sheet1_rows(it, cols)
+    rows1 = [r for it in items for r in it["rows1"]]
+    header2 = summary_columns(unit, definition)
+    rows2 = [_summary_row(it, cols, it["rows1"]) for it in items]
+    qa_names = qa_file_names([it["path"] for it in items])
+    exported_at = stamp.astimezone().isoformat(timespec="seconds")
+    libs = _versions(items, app_info)
+    rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1))
+    header3 = ["영상 이름", "항목", "값"]
+    sheets = [(SHEET_NAMES[0], header1, rows1), (SHEET_NAMES[1], header2, rows2), (SHEET_NAMES[2], header3, rows3)]
+
+    try:
+        folder, folder_name = _make_folder(out_root, base_name)
+    except OSError as e:
+        # 결과 폴더를 만들지 못한 것도 '뜻밖의 오류'가 아니라 할 일이 있는 오류로 알립니다(검증 SEC-03).
+        raise ExportError("folder_failed", "결과 폴더를 만들지 못했습니다.",
+                          "'%s'에 쓸 수 있는지와 디스크에 빈 곳이 있는지 확인해 주십시오." % os.path.abspath(out_root),
+                          detail=str(e)) from e
+    written = []                                 # 이번에 쓰기 시작한 파일(실패하면 지움). 쓰기 전에 넣습니다
+    made_dirs = [folder]
+    current = ""
+    try:
+        for name, formatted in ((XLSX_FILE, False), (XLSX_FORMATTED_FILE, True)):
+            current = name
+            tell("'%s' 파일을 쓰고 있습니다" % name)
+            written.append(name)
+            _write_xlsx(os.path.join(folder, name), sheets, formatted=formatted)
+            step[0] += 1
+        current = CSV_FILE
+        tell("'%s' 파일을 쓰고 있습니다" % CSV_FILE)
+        written.append(CSV_FILE)
+        _write_csv(os.path.join(folder, CSV_FILE), header1, rows1)
+        step[0] += 1
+        current = QA_DIR
+        qa_dir = os.path.join(folder, QA_DIR)
+        os.mkdir(qa_dir)
+        made_dirs.append(qa_dir)
+        for i, (it, qa_name) in enumerate(zip(items, qa_names)):
+            current = "%s/%s" % (QA_DIR, qa_name)
+            tell("'%s' 사진의 QA 그림을 그리고 있습니다" % it["name"])
+            rgb = _read_rgb(it)
+            labels = _labels_of(it)              # labels_loader 이면 이 사진의 라벨만 지금 풉니다(V4-01)
+            qa = _qa_image(it, rgb, labels)
+            del rgb, labels
+            written.append(current)
+            write_image(os.path.join(qa_dir, qa_name), qa)
+            del qa
+            step[0] += 1
+        current = JSON_FILE
+        tell("'%s' 파일을 쓰고 있습니다" % JSON_FILE)
+        record = _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
+                              folder_name, written + [JSON_FILE], len(rows1))
+        written.append(JSON_FILE)
+        with open(os.path.join(folder, JSON_FILE), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)
+            f.write("\n")
+        step[0] += 1
+        tell("내보내기를 마쳤습니다")
+    except BaseException as e:
+        _cleanup(folder, written, made_dirs)
+        if isinstance(e, OSError):
+            raise ExportError("write_failed", "결과 파일 '%s'을(를) 쓰지 못했습니다." % current,
+                              "결과 폴더에 쓸 수 있는지와 디스크에 빈 곳이 있는지 확인해 주십시오.",
+                              detail=str(e)) from e
+        raise
+    return {
+        "folder": os.path.abspath(folder),
+        "folder_name": folder_name,
+        "files": list(written),
+        "n_rows": len(rows1),
+        "images": [{"name": it["name"], "n_rows": len(it["rows1"]), "qa_file": "%s/%s" % (QA_DIR, q)}
+                   for it, q in zip(items, qa_names)],
+        "exported_at": exported_at,
+    }
+
+
+def _cleanup(folder, written, made_dirs):
+    """실패했을 때 이번에 쓰기 시작한 파일과 만든 폴더만 지웁니다(다른 것은 건드리지 않음)."""
+    for rel in written:
+        p = os.path.join(folder, *rel.split("/"))
+        try:
+            if os.path.isfile(p):
+                os.remove(p)
+        except OSError:
+            pass
+    for d in reversed(made_dirs):
+        try:
+            os.rmdir(d)                          # 비어 있을 때만 지워집니다
+        except OSError:
+            pass
+
+
+def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
+                 folder_name, files, n_rows):
+    """분석조건.json 의 내용(PHASE4_PLAN 8장 '분석조건.json에 넣는 것' 전부)."""
+    images = []
+    for it, qa_name in zip(items, qa_names):
+        res = it["result"]
+        cond = res.get("conditions") or {}
+        obj = cond.get("objects") or {}
+        counts = res.get("counts") or {}
+        auto_ex = res.get("excluded") or []
+        images.append({
+            "name": it["name"],
+            "folder": it["folder"],
+            "path": it["path"],
+            "size_bytes": it["size_now"],
+            "size_bytes_when_opened": it["size_bytes"],
+            "sha256": it["sha256"],
+            "sha256_checked_at_export": True,
+            "analyzed_at": it["analyzed_at"],
+            "read_notes": it["read_notes"],
+            "unit": res["unit"],
+            "scale": it["scale"],
+            "mm_per_px": _result_scale(res),
+            "threshold": res.get("auto_info"),
+            "settings": {k: obj.get(k) for k in ("recipe", "split", "fill", "exclude_edges", "min_area_px",
+                                                 "min_area_mm2", "min_area_used")},
+            "hole_rule": obj.get("hole_rule"),
+            "absorbed_objects": int(counts.get("absorbed_objects", 0)),
+            "released_kept": int(counts.get("released_kept", 0)),
+            "n_measured": len(res["rows"]),
+            "n_rows": len(it["rows1"]),
+            "user_excluded": list(it["user_excluded"]),
+            "auto_excluded": {
+                "count": len(auto_ex),
+                "edge": sum(1 for e in auto_ex if e.get("reason") == "edge"),
+                "small": sum(1 for e in auto_ex if e.get("reason") == "small"),
+                "objects": auto_ex,
+            },
+            "counts": counts,
+            "qa_file": "%s/%s" % (QA_DIR, qa_name),
+            # 주의·경고 기록(결정 V-07: 재현용 기록이라 분석조건.json 에만 남김. 엑셀·CSV 에는 넣지 않음)
+            "warnings": cond.get("warnings", []),
+            "conditions": cond,
+        })
+    record = {
+        "format": _FORMAT,
+        "program": {"name": "식물 영상 분석기(plantimg)", "version": __version__},
+        "python": {"version": platform.python_version(), "implementation": platform.python_implementation(),
+                   "executable_version": sys.version},
+        "os": {"platform": platform.platform(), "system": platform.system(), "release": platform.release()},
+        "libraries": libs,
+        "app": app_info,
+        "recipe": {"name": recipe_name, "definition": definition, "file": recipe},
+        "exported_at": exported_at,
+        "output": {"folder_name": folder_name, "files": files, "sheets": list(SHEET_NAMES), "unit": unit,
+                   "n_rows": n_rows},
+        "columns": column_definitions(unit, definition),
+        "summary_columns": summary_columns(unit, definition),
+        "column_order": COLUMN_ORDER_NOTE,
+        "summary": SUMMARY_NOTE,
+        "excluded_note": EXCLUDED_NOTE,
+        "xlsx_digits": XLSX_DIGITS_NOTE,
+        "images": images,
+    }
+    return _json_value(record)

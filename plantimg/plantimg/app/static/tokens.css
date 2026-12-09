@@ -1,0 +1,98 @@
+/* 화면용 토큰 파일입니다. 화면의 색 값은 이 파일에만 둡니다(docs/DESIGN.md 2.1, 8장 자동 점검).
+   그림·QA 그림을 그리는 코드의 색은 plantimg/colors.py 에 있습니다. 두 파일의 값은 같아야 합니다.
+   색을 바꿀 때는 docs/DESIGN.md 를 먼저 고치고, 이 파일과 plantimg/colors.py 를 함께 고칩니다.
+   tests/unit/test_app_static.py 가 두 파일과 DESIGN.md 가 맞는지 점검합니다.
+
+   1) DESIGN.md 2.1 토큰: 아래 첫 두 블록은 DESIGN.md 2.1 의 CSS 블록을 글자 하나 바꾸지 않고 옮긴 것입니다.
+   2) 사진 위 표시 토큰(--photo-…): 맨 아래 블록입니다. */
+
+:root {
+  /* 바탕 */
+  --bg:             #FFFFFF;
+  --bg-secondary:   #F2F2F7;  /* 사이드바, 표 줄무늬, 보조 버튼 */
+  --bg-tertiary:    #E5E5EA;  /* 구획 버튼 바탕 */
+  --bg-raised:      #FFFFFF;  /* 구획 버튼의 선택 칸 */
+  --separator:      #D1D1D6;  /* 구분선, 입력 테두리 */
+  --hairline:       #E5E5EA;  /* 목록 행 사이 */
+  --band:           #1C1C1E;  /* 제목 띠(쓸 때만, 5장) */
+  --on-band:        #FFFFFF;
+
+  /* 글자 */
+  --text:           #1C1C1E;
+  --text-secondary: #6C6C70;
+  --text-tertiary:  #8E8E93;  /* 자리표시, 비활성 */
+
+  /* 강조: 틸블루 하나 */
+  --accent:         #017F97;  /* 글자, 아이콘, 선, 초점 링 */
+  --accent-fill:    #017F97;  /* 채운 버튼, 켜진 토글, 진행 막대 */
+  --accent-pressed: #01697D;  /* 채운 버튼의 호버·눌림(같은 색상, 조금 어둡게) */
+  --accent-tint:    #E1F0F3;  /* 틸블루 12 %: 선택한 행, 파일을 끌어 올린 영역 */
+  --on-accent:      #FFFFFF;
+
+  /* 오류 */
+  --danger:         #DC3545;
+
+  --shadow-float:   0 8px 30px rgba(0, 0, 0, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg:             #1C1C1E;
+    --bg-secondary:   #2C2C2E;
+    --bg-tertiary:    #3A3A3C;
+    --bg-raised:      #636366;
+    --separator:      #48484A;
+    --hairline:       #3A3A3C;
+    --band:           #2C2C2E;
+    --on-band:        #FFFFFF;
+    --text:           #FFFFFF;
+    --text-secondary: #AEAEB2;
+    --text-tertiary:  #8E8E93;
+    --accent:         #00A1B8;  /* #017F97은 어두운 바탕에서 글자로 쓰기에 대비가 모자람 */
+    --accent-fill:    #017F97;  /* 채운 버튼은 밝은 화면과 같은 색 + 흰 글자 */
+    --accent-pressed: #01697D;
+    --accent-tint:    #16373D;  /* #00A1B8 20 % */
+    --on-accent:      #FFFFFF;
+    --danger:         #FF6165;
+  }
+}
+
+/* 사진 위 표시 토큰(DESIGN.md 2.4, docs/PHASE4_PLAN.md 2.4).
+   사진 위 표시는 화면 모드와 상관없이 같습니다. 그래서 위의 어두운 화면 블록에서 덮어쓰지 않습니다.
+   고른 물체의 틸블루도 어두운 화면에서 바꾸지 않습니다(--accent 를 따르지 않음).
+   이름은 plantimg/colors.py 의 PHOTO_* 를 소문자로 바꾸고 밑줄을 붙임표로 바꾼 것입니다(PHOTO_OUTLINE_PX → --photo-outline-px).
+   값도 PHOTO_* 와 같습니다. 캔버스 코드는 getComputedStyle 로 읽습니다.
+   -px 토큰은 화면 기준 굵기·크기이고, -alpha 토큰은 불투명도(0~1)입니다. */
+:root {
+  --photo-white:              #FFFFFF;
+  --photo-black:              #000000;
+
+  /* 물체 윤곽: 흰 선 2 px + 바깥 검은 선 1 px. 확대해도 화면에서 같은 굵기 */
+  --photo-outline:            #FFFFFF;
+  --photo-outline-outer:      #000000;
+  --photo-outline-px:         2px;
+  --photo-outline-outer-px:   1px;
+
+  /* 고른 물체: 틸블루 3 px + 바깥 흰 선 1 px */
+  --photo-selected:           #017F97;
+  --photo-selected-px:        3px;
+  --photo-selected-outer:     #FFFFFF;
+  --photo-selected-outer-px:  1px;
+
+  /* 부분 영역(배 등): 틸블루 35 % 채움 + 틸블루 실선 1.5 px */
+  --photo-region-fill:        #017F97;
+  --photo-region-fill-alpha:  0.35;
+  --photo-region-line:        #017F97;
+  --photo-region-line-px:     1.5px;
+
+  /* 주의 물체(분리로 생김, 테두리에 닿음, 분리 의심): 흰·검 점선 윤곽 */
+  --photo-dash-light:         #FFFFFF;
+  --photo-dash-dark:          #000000;
+
+  /* 물체 번호: 흰 글자 11 px 600 + 검정 60 % 알약 */
+  --photo-label-text:         #FFFFFF;
+  --photo-label-bg:           #000000;
+  --photo-label-bg-alpha:     0.60;
+  --photo-label-font-px:      11px;
+  --photo-label-font-weight:  600;
+}

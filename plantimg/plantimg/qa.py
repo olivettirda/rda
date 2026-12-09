@@ -62,6 +62,7 @@
       이웃 낟알 사이에 걸쳐 분리선의 약 1/4 과 이웃 낟알을 가렸고, 그 전(71f02ef)에는 '?' 알약이 번호 글자의 1/3
       정도로 작았습니다.
     - 뺀 물체: 더 가늘고 짧은 흰·검 점선(바깥 검은 선). 이유는 작은 알약에 한국어로(EXCLUDED_TAGS: '테두리', '작음').
+      excluded 원소에 'tag' 를 주면 그 글(예: 사용자가 뺀 물체의 '5 뺌')을 씁니다.
     - 색 범주: 스포이트로 찍은 표본색 그대로 칠한 분류 지도(category_colors 가 없으면 그 범주에 든 원본 픽셀의
       평균색) + 안내의 '표본색 네모 + 범주 이름' 줄. 이름을 쓰지 못한 범주는 칠하지 않습니다(색만으로 전하지 않음,
       DESIGN 1장). 그때는 마지막 범주 줄에 CATEGORY_FOLD 를 씁니다.
@@ -423,6 +424,23 @@ def _check_notice_area(notice_area):
 
 
 _NOTICE_PREFIX = re.compile(r"^\s*" + NOTICE_LABEL + r"\s*[:：]\s*")
+
+
+def _check_excluded_tag(tag):
+    """excluded 원소의 'tag'(뺀 물체 알약에 쓸 글)를 확인합니다. 돌려주는 값: 쓸 글 또는 None(알약 없음).
+
+    None 이나 앞뒤 빈칸을 지워 빈 글이면 None 입니다. 문자열이 아니거나 줄바꿈·제어 문자가 있으면 ValueError 입니다.
+    글꼴에 없는 글자는 MISSING_GLYPH('?')로 바꿉니다(알약 글자는 SemiBold 600).
+    """
+    if tag is None:
+        return None
+    if not isinstance(tag, str):
+        raise ValueError("excluded 원소의 'tag' 는 문자열이나 None 이어야 합니다. 받은 값: %r" % (tag,))
+    if any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in tag):
+        raise ValueError("excluded 원소의 'tag' 에 줄바꿈이나 제어 문자가 있어 그릴 수 없습니다. 한 줄 글로 주십시오. "
+                         "받은 값: %r" % (tag,))
+    text = tag.strip()
+    return _drawable(text, 600) if text else None
 
 
 def _check_banner(banner):
@@ -3030,6 +3048,10 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    - pipeline 의 'excluded' 목록([{'reason': 'edge'|'small', 'bbox': [x, y, 너비, 높이]}, ...]):
                      물체의 픽셀은 라벨 영상에 남아 있지 않으므로 경계 상자 바깥에 점선 사각형을 그리고,
                      상자 안 왼쪽 위에 이유를 작은 알약으로 적습니다(EXCLUDED_TAGS: '테두리', '작음').
+                     원소에 'tag' 키가 있으면 EXCLUDED_TAGS 대신 그 글을 알약에 씁니다(2026-12-09 더함. 예: 사용자가
+                     뺀 5번 물체를 라벨에서 지우고 {'bbox': [...], 'tag': '5 뺌'} 로 넘김). 'tag' 는 문자열이나
+                     None 이고, None 이나 빈 글이면 알약을 쓰지 않습니다. 줄바꿈·제어 문자가 있으면 ValueError 입니다.
+                     글꼴에 없는 글자는 '?' 로 바꿔 씁니다. 'tag' 키가 없으면 예전과 같은 그림입니다.
                    - 또는 (H, W) 라벨 영상(뺀 물체만 번호가 있는 영상): 물체마다 바깥 윤곽을 점선으로 그립니다.
         category_labels, category_names : 표본색 분류 결과(classify_by_samples 의 (labels, names)).
                    주면 배경 범주가 아닌 픽셀을 범주 색으로 칠합니다(물체 밖의 픽셀도 범주대로. 분류가 어디를
@@ -3163,7 +3185,10 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                 x, y, w, h = (int(v) for v in item["bbox"])
                 x0, y0 = max(0, x - pad), max(0, y - pad)
                 x1, y1 = min(width - 1, x + w - 1 + pad), min(height - 1, y + h - 1 + pad)
-                tag = EXCLUDED_TAGS.get(item.get("reason"))
+                if "tag" in item:
+                    tag = _check_excluded_tag(item["tag"])          # 부르는 쪽이 정한 글(예: '5 뺌')
+                else:
+                    tag = EXCLUDED_TAGS.get(item.get("reason"))
                 corner = (x0 + pad, y0 + pad)
                 ebox = (max(0, x), max(0, y), max(max(0, x), min(width - 1, x + w - 1)),
                         max(max(0, y), min(height - 1, y + h - 1)))    # 뺀 물체 경계 상자(알약을 옮길 때 기준)

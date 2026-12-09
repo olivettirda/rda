@@ -649,9 +649,12 @@ def _absorb_own_holes(labels, slices, order, exclude_edges):
         'absorbed_px' : 흡수된 라벨의 픽셀 수 합(분리선 제외)
         'released'    : 예외(가)에서 풀어 준 라벨 수(다른 라벨이 든 조각 안의 라벨 전부. 그 가운데 뒤에 다른 풀어 준
                         물체에 흡수된 것도 셉니다)
+        'released_labels' : bool 배열(길이 라벨 수 + 1). 예외(가)에서 풀어 준 라벨(2026-12-09 더함, 결정 P4-11.
+                        separate_objects 가 이 가운데 마지막 번호까지 남은 수를 counts['released_kept'] 로 셉니다)
     """
     height, width = labels.shape
     absorbed = np.zeros(len(slices) + 1, dtype=bool)
+    released_labels = np.zeros(len(slices) + 1, dtype=bool)
     absorbed_px = 0
     released = 0
     filled = []
@@ -673,7 +676,9 @@ def _absorb_own_holes(labels, slices, order, exclude_edges):
             has_other[comp[other]] = True
             put_comp = is_hole & ~has_other
             if has_other.any():
-                released += int(np.unique(sub[other]).size)
+                freed = np.unique(sub[other])
+                released += int(freed.size)
+                released_labels[freed] = True
         else:
             put_comp = is_hole
             if other.any():
@@ -689,7 +694,8 @@ def _absorb_own_holes(labels, slices, order, exclude_edges):
             key = (sy.start + t) * width + (sx.start + lft + int(np.argmax(row == j)))
             filled.append((key, int(zero[j]), k))
         sub[put] = k
-    return {"filled": sorted(filled), "absorbed": absorbed, "absorbed_px": absorbed_px, "released": released}
+    return {"filled": sorted(filled), "absorbed": absorbed, "absorbed_px": absorbed_px, "released": released,
+            "released_labels": released_labels}
 
 
 # ---------------------------------------------------------------------------
@@ -887,12 +893,13 @@ def _empty_result(shape, cfg, scale, recipe, source):
 
 
 def _counts(n_specks, speck_px, n_parents, n_line_pixels, n_rejected_cuts, holes, excluded, cfg,
-            absorbed_objects=0, absorbed_px=0, released_from_edge=0):
+            absorbed_objects=0, absorbed_px=0, released_from_edge=0, released_kept=0):
     """단계별 개수(separate_objects 의 'counts').
 
     holes['filled'] = [(위치, 픽셀 수, 라벨)] 은 3) 에서 채운 H 조각(픽셀 수는 그 안에서 0 이었다가 물체가 된 것),
     holes['kept'] = [(위치, 픽셀 수, _)] 는 마스크 구멍 가운데 3) 뒤에도 모두 0 인 것입니다(V-D4-01).
     예전 이름 holes_single_label(_px) 은 지우지 않고 holes_filled(_px) 와 같은 값을 넣습니다.
+    'released_kept' 는 2026-12-09 에 맨 뒤에 더한 키입니다(결정 P4-11). 앞의 키와 값, 순서는 그대로입니다.
     """
     return {
         "specks_removed": int(n_specks),
@@ -911,6 +918,7 @@ def _counts(n_specks, speck_px, n_parents, n_line_pixels, n_rejected_cuts, holes
         "absorbed_objects": int(absorbed_objects),
         "absorbed_px": int(absorbed_px),
         "released_from_edge": int(released_from_edge),
+        "released_kept": int(released_kept),
     }
 
 
@@ -994,7 +1002,10 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
                       = 다른 물체의 자기 구멍 안에 있어 흡수된 물체 수와 그 픽셀 수(분리선 제외),
                       'released_from_edge' = 가장자리 제외로 빠질 테두리 물체가 흡수하지 않고 풀어 준 물체 수
                       (풀어 준 물체가 뒤에 다른 풀어 준 물체에 흡수되거나 최소 면적으로 빠져도 셉니다. 그래서
-                      '풀려서 남은 물체 수'보다 클 수 있습니다).
+                      '풀려서 남은 물체 수'보다 클 수 있습니다),
+                      'released_kept' = 그 풀어 준 물체 가운데 6) 의 번호 매기기까지 물체로 남은 수(흡수되거나
+                      최소 면적으로 빠진 것은 세지 않음. 화면의 '따로 셌습니다' 알림에 씁니다. 결정 P4-11).
+                      구멍 메우기나 가장자리 제외를 끄면 두 값 모두 0 입니다.
         'conditions': 쓴 설정 전부(분석 조건 기록용. JSON 으로 바로 쓸 수 있는 값만 듭니다).
                       'min_area_used' = {'value', 'unit'('mm2'|'px'), 'px_equivalent'(이 영상의 px 문턱),
                       'source'('기본값(mm²)'|'기본값(px, 축척 없음)'|'사용자 설정')} 에 실제로 쓴 최소 면적을 남깁니다.
@@ -1077,6 +1088,7 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
 
     # 3) 구멍 처리(ImageJ Include holes 방식 + 테두리 예외 하나, V-D4-01)
     absorbed_objects = absorbed_px = released = 0
+    released_labels = None
     if cfg["fill"]:
         mask_holes = _mask_holes(mask1, windows)
         ids = np.flatnonzero(has)
@@ -1084,6 +1096,7 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         absorbed_objects = int(result3["absorbed"].sum())
         absorbed_px = result3["absorbed_px"]
         released = result3["released"]
+        released_labels = result3["released_labels"]
         # 마스크 구멍 하나는 통째로 어떤 H 조각 안에 들거나 어디에도 들지 않으므로 첫 픽셀만 보면 됩니다.
         between = [(key, a, 0) for key, a in mask_holes if labels[key // width, key % width] == 0]
         holes = {"filled": result3["filled"], "kept": between}
@@ -1167,12 +1180,15 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
             "outer_boundary_share": outer_share,
         })
 
+    # 풀어 준 물체 가운데 6) 까지 남은 수(결정 P4-11). final 은 흡수(픽셀 없음)·가장자리·최소 면적으로 빠진 라벨이 거짓입니다.
+    released_kept = int(np.count_nonzero(released_labels & final)) if released_labels is not None else 0
     counts = _counts(
         n_specks, speck_px, len(windows),
         info["n_line_pixels"] if info is not None else 0,
         info["n_rejected_cuts"] if info is not None else 0,
         holes, excluded, cfg,
         absorbed_objects=absorbed_objects, absorbed_px=absorbed_px, released_from_edge=released,
+        released_kept=released_kept,
     )
     _tick(timings, "renumber", clock)
     return {
