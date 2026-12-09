@@ -281,6 +281,100 @@
         .drop-overlay .drop-text { font-size: 1.8rem; font-weight: 600; margin-bottom: 0.5rem; }
         .drop-overlay .drop-subtext { font-size: 1rem; opacity: 0.8; }
         @keyframes bounce { from { transform: translateY(0); } to { transform: translateY(-15px); } }
+
+        /* ============================================================
+           모던 리스타일 레이어 (Slice 1) — 부록 A 토큰·컴포넌트
+           기존 --dmrt-* 규칙을 삭제하지 않고, 같은 특이성의 후행 규칙으로
+           표면/여백/깊이/라운딩/모션만 애플·에어비앤비 감성으로 톤업한다.
+           주의:
+           - 부록 A 원본의 `input{width:100%}` 는 인라인 컨트롤 레이아웃을
+             깨므로 의도적으로 제외했다(.input 클래스에만 width:100% 적용).
+           - 부록 A 원본의 전역 `h1{gradient text-clip}` 은 어두운 헤더 위
+             흰 제목을 투명하게 만들어 사라지게 하므로 전역 적용에서 제외했다.
+           ============================================================ */
+        :root {
+            /* 브랜드 팔레트 (dmrt-style.md, 값 변경 금지) */
+            --accent-1:#cce3dd; --accent-2:#b2d9d8; --accent-3:#8dccd3;
+            --accent-4:#54b7c6; --accent-5:#00a1b8; --accent-6:#017f97; --accent-7:#0c3026;
+            --error:#dc3545; --success:#28a745; --warning:#ffc107;
+            --text-primary:#1a1a1a; --text-secondary:#5a6a62; --border-color:#d0d8d4;
+            /* 모던 리스타일 토큰 (신규) */
+            --surface:#ffffff; --surface-2:#f7f9f8; --surface-sunken:#eef2f1;
+            --primary:var(--accent-6); --primary-strong:var(--accent-7);
+            --radius-sm:8px; --radius-md:12px; --radius-lg:16px; --radius-pill:999px;
+            --shadow-sm:0 1px 2px rgba(12,48,38,.06);
+            --shadow-card:0 1px 2px rgba(12,48,38,.06), 0 8px 24px rgba(12,48,38,.08);
+            --shadow-lg:0 8px 32px rgba(12,48,38,.12), 0 2px 8px rgba(12,48,38,.06);
+            --focus-ring:0 0 0 3px rgba(1,127,151,.30);
+            --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px;
+            --space-5:20px; --space-6:24px; --space-8:32px; --space-10:40px; --space-12:48px;
+            --ease:cubic-bezier(.2,.7,.2,1); --dur:200ms;
+        }
+
+        /* --- 전역 표면/타이포 톤업 (흰 컨테이너가 살짝 뜨도록 배경만 뉴트럴) --- */
+        body { background: var(--surface-2); line-height: 1.6; -webkit-font-smoothing: antialiased; }
+        .container { border: none; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+
+        /* --- 탭 내비 톤업 (기존 .tabs/.tab 마크업·이벤트 그대로) --- */
+        .tabs { gap: var(--space-1); padding: var(--space-2) var(--space-3); background: var(--surface); border-bottom: 1px solid var(--border-color); }
+        .tab { border-radius: var(--radius-pill); transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
+        .tab:hover { background: var(--surface-2); }
+        .tab.active { background: var(--accent-1); color: var(--accent-7); border-bottom: none; }
+        .tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+        /* --- 버튼 톤업 (색/그라데이션은 유지, 깊이·모션·포커스만) --- */
+        .btn { min-height: 44px; border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
+            transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease), background var(--dur) var(--ease); }
+        .btn:hover:not(:disabled) { box-shadow: var(--shadow-card); }
+        .btn:active:not(:disabled) { transform: scale(.98); }
+        .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+        .btn-sm { min-height: 36px; }
+        /* 회색 secondary → 대비·톤 개선(surface-2 + inset 보더) */
+        .btn-secondary { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--border-color); }
+        .btn-secondary:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--primary); }
+
+        /* --- 카드/결과 표면: 하드 1px 보더 → 소프트 섀도우 + 넉넉한 여백 --- */
+        .result-card, .viz-section { border: none; box-shadow: var(--shadow-card); border-radius: var(--radius-lg); padding: var(--space-6); }
+        .stat-box { border: none; box-shadow: var(--shadow-card); border-radius: var(--radius-md);
+            transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+        .stat-box:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+        .info-box { border-radius: var(--radius-md); }
+
+        /* --- 입력 톤업 (width는 미변경 — 인라인 컨트롤 레이아웃 보존) --- */
+        input[type="number"], input[type="text"], input[type="search"], select, textarea {
+            min-height: 44px; border-radius: var(--radius-md); border-color: var(--border-color);
+            transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+        input[type="number"]:focus, input[type="text"]:focus, input[type="search"]:focus, select:focus, textarea:focus {
+            border-color: var(--primary); box-shadow: var(--focus-ring); }
+        .input { width: 100%; }
+
+        /* --- 부록 A 재사용 유틸리티 (신규 코드용, 순수 추가) --- */
+        .card { background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); padding: var(--space-8);
+            transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+        .card--interactive:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+        .btn-ghost { background: transparent; color: var(--primary); box-shadow: none; }
+        .badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: var(--radius-pill); font-size: .8125rem; font-weight: 600; }
+        .badge-success { background: #e6f4ea; color: #1e7e34; }
+        .badge-warning { background: #fff4d6; color: #8a6d00; }
+        .badge-error { background: #fdecee; color: var(--error); }
+
+        /* --- 공통 컴포넌트 (Slice 3): 토스트 success 변형 + 글로벌 로딩 오버레이 --- */
+        /* 기존 .error-toast* CSS(고아)를 showToast()로 살리며, success 변형만 신규 추가 */
+        .error-toast-success .error-toast-content { background: linear-gradient(135deg, var(--accent-6), var(--accent-5)); color: #fff; }
+        #toastStack { position: fixed; bottom: var(--space-5); right: var(--space-5); z-index: 10000;
+            display: flex; flex-direction: column-reverse; gap: var(--space-3); max-width: 400px; }
+        #toastStack .error-toast { position: relative; bottom: auto; right: auto; max-width: none; }
+        .global-loading-overlay { position: fixed; inset: 0; z-index: 10001; display: none;
+            align-items: center; justify-content: center; background: rgba(12, 48, 38, .32); backdrop-filter: blur(2px); }
+        .global-loading-overlay.active { display: flex; }
+        .global-loading-box { background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+            padding: var(--space-8) var(--space-10); text-align: center; }
+        .global-loading-box .global-loading-msg { margin-top: var(--space-4); color: var(--text-secondary); font-weight: 600; }
+
+        /* --- 모션 최소화 대응 (접근성) --- */
+        @media (prefers-reduced-motion: reduce) {
+            * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+        }
     </style>
 </head>
 <body>
@@ -1214,6 +1308,58 @@
     </div>
 </div>
 <script>
+// ==================== Plotly 테마 통일 (리스타일 Slice 2) ====================
+// 부록 A-2 PLOT_LAYOUT을 모든 차트에 "밑에 깔아" 통일한다.
+// Plotly.newPlot/react를 1회 래핑: 테마는 기본값이고 호출자 layout이 항상 우선.
+// (히트맵 colorscale·축 타이틀·개별 margin 등 기존 차트 설정은 그대로 보존됨)
+const PLOT_LAYOUT = {
+    font: { family: 'Noto Sans KR, sans-serif', color: '#1a1a1a', size: 13 },
+    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+    colorway: ['#017f97', '#54b7c6', '#00a1b8', '#8dccd3', '#0c3026', '#b2d9d8'],
+    margin: { t: 40, r: 20, b: 48, l: 56 },
+    xaxis: { gridcolor: '#eef2f1', zeroline: false },
+    yaxis: { gridcolor: '#eef2f1', zeroline: false },
+};
+window.PLOT_LAYOUT = PLOT_LAYOUT;
+(function themePlotly() {
+    console.log('[PlotlyTheme] 초기화 시도');
+    // 테마를 기본값으로 깔고 호출자 layout을 위에 병합(호출자 우선). 중첩 키는 얕은 병합.
+    function applyTheme(layout) {
+        layout = layout || {};
+        const merged = Object.assign({}, PLOT_LAYOUT, layout);
+        ['font', 'xaxis', 'yaxis', 'margin'].forEach(function (k) {
+            if (PLOT_LAYOUT[k] || layout[k]) {
+                merged[k] = Object.assign({}, PLOT_LAYOUT[k], layout[k]);
+            }
+        });
+        return merged;
+    }
+    function patch() {
+        if (typeof Plotly === 'undefined') return false;
+        if (Plotly.__themed) return true;
+        ['newPlot', 'react'].forEach(function (fn) {
+            const orig = Plotly[fn];
+            if (typeof orig !== 'function') return;
+            Plotly[fn] = function (el, data, layout, config) {
+                const themedLayout = applyTheme(layout);
+                const themedConfig = Object.assign({ displayModeBar: false, responsive: true }, config || {});
+                console.log('[PlotlyTheme] ' + fn + ' 테마 적용:', (el && el.id) ? el.id : el);
+                return orig.call(this, el, data, themedLayout, themedConfig);
+            };
+        });
+        Plotly.__themed = true;
+        console.log('[PlotlyTheme] Plotly.newPlot/react 래핑 완료');
+        return true;
+    }
+    // 동기 CDN 로드면 즉시 성공. 지연/재시도 로드 대비 폴백 폴링(최대 ~10초).
+    if (!patch()) {
+        let tries = 0;
+        const iv = setInterval(function () {
+            if (patch() || ++tries > 100) clearInterval(iv);
+        }, 100);
+    }
+})();
+
 // ==================== 전역 변수 ====================
 let dataLoaded = false;
 let genotypeData = null, phenotypeData = null, varietyInfoData = null, linkageData = null;
@@ -12330,6 +12476,68 @@ window.onload = function() {
     updateDataClearButtons(); // 삭제 버튼 상태 업데이트
     log('🌾 벼 디지털육종 v4.16 + BDSS 로드 완료', 'success');
 };
+
+// ==================== 공통 컴포넌트 (리스타일 Slice 3) ====================
+// 전 탭 공통 토스트/로딩 오버레이. 기존 alert/confirm/탭별 로딩 div는 그대로 두고
+// "추가"만 한다(신규 코드·향후 통일의 기반). 고아 상태였던 .error-toast CSS를 살린다.
+function showToast(message, type, duration) {
+    console.log('[showToast] 진입:', { type: type, message: message });
+    type = type || 'info';
+    duration = (duration === undefined) ? 3500 : duration;
+    let stack = document.getElementById('toastStack');
+    if (!stack) {
+        console.log('[showToast] 분기: 토스트 스택 생성');
+        stack = document.createElement('div');
+        stack.id = 'toastStack';
+        document.body.appendChild(stack);
+    }
+    const known = ['error', 'warning', 'info', 'success'];
+    const cls = (known.indexOf(type) !== -1) ? type : 'info';
+    const icons = { error: '⛔', warning: '⚠️', info: 'ℹ️', success: '✅' };
+    const toast = document.createElement('div');
+    toast.className = 'error-toast error-toast-' + cls;
+    toast.setAttribute('role', 'status');
+    toast.innerHTML =
+        '<div class="error-toast-content">' +
+            '<span class="error-toast-icon">' + icons[cls] + '</span>' +
+            '<span class="error-toast-message"></span>' +
+            '<button class="error-toast-close" aria-label="닫기">×</button>' +
+        '</div>';
+    // textContent로 넣어 XSS 방지
+    toast.querySelector('.error-toast-message').textContent = message;
+    const remove = function () {
+        toast.classList.add('error-toast-fade');
+        setTimeout(function () { if (toast.parentNode) toast.parentNode.removeChild(toast); }, 300);
+    };
+    toast.querySelector('.error-toast-close').onclick = remove;
+    stack.appendChild(toast);
+    if (duration > 0) setTimeout(remove, duration);
+    return toast;
+}
+window.showToast = showToast;
+
+// 전 탭 공통 로딩 오버레이 (탭별 개별 로딩 div와 별개로 추가 제공)
+function showGlobalLoading(message) {
+    console.log('[showGlobalLoading] 진입:', message);
+    let ov = document.getElementById('globalLoadingOverlay');
+    if (!ov) {
+        console.log('[showGlobalLoading] 분기: 오버레이 생성');
+        ov = document.createElement('div');
+        ov.id = 'globalLoadingOverlay';
+        ov.className = 'global-loading-overlay';
+        ov.innerHTML = '<div class="global-loading-box"><div class="spinner"></div><p class="global-loading-msg"></p></div>';
+        document.body.appendChild(ov);
+    }
+    ov.querySelector('.global-loading-msg').textContent = message || '처리 중...';
+    ov.classList.add('active');
+}
+function hideGlobalLoading() {
+    console.log('[hideGlobalLoading] 진입');
+    const ov = document.getElementById('globalLoadingOverlay');
+    if (ov) ov.classList.remove('active');
+}
+window.showGlobalLoading = showGlobalLoading;
+window.hideGlobalLoading = hideGlobalLoading;
 </script>
 
 <!-- Floating Log Panel -->
