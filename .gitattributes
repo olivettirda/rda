@@ -1,0 +1,5 @@
+# 줄 끝을 고정합니다(docs/PHASE4_PLAN.md 11장).
+# 실행.bat 은 Windows 명령 창이 읽으므로 CRLF 여야 합니다. 저장소에는 LF 로 두고 내려받을 때 CRLF 로 바꿉니다.
+*.bat text eol=crlf
+# 메모장으로 여는 한국어 안내입니다. 예전 메모장도 줄을 나누어 보이게 CRLF 로 둡니다.
+실행_도움말.txt text eol=crlf
