@@ -535,6 +535,56 @@ def test_원본이_연_뒤에_바뀌면_막는다(scene, tmp_path):
     blocked([entry], str(tmp_path / "결과"), "source_missing")
 
 
+def test_연_뒤에_바뀐_사진이_여럿이면_모두_모아_한_번에_알린다(scene, tmp_path):
+    """검증 R1-06: 바뀐 사진을 처음 만난 한 장에서 멈추지 않습니다. names 에는 바뀐 사진이 입력 순서대로 모두 들어 있고
+    바뀌지 않은 사진은 들어가지 않습니다. 글은 한 문장이고 사진 이름은 names 로만 알립니다(화면이 사진마다 버튼을 붙임)."""
+    folder = tmp_path / "여러 장 (합성)"
+    folder.mkdir()
+    paths = []
+    for name in ("가.png", "나.png", "다.png"):
+        paths.append(str(folder / name))
+        shutil.copyfile(scene["path"], paths[-1])
+    entries = [image_entry(p, scene["split"]) for p in paths]
+    for p in (paths[0], paths[2]):
+        with open(p, "ab") as f:
+            f.write(b"\0")
+    out_root = str(tmp_path / "결과")
+    steps = []
+    with pytest.raises(ExportError) as caught:
+        export_results(entries, out_root, now=NOW, progress=lambda done, total, text: steps.append(text))
+    err = caught.value
+    assert err.code == "source_changed" and err.names == ["가.png", "다.png"]
+    assert err.message == "연 뒤에 바뀐 사진이 있습니다." and err.advice == "사진을 다시 열어 분석해 주십시오."
+    assert not os.path.exists(out_root), "결과 폴더를 만들지 않습니다"
+    # 세 장을 모두 확인한 뒤에 멈췄습니다(첫 장에서 멈추지 않음). 그 뒤의 단계는 시작하지 않았습니다.
+    assert steps == ["'%s' 사진의 원본을 확인하고 있습니다" % name for name in ("가.png", "나.png", "다.png")]
+    # 한 장만 바뀌었으면 글은 예전과 같습니다(그 사진의 이름을 글에 적음)
+    one = blocked([entries[1], entries[2]], out_root, "source_changed")
+    assert one.names == ["다.png"] and one.message == "'다.png' 파일이 연 뒤에 바뀌었습니다."
+    assert one.advice == err.advice
+
+
+def test_바뀐_사진과_없는_사진이_함께_있으면_먼저_만난_것부터_알린다(scene, tmp_path):
+    """검증 R1-06: 바뀐 사진을 모으는 동안 다른 문제(파일이 없음)를 만나면 거기서 멈추고, 먼저 만난 바뀐 사진부터 알립니다.
+    없는 사진을 먼저 만났으면 예전처럼 그것을 바로 알립니다."""
+    folder = tmp_path / "여러 장 (합성)"
+    folder.mkdir()
+    paths = []
+    for name in ("가.png", "나.png", "다.png"):
+        paths.append(str(folder / name))
+        shutil.copyfile(scene["path"], paths[-1])
+    entries = [image_entry(p, scene["split"]) for p in paths]
+    for p in (paths[0], paths[2]):
+        with open(p, "ab") as f:
+            f.write(b"\0")
+    os.remove(paths[1])
+    out_root = str(tmp_path / "결과")
+    first = blocked(entries, out_root, "source_changed")
+    assert first.names == ["가.png"] and first.message == "'가.png' 파일이 연 뒤에 바뀌었습니다."
+    missing = blocked([entries[1], entries[0], entries[2]], out_root, "source_missing")
+    assert missing.message == "'나.png' 파일을 찾지 못했습니다."
+
+
 def test_결과_폴더가_원본_폴더_안이면_막는다(scene):
     before = snapshot(scene["src"])
     for root in (scene["src"], os.path.join(scene["src"], "results"), os.path.join(scene["src"], "a", "b")):

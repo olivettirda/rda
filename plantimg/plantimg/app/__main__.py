@@ -4,7 +4,8 @@
 1. 파이썬이 3.11 이상인지, 필요한 꾸러미(numpy, scipy, cv2, skimage, PIL, tifffile, openpyxl, flask)가 있는지 봅니다.
    있으면 실제로 불러 봅니다(설치는 됐지만 'DLL load failed' 등으로 불러오지 못하는 것도 잡음, 검증 SEC-07).
    없거나 불러오지 못하면 한국어로 알리고, 지금 이 파이썬으로 설치하는 명령(sys.executable 과 requirements.txt 의
-   전체 경로)을 보이고 끝 코드 2 로 끝냅니다. 인터넷이 없는 PC 를 생각해 저절로 설치하지 않습니다.
+   전체 경로)을 보이고 끝 코드 2 로 끝냅니다. 불러오지 못할 때의 다시 설치 명령도 requirements.txt 의 고정 판으로
+   다시 설치하게 합니다(검증 R-03). 인터넷이 없는 PC 를 생각해 저절로 설치하지 않습니다.
 2. 8765 번(또는 --port)부터 20 개 포트를 모두 봅니다(find_port). 포트마다 먼저 붙어 보고, 처음 붙은 포트는 쥐고
    있습니다. 붙지 못한 포트(누가 쓰고 있음)만 /api/ping 으로 이 프로그램인지 묻습니다. 앞 포트가 비어 있어도 뒤 포트에
    이 프로그램이 떠 있으면 쥔 포트를 놓고 그 화면을 브라우저로 열고 끝냅니다(한 번만 뜨기, 검증 SEC-01).
@@ -26,7 +27,9 @@
     경로 …         실행.bat 위에 사진을 끌어다 놓으면 들어오는 경로. 열지 않고, 화면에서 열라고 콘솔에 알립니다
                    (검증 SEC-06).
 끝 코드: 0 정상, 1 포트를 찾지 못함·서버를 띄우지 못함, 2 파이썬 판·꾸러미가 맞지 않음, 3 실행 인자를 읽지 못함.
-인자 오류도 영어 argparse 글 대신 한국어로 알립니다.
+인자 오류는 argparse 의 영어 쓰임새 글(usage) 대신 한국어 두 줄과 괄호 안의 자세한 글 한 줄로 알립니다. 자세한 글은
+흔한 것(모르는 인자, 값이 빠짐, 값을 붙일 수 없는 인자, 포트 값)만 한국어로 바꿉니다(argument_error_text, 검증 R-06).
+그 밖의 것은 argparse 가 만든 영어 글 그대로 보입니다.
 
 이 파일은 3.11 보다 낮은 파이썬에서도 읽혀서 안내를 써야 하므로 새 문법을 쓰지 않습니다.
 """
@@ -35,6 +38,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -71,6 +75,10 @@ TEXT_BAD_ARGS = "실행 인자를 읽지 못했습니다."
 TEXT_BAD_ARGS_ADVICE = "실행.bat을 두 번 눌러 실행해 주십시오."
 TEXT_BAD_ARGS_DETAIL = "    (%s)"
 TEXT_BAD_PORT = "포트는 0~65535 사이의 정수여야 합니다. 받은 값: %s"
+# 인자 오류의 자세한 글(괄호 안). argparse 의 영어 글에서 흔한 것만 한국어로 바꿉니다(argument_error_text).
+TEXT_ARG_UNKNOWN = "모르는 인자: %s"
+TEXT_ARG_NO_VALUE = "%s 뒤에 값이 없습니다."
+TEXT_ARG_EXTRA_VALUE = "%s 에는 값을 붙이지 않습니다. 받은 값: %s"
 TEXT_DROPPED = "실행.bat에 끌어다 놓은 파일은 열지 않았습니다."
 TEXT_DROPPED_ADVICE = "화면에서 파일 열기를 누르거나 경로를 붙여 넣어 주십시오."
 # requirements.txt 의 전체 경로(plantimg/app/__main__.py 에서 세 단계 위가 프로그램 폴더)
@@ -117,12 +125,14 @@ def install_command(packages=None, executable=None):
     """콘솔에 보일 설치 명령 한 줄(앞에 빈칸 넷).
 
     지금 돌고 있는 파이썬(sys.executable)으로 설치하게 합니다. 실행.bat 이 .venv → py -3 → python 순서로 고른 파이썬과
-    같은 파이썬에 설치되도록 하려는 것입니다(검증 SEC-05). packages 가 없으면 requirements.txt(전체 경로)로,
-    있으면 그 꾸러미만 --force-reinstall 로 다시 설치합니다.
+    같은 파이썬에 설치되도록 하려는 것입니다(검증 SEC-05). 언제나 requirements.txt(전체 경로)의 고정 판으로
+    설치합니다. packages(불러오지 못한 꾸러미 이름들)가 있으면 --force-reinstall 을 붙여 이미 있는 것도 다시
+    설치하게 합니다. 꾸러미 이름만 적어 다시 설치하면 판 고정 없이 그 파이썬에 맞는 최신 판이 들어와 시험하지 않은
+    판으로 바뀌므로(검증 R-03) 이름은 명령에 적지 않습니다.
     """
     exe = executable if executable is not None else (sys.executable or "python")
     if packages:
-        return '    "%s" -m pip install --force-reinstall %s' % (exe, " ".join(packages))
+        return '    "%s" -m pip install --force-reinstall -r "%s"' % (exe, REQUIREMENTS)
     return '    "%s" -m pip install -r "%s"' % (exe, REQUIREMENTS)
 
 
@@ -240,9 +250,44 @@ class ArgumentsError(Exception):
     """실행 인자를 읽지 못했을 때(argparse 의 영어 오류 글과 끝 코드 2 대신 한국어 안내와 끝 코드 3)."""
 
 
+# argparse 가 만드는 영어 글의 꼴(3.11·3.13 에서 확인). 'argument --port: …' 머리는 인자 이름과 속 글로 나눕니다.
+_ARG_UNRECOGNIZED = re.compile(r"^unrecognized arguments: (?P<rest>.+)$", re.S)
+_ARG_HEAD = re.compile(r"^argument (?P<name>[^:\s]+): (?P<rest>.+)$", re.S)
+_ARG_EXPLICIT = re.compile(r"^ignored explicit argument (?P<value>.+)$", re.S)
+
+
+def argument_error_text(message):
+    """argparse 의 오류 글 → 콘솔 괄호 안에 보일 글. 흔한 것만 한국어로 바꾸고 모르는 꼴은 받은 글 그대로 돌려줍니다.
+
+    'unrecognized arguments: X'                  → TEXT_ARG_UNKNOWN % X          ('모르는 인자: X')
+    'argument --port: expected one argument'     → TEXT_ARG_NO_VALUE % '--port'  ('--port 뒤에 값이 없습니다.')
+    "argument --no-browser: ignored explicit argument '1'" → TEXT_ARG_EXTRA_VALUE % ('--no-browser', '1')
+    'argument --port: <한국어 글>'(TEXT_BAD_PORT) → 머리를 뺀 한국어 글
+    """
+    text = str(message).strip()
+    m = _ARG_UNRECOGNIZED.match(text)
+    if m:
+        return TEXT_ARG_UNKNOWN % m.group("rest")
+    m = _ARG_HEAD.match(text)
+    if not m:
+        return text
+    name, rest = m.group("name"), m.group("rest")
+    if rest == "expected one argument":
+        return TEXT_ARG_NO_VALUE % name
+    explicit = _ARG_EXPLICIT.match(rest)
+    if explicit:
+        value = explicit.group("value")
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        return TEXT_ARG_EXTRA_VALUE % (name, value)
+    if all(ord(ch) < 128 for ch in rest):   # 바꾸지 못한 argparse 글(영어)은 머리까지 그대로 둡니다
+        return text
+    return rest                             # 이 파일이 만든 한국어 글(TEXT_BAD_PORT)은 머리만 뺍니다
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise ArgumentsError(message)
+        raise ArgumentsError(argument_error_text(message))
 
 
 def _port_value(text):

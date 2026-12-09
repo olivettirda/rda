@@ -8,8 +8,9 @@
     지금 쓰는 분석 결과(보관본 번호), 내가 뺀 물체 번호, 되돌리기·다시 하기 기록(100단계), 분석 결과 보관본(10개),
     판 번호(version). 판 번호는 이 사진의 상태가 바뀔 때마다 1 씩 오릅니다.
 메모리
-    지금 보는 사진(current) 하나만 원본·피라미드·라벨을 메모리에 둡니다. 다른 사진으로 가면 버립니다.
+    지금 보는 사진(current) 하나만 원본·피라미드를 메모리에 둡니다. 다른 사진으로 가면 버립니다.
     분석 결과의 라벨은 plantimg.app.store.pack_labels 로 압축해 보관본에 둡니다(임시 폴더를 쓰지 않음).
+    풀린 라벨(int32)은 분석이 끝나면 버리고, 내보낼 때 사진마다 한 번씩 풀어 씁니다(검증 R-05).
     원본은 다시 볼 때와 내보낼 때 파일에서 다시 읽습니다.
 되돌리기(결정 P4-9)
     물체 빼기·되살리기, 분석(처음 분석과 설정을 바꿔 다시 분석), 축척 바꾸기(같은 폴더에 적용 포함)가 기록에 들어갑니다.
@@ -35,8 +36,8 @@ import warnings
 
 from . import engine
 from .jobs import JobError, JobQueue, Superseded, is_memory_error
-from .paths import DEFAULT_RESULTS_DIR, EMPTY_TEXT_ADVICE, EMPTY_TEXT_MESSAGE, collect_images, \
-    open_pasted, same_file_key, sha256_file
+from .paths import DEFAULT_RESULTS_DIR, EMPTY_TEXT_ADVICE, EMPTY_TEXT_MESSAGE, HOLDS_RESULTS_ADVICE, \
+    collect_images, open_pasted, same_file_key, sha256_file
 from .store import pack_labels, unpack_labels
 from .viewer import (
     TILE_SIZE,
@@ -57,6 +58,12 @@ __all__ = [
     "MEMORY_BYTES_PER_PIXEL",
     "SCREEN_NAMES",
     "notice_kind",
+    "DPI_MIN",
+    "DPI_MAX",
+    "MM_PER_PX_MIN",
+    "MM_PER_PX_MAX",
+    "SCALE_RANGE_TEXT",
+    "EXPORT_ADVICE",
 ]
 
 HISTORY_LIMIT = 100               # 사진마다 되돌리기 기록 단계 수(계획 4장)
@@ -116,6 +123,8 @@ TEXT = {
     "bad_threshold": ("임계값 방법이나 값이 맞지 않습니다.", "Otsu, Triangle, 수동 값 가운데 하나를 골라 주십시오."),
     "bad_manual_value": ("수동 임계값이 맞지 않습니다.", "0 이상의 숫자를 넣어 주십시오."),
     "bad_settings": ("분리 설정 값이 맞지 않습니다.", "설정을 다시 확인해 주십시오."),
+    # 검증 U-10: 어느 칸의 값이 틀렸는지와 넣을 수 있는 값을 적습니다.
+    "bad_min_area": ("최소 면적 값이 맞지 않습니다.", "0 이상의 숫자를 넣어 주십시오."),
     "min_area_needs_scale": ("축척이 없어 최소 면적을 mm²로 쓸 수 없습니다.", "축척을 정하거나 최소 면적을 px로 넣어 주십시오."),
     "unknown_export": ("이 내보내기 기록을 찾지 못했습니다.", "다시 내보낸 뒤 폴더 열기를 눌러 주십시오."),
     "empty_text": (EMPTY_TEXT_MESSAGE, EMPTY_TEXT_ADVICE),
@@ -126,17 +135,42 @@ TEXT = {
     "busy_left_out": ("분석이 끝나지 않았습니다.", "분석이 끝난 뒤 내보내 주십시오."),
 }
 # 내보내기 오류 가운데 화면에서 할 수 있는 일로 권고를 바꾸는 것(plantimg.export 의 권고는 일괄 처리에도 쓰는 글입니다).
-# 'out_in_source': 화면에는 결과 폴더를 고르는 방법이 없으므로 사진을 옮기게 합니다(검증 V4-03).
+# 'out_in_source': 화면에는 결과 폴더를 고르는 방법이 없으므로 사진을 새 폴더에 넣게 합니다(검증 V4-03·R-01).
+# 열 때의 'holds_results' 권고(plantimg.app.paths.HOLDS_RESULTS_ADVICE)와 같은 글입니다.
 EXPORT_ADVICE = {
-    "out_in_source": "사진을 프로그램 폴더 밖의 다른 폴더로 옮긴 뒤 다시 열어 주십시오.",
+    "out_in_source": HOLDS_RESULTS_ADVICE,
 }
 RELEASED_NOTICE = "다시 분석해 뺀 물체 %d개가 풀렸습니다. Ctrl+Z로 되돌릴 수 있습니다."
 CHANGED_NOTICE = "'%s'가 연 뒤에 바뀌어 새로 읽었습니다. 다시 분석해 주십시오."
+# 화면에는 QA 그림이 없습니다(QA 그림은 내보낸 결과 폴더에 있습니다). 엔진의 권고 가운데 'QA 그림에서 확인'으로
+# 시작하는 것은 화면에서 따라 할 수 있는 글로 바꿔 보냅니다(검증 D-04). 엔진의 글과 내보낸 파일의 글은 그대로입니다.
+SCREEN_ADVICE = {
+    "split_suspect": ("사진에서 번호 옆 ? 물체를 확인해 주십시오. 낟알이 아니면 빼 주십시오. "
+                      "값은 보정하지 않고 ImageJ와 같이 한 물체로 두었습니다."),
+}
 HOLES_ABSORBED_TEXT = "구멍 안 물체 %d개를 바깥 물체에 넣었습니다."
 HOLES_RELEASED_TEXT = "테두리 물체의 구멍 안에 있던 물체 %d개는 따로 셌습니다."
 NO_SCALE_MESSAGE = "축척이 없어 길이·면적을 px 단위로 냅니다."
 NO_SCALE_ADVICE = "mm 단위로 내려면 사진의 dpi를 입력하거나 자로 축척을 정해 주십시오."
 DEFAULT_DPI_VALUES = (72, 96)
+# 쓸 수 있는 축척 범위(검증 R-04): dpi 1~100000, 곧 1 px = 0.000254~25.4 mm. 이 밖의 값은 계산이 넘치거나
+# (예: dpi 1e-152 이면 면적 합이 넘침) 뜻이 없으므로 상태를 바꾸기 전에 막습니다. 두 점 축척도 결과 mm/px 로 봅니다.
+DPI_MIN = 1
+DPI_MAX = 100000
+MM_PER_PX_MIN = engine.MM_PER_INCH / DPI_MAX
+MM_PER_PX_MAX = engine.MM_PER_INCH / DPI_MIN
+_DPI_RANGE_WORDS = "%d~%d" % (DPI_MIN, DPI_MAX)
+_OTHER_SCALE_ADVICE = "스캔한 dpi를 넣거나 자로 축척을 정해 주십시오."
+# 범위 밖일 때의 글: 축척을 정한 길(build_scale 의 'from') → (무엇이 안 됐는지, 할 일). 코드는 모두 'bad_scale' 입니다.
+SCALE_RANGE_TEXT = {
+    "input": ("dpi가 쓸 수 있는 범위 밖입니다.", "%s 사이의 dpi를 넣어 주십시오." % _DPI_RANGE_WORDS),
+    "file": ("파일에 적힌 dpi가 쓸 수 있는 범위 밖입니다.", _OTHER_SCALE_ADVICE),
+    "exif": ("EXIF에 적힌 dpi가 쓸 수 있는 범위 밖입니다.", _OTHER_SCALE_ADVICE),
+    "points": ("두 점으로 정한 축척이 쓸 수 있는 범위 밖입니다.", "두 점의 자리와 실제 길이(mm)를 다시 확인해 주십시오."),
+}
+# 파일에 적힌 dpi 가 범위 밖이라 쓰지 않았을 때의 '주의'(열 때. 축척 없음으로 둡니다)
+FILE_DPI_RANGE_TEXT = "파일에 적힌 dpi(%s)가 쓸 수 있는 범위(" + _DPI_RANGE_WORDS + ") 밖이라 쓰지 않았습니다."
+FILE_DPI_RANGE_BANNER = "파일의 dpi가 쓸 수 있는 범위 밖입니다"
 # EXIF 후보 '알림'(검증 V4-06: 조사가 숫자 읽기에 따라 바뀌지 않게 '…은 N입니다' 꼴)
 EXIF_DPI_TEXT = "EXIF에 적힌 dpi는 %g입니다."
 EXIF_DPI_ADVICE = "스캔한 dpi와 같을 때만 이 값을 써 주십시오."
@@ -248,6 +282,8 @@ def initial_scale(file_info):
     """파일에 적힌 해상도로 처음 축척을 정합니다(계획 7장: 파일 dpi 를 그대로 쓰고 화면에 보임).
 
     dpi 가 없거나 가로·세로가 다르면 축척 없음(px)으로 둡니다. 가로·세로가 다를 때 평균 내지 않습니다.
+    dpi 가 쓸 수 있는 범위(DPI_MIN~DPI_MAX) 밖이어도 축척 없음으로 두고, scale_warnings 가 '주의'로 알립니다
+    (화면에서 넣는 값과 같은 범위. 검증 R-04).
     """
     scale = _base_scale(file_info)
     if not file_info or file_info.get("dpi") is None:
@@ -255,6 +291,8 @@ def initial_scale(file_info):
     try:
         mm = engine.mm_per_px_from_dpi(file_info["dpi"])
     except engine.ScaleError:
+        return scale
+    if not _mm_in_range(mm):
         return scale
     dpi = file_info["dpi"]
     scale.update({"method": "dpi", "from": "file", "mm_per_px": mm,
@@ -279,6 +317,12 @@ def scale_warnings(scale):
                                    details={"dpi": list(file_dpi)}))
             except engine.ScaleError:
                 pass
+        ranged = _file_dpi_out_of_range(file_dpi)
+        if ranged is not None:
+            # 유효숫자 10자리까지 적습니다('%g' 의 6자리로는 100000.0032 가 100000 으로 보여 범위 안처럼 읽힘)
+            out.append(_notice("file_dpi_range", "warning", FILE_DPI_RANGE_TEXT % ("%.10g" % ranged),
+                               _OTHER_SCALE_ADVICE, banner=FILE_DPI_RANGE_BANNER,
+                               details={"dpi": copy.deepcopy(file_dpi), "min": DPI_MIN, "max": DPI_MAX}))
         exif = file_info.get("exif_dpi")
         if file_dpi is None and exif is not None:
             value = float(exif[0] if isinstance(exif, (list, tuple)) else exif)
@@ -312,17 +356,41 @@ def _number(value):
     return v
 
 
-def _check_mm(mm, detail):
-    """mm/px 가 계산에 쓸 수 있는 값인지 봅니다: 유한한 양수이고, 1 px 의 넓이(mm²)와 그 역수도 유한한 양수여야
-    합니다. 아니면 SessionError(400, 'bad_scale'). 터무니없이 큰 dpi(예: 1e200)는 넓이가 0 으로 내려가 최소 면적의
-    px 문턱을 셀 때 0 으로 나누게 되므로, 상태를 바꾸기 전에 여기서 막습니다(검증 V4-08)."""
+def _mm_in_range(mm):
+    """mm/px 가 쓸 수 있는 범위(MM_PER_PX_MIN~MM_PER_PX_MAX, 곧 dpi DPI_MAX~DPI_MIN) 안의 유한한 수이면 True."""
     try:
-        area = mm * mm
-        ok = math.isfinite(mm) and mm > 0 and math.isfinite(area) and area > 0 and math.isfinite(1.0 / area)
-    except ArithmeticError:
-        ok = False
-    if not ok:
-        raise _err("bad_scale", detail="%s: mm/px = %r" % (detail, mm))
+        return bool(math.isfinite(mm) and MM_PER_PX_MIN <= mm <= MM_PER_PX_MAX)
+    except (TypeError, ValueError, ArithmeticError):
+        return False
+
+
+def _file_dpi_out_of_range(file_dpi):
+    """파일에 적힌 dpi(수 또는 (가로, 세로))가 가로·세로가 같은 바른 값인데 범위 밖이면 그 dpi(float), 아니면 None."""
+    if file_dpi is None:
+        return None
+    try:
+        mm = engine.mm_per_px_from_dpi(list(file_dpi) if isinstance(file_dpi, (list, tuple)) else file_dpi)
+    except engine.ScaleError:               # 가로·세로가 다름(non_square 로 따로 알림), 0·음수 등
+        return None
+    if _mm_in_range(mm):
+        return None
+    try:
+        return float(file_dpi[0] if isinstance(file_dpi, (list, tuple)) else file_dpi)
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _check_mm(mm, detail, origin="input"):
+    """mm/px 가 쓸 수 있는 범위(_mm_in_range) 안인지 봅니다. 아니면 SessionError(400, 'bad_scale')이고, 글은
+    SCALE_RANGE_TEXT[origin](무엇이 안 됐는지 + 할 일)입니다. 상태를 바꾸기 전에 부릅니다.
+
+    터무니없이 큰 dpi(예: 1e200)는 1 px 의 넓이가 0 으로 내려가 최소 면적의 px 문턱을 셀 때 0 으로 나누게 되고
+    (검증 V4-08), 터무니없이 작은 dpi(예: 1e-152)는 면적의 합이 넘쳐 결과를 만들지 못합니다(검증 R-04).
+    범위 안의 값은 1 px 의 넓이(mm²)와 그 역수가 모두 유한한 양수입니다."""
+    if not _mm_in_range(mm):
+        message, advice = SCALE_RANGE_TEXT[origin]
+        raise SessionError("bad_scale", message, advice, detail="%s: mm/px = %r (쓸 수 있는 범위 %r~%r)"
+                           % (detail, mm, MM_PER_PX_MIN, MM_PER_PX_MAX))
     return mm
 
 
@@ -334,6 +402,8 @@ def build_scale(body, file_info):
                    body['from'] 이 'exif' 이면 EXIF 의 dpi 를 씁니다(사용자가 후보를 눌렀을 때).
         'points' : body['points'] = [[x1, y1], [x2, y2]](원본 픽셀 좌표), body['real_length_mm'] = 실제 길이(mm)
         'none'   : 축척 없음(px)
+    dpi 는 DPI_MIN~DPI_MAX(1~100000), 두 점 축척은 결과 mm/px 가 MM_PER_PX_MIN~MM_PER_PX_MAX(0.000254~25.4)
+    안이어야 합니다. 밖이면 'bad_scale' 이고 글은 SCALE_RANGE_TEXT 의 것입니다(검증 R-04).
     """
     method = body.get("method")
     scale = _base_scale(file_info)
@@ -360,7 +430,7 @@ def build_scale(body, file_info):
             raise _err("non_square", detail=str(e)) from None
         except engine.ScaleError as e:
             raise _err("bad_scale", detail=str(e)) from None
-        _check_mm(mm, "dpi %r" % (dpi,))
+        _check_mm(mm, "dpi %r" % (dpi,), origin)
         value = dpi[0] if isinstance(dpi, (list, tuple)) else dpi
         scale.update({"method": "dpi", "from": origin, "mm_per_px": mm, "dpi": float(value), "source": text,
                       "unit": "mm"})
@@ -383,7 +453,7 @@ def build_scale(body, file_info):
             if p1 == p2:
                 raise _err("same_points", detail=str(e)) from None
             raise _err("bad_scale", detail=str(e)) from None
-        _check_mm(mm, "points %r, %r mm" % ([p1, p2], length))
+        _check_mm(mm, "points %r, %r mm" % ([p1, p2], length), "points")
         scale.update({"method": "points", "from": "points", "mm_per_px": mm, "dpi": engine.MM_PER_INCH / mm,
                       "source": "두 점", "points": [p1, p2], "real_length_mm": float(length), "unit": "mm"})
         return scale
@@ -412,6 +482,7 @@ class ImageState:
         self.folder_key = same_file_key(self.folder)
         self.size_bytes = None
         self.sha256 = None
+        self.file_stamp = None           # 읽은 때의 (크기, 고친 시각 ns). 분석 전에 원본이 바뀌었는지 싸게 봅니다
         self.shape = None
         self.read_notes = []
         self.error = None
@@ -478,7 +549,9 @@ class Session:
         self.images = {}
         self._serial = 0
         self.current_id = None
-        self._cache = None               # {'id', 'rgb', 'levels', 'labels', 'labels_aid'} 지금 보는 사진 하나
+        # 지금 보는 사진 하나: {'id', 'rgb', 'levels', 'labels', 'labels_aid'}. 'labels'·'labels_aid' 는 늘 None 입니다
+        # (라벨은 보관본의 압축본에만 둡니다, 검증 R-05)
+        self._cache = None
         self.exports = {}
         self._export_serial = 0
         self.last_export = None
@@ -651,6 +724,13 @@ class Session:
                 self.images[img.id] = img
                 added.append(img.brief(self.current_id))
             listing = [img.brief(self.current_id) for img in self.images.values()]
+            # 이미 열린 사진은 화면이 그 사진으로 옮겨 가 새로 읽을 수 있게 번호를 함께 보냅니다(검증 U-02).
+            by_key = {img.key: img.id for img in self.images.values()}
+            for i, item in enumerate(skipped):
+                if item.get("code") == "already_open":
+                    found_id = by_key.get(same_file_key(item.get("path") or ""))
+                    if found_id is not None:
+                        skipped[i] = dict(item, image_id=found_id)
         if not added:
             errors = [s for s in skipped if s["code"] not in ("already_open", "duplicate", "hidden", "subfolder")]
             if errors:
@@ -690,11 +770,44 @@ class Session:
             message, advice = TEXT["file_locked"]
             raise JobError("file_locked", message, advice, names=[name], detail=str(e)) from None
 
-    def request_load(self, image_id):
-        """POST /api/images/<id>/load: 사진을 읽어 지금 보는 사진으로 만드는 작업. 돌려주는 값: {'job_id'}."""
+    @staticmethod
+    def _file_stamp(path):
+        """파일의 (크기, 고친 시각 ns). 읽지 못하면 None."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return (int(st.st_size), int(st.st_mtime_ns))
+
+    def _source_changed(self, path, digest, stamp):
+        """지금 보는 사진의 원본 파일이 읽은 뒤에 바뀌었는지 봅니다(검증 U-02).
+
+        크기·고친 시각이 읽은 때와 같으면 바뀌지 않은 것으로 봅니다(큰 파일의 SHA-256 을 분석 때마다 세지 않음).
+        다르면 SHA-256 을 다시 세어 내용이 달라졌을 때만 참입니다. 파일을 읽지 못하면 거짓입니다(메모리에 있는
+        사진으로 분석은 할 수 있고, 내보낼 때 원본 확인에서 알립니다).
+        """
+        if digest is None:
+            return False
+        now = self._file_stamp(path)
+        if now is None or (stamp is not None and now == stamp):
+            return False
+        try:
+            return sha256_file(path) != digest
+        except OSError:
+            return False
+
+    def request_load(self, image_id, reload=False):
+        """POST /api/images/<id>/load: 사진을 읽어 지금 보는 사진으로 만드는 작업. 돌려주는 값: {'job_id'}.
+
+        reload 가 참이면 지금 보는 사진이어도 파일을 다시 읽습니다(검증 U-02: 연 뒤에 파일이 바뀌었을 때 화면의
+        [다시 읽기]). 내용이 바뀌었으면 앞 분석·기록을 지우고 작업 결과의 'notice' 에 CHANGED_NOTICE 를 담습니다.
+        분석 중인 사진은 다시 읽지 않습니다(SessionError 409 'busy').
+        """
         with self.lock:
-            self._img(image_id)
-            job_id = self.jobs.submit("load", lambda report: self._load_work(image_id, report),
+            img = self._img(image_id)
+            if reload:
+                self._check_idle(img)
+            job_id = self.jobs.submit("load", lambda report: self._load_work(image_id, report, reload=reload),
                                       image_id=image_id, steps=3)
             return {"job_id": job_id, "image_id": image_id}
 
@@ -714,18 +827,21 @@ class Session:
         img.file_info, img.resolution_error = self._read_resolution(img.path)
         img.scale = initial_scale(img.file_info)
 
-    def _load_work(self, image_id, report):
+    def _load_work(self, image_id, report, reload=False):
         report(1)
         with self.lock:
             img = self._img_job(image_id)
-            if self._is_current(img):
+            if self._is_current(img) and not reload:
                 return self._load_result(img, "")
             path, name = img.path, img.name
             self._cache = None            # 앞 사진의 원본·피라미드를 먼저 버려 최대 메모리를 줄입니다
             self.current_id = None
         try:
+            stamp = self._file_stamp(path)
             rgb, notes = self._read_rgb(path, name)
             digest, size = self._file_digest(path, name)
+            if stamp != self._file_stamp(path):
+                stamp = None                  # 읽는 사이에 바뀌었으면 다음 확인 때 SHA-256 으로 봅니다
         except JobError as e:
             with self.lock:
                 img.error = e.as_dict()
@@ -740,6 +856,7 @@ class Session:
             changed = img.sha256 != digest or img.error is not None
             img.sha256 = digest
             img.size_bytes = size
+            img.file_stamp = stamp
             img.shape = (int(rgb.shape[0]), int(rgb.shape[1]))
             img.read_notes = notes
             img.error = None
@@ -892,12 +1009,14 @@ class Session:
                 if not isinstance(value, bool):
                     raise _err("bad_settings", detail="%s: %r" % (key, value))
             elif value is not None:
+                # 숫자 설정은 최소 면적 둘(min_area_px, min_area_mm2)입니다. 어느 칸인지 적어 알립니다(검증 U-10).
+                code = "bad_min_area" if key in ("min_area_px", "min_area_mm2") else "bad_settings"
                 try:
                     v = _number(value)
                 except (TypeError, ValueError):
-                    raise _err("bad_settings", detail="%s: %r" % (key, value)) from None
+                    raise _err(code, detail="%s: %r" % (key, value)) from None
                 if v < 0:
-                    raise _err("bad_settings", detail="%s: %r" % (key, value))
+                    raise _err(code, detail="%s: %r" % (key, value))
                 value = int(v) if isinstance(value, int) else v
             given[key] = value
         return given
@@ -961,7 +1080,10 @@ class Session:
             raise Superseded()
 
     def _labels_of(self, img, aid):
-        """보관본 aid 의 라벨(int32). 지금 보는 사진이고 메모리에 있으면 그것을, 아니면 풀어서 돌려줍니다."""
+        """보관본 aid 의 라벨(int32)을 압축본에서 풀어 돌려줍니다. 지금은 부르는 곳이 없습니다.
+
+        분석이 끝난 뒤 라벨을 캐시(_cache['labels'])에 두지 않으므로(검증 R-05) 캐시 쪽 가지는 늘 비어 있습니다.
+        캐시의 'labels'·'labels_aid' 키는 꼴을 맞추려고 None 으로 남겨 둡니다."""
         if self._is_current(img) and self._cache.get("labels_aid") == aid and self._cache.get("labels") is not None:
             return self._cache["labels"]
         return unpack_labels(img.archives[aid]["packed"])
@@ -986,18 +1108,23 @@ class Session:
             rgb = self._cache["rgb"] if self._is_current(img) else None
             if self._is_current(img):
                 # 앞 분석의 라벨(int32)을 엔진이 도는 동안 쥐고 있지 않습니다. 같은 라벨인지는 압축본으로 봅니다
-                # (검증 SEC-10). 필요하면 _labels_of 가 보관본에서 다시 풉니다.
+                # (검증 SEC-10). 분석이 끝난 뒤에도 캐시에 다시 넣지 않습니다(검증 R-05).
                 self._cache["labels"] = None
                 self._cache["labels_aid"] = None
-            path, name, digest = img.path, img.name, img.sha256
+            path, name, digest, stamp = img.path, img.name, img.sha256, img.file_stamp
         fresh = None
+        if rgb is not None and self._source_changed(path, digest, stamp):
+            # 메모리에 있는 사진은 바뀌기 전의 것입니다. 그대로 분석하면 내보낼 때에야 막힙니다(검증 U-02).
+            message, advice = TEXT["source_changed"]
+            raise JobError("source_changed", message % name, advice, names=[name], extra={"image_ids": [img.id]})
         if rgb is None:
             report(1)
             rgb, notes = self._read_rgb(path, name)
             now, size = self._file_digest(path, name)
             if digest is not None and now != digest:
                 message, advice = TEXT["source_changed"]
-                raise JobError("source_changed", message % name, advice, names=[name])
+                raise JobError("source_changed", message % name, advice, names=[name],
+                               extra={"image_ids": [img.id]})
             fresh = {"sha256": now, "size_bytes": size, "read_notes": notes,
                      "shape": (int(rgb.shape[0]), int(rgb.shape[1]))}
         with self.lock:
@@ -1020,6 +1147,8 @@ class Session:
         outlines = encode_outlines(engine.outline_polygons(labels))
         geometry = object_geometry(labels)
         packed = pack_labels(labels)
+        shape = (int(labels.shape[0]), int(labels.shape[1]))
+        del labels                           # 풀린 라벨은 여기서 버립니다(압축본만 남김, 검증 R-05)
         with self.lock:
             self._still_mine(img, job_id)
             prev_aid = img.analysis
@@ -1039,7 +1168,7 @@ class Session:
                 "id": aid, "result": res, "packed": packed, "outlines": outlines, "geometry": geometry,
                 "mm_per_px": pend["scale"]["mm_per_px"], "scale": copy.deepcopy(pend["scale"]),
                 "settings": copy.deepcopy(settings), "analyzed_at": _now_text(),
-                "shape": (int(labels.shape[0]), int(labels.shape[1])),
+                "shape": shape,
             }
             released = []
             if not same and img.user_excluded:
@@ -1061,9 +1190,8 @@ class Session:
                 text = "다시 분석" if before["analysis"] is not None else "분석"
             self._push(img, {"kind": pend["kind"], "text": text, "before": before, "after": img.snapshot()})
             img.version += 1
-            if self._is_current(img):
-                self._cache["labels"] = labels
-                self._cache["labels_aid"] = aid
+            # 새 라벨(int32, 픽셀당 4바이트)은 캐시(_cache['labels'])에 두지 않습니다. 읽는 곳이 없고, 내보낼 때는
+            # 압축본에서 사진마다 한 번씩 풀어 쓰므로 두면 같은 라벨이 두 벌이 됩니다(검증 R-05).
             return {"image_id": img.id, "version": img.version, "status": img.status(),
                     "n_rows": len(res["rows"]), "released": released,
                     "notice": RELEASED_NOTICE % len(released) if released else "",
@@ -1299,6 +1427,8 @@ class Session:
             warnings_out = []
             for w in res.get("warnings") or []:
                 item = {k: copy.deepcopy(w.get(k)) for k in ("code", "level", "banner", "message", "advice", "details")}
+                if item["code"] in SCREEN_ADVICE:
+                    item["advice"] = SCREEN_ADVICE[item["code"]]
                 item["kind"] = notice_kind(item)
                 warnings_out.append(item)
             warnings_out += self._hole_notices(res.get("counts") or {})
@@ -1345,6 +1475,7 @@ class Session:
         않은 사진도 left_out 에 적습니다. 넣을 사진이 없으면 SessionError(400, 'no_images', left_out 함께).
         돌려주는 값: {'job_id', 'image_ids', 'left_out': [{'id', 'name', 'status', 'reason', 'advice'}]}
         작업 결과: {'export_id', 'folder', 'folder_name', 'files', 'n_rows', 'images', 'exported_at', 'left_out'}
+        같은 기록이 GET /api/state 의 'last_export' 에도 남습니다('left_out' 포함, 검증 R1-03).
         막는 경우(단위 섞임, 같은 이름, 원본이 바뀜 등)는 작업 오류로 plantimg.export.ExportError 의 code·message·advice
         를 보냅니다. 다만 화면에서 할 수 없는 권고는 EXPORT_ADVICE 의 글로 바꿉니다('out_in_source').
         'same_name' 이면 작업 오류에 'folders': [{'folder', 'image_ids', 'names'}](내보내려던 사진의 폴더별 묶음)를
@@ -1418,17 +1549,23 @@ class Session:
             if e.code == "same_name":
                 # 화면이 폴더마다 [이 폴더만 내보내기]를 보일 수 있게 폴더별 사진 번호를 함께 보냅니다(검증 V4-11).
                 extra = {"folders": self._export_folders(items)}
+            elif e.code == "source_changed":
+                # 화면이 그 사진에 [다시 읽기]를 보일 수 있게 사진 번호를 함께 보냅니다(검증 U-02).
+                extra = {"image_ids": [it["id"] for it in items if it["name"] in (e.names or [])]}
             raise JobError(e.code, e.message, EXPORT_ADVICE.get(e.code, e.advice), names=e.names, detail=e.detail,
                            extra=extra) from None
         with self.lock:
             self._export_serial += 1
             export_id = "e%d" % self._export_serial
+            # 빠진 사진(left_out)도 기록에 넣습니다. 화면이 상태를 다시 받아도 '마지막 내보내기' 줄의 '빠진 사진 N장'이
+            # 사라지지 않게 합니다(검증 R1-03).
             record = {"export_id": export_id, "folder": out["folder"], "folder_name": out["folder_name"],
                       "files": list(out["files"]), "n_rows": out["n_rows"], "images": copy.deepcopy(out["images"]),
-                      "exported_at": out["exported_at"], "image_ids": [it["id"] for it in items]}
+                      "exported_at": out["exported_at"], "image_ids": [it["id"] for it in items],
+                      "left_out": copy.deepcopy(left_out)}
             self.exports[export_id] = record
             self.last_export = record
-            return dict(copy.deepcopy(record), left_out=left_out)
+            return copy.deepcopy(record)
 
     @staticmethod
     def _export_folders(items):

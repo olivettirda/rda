@@ -3,8 +3,9 @@
 지적 번호와 시험
 - V4-01  내보내기 작업은 라벨을 사진마다 QA 그림을 그릴 때 한 번씩만 풉니다(사진 수만큼 한꺼번에 풀지 않음).
 - V4-02  분석 요청의 settings 는 보낸 키만 지금 값 위에 덮어쓰고, reset_settings 는 레시피 기본값에서 시작합니다.
-- V4-03  결과 폴더를 안에 담은 폴더의 사진은 열 때 'holds_results' 로 알립니다. 내보내기의 'out_in_source' 권고는
-         화면에서 할 수 있는 일로 바꿉니다.
+- V4-03  결과 폴더를 바로 아래에 둔 폴더의 사진은 열 때 'holds_results' 로 알립니다. 내보내기의 'out_in_source' 권고는
+         화면에서 할 수 있는 일로 바꿉니다. (2026-12-09 결정 P4-13 으로 '안에 담은'을 '바로 아래에 둔'으로 좁혔습니다.
+         결과 폴더가 두 단계 이상 아래이면 엽니다. 자세한 시험은 test_app_recheck_fixes.py 에 있습니다.)
 - V4-04  판 번호가 다를 때의 글.
 - V4-05·V4-06  EXIF dpi 후보 글('…은 N입니다'), 72·96 dpi 주의(EXIF 후보를 쓴 때 포함), 읽기 알림의 짧은 글.
 - V4-07  내보내기 진행 단계는 1 부터 세고 마지막 글은 '내보내기를 마쳤습니다' 입니다.
@@ -296,15 +297,18 @@ def test_V4_03_결과_폴더를_담은_폴더의_사진은_열지_않고_까닭�
         inside = str(sub / "하위 폴더 사진.png")
         write_image(inside, rgb)
         message, advice = P.SKIP_TEXT["holds_results"]
-        for target in (direct, above):
-            body = assert_error(client.post("/api/open", {"paths": [target]}), 400, "holds_results")
-            assert body["error"]["message"] == message and body["error"]["advice"] == advice
-            assert [s["code"] for s in body["skipped"]] == ["holds_results"]
+        body = assert_error(client.post("/api/open", {"paths": [direct]}), 400, "holds_results")
+        assert body["error"]["message"] == message and body["error"]["advice"] == advice
+        assert [s["code"] for s in body["skipped"]] == ["holds_results"]
         # 폴더를 열어도 같습니다
         body = assert_error(client.post("/api/open", {"text": str(prog)}), 400, "holds_results")
         assert body["added"] == []
-        # 결과 폴더를 담지 않은 하위 폴더의 사진은 엽니다
-        assert client.open(inside) == ["p1"]
+        # 고친 까닭(결정 P4-13, 재확인 R-01·R-02): 예전에는 'above'(프로그램 폴더의 부모에 둔 사진)도 holds_results 로
+        # 막았습니다. 그러면 프로그램을 바탕 화면에 풀고 사진도 바탕 화면에 둔 흔한 배치에서 사진을 열 수 없습니다.
+        # 이제 결과 폴더가 사진 폴더의 두 단계 이상 아래이면(사진 폴더 자체에는 아무것도 생기지 않음) 엽니다.
+        assert client.open(above) == ["p1"]
+        # 결과 폴더를 담지 않은 하위 폴더의 사진도 엽니다
+        assert client.open(inside) == ["p2"]
         assert not results.exists()
     finally:
         client.session.close()
@@ -818,7 +822,11 @@ def test_SEC_05_SEC_07_불러오지_못하는_꾸러미는_다시_설치_명령�
     out = capsys.readouterr().out
     assert launcher.TEXT_BROKEN % "opencv-python-headless" in out
     assert launcher.TEXT_BROKEN_ADVICE in out
-    assert '"%s" -m pip install --force-reinstall opencv-python-headless' % sys.executable in out
+    # 고친 까닭(재확인 R-03): 꾸러미 이름만 적어 --force-reinstall 하면 판 고정 없이 최신 판(3.13 에서 numpy 2.5 등)이
+    # 들어옵니다. requirements.txt 의 고정 판으로 다시 설치하게 하고, 꾸러미 이름은 명령에 적지 않습니다.
+    assert '"%s" -m pip install --force-reinstall -r "%s"' % (sys.executable, os.path.join(ROOT, "requirements.txt")) \
+        in out
+    assert "--force-reinstall opencv-python-headless" not in out
     assert "(ImportError: DLL load failed while importing cv2: 지정된 모듈을 찾을 수 없습니다.)" in out
     assert "둘째 줄" not in out and "PLANTIMG_URL" not in out and "!" not in out
     assert launcher.install_command(executable="C:\\파이썬\\python.exe") == \
