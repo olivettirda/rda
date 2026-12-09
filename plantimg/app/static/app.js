@@ -1,0 +1,3665 @@
+/* 식물 영상 분석기의 화면 틀입니다(docs/PHASE4_PLAN.md 2·4·5·6·7·8장, docs/DESIGN.md 5·6·7장).
+
+   맡는 일: 서버와 주고받기, 사진 목록, 도구 막대, 개체별 표, 인스펙터, 주의·알림, 진행 막대, 단축키.
+   사진 보기(타일, 확대·이동, 윤곽 캔버스)는 viewer.js 의 window.PlantimgViewer 가 맡습니다.
+   viewer.js 가 없어도 화면이 멈추지 않습니다(사진 자리만 빕니다).
+
+   규칙
+   - 서버가 보낸 message·advice 는 그대로 보입니다. 오류 글을 여기서 새로 짓지 않습니다.
+   - 결과 수치는 잰 값 그대로 받고, 보일 때 자릿수만 줄입니다(columns[].digits). 값을 고치지 않습니다.
+   - 색 값을 적지 않습니다. 모양은 app.css 의 클래스로만 바꿉니다.
+   - 글은 textContent 로만 넣습니다(파일 이름에 든 글자가 태그로 읽히지 않게). */
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------------------
+  // 고정 값과 고정 문구
+  // ---------------------------------------------------------------------------
+
+  const TOKEN_HEADER = 'X-Plantimg-Token';
+  const POLL_MS = 300;            // 작업 상태를 묻는 간격(계획 5장)
+  const NUMBER_WAIT_MS = 500;     // 숫자 칸은 이만큼 기다렸다가 보냅니다(계획 4장)
+  const TOAST_MS = 3000;          // 잠깐 알림이 보이는 시간(DESIGN 6장)
+  const PROGRESS_DELAY_MS = 300;  // 이보다 빨리 끝나는 작업은 진행 글을 보이지 않습니다(깜박임 막기)
+  const PING_MS = 5000;           // 프로그램이 살아 있는지 묻는 간격
+  const PING_LOST_MS = 2000;      // 연결이 끊긴 동안의 간격
+  const ZOOM_STEP = 1.25;
+  const TABLE_HEIGHT_KEY = 'plantimg.tableHeight';
+  const TABLE_HEIGHT_MIN = 96;
+  const TABLE_HEIGHT_DEFAULT = 280;   // 처음 표 높이(px). 낮은 창에서는 창 높이의 TABLE_HEIGHT_SHARE 까지만 씁니다
+  const TABLE_HEIGHT_SHARE = 0.35;
+  const PHOTO_HEIGHT_MIN = 120;
+  const SKIPPED_SHOWN = 5;        // 건너뛴 파일을 이만큼만 바로 보이고 나머지는 펼쳐 봅니다
+
+  // 계획 2.2 의 고정 문구(글자 그대로). tests/unit/test_app_static_ui.py 가 봅니다.
+  const TEXT = {
+    needAnalysis: '분석을 눌러 주십시오.',
+    noObjects: '물체를 찾지 못했습니다. 설정에서 임계값 방법을 바꿔 보십시오.',
+    exported: '내보냈습니다.',
+    disconnected: '프로그램과 연결이 끊겼습니다. 실행.bat을 두 번 눌러 다시 열어 주십시오.',
+    dropped: '끌어다 놓은 파일은 위치를 알 수 없습니다. 파일 열기를 누르거나 경로를 붙여 넣어 주십시오.',
+    pickPhoto: '목록에서 사진을 골라 주십시오.',
+    dialogWaiting: '파일 선택 창에서 고르는 중입니다. 창이 보이지 않으면 작업 표시줄을 확인해 주십시오.',
+    // 서버가 JSON 이 아닌 답을 보냈을 때만 씁니다(서버의 'internal' 문구와 같은 글).
+    fallbackMessage: '처리 중에 뜻밖의 오류가 났습니다.',
+    fallbackAdvice: '화면을 새로 고친 뒤 다시 해 주십시오.',
+    noScale: '축척 없음 · px 단위',
+    noViewer: '사진을 보여 주는 부분을 불러오지 못했습니다. 화면을 새로 고쳐 주십시오.',
+    // 아래는 독립 검증(D·U·P)에서 더한 글입니다.
+    noObjectsManual: '물체를 찾지 못했습니다. 임계값을 낮춰 보십시오.',            // 수동 값으로 0개(U-04)
+    noOpenable: '열 수 있는 사진이 없습니다. 파일이나 폴더를 다시 열어 주십시오.',     // 목록에 읽지 못한 파일만 있음(U-10)
+    disconnectedLoss: '내보내지 않은 작업은 다시 열면 남아 있지 않습니다.',           // 연결 끊김 글에 덧붙임(U-11)
+    restarted: '프로그램이 다시 시작되어 목록이 비었습니다.',                       // 다시 뜬 프로그램에 붙었을 때 한 번(U-11)
+    exportBusy: '내보내는 중에는 바꿀 수 없습니다. 내보내기가 끝난 뒤에 다시 해 주십시오.',   // P-03
+    rulerSamePoint: '두 점이 같은 자리입니다. 자의 두 눈금을 따로 찍어 주십시오.',       // 계획 2.2(D-02)
+    reread: '다시 읽기',                                                    // 원본이 바뀐 사진(U-02)
+    notInImageJ: 'ImageJ에 없는 값',                                        // ImageJ 이름이 없는 열(D-01)
+    // 아래는 2차 검증(R1)에서 더한 글입니다.
+    manualEnter: 'Enter를 누르면 이 값으로 다시 분석합니다.',                    // 수동 값 칸에 채워 둔 값을 아직 보내지 않음(R1-01)
+    manualEmpty: '값을 넣으면 그 값으로 다시 분석합니다.',                       // 분석한 사진에서 수동 값 칸이 비어 있음(R1-01)
+    manualEmptyNew: '값을 넣고 분석을 눌러 주십시오.',                         // 분석 전 사진에서 수동 값 칸이 비어 있음(R1-01)
+    unsentMessage: '아직 분석하지 않은 설정이 있어 내보내지 않았습니다.',           // 보내지 않은 설정이 남은 채 내보내기(R1-01)
+    unsentAdvice: '분석을 누른 뒤 다시 내보내 주십시오.',
+    unsentAdviceOthers: '아래 사진을 골라 분석을 누른 뒤 다시 내보내 주십시오.',
+    exportAfterAnalysis: '고친 값으로 먼저 다시 분석합니다. 끝나면 이어서 내보냅니다.',   // 숫자를 고친 직후의 내보내기(R1-02)
+    exportChainMessage: '다시 분석하지 못해 내보내지 않았습니다.',                // 그 다시 분석이 실패함(R1-02)
+    exportChainAdvice: '오류를 확인한 뒤 다시 내보내 주십시오.',
+  };
+  const RESTART_KEY = 'plantimg.restarted';   // 다시 뜬 프로그램에 붙어 화면을 새로 열 때 남기는 표시(sessionStorage)
+
+  // 물체 표시(flags)의 뜻(계획 2.4: 분리로 생김, 테두리에 닿음, 분리 의심)
+  const FLAG_TEXT = {
+    split: '분리로 생김',
+    edge: '테두리에 닿음',
+    split_suspect: '분리 의심',
+  };
+  const STATUS_TEXT = {
+    analyzed: '분석함',
+    stale: '다시 분석 필요',
+    failed: '읽지 못함',
+  };
+  const STATUS_ICON = {
+    analyzed: 'icon-check',
+    stale: 'icon-refresh',
+    failed: 'icon-close',
+  };
+  // 개체별 표에 보이는 열(계획 2.1: 번호, 면적, 길이, 폭, 장폭비, 둘레, 원형도, 충실도, 주의).
+  // 길이·폭·장폭비는 고른 정의의 열(columns[].group·role)입니다. 나머지 열은 '고른 물체' 칸에서 봅니다.
+  const TABLE_BEFORE_GROUP = ['Area'];
+  const TABLE_AFTER_GROUP = ['Perim.', 'Circ.', 'Solidity'];
+  const ROLES = ['length', 'width', 'ratio'];
+
+  // ---------------------------------------------------------------------------
+  // 상태
+  // ---------------------------------------------------------------------------
+
+  const state = {
+    token: '',
+    runId: null,
+    offline: false,
+    recipe: null,
+    images: [],             // /api/state 의 images(사진 요약)
+    lastExport: null,
+    currentId: null,        // 지금 보는 사진 번호
+    loadingId: null,        // 읽는 중인 사진 번호
+    info: null,             // GET /api/images/<id> 의 본문
+    version: 0,             // 화면이 아는 지금 사진의 판 번호
+    result: null,           // GET /result 의 본문
+    rowByLabel: new Map(),
+    rowEls: new Map(),      // 번호 → {tr, cells(역할 → td), note(td)}
+    order: [],              // 표에 보이는 순서의 번호
+    definition: null,       // 표에서 고른 길이·폭 정의
+    sort: {key: null, dir: 1},
+    selection: new Set(),
+    anchor: null,
+    cursor: null,
+    hover: null,
+    history: null,
+    view: {outlines: true, numbers: true, autoExcluded: false},
+    overlay: new Map(),       // 사진 번호 → 아직 서버 상태가 되지 않은 설정(분석 전에 바꾼 값, 분석을 기다리는 값)
+    pendingScale: new Map(),  // 사진 번호 → 다시 분석이 끝나면 쓰일 축척
+    analysisJobs: new Map(),  // 사진 번호 → 따라가고 있는 분석 작업 번호
+    requestWarnings: new Map(),  // 사진 번호 → 분석 요청의 답에 온 주의(남은 메모리 등)
+    errors: [],             // [{source, message, advice, names, detail, actions}]
+    notes: [],              // [{source, imageId, kind, title, message, advice, items}]
+    scaleError: null,
+    ruler: {active: false, points: []},
+    fileCursor: null,
+    busy: new Set(),
+    progress: new Map(),    // 열쇠 → {text, fraction, since}
+    seq: {load: 0, info: 0, result: 0},
+    dpiShown: '',
+    focusTableAfterAnalysis: false,
+    tilesFailed: null,      // 타일을 끝내 받지 못한 사진 번호(다른 창이 다른 사진을 골랐을 때 등, 검증 P-04)
+    restarted: false,       // 다시 뜬 프로그램에 붙어 새로 연 화면(목록이 비었다고 한 번 알립니다, 검증 U-11)
+    manualDraft: null,      // 수동 임계값 칸에 미리 채운 값(아직 서버에 보내지 않음, 검증 U-04)
+    exportAfter: null,      // {id, imageIds}: 그 사진의 다시 분석이 끝나면 이어서 내보냅니다(검증 R1-02)
+  };
+
+  let viewer = null;
+  let tableHeightChosen = false;   // 쓰는 사람이 표 높이를 정했는지(띠를 끌었거나 기억해 둔 값이 있음)
+  let toastTimer = null;
+  let pingTimer = null;
+  const timers = new Map();
+
+  // ---------------------------------------------------------------------------
+  // 작은 도움 함수
+  // ---------------------------------------------------------------------------
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  /** 요소를 만듭니다. props: class, text, dataset, on<사건>, 그 밖은 속성. children: 요소·글·null */
+  function el(tag, props, ...children) {
+    const node = document.createElement(tag);
+    if (props) {
+      for (const key of Object.keys(props)) {
+        const value = props[key];
+        if (value === null || value === undefined || value === false) {
+          continue;
+        }
+        if (key === 'class') {
+          node.className = value;
+        } else if (key === 'text') {
+          node.textContent = value;
+        } else if (key === 'dataset') {
+          Object.assign(node.dataset, value);
+        } else if (key.startsWith('on')) {
+          node.addEventListener(key.slice(2), value);
+        } else {
+          node.setAttribute(key, value === true ? '' : String(value));
+        }
+      }
+    }
+    for (const child of children.flat()) {
+      if (child !== null && child !== undefined && child !== false) {
+        node.append(child);
+      }
+    }
+    return node;
+  }
+
+  function clear(node) {
+    node.textContent = '';
+    return node;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function isNumber(value) {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
+  function trimZeros(text) {
+    return text.indexOf('.') >= 0 ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
+  }
+
+  /** 표와 요약의 값: 자릿수만 줄여 보입니다. 값이 없으면(null) 줄표입니다. */
+  function fmt(value, digits) {
+    return isNumber(value) ? value.toFixed(digits) : '–';
+  }
+
+  function fmtDpi(dpi) {
+    return isNumber(dpi) ? trimZeros(dpi.toFixed(1)) : '–';
+  }
+
+  function fmtDpiFile(dpi) {
+    return isNumber(dpi) ? trimZeros(dpi.toFixed(4)) : '–';
+  }
+
+  function fmtMmPerPx(mm) {
+    return isNumber(mm) ? mm.toPrecision(4) : '–';
+  }
+
+  function scaleText(scale) {
+    if (!scale || !isNumber(scale.mm_per_px)) {
+      return TEXT.noScale;
+    }
+    return fmtDpi(scale.dpi) + ' dpi · ' + fmtMmPerPx(scale.mm_per_px) + ' mm/px';
+  }
+
+  function baseName(path) {
+    const parts = String(path).split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : String(path);
+  }
+
+  /** 입력칸의 글 → 서버에 보낼 값. 빈칸은 null, 숫자가 아니면 글 그대로(서버가 자기 글로 거절합니다). */
+  function parseNumber(text) {
+    const trimmed = String(text).trim();
+    if (trimmed === '') {
+      return null;
+    }
+    const value = Number(trimmed);
+    return Number.isFinite(value) ? value : trimmed;
+  }
+
+  function isTextField(node) {
+    if (!node || !node.tagName) {
+      return false;
+    }
+    const tag = node.tagName.toLowerCase();
+    return tag === 'textarea' || (tag === 'input' && !node.readOnly) || node.isContentEditable;
+  }
+
+  /** 잠깐 기다렸다가 한 번만 합니다. 같은 열쇠로 다시 부르면 앞의 것은 버립니다(마지막 것만). */
+  function debounce(key, ms, fn) {
+    cancelDebounce(key);
+    const entry = {fn: fn, timer: null};
+    entry.timer = setTimeout(() => {
+      timers.delete(key);
+      fn();
+    }, ms);
+    timers.set(key, entry);
+  }
+
+  function cancelDebounce(key) {
+    const entry = timers.get(key);
+    if (entry) {
+      clearTimeout(entry.timer);
+      timers.delete(key);
+    }
+  }
+
+  /** 기다리던 일이 있으면 지금 합니다. */
+  function flushDebounce(key) {
+    const entry = timers.get(key);
+    if (entry) {
+      clearTimeout(entry.timer);
+      timers.delete(key);
+      entry.fn();
+    }
+  }
+
+  function viewerCall(name, ...args) {
+    if (!viewer || typeof viewer[name] !== 'function') {
+      return undefined;
+    }
+    try {
+      return viewer[name](...args);
+    } catch (e) {
+      console.error(e);
+      return undefined;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 서버와 주고받기(계획 5장, 12장)
+  // ---------------------------------------------------------------------------
+
+  /** 서버가 오류 꼴({error: {code, message, advice}})로 답했을 때 */
+  class ApiError extends Error {
+    constructor(status, body) {
+      const error = (body && body.error) || {};
+      super(error.message || TEXT.fallbackMessage);
+      this.status = status;
+      this.body = body || {};
+      this.code = error.code || 'internal';
+      this.advice = error.message ? (error.advice || '') : TEXT.fallbackAdvice;
+      this.names = error.names || [];
+      this.detail = error.detail || '';
+    }
+  }
+
+  /** 서버에 닿지 못했을 때(프로그램 창을 닫았을 때 등) */
+  class NetworkError extends Error {}
+
+  async function request(method, url, body, options) {
+    const headers = {};
+    headers[TOKEN_HEADER] = state.token;
+    const init = {method: method, headers: headers, cache: 'no-store', credentials: 'same-origin'};
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    let response;
+    try {
+      response = await fetch(url, init);
+    } catch (e) {
+      connectionLost();
+      throw new NetworkError(TEXT.disconnected);
+    }
+    connectionBack();
+    if (options && options.binary && response.ok) {
+      return {data: await response.arrayBuffer(), version: Number(response.headers.get('X-Plantimg-Version'))};
+    }
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (e) {
+      data = null;
+    }
+    if (!response.ok) {
+      throw new ApiError(response.status, data);
+    }
+    return data;
+  }
+
+  // -- 연결이 끊겼을 때(계획 2.2 '서버가 꺼짐') ---------------------------------------
+
+  function connectionLost() {
+    if (state.offline) {
+      return;
+    }
+    state.offline = true;
+    const box = $('connection-alert');
+    // 프로그램이 꺼지면 열어 둔 목록과 분석이 함께 없어집니다. 그 점을 한 문장 덧붙입니다(검증 U-11).
+    box.textContent = TEXT.disconnected + ' ' + TEXT.disconnectedLoss;
+    box.hidden = false;
+    document.body.dataset.offline = 'true';
+    schedulePing(PING_LOST_MS);
+  }
+
+  function connectionBack() {
+    if (!state.offline) {
+      return;
+    }
+    state.offline = false;
+    $('connection-alert').hidden = true;
+    document.body.dataset.offline = 'false';
+    schedulePing(PING_MS);
+    resync();
+  }
+
+  function schedulePing(ms) {
+    clearTimeout(pingTimer);
+    pingTimer = setTimeout(ping, ms);
+  }
+
+  /** 프로그램이 살아 있는지 묻습니다. 다시 뜬 프로그램(실행 번호가 다름)이면 화면을 새로 엽니다. */
+  async function ping() {
+    if (document.hidden && !state.offline) {
+      schedulePing(PING_MS);
+      return;
+    }
+    let data = null;
+    try {
+      const response = await fetch('/api/ping', {cache: 'no-store', credentials: 'same-origin'});
+      data = response.ok ? await response.json() : null;
+    } catch (e) {
+      connectionLost();
+      schedulePing(PING_LOST_MS);
+      return;
+    }
+    if (data && data.run_id) {
+      if (state.runId && data.run_id !== state.runId) {
+        // 새로 연 화면이 '다시 시작되어 목록이 비었습니다'를 한 번 보이게 표시를 남깁니다(검증 U-11).
+        try {
+          window.sessionStorage.setItem(RESTART_KEY, '1');
+        } catch (e) {
+          // 저장하지 못해도 화면은 새로 엽니다
+        }
+        window.location.reload();
+        return;
+      }
+      state.runId = data.run_id;
+    }
+    connectionBack();
+    schedulePing(PING_MS);
+  }
+
+  // -- 바쁨 표시와 진행 막대 --------------------------------------------------------
+
+  function busyBegin(key) {
+    state.busy.add(key);
+    document.body.dataset.busy = 'true';
+  }
+
+  function busyEnd(key) {
+    state.busy.delete(key);
+    document.body.dataset.busy = state.busy.size ? 'true' : 'false';
+    updateActions();
+    if (key === 'export') {
+      // 내보내는 동안 잠갔던 표 도구와 설정 칸을 풉니다(검증 P-03).
+      updateTableTools();
+      renderLocks();
+    }
+    restoreFocus();
+  }
+
+  // -- 초점 지키기(검증 U-05) -------------------------------------------------------
+  // 버튼은 일하는 동안 disabled 가 됩니다. 초점을 가진 버튼이 disabled 가 되면 브라우저가 초점을 문서 맨 앞으로
+  // 돌려, 키보드로 쓰는 사람이 처음부터 다시 Tab 을 눌러야 합니다. 그래서 초점을 가진 채 잠긴 버튼을 적어 두었다가
+  // 일이 끝나면 초점을 돌려줍니다. 그 버튼이 여전히 잠겨 있으면 그 일의 다음 자리(표 등)로 보냅니다.
+
+  let focusKeeper = null;     // {node, fallback}
+
+  /** 버튼의 disabled 를 바꿉니다. 초점을 가진 버튼을 잠글 때는 돌려줄 자리를 적어 둡니다. */
+  function setDisabled(node, flag, fallback) {
+    if (flag && !node.disabled && document.activeElement === node) {
+      focusKeeper = {node: node, fallback: fallback || null};
+    }
+    node.disabled = Boolean(flag);
+  }
+
+  /** 초점을 가진 요소가 곧 숨겨지거나 지워질 때 돌려줄 자리를 적어 둡니다(알림의 버튼 등). */
+  function keepFocus(node, fallback) {
+    if (node && document.activeElement === node) {
+      focusKeeper = {node: node, fallback: fallback || null};
+    }
+  }
+
+  /** 초점을 받을 수 있는 요소인지: 문서에 있고, 잠기지 않았고, 화면에 보입니다. */
+  function canFocus(node) {
+    return Boolean(node) && node.isConnected && !node.disabled && node.getClientRects().length > 0;
+  }
+
+  /** 초점을 잃은 채(문서 맨 앞, 또는 잠기거나 사라진 요소) 일이 끝났으면 적어 둔 자리로 돌려줍니다.
+      쓰는 사람이 다른 곳을 눌렀으면 두어 둡니다. */
+  function restoreFocus() {
+    if (!focusKeeper || state.busy.size || state.loadingId || analysisRunning()) {
+      return;              // 일이 끝난 뒤에 돌려줍니다(그때 쓸 수 있는 버튼이 정해집니다)
+    }
+    const keeper = focusKeeper;
+    focusKeeper = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && canFocus(active)) {
+      return;
+    }
+    const ids = [keeper.node.id].concat(keeper.fallback || [], ['object-table', 'photo-view']).filter(Boolean);
+    for (const id of ids) {
+      const node = $(id);
+      if (canFocus(node)) {
+        node.focus();
+        if (document.activeElement === node) {
+          return;
+        }
+      }
+    }
+  }
+
+  function isBusy(prefix) {
+    for (const key of state.busy) {
+      if (key.startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 진행 글과 4 px 막대. fraction 이 null 이면 막대 없이 글만 보입니다. */
+  function setProgress(key, text, fraction, immediate) {
+    const old = state.progress.get(key);
+    const since = old ? old.since : (immediate ? 0 : Date.now());
+    state.progress.set(key, {text: text, fraction: fraction, since: since});
+    renderProgress();
+  }
+
+  function clearProgress(key) {
+    state.progress.delete(key);
+    renderProgress();
+  }
+
+  function renderProgress() {
+    const entries = Array.from(state.progress.values());
+    const entry = entries.length ? entries[entries.length - 1] : null;
+    const bar = $('progress-bar');
+    const box = $('progress-box');
+    if (!entry) {
+      bar.hidden = true;
+      box.hidden = true;
+      $('progress-fill').style.width = '0';
+      cancelDebounce('progress');
+      return;
+    }
+    const wait = entry.since + PROGRESS_DELAY_MS - Date.now();
+    if (wait > 0) {
+      debounce('progress', wait, renderProgress);
+      return;
+    }
+    $('progress-text').textContent = entry.text;
+    box.hidden = false;
+    if (isNumber(entry.fraction)) {
+      const percent = Math.max(0, Math.min(100, Math.round(entry.fraction * 100)));
+      bar.hidden = false;
+      bar.setAttribute('aria-valuenow', String(percent));
+      bar.setAttribute('aria-valuetext', entry.text);
+      $('progress-fill').style.width = percent + '%';
+    } else {
+      bar.hidden = true;
+    }
+  }
+
+  /** 화면 읽기 프로그램에 알립니다(보이지 않는 aria-live 칸). */
+  function announce(text) {
+    $('live-status').textContent = text;
+  }
+
+  /** 잠깐 알림: 화면 아래 가운데, 3초 뒤 사라집니다. */
+  function toast(text) {
+    const box = $('toast-box');
+    box.textContent = text;
+    box.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      box.hidden = true;
+    }, TOAST_MS);
+  }
+
+  /** 작업을 끝까지 따라갑니다(0.3초마다 물음). 돌려주는 값: 끝난 작업의 상태(done·error·superseded). */
+  async function followJob(jobId, key) {
+    const busyKey = 'job:' + jobId;
+    busyBegin(busyKey);
+    let said = '';
+    try {
+      for (;;) {
+        let view;
+        try {
+          view = await request('GET', '/api/jobs/' + encodeURIComponent(jobId));
+        } catch (e) {
+          if (e instanceof NetworkError) {
+            await sleep(PING_LOST_MS);    // 연결이 돌아오면 이어서 묻습니다
+            continue;
+          }
+          throw e;
+        }
+        if (view.status === 'done' || view.status === 'error' || view.status === 'superseded') {
+          return view;
+        }
+        const fraction = view.steps ? Math.max(0, (view.step - 0.5) / view.steps) : null;
+        setProgress(key, view.progress_text, view.status === 'queued' ? 0 : fraction);
+        // 초가 바뀔 때마다 읽어 주지 않게, 단계가 바뀔 때만 알립니다.
+        const stepKey = view.step + ':' + view.text;
+        if (stepKey !== said) {
+          said = stepKey;
+          announce(view.progress_text);
+        }
+        await sleep(POLL_MS);
+      }
+    } finally {
+      clearProgress(key);
+      busyEnd(busyKey);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 오류와 알림을 모아 두는 곳(계획 2.5). 오류는 저절로 사라지지 않습니다.
+  // ---------------------------------------------------------------------------
+
+  /** 오류를 '주의·알림' 칸에 빨강 글로 보입니다. 같은 source 의 앞 오류는 바꿉니다.
+      error: {message, advice, names, detail}(서버의 글 그대로), extra: {items: [글], actions: [{label, name, run}]} */
+  function setError(source, error, extra) {
+    clearError(source, true);
+    state.errors.push({
+      source: source,
+      message: error.message || TEXT.fallbackMessage,
+      advice: error.advice || '',
+      names: (error.names || []).slice(),
+      items: (extra && extra.items) || [],
+      actions: (extra && extra.actions) || [],
+    });
+    renderNotices();
+    openInspectorForNotice();
+    if (source !== 'scale') {
+      const shown = $('notice-list').querySelector('.notice.is-error[data-source="' + source + '"]');
+      if (shown) {
+        shown.scrollIntoView({block: 'nearest'});
+      }
+    }
+    announce((error.message || '') + ' ' + (error.advice || ''));
+  }
+
+  function clearError(source, quiet) {
+    const before = state.errors.length;
+    state.errors = state.errors.filter((item) => item.source !== source);
+    if (!quiet && before !== state.errors.length) {
+      renderNotices();
+    }
+  }
+
+  /** 요청이 실패했을 때: 서버의 글을 보입니다. 연결이 끊긴 것은 아래 가운데 알림이 따로 알립니다. */
+  function reportError(source, e, extra) {
+    if (e instanceof NetworkError) {
+      return;
+    }
+    if (e instanceof ApiError) {
+      setError(source, {message: e.message, advice: e.advice, names: e.names}, extra);
+      return;
+    }
+    console.error(e);
+    setError(source, {message: TEXT.fallbackMessage, advice: TEXT.fallbackAdvice}, extra);
+  }
+
+  /** 알림(회색 글). imageId 가 있으면 그 사진을 볼 때만 보입니다. */
+  function setNote(source, note) {
+    clearNote(source, true);
+    if (note) {
+      state.notes.push(Object.assign({source: source, imageId: null, kind: '알림', title: '', message: '',
+                                      advice: '', items: []}, note));
+    }
+    renderNotices();
+  }
+
+  function clearNote(source, quiet) {
+    const before = state.notes.length;
+    state.notes = state.notes.filter((item) => item.source !== source);
+    if (!quiet && before !== state.notes.length) {
+      renderNotices();
+    }
+  }
+
+  /** 서버가 준 경고 하나(kind, banner, message, advice) → 요소. kind 는 서버가 준 것을 그대로 씁니다. */
+  function warningNode(w) {
+    const kind = w.kind || '주의';
+    const banner = (w.banner || '').trim();
+    const body = el('div', {class: 'notice-body'},
+      el('span', {class: 'notice-label', text: kind}),
+      ' ',
+      el('span', {class: 'notice-text', text: banner || w.message || ''}),
+      w.advice ? el('span', {class: 'notice-advice', text: w.advice}) : null,
+      banner && w.message
+        ? el('details', {class: 'more'}, el('summary', {text: '자세히'}), el('p', {class: 'note', text: w.message}))
+        : null);
+    return el('div', {class: 'notice' + (kind === '알림' ? ' is-info' : ''), dataset: {kind: kind, code: w.code || ''}},
+      body);
+  }
+
+  function itemList(items) {
+    if (!items || !items.length) {
+      return null;
+    }
+    const shown = items.slice(0, SKIPPED_SHOWN).map((text) => el('li', {text: text}));
+    const list = el('ul', null, shown);
+    if (items.length <= SKIPPED_SHOWN) {
+      return list;
+    }
+    const rest = items.slice(SKIPPED_SHOWN).map((text) => el('li', {text: text}));
+    return el('div', null, list,
+      el('details', {class: 'more'}, el('summary', {text: '나머지 ' + rest.length + '개'}), el('ul', null, rest)));
+  }
+
+  function errorNode(item) {
+    let lines = Array.from(new Set(item.names.concat(item.items)));
+    // 이름이 하나뿐이고 그 이름이 이미 글에 들어 있으면 목록으로 한 번 더 적지 않습니다(검증 D-09).
+    if (lines.length === 1 && item.message.indexOf(lines[0]) >= 0) {
+      lines = [];
+    }
+    const body = el('div', {class: 'notice-body'},
+      el('span', {class: 'notice-label', text: '오류'}),
+      ' ',
+      el('span', {class: 'notice-text', text: item.message}),
+      item.advice ? el('span', {class: 'notice-advice', text: item.advice}) : null,
+      itemList(lines));
+    for (const action of item.actions) {
+      body.append(el('div', {class: 'notice-action'},
+        action.name ? el('span', {class: 'note path-text', text: action.name}) : null,
+        el('button', {type: 'button', class: 'btn', text: action.label, 'aria-label': action.aria || action.label,
+                      onclick: (e) => {
+                        // 이 버튼은 일이 끝나면 알림과 함께 사라집니다. 초점이 사라지지 않게 돌려줄 자리를 적어 둡니다.
+                        keepFocus(e.currentTarget, action.focus);
+                        action.run();
+                      }})));
+    }
+    const close = el('button', {type: 'button', class: 'notice-close', 'aria-label': '이 오류 글 닫기', title: '닫기',
+                                onclick: (e) => {
+                                  keepFocus(e.currentTarget);
+                                  clearError(item.source);
+                                  restoreFocus();
+                                }},
+      el('span', {class: 'icon icon-close', 'aria-hidden': 'true'}));
+    return el('div', {class: 'notice is-error', role: 'alert', dataset: {kind: '오류', source: item.source}}, body, close);
+  }
+
+  function noteNode(item) {
+    const body = el('div', {class: 'notice-body'},
+      el('span', {class: 'notice-label', text: item.kind}),
+      ' ',
+      el('span', {class: 'notice-text', text: item.title || item.message}),
+      item.title && item.message ? el('span', {class: 'notice-advice', text: item.message}) : null,
+      item.advice ? el('span', {class: 'notice-advice', text: item.advice}) : null,
+      itemList(item.items));
+    return el('div', {class: 'notice' + (item.kind === '알림' ? ' is-info' : ''),
+                      dataset: {kind: item.kind, source: item.source}}, body);
+  }
+
+  /** 지금 사진의 경고 목록. 분석했으면 결과의 경고에 사진 정보의 경고(읽기 알림 등)를 더합니다.
+      축척에 대한 것(info.scale_warnings 의 code)은 축척 칸에 보이므로 여기서는 뺍니다. */
+  function currentWarnings() {
+    const info = state.info;
+    if (!info) {
+      return [];
+    }
+    const scaleCodes = new Set((shownScaleWarnings() || []).map((w) => w.code));
+    scaleCodes.add('no_scale');
+    const out = [];
+    const seen = new Set();
+    const push = (w) => {
+      const key = (w.code || '') + '|' + (w.message || '');
+      if (scaleCodes.has(w.code) || seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      out.push(w);
+    };
+    (state.requestWarnings.get(info.id) || []).forEach(push);
+    if (state.result) {
+      (state.result.warnings || []).forEach(push);
+    }
+    (info.warnings || []).forEach(push);
+    return out;
+  }
+
+  function renderNotices() {
+    const list = clear($('notice-list'));
+    for (const item of state.errors) {
+      if (item.source !== 'scale') {
+        list.append(errorNode(item));
+      }
+    }
+    for (const w of currentWarnings()) {
+      list.append(warningNode(w));
+    }
+    for (const item of state.notes) {
+      if (item.imageId === null || item.imageId === state.currentId) {
+        list.append(noteNode(item));
+      }
+    }
+    $('notice-section').hidden = list.childElementCount === 0;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 처음 상태와 사진 목록(계획 5장 GET /api/state, 2.1 사이드바)
+  // ---------------------------------------------------------------------------
+
+  function applyState(st) {
+    state.recipe = st.recipe || state.recipe;
+    state.images = st.images || [];
+    state.lastExport = st.last_export || state.lastExport;
+    if (!state.definition && state.recipe) {
+      state.definition = state.recipe.definition;
+    }
+    renderRecipe();
+    renderFileList();
+    renderExport();
+    updateActions();
+  }
+
+  async function refreshList() {
+    try {
+      applyState(await request('GET', '/api/state'));
+    } catch (e) {
+      reportError('state', e);
+    }
+  }
+
+  /** 연결이 돌아왔을 때 서버 상태에 화면을 다시 맞춥니다. */
+  async function resync() {
+    await refreshList();
+    if (state.currentId && !state.loadingId) {
+      await refreshCurrent();
+    }
+  }
+
+  /** 빈 화면에 '프로그램이 다시 시작되어 목록이 비었습니다.'를 보이거나 지웁니다(사진을 열면 지웁니다). */
+  function setRestarted(flag) {
+    state.restarted = Boolean(flag);
+    const note = $('empty-note');
+    note.textContent = state.restarted ? TEXT.restarted : '';
+    note.hidden = !state.restarted;
+  }
+
+  function renderRecipe() {
+    const name = state.recipe ? state.recipe.name : '';
+    $('recipe-name').textContent = name;
+    $('sidebar-recipe').textContent = name;
+    renderDefinitionControl();
+  }
+
+  function imageBrief(id) {
+    return state.images.find((img) => img.id === id) || null;
+  }
+
+  function renderFileList() {
+    const list = clear($('file-list'));
+    const groups = new Map();
+    for (const img of state.images) {
+      if (!groups.has(img.folder)) {
+        groups.set(img.folder, []);
+      }
+      groups.get(img.folder).push(img);
+    }
+    for (const [folder, images] of groups) {
+      const group = el('div', {class: 'file-group', role: 'group', 'aria-label': baseName(folder)},
+        el('div', {class: 'file-group-name', text: baseName(folder), title: folder}));
+      for (const img of images) {
+        const current = img.id === state.currentId;
+        const words = [];
+        if (current) {
+          words.push('지금 보는 사진');
+        }
+        if (STATUS_TEXT[img.status]) {
+          words.push(STATUS_TEXT[img.status]);
+        }
+        group.append(el('div', {
+          class: 'file-item' + (img.id === state.fileCursor ? ' is-active' : ''),
+          role: 'option',
+          id: 'file-item-' + img.id,
+          'aria-selected': current ? 'true' : 'false',
+          title: words.length ? img.name + ' · ' + words.join(' · ') : img.name,
+          dataset: {imageId: img.id, status: img.status},
+        },
+        el('span', {class: 'file-dot', 'aria-hidden': 'true'}),
+        el('span', {class: 'file-name', text: img.name}),
+        STATUS_ICON[img.status]
+          ? el('span', {class: 'file-mark icon ' + STATUS_ICON[img.status], 'aria-hidden': 'true'})
+          : el('span', {class: 'file-mark', 'aria-hidden': 'true'}),
+        words.length ? el('span', {class: 'visually-hidden', text: words.join(', ')}) : null));
+      }
+      list.append(group);
+    }
+    if (state.fileCursor && $('file-item-' + state.fileCursor)) {
+      list.setAttribute('aria-activedescendant', 'file-item-' + state.fileCursor);
+    } else {
+      list.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function setFileCursor(id) {
+    state.fileCursor = id;
+    const list = $('file-list');
+    for (const item of list.querySelectorAll('.file-item')) {
+      item.classList.toggle('is-active', item.dataset.imageId === id);
+    }
+    const node = id ? $('file-item-' + id) : null;
+    if (node) {
+      list.setAttribute('aria-activedescendant', node.id);
+      node.scrollIntoView({block: 'nearest'});
+    } else {
+      list.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function onFileListKey(e) {
+    const ids = state.images.map((img) => img.id);
+    if (!ids.length) {
+      return;
+    }
+    const at = ids.indexOf(state.fileCursor);
+    let next = null;
+    if (e.key === 'ArrowDown') {
+      next = at < 0 ? 0 : Math.min(ids.length - 1, at + 1);
+    } else if (e.key === 'ArrowUp') {
+      next = at < 0 ? ids.length - 1 : Math.max(0, at - 1);
+    } else if (e.key === 'Home') {
+      next = 0;
+    } else if (e.key === 'End') {
+      next = ids.length - 1;
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (at >= 0) {
+        selectImage(ids[at]);
+      }
+      return;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    setFileCursor(ids[next]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 사진 열기(계획 6장): 대화상자, 경로 붙여넣기, 끌어다 놓기 안내
+  // ---------------------------------------------------------------------------
+
+  function focusPathInput() {
+    const input = document.body.dataset.view === 'empty' ? $('empty-path-input') : $('path-input');
+    input.focus();
+  }
+
+  const OPEN_BUTTON_IDS = ['open-files-button', 'open-folder-button', 'empty-open-files-button',
+                           'empty-open-folder-button'];
+
+  /** [파일 열기]·[폴더 열기]: 서버가 파일 선택 창을 엽니다. kind 는 'files' 또는 'folder'. */
+  async function openDialog(kind) {
+    if (isBusy('dialog')) {
+      return;
+    }
+    clearError('open');
+    busyBegin('dialog');
+    setProgress('dialog', TEXT.dialogWaiting, null, true);
+    setOpenButtonsDisabled(true);
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/dialog', {kind: kind});
+    } catch (e) {
+      reportError('open', e);
+      if (e instanceof ApiError && e.code === 'no_dialog') {
+        focusPathInput();
+      }
+    } finally {
+      clearProgress('dialog');
+      setOpenButtonsDisabled(false);
+      busyEnd('dialog');
+    }
+    if (!answer) {
+      return;
+    }
+    if (answer.status === 'ok' && answer.paths && answer.paths.length) {
+      await openPaths({paths: answer.paths});
+    } else if (answer.message) {
+      // 고르지 않고 시간이 넘었을 때 등: 서버의 글을 알림으로 보입니다.
+      setNote('open', {message: answer.message, advice: answer.advice || ''});
+    }
+  }
+
+  function setOpenButtonsDisabled(disabled) {
+    // 누른 버튼이 초점을 가진 채 잠깁니다. 파일 선택 창이 닫히면 busyEnd 가 초점을 돌려줍니다(검증 U-05).
+    for (const id of OPEN_BUTTON_IDS) {
+      setDisabled($(id), disabled, ['path-input', 'empty-path-input']);
+    }
+  }
+
+  function skippedItems(skipped) {
+    return (skipped || []).map((s) => s.name + ': ' + s.reason + (s.advice ? ' ' + s.advice : ''));
+  }
+
+  /** 경로를 서버에 보냅니다. body: {text: 붙여 넣은 글} 또는 {paths: [경로]}. 연 뒤 첫 사진을 고릅니다. */
+  async function openPaths(body, options) {
+    clearError('open');
+    clearNote('open', true);
+    busyBegin('open');
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/open', body);
+    } catch (e) {
+      const skipped = e instanceof ApiError ? (e.body.skipped || []) : [];
+      // 이유가 오류 글과 같은 파일은 이름만 적습니다(같은 글을 되풀이하지 않게).
+      const items = skipped.map((item) => (item.reason === e.message ? item.name : skippedItems([item])[0]));
+      reportError('open', e, {items: items});
+    } finally {
+      busyEnd('open');
+    }
+    if (!answer) {
+      renderNotices();
+      return false;
+    }
+    if (options && options.input) {
+      options.input.value = '';
+      fitPathInput(options.input);
+    }
+    state.images = answer.images || state.images;
+    if (answer.images && answer.images.length) {
+      setRestarted(false);
+    }
+    if (answer.skipped && answer.skipped.length) {
+      setNote('open', {title: '열지 않은 파일 ' + answer.skipped.length + '개', items: skippedItems(answer.skipped)});
+    } else {
+      renderNotices();
+    }
+    renderFileList();
+    updateActions();
+    const focusScale = Boolean(options && options.fromKeyboard);
+    if (answer.added && answer.added.length) {
+      await selectImage(answer.added[0].id, {focusScale: focusScale});
+    } else {
+      // 이미 열린 사진의 경로를 다시 넣었으면 그 사진으로 옮겨 가 파일을 새로 읽습니다(검증 U-02).
+      // 연 뒤에 파일이 바뀌었으면 서버가 '새로 읽었습니다'를 알리고, 같으면 분석이 그대로 남습니다.
+      const again = (answer.skipped || []).find((item) => item.code === 'already_open' && item.image_id);
+      if (again && !state.analysisJobs.has(again.image_id) && !isBusy('export')) {
+        await selectImage(again.image_id, {reload: true, focusScale: focusScale});
+        // 바뀐 파일을 새로 읽었다고 알렸으면 그 사진의 '이미 열린 사진입니다'는 알림에서 뺍니다. 새로 읽었다는 글과
+        // 나란히 보이면 열지 않았다는 말로 읽힙니다(검증 R1-04). 바뀌지 않은 사진이면 그대로 둡니다.
+        if (state.notes.some((item) => item.source === 'load' && item.imageId === again.image_id)) {
+          const rest = answer.skipped.filter((item) => item !== again);
+          setNote('open', rest.length
+            ? {title: '열지 않은 파일 ' + rest.length + '개', items: skippedItems(rest)} : null);
+        }
+      }
+    }
+    if (focusScale && (!document.activeElement || document.activeElement === document.body)) {
+      // 빈 화면의 경로 입력칸은 사진이 열리면 사라집니다. 사진을 읽지 못해 초점이 갈 곳이 없으면 옆의 경로 입력칸에 둡니다(U-05).
+      focusPathInput();
+    }
+    return true;
+  }
+
+  /** 경로 입력칸의 줄 수에 맞춰 높이를 늘립니다(네 줄까지). */
+  function fitPathInput(input) {
+    const lines = input.value.split('\n').length;
+    input.rows = Math.max(1, Math.min(4, lines));
+  }
+
+  function onPathKey(e) {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) {
+      return;
+    }
+    e.preventDefault();
+    const input = e.currentTarget;
+    if (input.value.trim() === '') {
+      return;
+    }
+    openPaths({text: input.value}, {input: input, fromKeyboard: true});
+  }
+
+  /** 끌어다 놓기: 브라우저가 그 파일로 넘어가지 않게 막고 안내를 보입니다(계획 6장). */
+  function onDragOver(e) {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'none';
+    }
+  }
+
+  function onDrop(e) {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0) {
+      e.preventDefault();
+      setError('open', {message: TEXT.dropped, advice: ''});
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 지금 보는 사진: 읽기 작업, 사진 정보, 결과
+  // ---------------------------------------------------------------------------
+
+  function dropResult() {
+    state.result = null;
+    state.rowByLabel = new Map();
+    state.order = [];
+    state.selection = new Set();
+    state.anchor = null;
+    state.cursor = null;
+    state.hover = null;
+    viewerCall('setObjects', null);
+    viewerCall('setSelection', []);
+  }
+
+  /** 목록에서 사진을 골랐을 때: 읽기 작업을 돌리고 끝나면 정보와 결과를 받습니다. */
+  async function selectImage(id, options) {
+    const reload = Boolean(options && options.reload);
+    // 타일을 받지 못한 사진(다른 창이 다른 사진을 골라 서버가 이 사진을 내려놓았을 때)은 다시 누르면 새로 읽습니다(P-04).
+    const broken = state.tilesFailed === id;
+    if (!reload && !broken && id === state.currentId && state.info && state.info.loaded && !state.loadingId) {
+      return;
+    }
+    state.tilesFailed = null;
+    clearError('tiles', true);
+    flushDebounce('settings');     // 기다리던 숫자 변경이 있으면 사진을 바꾸기 전에 보냅니다
+    const seq = ++state.seq.load;
+    leaveRuler();
+    state.loadingId = id;
+    state.currentId = id;
+    state.info = null;
+    state.version = 0;
+    state.history = null;
+    state.scaleError = null;
+    dropResult();
+    viewerCall('setImage', null);
+    clearError('load');
+    clearError('analyze', true);
+    setFileCursor(id);
+    renderAll();
+    let job = null;
+    try {
+      // reload: 지금 보는 사진이어도 파일을 다시 읽습니다(연 뒤에 바뀐 사진의 [다시 읽기], 검증 U-02).
+      const answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/load',
+        reload ? {reload: true} : undefined);
+      job = await followJob(answer.job_id, 'load');
+    } catch (e) {
+      if (seq !== state.seq.load) {
+        return;
+      }
+      state.loadingId = null;
+      state.currentId = null;
+      reportError('load', e);
+      renderAll();
+      return;
+    }
+    if (seq !== state.seq.load) {
+      return;              // 그 사이에 다른 사진을 골랐습니다
+    }
+    state.loadingId = null;
+    if (job.status === 'error') {
+      state.currentId = null;
+      setError('load', job.error);
+      await refreshList();
+      renderAll();
+      return;
+    }
+    const notice = job.result && job.result.notice;
+    if (notice) {
+      toast(notice);
+      setNote('load', {imageId: id, message: notice});
+      dropRereadAction(id);    // 다른 길(경로 다시 붙여넣기 등)로 새로 읽었어도 그 사진의 [다시 읽기]는 지웁니다(검증 R1-06)
+    } else {
+      clearNote('load', true);
+    }
+    await refreshCurrent();
+    await refreshList();
+    if (options && options.focusScale && !$('scale-chip').hidden) {
+      const active = document.activeElement;
+      if (!active || active === document.body || active.classList.contains('path-input')) {
+        $('scale-chip').focus();
+      }
+    }
+  }
+
+  /** 서버의 사진 정보를 화면 상태로 받아들입니다. 판 번호가 낮은(오래된) 답은 버립니다. */
+  function adoptInfo(info) {
+    if (!info || info.id !== state.currentId) {
+      return false;
+    }
+    if (state.info && state.info.id === info.id && info.version < state.version) {
+      return false;
+    }
+    state.info = info;
+    state.version = info.version;
+    state.history = info.history || state.history;
+    if (!info.busy) {
+      state.pendingScale.delete(info.id);
+    }
+    if (info.loaded) {
+      viewerCall('setImage', info);
+    }
+    return true;
+  }
+
+  /** 지금 사진의 정보(와 분석했으면 결과)를 다시 받아 화면을 그립니다. */
+  async function refreshCurrent() {
+    const id = state.currentId;
+    if (!id) {
+      return;
+    }
+    const seq = ++state.seq.info;
+    let info = null;
+    try {
+      info = await request('GET', '/api/images/' + encodeURIComponent(id));
+    } catch (e) {
+      reportError('load', e);
+      return;
+    }
+    if (seq !== state.seq.info || id !== state.currentId) {
+      return;
+    }
+    if (!adoptInfo(info)) {
+      return;
+    }
+    if (!info.loaded && !state.loadingId) {
+      // 서버가 이 사진을 메모리에 두고 있지 않습니다(다른 창에서 다른 사진을 골랐을 때 등). 다시 읽습니다.
+      state.info = null;
+      await selectImage(id);
+      return;
+    }
+    if (info.pending_job && state.analysisJobs.get(id) !== info.pending_job) {
+      trackAnalysis(id, info.pending_job);
+    }
+    if (info.analyzed) {
+      await loadResult(0);
+    } else {
+      dropResult();
+    }
+    renderAll();
+  }
+
+  /** 결과와 윤곽을 받습니다. 둘의 판 번호가 다르면(그 사이에 바뀜) 한 번 더 받습니다. */
+  async function loadResult(attempt) {
+    const id = state.currentId;
+    const seq = ++state.seq.result;
+    const base = '/api/images/' + encodeURIComponent(id);
+    let result = null;
+    let outlines = null;
+    try {
+      const got = await Promise.all([request('GET', base + '/result'),
+                                     request('GET', base + '/outlines', undefined, {binary: true})]);
+      result = got[0];
+      outlines = got[1];
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'not_analyzed') {
+        dropResult();
+        return;
+      }
+      reportError('analyze', e);
+      return;
+    }
+    if (seq !== state.seq.result || id !== state.currentId) {
+      return;
+    }
+    if (result.version < state.version) {
+      return;              // 오래된 답
+    }
+    if (outlines.version !== result.version && attempt < 2) {
+      await loadResult(attempt + 1);
+      return;
+    }
+    adoptResult(result, outlines.data);
+  }
+
+  function adoptResult(result, outlines) {
+    const sameAnalysis = state.result && state.result.analysis_id === result.analysis_id
+      && state.result.image_id === result.image_id;
+    state.result = result;
+    state.version = Math.max(state.version, result.version);
+    state.history = result.history || state.history;
+    state.rowByLabel = new Map(result.rows.map((row) => [row.label, row]));
+    if (!state.definition || result.definitions.indexOf(state.definition) < 0) {
+      state.definition = result.definition;
+    }
+    if (sameAnalysis) {
+      state.selection = new Set(Array.from(state.selection).filter((label) => state.rowByLabel.has(label)));
+    } else {
+      state.selection = new Set();
+      state.anchor = null;
+      state.cursor = null;
+      state.hover = null;
+    }
+    viewerCall('setObjects', {rows: result.rows, autoExcluded: result.auto_excluded, outlines: outlines});
+    viewerCall('setSelection', Array.from(state.selection));
+    renderTable();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 세그먼트 컨트롤(DESIGN 6장): 묶음은 radiogroup, 항목은 radio. 화살표 키로 옮깁니다.
+  // ---------------------------------------------------------------------------
+
+  function setSegmented(group, value) {
+    const items = Array.from(group.querySelectorAll('.seg'));
+    let any = false;
+    for (const item of items) {
+      const on = item.dataset.value === value;
+      any = any || on;
+      item.setAttribute('aria-checked', on ? 'true' : 'false');
+      item.tabIndex = on ? 0 : -1;
+    }
+    if (!any && items.length) {
+      items[0].tabIndex = 0;
+    }
+  }
+
+  function wireSegmented(group, onChange) {
+    group.addEventListener('click', (e) => {
+      const item = e.target.closest('.seg');
+      if (item && !item.disabled && item.getAttribute('aria-checked') !== 'true') {
+        onChange(item.dataset.value);
+      }
+    });
+    group.addEventListener('keydown', (e) => {
+      const items = Array.from(group.querySelectorAll('.seg')).filter((item) => !item.disabled);
+      const at = items.indexOf(document.activeElement);
+      if (at < 0) {
+        return;
+      }
+      let to = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        to = (at + 1) % items.length;
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        to = (at - 1 + items.length) % items.length;
+      } else if (e.key === 'Home') {
+        to = 0;
+      } else if (e.key === 'End') {
+        to = items.length - 1;
+      } else {
+        return;
+      }
+      e.preventDefault();
+      items[to].focus();
+      onChange(items[to].dataset.value);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 개체별 표(계획 2.1·4장, DESIGN 6장 '표')
+  // 행은 결과가 올 때 한 번만 만듭니다. 고르기·빼기·정의 바꾸기·정렬은 바뀐 칸만 고치거나 있는 행을 옮깁니다.
+  // ---------------------------------------------------------------------------
+
+  function columnByKey(key) {
+    return state.result.columns.find((c) => c.key === key) || null;
+  }
+
+  /** 고른 정의에서 그 역할(length·width·ratio)을 맡는 열 */
+  function roleColumn(role) {
+    return state.result.columns.find((c) => c.group === state.definition && c.role === role) || null;
+  }
+
+  function tableColumns() {
+    const out = [{id: 'label'}];
+    for (const key of TABLE_BEFORE_GROUP) {
+      const column = columnByKey(key);
+      if (column) {
+        out.push({id: key, column: column});
+      }
+    }
+    for (const role of ROLES) {
+      const column = roleColumn(role);
+      if (column) {
+        out.push({id: 'role:' + role, role: role, column: column});
+      }
+    }
+    for (const key of TABLE_AFTER_GROUP) {
+      const column = columnByKey(key);
+      if (column) {
+        out.push({id: key, column: column});
+      }
+    }
+    out.push({id: 'note'});
+    return out;
+  }
+
+  /** '주의' 칸의 글: 뺀 물체는 '뺌', 표시(mark)와 그 뜻(계획 2.4) */
+  function noteText(row) {
+    const parts = [];
+    if (row.user_excluded) {
+      parts.push('뺌');
+    }
+    const flags = (row.flags || []).map((flag) => FLAG_TEXT[flag] || flag);
+    if (flags.length) {
+      parts.push((row.mark ? row.mark + ' ' : '') + flags.join(', '));
+    }
+    return parts.join(' · ');
+  }
+
+  /** 열 이름에 정의를 밝힌 글. 예: '최대 지름(Feret)' */
+  function columnFullName(column) {
+    return column.name + (column.group ? '(' + column.group + ')' : '');
+  }
+
+  /** 열의 ImageJ 이름을 풍선 글에 적습니다. ImageJ 에 없는 값(장폭비(Feret), 사각형 값 등)은 그렇다고 적습니다(D-01). */
+  function imagejText(column) {
+    return column.imagej ? 'ImageJ 이름 ' + column.imagej : TEXT.notInImageJ;
+  }
+
+  function headerCell(spec) {
+    let name = '';
+    let unit = '';
+    let title = '';
+    let cls = '';
+    if (spec.id === 'label') {
+      name = '번호';
+      title = '사진 위 번호';
+      cls = 'col-label';
+    } else if (spec.id === 'note') {
+      name = '주의';
+      title = '물체에 붙은 표시와 그 뜻';
+      cls = 'col-note';
+    } else {
+      const c = spec.column;
+      name = c.name;
+      // 단위는 머리글에만 적습니다. 장폭비는 단위가 없으므로 그 자리에 정의 이름을 적습니다.
+      unit = spec.role === 'ratio' ? c.group : (c.unit || '');
+      title = columnFullName(c) + ' · ' + imagejText(c) + ' · 결과표 열 ' + c.file_name;
+      cls = spec.role ? 'col-wide' : '';
+    }
+    return el('th', {scope: 'col', class: cls, 'aria-sort': 'none', dataset: {sort: spec.id}},
+      el('button', {type: 'button', class: 'th-button', title: title, dataset: {sort: spec.id}},
+        el('span', {class: 'th-name', text: name}),
+        unit ? el('span', {class: 'th-unit', text: unit}) : null,
+        el('span', {class: 'th-sort', 'aria-hidden': 'true'})));
+  }
+
+  function buildRow(row, specs) {
+    const tr = document.createElement('tr');
+    tr.id = 'object-row-' + row.label;
+    tr.dataset.label = String(row.label);
+    tr.setAttribute('aria-selected', 'false');
+    if (row.user_excluded) {
+      tr.className = 'is-excluded';
+    }
+    const entry = {tr: tr, cells: {}, note: null};
+    for (const spec of specs) {
+      const td = document.createElement('td');
+      if (spec.id === 'label') {
+        td.textContent = String(row.label);
+      } else if (spec.id === 'note') {
+        td.className = 'col-note';
+        td.textContent = noteText(row);
+        entry.note = td;
+      } else {
+        td.textContent = fmt(row.values[spec.column.key], spec.column.digits);
+        if (spec.role) {
+          entry.cells[spec.role] = td;
+        }
+      }
+      tr.append(td);
+    }
+    state.rowEls.set(row.label, entry);
+    return tr;
+  }
+
+  /** 결과가 새로 왔을 때 표를 만듭니다. */
+  function renderTable() {
+    const head = clear($('object-table-head'));
+    const body = clear($('object-table-body'));
+    state.rowEls = new Map();
+    state.order = [];
+    const result = state.result;
+    if (result) {
+      const specs = tableColumns();
+      for (const spec of specs) {
+        head.append(headerCell(spec));
+      }
+      const fragment = document.createDocumentFragment();
+      for (const row of result.rows) {
+        fragment.append(buildRow(row, specs));
+      }
+      body.append(fragment);
+      if (state.sort.key && !specs.some((spec) => spec.id === state.sort.key)) {
+        state.sort = {key: null, dir: 1};
+      }
+      applySort();
+      markSortHeader();
+      for (const label of state.selection) {
+        markSelected(label, true);
+      }
+      setCursor(state.cursor !== null && state.rowEls.has(state.cursor) ? state.cursor : null);
+    }
+    renderDefinitionControl();
+    updateTableChrome();
+  }
+
+  /** 정렬 값: 숫자가 아닌 값(null)은 방향과 상관없이 맨 아래에 둡니다. */
+  function sortGetter(key) {
+    if (key === 'label') {
+      return (row) => row.label;
+    }
+    if (key === 'note') {
+      return (row) => noteText(row) || null;
+    }
+    let valueKey = key;
+    if (key.startsWith('role:')) {
+      const column = roleColumn(key.slice(5));
+      valueKey = column ? column.key : null;
+    }
+    return (row) => {
+      const v = row.values[valueKey];
+      return isNumber(v) ? v : null;
+    };
+  }
+
+  /** 정렬 순서를 다시 세고, 있는 행을 그 순서로 옮깁니다(행을 새로 만들지 않습니다). */
+  function applySort() {
+    const rows = state.result.rows.slice();
+    const dir = state.sort.dir;
+    if (state.sort.key) {
+      const value = sortGetter(state.sort.key);
+      rows.sort((a, b) => {
+        const x = value(a);
+        const y = value(b);
+        if (x === null || y === null) {
+          if (x === y) {
+            return a.label - b.label;
+          }
+          return x === null ? 1 : -1;
+        }
+        if (x < y) {
+          return -dir;
+        }
+        if (x > y) {
+          return dir;
+        }
+        return a.label - b.label;
+      });
+    } else {
+      rows.sort((a, b) => a.label - b.label);
+    }
+    state.order = rows.map((row) => row.label);
+    const fragment = document.createDocumentFragment();
+    for (const label of state.order) {
+      fragment.append(state.rowEls.get(label).tr);
+    }
+    $('object-table-body').append(fragment);
+  }
+
+  function markSortHeader() {
+    for (const th of $('object-table-head').children) {
+      const on = state.sort.key === th.dataset.sort;
+      th.setAttribute('aria-sort', on ? (state.sort.dir > 0 ? 'ascending' : 'descending') : 'none');
+      const glyph = th.querySelector('.th-sort');
+      if (glyph) {
+        glyph.textContent = on ? (state.sort.dir > 0 ? '↑' : '↓') : '';
+      }
+    }
+  }
+
+  /** 머리글을 누르면 오름차순, 다시 누르면 내림차순, 한 번 더 누르면 번호순입니다. */
+  function onHeaderClick(e) {
+    const button = e.target.closest('.th-button');
+    if (!button || !state.result) {
+      return;
+    }
+    const key = button.dataset.sort;
+    const sort = state.sort;
+    if (sort.key !== key) {
+      // 번호 열은 처음 순서가 이미 오름차순이므로 내림차순부터 시작합니다.
+      state.sort = {key: key, dir: key === 'label' ? -1 : 1};
+    } else if (sort.dir === 1) {
+      state.sort = {key: key, dir: -1};
+    } else {
+      state.sort = {key: null, dir: 1};
+    }
+    applySort();
+    markSortHeader();
+    if (state.cursor !== null) {
+      revealRow(state.cursor);
+    }
+  }
+
+  function renderDefinitionControl() {
+    const group = $('definition-control');
+    const names = (state.result && state.result.definitions) || (state.recipe && state.recipe.definitions) || [];
+    const have = Array.from(group.querySelectorAll('.seg')).map((item) => item.dataset.value);
+    if (have.join('|') !== names.join('|')) {
+      clear(group);
+      for (const name of names) {
+        group.append(el('button', {type: 'button', class: 'seg', role: 'radio', 'aria-checked': 'false',
+                                   tabindex: '-1', dataset: {value: name}, text: name}));
+      }
+    }
+    setSegmented(group, state.definition);
+  }
+
+  /** 길이·폭 정의를 바꿉니다. 머리글 셋과 행마다 칸 셋만 고칩니다. 한 표 안에서 정의를 섞지 않습니다. */
+  function setDefinition(name) {
+    if (!name || name === state.definition) {
+      return;
+    }
+    state.definition = name;
+    renderDefinitionControl();
+    if (state.result) {
+      const specs = tableColumns().filter((spec) => spec.role);
+      const headRow = $('object-table-head');
+      for (const spec of specs) {
+        const old = Array.from(headRow.children).find((th) => th.dataset.sort === spec.id);
+        if (old) {
+          old.replaceWith(headerCell(spec));
+        }
+      }
+      for (const row of state.result.rows) {
+        const entry = state.rowEls.get(row.label);
+        for (const spec of specs) {
+          entry.cells[spec.role].textContent = fmt(row.values[spec.column.key], spec.column.digits);
+        }
+      }
+      if (state.sort.key && state.sort.key.startsWith('role:')) {
+        applySort();
+      }
+      markSortHeader();
+    }
+    renderSummary();
+    renderSelected();
+  }
+
+  // -- 고르기 ---------------------------------------------------------------------
+
+  function markSelected(label, on) {
+    const entry = state.rowEls.get(label);
+    if (entry) {
+      entry.tr.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  }
+
+  /** 키보드가 가리키는 행(초점 링이 보이는 행) */
+  function setCursor(label) {
+    const old = state.cursor !== null ? state.rowEls.get(state.cursor) : null;
+    if (old) {
+      old.tr.classList.remove('is-cursor');
+    }
+    state.cursor = label;
+    const entry = label !== null ? state.rowEls.get(label) : null;
+    const table = $('object-table');
+    if (entry) {
+      entry.tr.classList.add('is-cursor');
+      table.setAttribute('aria-activedescendant', entry.tr.id);
+    } else {
+      table.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  /** 그 행이 보이게 표만 굴립니다(화면 전체는 굴리지 않습니다). */
+  function revealRow(label) {
+    const entry = state.rowEls.get(label);
+    if (!entry) {
+      return;
+    }
+    const scroll = $('table-scroll');
+    const headHeight = $('object-table-head').offsetHeight;
+    const top = entry.tr.offsetTop;
+    const bottom = top + entry.tr.offsetHeight;
+    if (top - headHeight < scroll.scrollTop) {
+      scroll.scrollTop = top - headHeight;
+    } else if (bottom > scroll.scrollTop + scroll.clientHeight) {
+      scroll.scrollTop = bottom - scroll.clientHeight;
+    }
+  }
+
+  /** 고른 물체를 바꿉니다. 바뀐 행만 고칩니다.
+      options: {cursor, anchor, reveal(행이 보이게 표를 굴림), center(사진에서 그 물체가 보이게 옮김)} */
+  function applySelection(next, options) {
+    const opts = options || {};
+    for (const label of state.selection) {
+      if (!next.has(label)) {
+        markSelected(label, false);
+      }
+    }
+    for (const label of next) {
+      if (!state.selection.has(label)) {
+        markSelected(label, true);
+      }
+    }
+    state.selection = next;
+    if (opts.anchor !== undefined) {
+      state.anchor = opts.anchor;
+    }
+    if (opts.cursor !== undefined) {
+      setCursor(opts.cursor);
+    }
+    if (opts.reveal && state.cursor !== null) {
+      revealRow(state.cursor);
+    }
+    viewerCall('setSelection', Array.from(next));
+    if (opts.center && state.cursor !== null && next.has(state.cursor)) {
+      viewerCall('centerOn', state.cursor);
+    }
+    updateTableTools();
+    renderSelected();
+  }
+
+  function rangeLabels(from, to) {
+    const a = state.order.indexOf(from);
+    const b = state.order.indexOf(to);
+    if (a < 0 || b < 0) {
+      return [to];
+    }
+    return state.order.slice(Math.min(a, b), Math.max(a, b) + 1);
+  }
+
+  function rowLabelOf(target) {
+    const tr = target.closest ? target.closest('tr') : null;
+    return tr && tr.dataset.label ? Number(tr.dataset.label) : null;
+  }
+
+  /** 행 누르기: 그냥 누르면 하나, Ctrl 은 더하거나 빼기, Shift 는 범위 */
+  function onRowClick(e) {
+    const label = rowLabelOf(e.target);
+    if (label === null) {
+      return;
+    }
+    const toggle = e.ctrlKey || e.metaKey;
+    let next = null;
+    let anchor = label;
+    if (e.shiftKey && state.anchor !== null && state.rowEls.has(state.anchor)) {
+      next = toggle ? new Set(state.selection) : new Set();
+      for (const item of rangeLabels(state.anchor, label)) {
+        next.add(item);
+      }
+      anchor = state.anchor;
+    } else if (toggle) {
+      next = new Set(state.selection);
+      if (next.has(label)) {
+        next.delete(label);
+      } else {
+        next.add(label);
+      }
+    } else {
+      next = new Set([label]);
+    }
+    applySelection(next, {cursor: label, anchor: anchor, center: true});
+    $('object-table').focus({preventScroll: true});
+  }
+
+  /** 표의 키보드: ↑↓ 로 옮기고(Shift 는 범위), Home·End·PageUp·PageDown, Ctrl+A 는 모두, Esc 는 고르기 풀기 */
+  function onTableKey(e) {
+    if (e.target !== e.currentTarget || !state.order.length || e.altKey) {
+      return;
+    }
+    const order = state.order;
+    const last = order.length - 1;
+    const at = state.cursor !== null ? order.indexOf(state.cursor) : -1;
+    const first = state.rowEls.get(order[0]);
+    const rowHeight = (first && first.tr.offsetHeight) || 32;
+    const page = Math.max(1, Math.floor($('table-scroll').clientHeight / rowHeight) - 2);
+    let to = null;
+    if (e.key === 'ArrowDown') {
+      to = at < 0 ? 0 : Math.min(last, at + 1);
+    } else if (e.key === 'ArrowUp') {
+      to = at < 0 ? 0 : Math.max(0, at - 1);
+    } else if (e.key === 'Home') {
+      to = 0;
+    } else if (e.key === 'End') {
+      to = last;
+    } else if (e.key === 'PageDown') {
+      to = Math.min(last, Math.max(0, at) + page);
+    } else if (e.key === 'PageUp') {
+      to = Math.max(0, Math.max(0, at) - page);
+    } else if ((e.key === 'a' || e.key === 'A') && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      applySelection(new Set(order), {});
+      return;
+    } else if (e.key === 'Escape' && state.selection.size && !state.ruler.active) {
+      e.preventDefault();
+      applySelection(new Set(), {anchor: null});
+      return;
+    } else {
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      return;
+    }
+    e.preventDefault();
+    const label = order[to];
+    if (e.shiftKey) {
+      const anchor = state.anchor !== null && state.rowEls.has(state.anchor) ? state.anchor
+        : (state.cursor !== null ? state.cursor : label);
+      applySelection(new Set(rangeLabels(anchor, label)), {cursor: label, anchor: anchor, reveal: true, center: true});
+    } else {
+      applySelection(new Set([label]), {cursor: label, anchor: label, reveal: true, center: true});
+    }
+  }
+
+  /** 사진에서 물체를 눌렀을 때(viewer.js 의 onSelect). additive 는 Ctrl·Shift 를 누른 채 누른 것입니다. */
+  function onViewerSelect(labels, info) {
+    if (!state.result) {
+      return;
+    }
+    const known = (labels || []).filter((label) => state.rowByLabel.has(label));
+    const additive = Boolean(info && info.additive);
+    let next = null;
+    if (additive) {
+      next = new Set(state.selection);
+      for (const label of known) {
+        if (next.has(label)) {
+          next.delete(label);
+        } else {
+          next.add(label);
+        }
+      }
+    } else {
+      next = new Set(known);
+    }
+    if (known.length) {
+      applySelection(next, {cursor: known[0], anchor: known[0], reveal: true});
+    } else {
+      applySelection(next, {});
+    }
+  }
+
+  /** 마우스를 올린 물체: 표의 행과 사진의 윤곽을 함께 표시합니다. */
+  function setRowHover(label, fromViewer) {
+    if (state.hover === label) {
+      return;
+    }
+    const old = state.hover !== null ? state.rowEls.get(state.hover) : null;
+    if (old) {
+      old.tr.classList.remove('is-hover');
+    }
+    state.hover = label;
+    const entry = label !== null ? state.rowEls.get(label) : null;
+    if (entry && fromViewer) {
+      entry.tr.classList.add('is-hover');
+    }
+    if (!fromViewer) {
+      viewerCall('setHover', label);
+    }
+  }
+
+  // -- 빼기 표시와 표 둘레 ------------------------------------------------------------
+
+  /** 내가 뺀 물체 목록을 행과 사진에 맞춥니다. 바뀐 행만 고칩니다. */
+  function applyUserExcluded(labels) {
+    if (!state.result) {
+      return;
+    }
+    const set = new Set(labels || []);
+    for (const row of state.result.rows) {
+      const on = set.has(row.label);
+      if (row.user_excluded !== on) {
+        row.user_excluded = on;
+        const entry = state.rowEls.get(row.label);
+        if (entry) {
+          entry.tr.classList.toggle('is-excluded', on);
+          entry.note.textContent = noteText(row);
+        }
+      }
+    }
+    viewerCall('setUserExcluded', Array.from(set));
+    if (state.sort.key === 'note') {
+      applySort();
+    }
+  }
+
+  function analysisRunning() {
+    return Boolean(state.currentId && state.analysisJobs.has(state.currentId));
+  }
+
+  // -- 아직 보내지 않은 설정(검증 R1-01) -------------------------------------------------
+  // 분석한 사진에서 설정을 바꾸면 바로 다시 분석하지만, 두 경우에는 화면의 설정과 표의 값이 잠깐 또는 한동안 어긋납니다:
+  // '수동 값'을 고르고 값을 정하지 않았을 때, 숫자 칸을 고치고 0.5초를 기다리는 동안. 그동안에는 표를 '다시 분석
+  // 필요'처럼 흐리게 하고 주 버튼을 [분석]으로 두며, 내보내지 않습니다(화면에 보이는 설정으로 낸 값이라고 믿지 않게).
+
+  /** 그 overlay 에 보낼 변경이 들어 있는지 */
+  function overlayChanged(overlay) {
+    return Boolean(overlay) && (Boolean(overlay.reset) || overlay.method !== undefined || overlay.value !== undefined
+      || Object.keys(overlay.settings || {}).length > 0);
+  }
+
+  /** 지금 사진(분석한 사진)에 아직 보내지 않은 설정이 있는지. 분석 전 사진의 변경은 [분석]을 누를 때 보내므로
+      여기에 들지 않습니다(그때는 주 버튼이 이미 [분석]입니다). */
+  function settingsWaiting() {
+    const info = state.info;
+    if (!info || !info.loaded || !info.analyzed || state.loadingId || analysisRunning()) {
+      return false;
+    }
+    return overlayChanged(state.overlay.get(info.id));
+  }
+
+  /** 내보내려는 사진 가운데 보내지 않은 설정이 남은 것(사진 요약의 목록). imageIds 를 주면 그 사진만 봅니다. */
+  function unsentImages(imageIds) {
+    return state.images.filter((img) => img.status === 'analyzed' && !state.analysisJobs.has(img.id)
+      && (!imageIds || imageIds.indexOf(img.id) >= 0) && overlayChanged(state.overlay.get(img.id)));
+  }
+
+  /** 보내지 않은 설정이 생기거나 없어졌을 때 표·주 버튼·알림을 맞춥니다. */
+  function renderWaiting() {
+    if (!unsentImages().length) {
+      clearError('export-unsent');
+    }
+    updateTableChrome();
+    updateActions();
+  }
+
+  function updateTableTools() {
+    const result = state.result;
+    let canExclude = false;
+    let canInclude = false;
+    if (result) {
+      for (const label of state.selection) {
+        const row = state.rowByLabel.get(label);
+        if (row && row.user_excluded) {
+          canInclude = true;
+        } else if (row) {
+          canExclude = true;
+        }
+      }
+    }
+    // 내보내는 동안에는 빼기·되살리기를 잠급니다. 내보낸 파일과 화면이 달라지지 않게 합니다(검증 P-03).
+    const locked = analysisRunning() || isBusy('edit') || isBusy('export');
+    setDisabled($('exclude-button'), !canExclude || locked, ['object-table']);
+    setDisabled($('include-button'), !canInclude || locked, ['object-table']);
+    const parts = [];
+    if (result) {
+      if ((state.info && state.info.status === 'stale') || settingsWaiting()) {
+        parts.push(STATUS_TEXT.stale);
+      }
+      parts.push('물체 ' + result.rows.length + '개');
+      if (state.selection.size) {
+        parts.push('고른 물체 ' + state.selection.size + '개');
+      }
+    }
+    $('table-count').textContent = parts.join(' · ');
+  }
+
+  /** 물체가 0개일 때의 글. 수동 임계값으로 분석했으면 방법이 아니라 값을 낮추라고 권합니다(검증 U-04). */
+  function noObjectsText() {
+    const settings = state.result && state.result.settings;
+    return settings && settings.method === 'manual' ? TEXT.noObjectsManual : TEXT.noObjects;
+  }
+
+  /** 표 자리의 글(계획 2.2), 흐리게 두기, 정의 고르기 */
+  function updateTableChrome() {
+    const result = state.result;
+    const info = state.info;
+    let text = '';
+    if (state.currentId && !state.loadingId && info && info.loaded) {
+      if (!result) {
+        text = analysisRunning() ? '' : TEXT.needAnalysis;
+      } else if (result.rows.length === 0) {
+        text = noObjectsText();
+      }
+    }
+    const message = $('table-message');
+    message.textContent = text;
+    message.hidden = text === '';
+    $('object-table').hidden = !result || result.rows.length === 0;
+    // 분석 중이거나 다시 분석해야 하는 결과는 흐리게 둡니다. 아직 보내지 않은 설정이 있을 때도 같습니다(검증 R1-01).
+    const dimmed = Boolean(result) && (analysisRunning() || (info && info.status === 'stale') || settingsWaiting());
+    $('table-scroll').classList.toggle('is-dimmed', dimmed);
+    viewerCall('setOptions', {dimmed: dimmed});
+    for (const item of $('definition-control').querySelectorAll('.seg')) {
+      item.disabled = !result;
+    }
+    updateTableTools();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 화면 전체와 도구 막대의 버튼(계획 2.1·2.2)
+  // ---------------------------------------------------------------------------
+
+  function renderAll() {
+    renderView();
+    renderFileList();
+    renderScale();
+    renderSettings();
+    renderSummary();
+    renderNotices();
+    renderSelected();
+    renderExport();
+    updateTableChrome();
+    updateActions();
+    restoreFocus();
+  }
+
+  function renderView() {
+    const body = document.body;
+    const has = state.images.length > 0;
+    body.dataset.view = has ? 'photo' : 'empty';
+    body.dataset.image = state.currentId || '';
+    body.dataset.status = state.info ? state.info.status : '';
+    body.dataset.version = String(state.version || 0);
+    body.dataset.analyzing = analysisRunning() ? 'true' : 'false';
+    const shown = Boolean(state.info && state.info.loaded);
+    const message = $('stage-message');
+    let text = '';
+    if (has && !state.currentId) {
+      // 목록에 읽지 못한 파일만 있으면 고를 사진이 없습니다. 다시 열라고 알립니다(검증 U-10).
+      text = noOpenablePhoto() ? TEXT.noOpenable : TEXT.pickPhoto;
+    } else if (shown && !viewer) {
+      text = TEXT.noViewer;
+    }
+    message.textContent = text;
+    message.hidden = text === '';
+    $('scale-section').hidden = !shown;
+    $('settings-section').hidden = !shown;
+    $('summary-section').hidden = !(shown && state.result);
+    $('selected-section').hidden = !(shown && state.result);
+    $('scale-chip').hidden = !shown;
+    const noViewer = !viewer || !shown;
+    for (const id of ['zoom-fit-button', 'zoom-actual-button', 'zoom-out-button', 'zoom-in-button',
+                      'show-outlines-button', 'show-numbers-button', 'show-excluded-button']) {
+      $(id).disabled = noViewer;
+    }
+    if (noViewer) {
+      $('zoom-readout').textContent = '';
+    }
+  }
+
+  /** 목록에 사진이 있지만 모두 읽지 못한 파일일 때 참입니다. */
+  function noOpenablePhoto() {
+    return state.images.length > 0 && state.images.every((img) => img.status === 'failed');
+  }
+
+  /** 주 버튼(틸블루 채움)은 화면에 하나입니다: 사진이 없으면 [파일 열기], 분석 전·다시 분석 필요면 [분석],
+      분석을 마쳤으면 [내보내기](계획 2.1, DESIGN 6장 '버튼'). 목록에 읽지 못한 파일만 있으면 사이드바의
+      [파일 열기]입니다(검증 U-10). 아직 보내지 않은 설정이 있으면 다시 분석해야 하므로 [분석]입니다(검증 R1-01). */
+  function updateActions() {
+    const info = state.info;
+    const loaded = Boolean(info && info.loaded && !state.loadingId);
+    const running = analysisRunning();
+    const exporting = isBusy('export');
+    const analyzed = loaded && info.status === 'analyzed' && Boolean(state.result);
+    let primary = 'analyze-button';
+    if (!state.images.length) {
+      primary = 'empty-open-files-button';
+    } else if (noOpenablePhoto() && !state.currentId) {
+      primary = 'open-files-button';
+    } else if (analyzed && !running && !settingsWaiting()) {
+      primary = 'export-button';
+    }
+    for (const id of ['empty-open-files-button', 'open-files-button', 'analyze-button', 'export-button']) {
+      $(id).classList.toggle('is-primary', id === primary);
+    }
+    // 내보내는 동안에는 분석·되돌리기·다시 하기를 잠급니다(검증 P-03). 지금 사진을 분석하는 동안에는 내보내기를
+    // 잠급니다(그 사진이 말없이 빠진 채 내보내지지 않게, 검증 U-03).
+    setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request') || exporting, ['object-table']);
+    setDisabled($('export-button'),
+      exporting || running || !state.images.some((img) => img.status === 'analyzed'), ['reveal-button']);
+
+    const history = state.history || {};
+    const locked = !loaded || running || isBusy('edit') || exporting;
+    const undo = $('undo-button');
+    const redo = $('redo-button');
+    setDisabled(undo, locked || !history.can_undo, ['redo-button', 'object-table']);
+    setDisabled(redo, locked || !history.can_redo, ['undo-button', 'object-table']);
+    undo.title = history.can_undo && history.undo_text ? history.undo_text + ' 되돌리기' : '되돌리기';
+    redo.title = history.can_redo && history.redo_text ? history.redo_text + ' 다시 하기' : '다시 하기';
+    undo.setAttribute('aria-label', undo.title);
+    redo.setAttribute('aria-label', redo.title);
+    updateTableTools();
+  }
+
+  // -- 좁은 화면(1100 px 미만)에서 [설정]으로 여닫는 인스펙터 ------------------------------
+
+  function isNarrow() {
+    return window.matchMedia('(max-width: 1099.98px)').matches;
+  }
+
+  function setInspectorOpen(open) {
+    document.body.classList.toggle('inspector-open', open);
+    $('inspector-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function openInspectorForNotice() {
+    if (isNarrow()) {
+      setInspectorOpen(true);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 축척(계획 7장, SPEC 10장)
+  // ---------------------------------------------------------------------------
+
+  function pendingScaleOf(info) {
+    return info ? state.pendingScale.get(info.id) || null : null;
+  }
+
+  /** 화면에 보일 축척: 다시 분석을 기다리는 새 축척이 있으면 그것, 아니면 서버의 지금 축척 */
+  function shownScale() {
+    const pending = pendingScaleOf(state.info);
+    return pending ? pending.scale : (state.info ? state.info.scale : null);
+  }
+
+  function shownScaleWarnings() {
+    const pending = pendingScaleOf(state.info);
+    if (pending) {
+      return pending.warnings || [];
+    }
+    return state.info ? state.info.scale_warnings || [] : [];
+  }
+
+  function shownMinArea() {
+    const pending = pendingScaleOf(state.info);
+    if (pending && pending.min_area) {
+      return pending.min_area;
+    }
+    return state.info ? state.info.min_area : null;
+  }
+
+  function fileDpiText(dpi) {
+    if (Array.isArray(dpi)) {
+      return dpi[0] === dpi[1] ? fmtDpiFile(dpi[0]) + ' dpi'
+        : '가로 ' + fmtDpiFile(dpi[0]) + ' dpi · 세로 ' + fmtDpiFile(dpi[1]) + ' dpi';
+    }
+    return fmtDpiFile(dpi) + ' dpi';
+  }
+
+  /** 축척 출처의 짧은 글: 서버가 준 글에서 괄호 안의 덧붙임('파일(PNG pHYs 청크)'의 괄호)을 뺍니다. */
+  function shortSource(source) {
+    const text = String(source || '없음');
+    const at = text.indexOf('(');
+    return at > 0 ? text.slice(0, at).trim() : text;
+  }
+
+  function renderScale() {
+    const info = state.info;
+    const scale = shownScale();
+    if (!info || !scale) {
+      return;
+    }
+    const has = isNumber(scale.mm_per_px);
+    const text = scaleText(scale);
+    // 도구 막대: '축척 600 dpi · 0.04233 mm/px' 또는 '주의 축척 없음 · px 단위'
+    const chip = $('scale-chip');
+    chip.classList.toggle('is-caution', !has);
+    $('scale-chip-label').textContent = has ? '축척' : '주의';
+    $('scale-chip-value').textContent = text;
+    chip.title = '축척을 확인하거나 바꿉니다.';
+
+    $('scale-value').textContent = text;
+    const waiting = Boolean(pendingScaleOf(info));
+    // 출처는 '파일'처럼 짧게 적습니다. 파일 안의 어느 자리에서 읽었는지(PNG pHYs 청크 등)는 펼쳐 보는 칸에
+    // 서버의 글 그대로 둡니다(검증 D-09).
+    $('scale-source').textContent = '출처: ' + shortSource(scale.source)
+      + (waiting ? ' · 다시 분석이 끝나면 쓰입니다.' : '');
+
+    const file = scale.file || {};
+    const hasFile = file.dpi !== null && file.dpi !== undefined;
+    $('scale-file-line').textContent = hasFile
+      ? '파일에 적힌 값: ' + fileDpiText(file.dpi)
+      : '파일에 적힌 값: 없음';
+    const fileNotes = [];
+    if (hasFile && file.source) {
+      fileNotes.push('읽은 곳: ' + file.source);
+    }
+    if (file.note) {
+      fileNotes.push(file.note);
+    }
+    $('scale-file-note').textContent = fileNotes.join(' ');
+    $('scale-file-box').hidden = !(hasFile || file.note);
+
+    const resolutionError = $('scale-resolution-error');
+    resolutionError.textContent = info.resolution_error || '';
+    resolutionError.hidden = !info.resolution_error;
+
+    const exif = file.exif_dpi;
+    const hasExif = exif !== null && exif !== undefined;
+    $('scale-exif-box').hidden = !hasExif || scale.from === 'exif';
+    if (hasExif) {
+      $('scale-exif-line').textContent = 'EXIF 후보: ' + fileDpiText(exif);
+    }
+
+    const warnings = clear($('scale-warnings'));
+    for (const w of shownScaleWarnings()) {
+      warnings.append(warningNode(w));
+    }
+
+    const input = $('dpi-input');
+    if (document.activeElement !== input || state.dpiSync) {
+      // dpiSync: 방금 적용한 값은 칸에 초점이 있어도 서버가 받은 꼴로 맞춥니다(초점은 그대로 둡니다, 검증 U-05).
+      input.value = has ? fmtDpi(scale.dpi) : '';
+      state.dpiShown = input.value;
+      state.dpiSync = false;
+    }
+    updateDpiApply();
+    // 누르면 스스로 잠기는 버튼들입니다([파일 값 쓰기]는 파일 값을 쓰는 동안, [축척 없이 쓰기(px)]는 축척이 없는 동안).
+    // 초점을 가진 채 잠기면 dpi 칸으로 돌려줍니다(검증 U-05).
+    setDisabled($('scale-file-button'), !hasFile || scale.from === 'file', ['dpi-input']);
+    setDisabled($('scale-none-button'), !has, ['dpi-input']);
+    $('scale-ruler-button').disabled = !viewer;
+    const sameFolder = state.images.filter((img) => img.folder === info.folder).length;
+    setDisabled($('scale-folder-button'), sameFolder < 2 || analysisRunning() || waiting, ['dpi-input']);
+
+    const error = $('scale-error');
+    if (state.scaleError) {
+      error.textContent = state.scaleError.message + (state.scaleError.advice ? ' ' + state.scaleError.advice : '');
+      error.hidden = false;
+    } else {
+      error.textContent = '';
+      error.hidden = true;
+    }
+    renderRuler();
+    if (isBusy('export')) {
+      renderLocks();
+    }
+  }
+
+  function updateDpiApply() {
+    const value = $('dpi-input').value.trim();
+    setDisabled($('dpi-apply-button'), value === '' || value === state.dpiShown, ['dpi-input']);
+  }
+
+  /** 축척 오류 글을 지웁니다(상황이 바뀌었을 때: 자를 다시 잼, 점을 찍음, dpi 를 고쳐 씀. 검증 D-02). */
+  function clearScaleError() {
+    if (state.scaleError) {
+      setScaleError(null);
+    }
+  }
+
+  /** 내보내는 동안에는 결과를 바꾸는 일을 받지 않습니다(검증 P-03). 막았으면 까닭을 알리고 true 를 돌려줍니다. */
+  function exportLocked() {
+    if (!isBusy('export')) {
+      return false;
+    }
+    toast(TEXT.exportBusy);
+    announce(TEXT.exportBusy);
+    return true;
+  }
+
+  // 내보내는 동안 잠그는 칸(축척·분리 설정). 표의 빼기·되살리기와 도구 막대의 버튼은 따로 잠급니다.
+  const EXPORT_LOCK_IDS = ['dpi-input', 'scale-ruler-button', 'scale-file-button', 'scale-none-button',
+                           'scale-folder-button', 'scale-exif-button', 'manual-input', 'split-toggle', 'fill-toggle',
+                           'edges-toggle', 'min-area-input', 'settings-reset-button'];
+
+  /** 내보내는 동안 축척·분리 설정 칸을 잠그고, 끝나면 풉니다(다른 까닭으로 잠긴 칸은 그 까닭대로 둡니다). */
+  function renderLocks() {
+    const exporting = isBusy('export');
+    const nodes = EXPORT_LOCK_IDS.map($).concat(Array.from($('method-control').querySelectorAll('.seg')));
+    for (const node of nodes) {
+      if (exporting) {
+        if (!node.disabled) {
+          node.dataset.exportLock = 'true';
+          setDisabled(node, true);
+        }
+      } else if (node.dataset.exportLock) {
+        delete node.dataset.exportLock;
+        node.disabled = false;
+      }
+    }
+    if (!exporting && state.info) {
+      renderScale();        // 풀린 뒤에는 저마다의 규칙(파일 값이 없으면 잠금 등)으로 다시 맞춥니다
+    }
+  }
+
+  function setScaleError(e) {
+    state.scaleError = e ? {message: e.message, advice: e.advice || ''} : null;
+    renderScale();
+    if (e) {
+      openInspectorForNotice();
+      announce(e.message + ' ' + (e.advice || ''));
+    }
+  }
+
+  /** 409 version_conflict: 답에 든 사진 상태를 받아들입니다(계획 4장). 서버의 글은 부른 쪽이 보입니다. */
+  async function adoptConflict(e) {
+    const st = e.body && e.body.state;
+    if (st && st.id === state.currentId && adoptInfo(st)) {
+      if (st.analyzed) {
+        await loadResult(0);
+      } else {
+        dropResult();
+      }
+      renderAll();
+    } else {
+      await refreshCurrent();
+    }
+    refreshList();
+  }
+
+  async function scaleFailed(e) {
+    if (e instanceof NetworkError) {
+      return;
+    }
+    if (e instanceof ApiError) {
+      if (e.code === 'version_conflict') {
+        await adoptConflict(e);
+      }
+      setScaleError(e);
+      return;
+    }
+    console.error(e);
+    setScaleError({message: TEXT.fallbackMessage, advice: TEXT.fallbackAdvice});
+  }
+
+  /** PUT /api/images/<id>/scale. body: {method: 'dpi'|'points'|'none', ...}. 분석한 사진이면 서버가 다시 분석하는
+      작업(job_id)을 넣으므로 그 작업을 따라갑니다. 돌려주는 값: 서버가 받았으면 true */
+  async function putScale(body) {
+    const id = state.currentId;
+    if (!id || !state.info || isBusy('scale') || exportLocked()) {
+      return false;
+    }
+    setScaleError(null);
+    busyBegin('scale');
+    let answer = null;
+    try {
+      answer = await request('PUT', '/api/images/' + encodeURIComponent(id) + '/scale',
+        Object.assign({base_version: state.version}, body));
+    } catch (e) {
+      await scaleFailed(e);
+      return false;
+    } finally {
+      busyEnd('scale');
+    }
+    if (id !== state.currentId) {
+      return true;
+    }
+    state.dpiSync = true;
+    state.version = Math.max(state.version, answer.version);
+    state.history = answer.history || state.history;
+    if (answer.job_id) {
+      state.pendingScale.set(id, {scale: answer.scale, warnings: answer.warnings || [], min_area: answer.min_area});
+      trackAnalysis(id, answer.job_id);
+      renderAll();
+    } else {
+      state.pendingScale.delete(id);
+      await refreshCurrent();
+      await refreshList();
+    }
+    restoreFocus();
+    return true;
+  }
+
+  function applyDpi() {
+    const value = parseNumber($('dpi-input').value);
+    if (value === null) {
+      return;
+    }
+    putScale({method: 'dpi', dpi: value});
+  }
+
+  async function applyScaleToFolder() {
+    const id = state.currentId;
+    if (!id || !state.info || isBusy('scale') || exportLocked()) {
+      return;
+    }
+    setScaleError(null);
+    busyBegin('scale');
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/scale/apply-folder',
+        {base_version: state.version});
+    } catch (e) {
+      await scaleFailed(e);
+      return;
+    } finally {
+      busyEnd('scale');
+    }
+    let text = answer.applied > 0 ? '같은 폴더의 사진 ' + answer.applied + '장에 적용했습니다.'
+      : '같은 폴더에 축척을 바꿀 사진이 없습니다.';
+    if (answer.needs_reanalysis > 0) {
+      text += ' 다시 분석해야 하는 사진은 ' + answer.needs_reanalysis + '장입니다.';
+    }
+    toast(text);
+    announce(text);
+    const skipped = answer.skipped || [];
+    if (skipped.length) {
+      setNote('scale-folder', {title: '축척을 적용하지 못한 사진 ' + skipped.length + '개', items: skippedItems(skipped)});
+    } else {
+      clearNote('scale-folder');
+    }
+    await refreshList();
+  }
+
+  // -- 자로 정하기: 사진에서 두 점을 찍고 실제 길이(mm)를 넣습니다 ---------------------------
+
+  function enterRuler() {
+    const scale = shownScale();
+    if (!viewer || !state.info || !scale) {
+      return;
+    }
+    if (state.ruler.active) {
+      leaveRuler();
+      return;
+    }
+    const points = Array.isArray(scale.points) && scale.points.length === 2 ? scale.points.map((p) => p.slice()) : [];
+    state.ruler = {active: true, points: points};
+    $('ruler-length-input').value = points.length === 2 && isNumber(scale.real_length_mm)
+      ? String(scale.real_length_mm) : '';
+    viewerCall('setMode', 'points');
+    viewerCall('setPoints', points);
+    clearScaleError();              // 앞서 난 축척 오류 글은 자를 새로 잴 때 지웁니다(검증 D-02)
+    renderRuler();
+    announce($('ruler-guide').textContent);
+  }
+
+  function leaveRuler() {
+    if (!state.ruler.active) {
+      return;
+    }
+    const inside = $('ruler-box').contains(document.activeElement);
+    state.ruler = {active: false, points: []};
+    viewerCall('setMode', 'pan');
+    viewerCall('setPoints', []);
+    clearScaleError();
+    renderRuler();
+    if (inside) {
+      // 자 칸이 닫히면 그 안에 있던 초점을 [자로 정하기]로 돌려줍니다(검증 U-05). 분석 중이면 끝난 뒤에 돌려줍니다.
+      focusKeeper = {node: $('scale-ruler-button'), fallback: null};
+      restoreFocus();
+    }
+  }
+
+  /** viewer.js 의 onPoint: 점 찍기 방식에서 사진을 누른 자리(원본 픽셀 좌표) */
+  function onViewerPoint(x, y) {
+    if (!state.ruler.active) {
+      return;
+    }
+    if (state.ruler.points.length >= 2) {
+      state.ruler.points = [[x, y]];        // 셋째로 누르면 처음부터 다시 찍습니다
+    } else {
+      state.ruler.points.push([x, y]);
+    }
+    viewerCall('setPoints', state.ruler.points);
+    clearScaleError();
+    renderRuler();
+    announce($('ruler-guide').textContent);
+    if (state.ruler.points.length === 2 && rulerDistance() > 0) {
+      $('ruler-length-input').focus();
+    }
+  }
+
+  /** 찍은 두 점 사이의 거리(원본 px). 두 점이 아니면 null */
+  function rulerDistance() {
+    const points = state.ruler.points;
+    if (points.length !== 2) {
+      return null;
+    }
+    return Math.hypot(points[1][0] - points[0][0], points[1][1] - points[0][1]);
+  }
+
+  function renderRuler() {
+    const active = state.ruler.active;
+    $('ruler-box').hidden = !active;
+    $('scale-ruler-button').setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (!active) {
+      return;
+    }
+    const points = state.ruler.points;
+    const distance = rulerDistance();
+    let guide = '사진에서 자의 첫 눈금을 눌러 주십시오.';
+    if (points.length === 1) {
+      guide = '둘째 눈금을 눌러 주십시오.';
+    } else if (distance !== null && !(distance > 0)) {
+      // 같은 자리를 두 번 찍었습니다. [적용]을 누르기 전에 바로 알립니다(계획 2.2 의 글, 검증 D-02).
+      guide = TEXT.rulerSamePoint;
+    } else if (distance !== null) {
+      guide = '두 점 사이는 ' + trimZeros(distance.toFixed(1)) + ' px입니다. 실제 길이를 넣어 주십시오.'
+        + ' 점을 다시 찍으려면 첫 눈금부터 다시 눌러 주십시오.';
+    }
+    $('ruler-guide').textContent = guide;
+    setDisabled($('ruler-apply-button'),
+      !(distance > 0) || $('ruler-length-input').value.trim() === '' || isBusy('export'), ['ruler-length-input']);
+  }
+
+  async function applyRuler() {
+    // [적용]을 쓸 수 없는 때(두 점이 모자람, 두 점이 같은 자리, 길이가 비어 있음)에는 길이 칸에서 Enter 를 눌러도
+    // 보내지 않습니다. 할 일은 안내 줄에 이미 적혀 있습니다(검증 R1-05).
+    if (!(rulerDistance() > 0) || $('ruler-length-input').value.trim() === '') {
+      return;
+    }
+    const ok = await putScale({method: 'points', points: state.ruler.points,
+                               real_length_mm: parseNumber($('ruler-length-input').value)});
+    if (ok) {
+      leaveRuler();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 물체 분리 설정(계획 4·5장). 분석한 사진은 바꾸면 바로 다시 분석하고, 분석 전에는 기억만 해 둡니다.
+  // ---------------------------------------------------------------------------
+
+  /** 화면에 보일 설정: 서버의 지금 값 위에 아직 서버 상태가 되지 않은 값(overlay)을 덮습니다. */
+  function shownSettings() {
+    const info = state.info;
+    const overlay = state.overlay.get(info.id) || null;
+    const recipe = state.recipe || {};
+    const base = overlay && overlay.reset
+      ? {method: recipe.default_method, value: null, resolved: recipe.defaults || {}}
+      : info.settings;
+    return {
+      overlay: overlay,
+      method: overlay && overlay.method !== undefined ? overlay.method : base.method,
+      value: overlay && overlay.value !== undefined ? overlay.value : base.value,
+      resolved: Object.assign({}, base.resolved || {}, overlay ? overlay.settings : {}),
+    };
+  }
+
+  function minAreaKey(minArea) {
+    return minArea && minArea.unit === 'mm2' ? 'min_area_mm2' : 'min_area_px';
+  }
+
+  function renderSettings() {
+    const info = state.info;
+    if (!info || !info.settings) {
+      return;
+    }
+    const shown = shownSettings();
+    setSegmented($('method-control'), shown.method);
+    $('manual-row').hidden = shown.method !== 'manual';
+    $('manual-help').hidden = shown.method !== 'manual';
+    const threshold = state.result && state.result.threshold ? state.result.threshold.value : null;
+    const manual = $('manual-input');
+    const noValue = shown.value === null || shown.value === undefined;
+    // 수동 값을 아직 넣지 않았으면 지금 분석의 임계값을 칸에 미리 채워 둡니다(검증 U-04). 채운 값은 보낸 값이
+    // 아닙니다. Enter 를 누르거나 값을 고치거나 [분석]을 누를 때 그 값으로 분석합니다.
+    state.manualDraft = shown.method === 'manual' && noValue && isNumber(threshold) ? fmt(threshold, 2) : null;
+    if (document.activeElement !== manual) {
+      manual.value = noValue ? (state.manualDraft || '') : String(shown.value);
+    }
+    // 수동 값을 골랐지만 보낼 값이 아직 없을 때: 무엇을 하면 분석되는지 한 줄로 알립니다(검증 U-04·R1-01).
+    let hint = '';
+    if (shown.method === 'manual' && noValue) {
+      if (manual.value.trim() === '') {
+        hint = info.analyzed ? TEXT.manualEmpty : TEXT.manualEmptyNew;
+      } else if (info.analyzed) {
+        hint = TEXT.manualEnter;
+      }
+    }
+    const pending = $('manual-pending');
+    if (pending.textContent !== hint) {
+      pending.textContent = hint;        // 글이 바뀔 때만 고칩니다(화면 읽기 프로그램이 같은 글을 되풀이해 읽지 않게)
+    }
+    pending.hidden = hint === '';
+    $('threshold-value').textContent = fmt(threshold, 2);
+
+    for (const toggle of [$('split-toggle'), $('fill-toggle'), $('edges-toggle')]) {
+      const on = Boolean(shown.resolved[toggle.dataset.key]);
+      toggle.setAttribute('aria-checked', on ? 'true' : 'false');
+      $(toggle.id.replace('-toggle', '-state')).textContent = on ? '켬' : '끔';
+    }
+
+    const minArea = shownMinArea();
+    const key = minAreaKey(minArea);
+    const overlay = shown.overlay;
+    const given = (info.settings.given || {});
+    let text = '';
+    let note = '';
+    if (overlay && overlay.settings && key in overlay.settings) {
+      const v = overlay.settings[key];
+      text = v === null || v === undefined ? '' : String(v);
+    } else if (minArea && isNumber(minArea.value) && !(overlay && overlay.reset)) {
+      // 사용자가 넣은 값은 그대로, 기본값(0.0896055… mm²)은 유효 숫자 셋으로 줄여 보입니다.
+      text = key in given && given[key] !== null ? String(minArea.value)
+        : (minArea.unit === 'mm2' ? String(Number(minArea.value.toPrecision(3))) : String(minArea.value));
+      note = minArea.source || '';
+      if (minArea.unit === 'mm2' && isNumber(minArea.px_equivalent)) {
+        note += (note ? ' · ' : '') + '이 사진에서 ' + trimZeros(minArea.px_equivalent.toFixed(1)) + ' px';
+      }
+    }
+    const input = $('min-area-input');
+    if (document.activeElement !== input) {
+      input.value = text;
+    }
+    input.dataset.key = key;
+    $('min-area-unit').textContent = minArea && minArea.unit === 'mm2' ? 'mm²' : 'px';
+    $('min-area-note').textContent = note;
+    // 지금 분석에서 최소 면적보다 작아 지운 조각 수(검증 U-08). 값을 올리면 낟알도 여기에 들어갑니다.
+    const counts = state.result && state.result.counts ? state.result.counts : {};
+    const removed = $('min-area-removed');
+    removed.textContent = counts.specks_removed > 0 ? '최소 면적보다 작아 지운 조각 ' + counts.specks_removed + '개' : '';
+    removed.hidden = removed.textContent === '';
+    if (isBusy('export')) {
+      renderLocks();
+    }
+  }
+
+  /** 설정을 바꿉니다. change: {method, value, settings: {이름: 값}, reset}. options.wait 이면 0.5초 기다렸다가 보냅니다. */
+  function changeSetting(change, options) {
+    const id = state.currentId;
+    const info = state.info;
+    if (!id || !info || !info.loaded || exportLocked()) {
+      return;
+    }
+    let overlay = state.overlay.get(id) || {settings: {}};
+    if (change.reset) {
+      overlay = {reset: true, method: state.recipe ? state.recipe.default_method : undefined, settings: {}};
+    }
+    if (change.method !== undefined) {
+      overlay.method = change.method;
+      if (change.method !== 'manual') {
+        delete overlay.value;
+      }
+    }
+    if (change.value !== undefined) {
+      overlay.value = change.value;
+    }
+    if (change.settings) {
+      Object.assign(overlay.settings, change.settings);
+    }
+    state.overlay.set(id, overlay);
+    renderSettings();
+    if (!info.analyzed && !analysisRunning()) {
+      return;                 // 분석 전: 기억만 하고 [분석]을 누를 때 보냅니다
+    }
+    const noManualValue = () => {
+      const shown = shownSettings();
+      return shown.method === 'manual' && (shown.value === null || shown.value === undefined);
+    };
+    if (noManualValue()) {
+      // '수동 값'만 골랐을 때는 값을 정할 때까지 기다립니다. 칸에 채운 값은 지금 임계값을 자릿수만 줄인 것이라,
+      // 고르기만 해도 다시 분석하면 값이 조금 바뀔 수 있습니다. 그 상태에서 다른 설정(분리, 최소 면적 등)을 바꾸면
+      // 칸에 보이는 값을 보낼 값으로 삼아 함께 다시 분석합니다. 바꾼 설정을 삼키지 않습니다(검증 R1-01).
+      const pickedOnly = change.method === 'manual' && !change.settings && !change.reset && change.value === undefined;
+      if (!pickedOnly) {
+        adoptManualDraft();
+        renderSettings();
+      }
+      if (noManualValue()) {
+        cancelDebounce('settings');
+        renderWaiting();      // 표를 흐리게 하고 주 버튼을 [분석]으로 둡니다. 값을 넣을 때까지 기다립니다
+        return;
+      }
+    }
+    if (options && options.wait) {
+      debounce('settings', NUMBER_WAIT_MS, () => startAnalysis(id));
+      renderWaiting();
+    } else {
+      cancelDebounce('settings');
+      startAnalysis(id);
+    }
+  }
+
+  /** 수동 값 칸에 미리 채워 둔 값(또는 그 칸에 적혀 있는 값)을 보낼 값으로 삼습니다(검증 U-04). */
+  function adoptManualDraft() {
+    const id = state.currentId;
+    if (!id || !state.info || !state.info.settings) {
+      return;
+    }
+    const shown = shownSettings();
+    if (shown.method !== 'manual' || (shown.value !== null && shown.value !== undefined)) {
+      return;
+    }
+    const value = parseNumber($('manual-input').value);
+    if (value === null) {
+      return;
+    }
+    const overlay = state.overlay.get(id) || {settings: {}};
+    overlay.value = value;
+    state.overlay.set(id, overlay);
+  }
+
+  /** 아직 보내지 않은 설정 값 하나를 버립니다(숫자 칸을 비웠을 때). 그것 말고 기다리던 변경이 없으면 보내려던
+      다시 분석도 그만둡니다. */
+  function dropPendingSetting(key) {
+    const id = state.currentId;
+    const overlay = id ? state.overlay.get(id) : null;
+    if (!overlay) {
+      return;
+    }
+    delete overlay.settings[key];
+    const rest = overlay.reset || overlay.method !== undefined || overlay.value !== undefined
+      || Object.keys(overlay.settings).length > 0;
+    if (!rest) {
+      state.overlay.delete(id);
+      cancelDebounce('settings');
+    }
+    renderWaiting();
+  }
+
+  /** 분석 요청의 본문: 바뀐 것만 보냅니다(서버가 지금 값 위에 덮어씁니다). */
+  function analysisBody(id) {
+    const overlay = state.overlay.get(id) || {settings: {}};
+    const body = {base_version: state.version};
+    if (overlay.method !== undefined) {
+      body.method = overlay.method;
+    }
+    if (overlay.value !== undefined) {
+      body.value = overlay.value;
+    }
+    if (overlay.settings && Object.keys(overlay.settings).length) {
+      body.settings = overlay.settings;
+    }
+    if (overlay.reset) {
+      body.reset_settings = true;
+    }
+    return body;
+  }
+
+  /** POST /api/images/<id>/analyze 를 보내고 작업을 따라갑니다. 지금 보는 사진에만 씁니다. */
+  async function startAnalysis(id) {
+    if (!id || id !== state.currentId || !state.info || !state.info.loaded || exportLocked()) {
+      return;
+    }
+    adoptManualDraft();
+    cancelDebounce('settings');
+    clearError('analyze');
+    clearError('export-unsent', true);      // 보내지 않은 설정 때문에 막혔던 내보내기의 글은 분석을 시작하면 지웁니다
+    clearError('export-chain');
+    const url = '/api/images/' + encodeURIComponent(id) + '/analyze';
+    let answer = null;
+    busyBegin('analyze-request');
+    try {
+      for (let attempt = 0; attempt < 2 && !answer; attempt += 1) {
+        try {
+          answer = await request('POST', url, analysisBody(id));
+        } catch (e) {
+          // 그 사이에 판 번호가 바뀌었으면(앞 분석이 막 끝남 등) 서버 상태를 받아 한 번만 다시 보냅니다.
+          const st = e instanceof ApiError && e.code === 'version_conflict' ? e.body.state : null;
+          if (attempt === 0 && st && id === state.currentId && adoptInfo(st)) {
+            continue;
+          }
+          if (id === state.currentId && state.info && state.info.analyzed) {
+            state.overlay.delete(id);       // 받아들여지지 않은 값은 화면에서도 되돌립니다
+          }
+          reportError('analyze', e);
+          dropExportAfter(id, !(e instanceof NetworkError));
+          if (e instanceof ApiError && e.code === 'version_conflict') {
+            await refreshCurrent();
+          }
+          renderAll();
+          return;
+        }
+      }
+    } finally {
+      busyEnd('analyze-request');
+    }
+    if (id === state.currentId) {
+      state.version = Math.max(state.version, answer.version);
+    }
+    state.requestWarnings.set(id, answer.warnings || []);
+    trackAnalysis(id, answer.job_id);
+    renderAll();
+  }
+
+  /** 그 사진의 다시 분석 뒤에 이어서 하려던 내보내기를 그만둡니다(검증 R1-02). failed 이면 내보내지 않았다고
+      알립니다(분석의 오류 글은 따로 보입니다). */
+  function dropExportAfter(id, failed) {
+    if (!state.exportAfter || state.exportAfter.id !== id) {
+      return;
+    }
+    state.exportAfter = null;
+    if (failed) {
+      setError('export-chain', {message: TEXT.exportChainMessage, advice: TEXT.exportChainAdvice});
+    }
+  }
+
+  /** 분석 작업을 끝까지 따라가고, 끝나면 사진 정보와 결과를 다시 받습니다. */
+  async function trackAnalysis(id, jobId) {
+    state.analysisJobs.set(id, jobId);
+    updateTableChrome();
+    updateActions();
+    let job = null;
+    try {
+      job = await followJob(jobId, 'analyze:' + jobId);
+    } catch (e) {
+      if (state.analysisJobs.get(id) === jobId) {
+        state.analysisJobs.delete(id);
+        state.pendingScale.delete(id);
+        reportError('analyze', e);
+        dropExportAfter(id, true);
+        renderAll();
+      }
+      return;
+    }
+    if (state.analysisJobs.get(id) !== jobId) {
+      return;                 // 화면이 이미 더 새 작업을 따라가고 있습니다
+    }
+    state.analysisJobs.delete(id);
+    if (job.status === 'superseded') {
+      // 더 새 분석이 이 작업을 밀어냈습니다. 사진 정보의 pending_job 으로 그 작업을 찾아 따라갑니다.
+      if (id === state.currentId) {
+        await refreshCurrent();
+      }
+      return;
+    }
+    state.pendingScale.delete(id);
+    state.requestWarnings.delete(id);
+    if (job.status === 'error') {
+      const brief = imageBrief(id);
+      if (brief && brief.status !== 'new' && brief.status !== 'ready') {
+        state.overlay.delete(id);
+      }
+      setError('analyze', job.error || {}, {actions: rereadActions(job.error || {})});
+      dropExportAfter(id, true);
+      await refreshList();
+      if (id === state.currentId) {
+        await refreshCurrent();
+      }
+      return;
+    }
+    state.overlay.delete(id);
+    clearError('analyze');
+    // 이 사진을 새로 읽었으니 '다시 분석해 주십시오'라던 알림은 분석이 끝나면 지웁니다(검증 R1-04).
+    state.notes = state.notes.filter((item) => !(item.source === 'load' && item.imageId === id));
+    const result = job.result || {};
+    if (result.notice) {
+      toast(result.notice);   // 테두리 물체가 다시 들어왔다는 알림 등(서버의 글)
+      setNote('analysis', {imageId: id, message: result.notice});
+    } else {
+      clearNote('analysis', true);
+    }
+    await refreshList();
+    if (id === state.currentId) {
+      await refreshCurrent();
+      // 화면 읽기 프로그램에 분석이 끝났음을 알립니다(검증 U-06). 진행 글만 읽히고 끝이 읽히지 않았습니다.
+      if (state.result && !analysisRunning()) {
+        const n = state.result.rows.length;
+        announce((n > 0 ? '분석이 끝났습니다. 물체 ' + n + '개입니다.' : noObjectsText())
+          + (result.notice ? ' ' + result.notice : ''));
+      }
+      if (state.focusTableAfterAnalysis) {
+        state.focusTableAfterAnalysis = false;
+        const active = document.activeElement;
+        if (state.result && state.result.rows.length
+            && (!active || active === document.body || active === $('analyze-button'))) {
+          $('object-table').focus();
+        }
+      }
+    }
+    // 숫자를 고친 직후에 내보내기를 눌렀으면, 그 값으로 다시 분석한 지금 이어서 내보냅니다(검증 R1-02).
+    const after = state.exportAfter;
+    if (after && after.id === id && !state.analysisJobs.has(id)) {
+      state.exportAfter = null;
+      startExport(after.imageIds || undefined);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 인스펙터: 결과 요약, 고른 물체, 마지막 내보내기(계획 2.1)
+  // ---------------------------------------------------------------------------
+
+  function valueItem(name, value, unit) {
+    return el('span', {class: 'value-item'},
+      el('span', {class: 'value-name', text: name}),
+      el('span', {class: 'value-value', text: value}),
+      unit ? el('span', {class: 'value-unit', text: unit}) : null);
+  }
+
+  /** 결과 요약: 상자 없이 가운데 한 줄. 평균은 표에서 고른 정의의 값이고 이름에 정의를 밝힙니다. */
+  function renderSummary() {
+    const line = clear($('summary-line'));
+    const result = state.result;
+    if (!result) {
+      return;
+    }
+    const summary = result.summary || {};
+    const means = summary.means || {};
+    line.append(valueItem('개수', String(summary.n)));
+    for (const role of ['length', 'width']) {
+      const column = roleColumn(role);
+      if (column) {
+        line.append(valueItem('평균 ' + columnFullName(column), fmt(means[column.key], column.digits), column.unit));
+      }
+    }
+    line.append(valueItem('프로그램이 뺀 물체', String(summary.auto_excluded || 0)));
+    line.append(valueItem('내가 뺀 물체', String(summary.n_user_excluded || 0)));
+  }
+
+  function selectedLabels() {
+    return Array.from(state.selection).sort((a, b) => a - b);
+  }
+
+  function valueList(columns, row) {
+    const list = el('dl', {class: 'value-list'});
+    for (const column of columns) {
+      list.append(el('div', null,
+        el('dt', {text: column.name, title: imagejText(column)}),
+        el('dd', null, fmt(row.values[column.key], column.digits),
+          column.unit ? el('span', {class: 'value-unit', text: column.unit}) : null)));
+    }
+    return list;
+  }
+
+  /** 고른 물체: 하나면 세 정의의 값을 작은 머리글로 나눠 보이고, 여럿이면 개수만 보입니다. */
+  function renderSelected() {
+    const box = clear($('selected-box'));
+    const result = state.result;
+    if (!result) {
+      return;
+    }
+    const labels = selectedLabels();
+    if (labels.length === 0) {
+      box.append(el('p', {class: 'selected-empty', text: '표나 사진에서 물체를 고르면 값이 보입니다.'}));
+      return;
+    }
+    if (labels.length > 1) {
+      box.append(el('p', {class: 'selected-title', text: '물체 ' + labels.length + '개를 골랐습니다.'}));
+      return;
+    }
+    const row = state.rowByLabel.get(labels[0]);
+    if (!row) {
+      return;
+    }
+    box.append(el('p', {class: 'selected-title', text: row.label + '번 물체'}));
+    const note = noteText(row);
+    if (note) {
+      box.append(el('p', {class: 'note', text: note}));
+    }
+    box.append(valueList(result.columns.filter((c) => !c.group), row));
+    for (const name of result.definitions) {
+      const columns = result.columns.filter((c) => c.group === name);
+      if (columns.length) {
+        box.append(el('div', {class: 'small-head', text: name}), valueList(columns, row));
+      }
+    }
+  }
+
+  function renderExport() {
+    const last = state.lastExport;
+    $('export-section').hidden = !last;
+    if (!last) {
+      return;
+    }
+    $('export-folder-name').textContent = last.folder_name || baseName(last.folder || '');
+    // 무엇이 들어갔는지 적습니다: 사진 수, 물체(개체별 표의 행) 수, 파일 수. 빠진 사진이 있으면 그 수도 적습니다(U-03).
+    const parts = [];
+    const photos = (last.image_ids || last.images || []).length;
+    if (photos) {
+      parts.push('사진 ' + photos + '장');
+    }
+    if (isNumber(last.n_rows)) {
+      parts.push('물체 ' + last.n_rows + '개');
+    }
+    parts.push('파일 ' + (last.files || []).length + '개');
+    if (last.left_out && last.left_out.length) {
+      parts.push('빠진 사진 ' + last.left_out.length + '장');
+    }
+    $('export-file-count').textContent = parts.join(' · ');
+    $('export-folder-path').textContent = last.folder || '';
+  }
+
+  // ---------------------------------------------------------------------------
+  // 빼기·되살리기·되돌리기·다시 하기(계획 4장)
+  // ---------------------------------------------------------------------------
+
+  /** 편집 요청 하나를 보내고 답의 changed 에 따라 필요한 것만 고칩니다. 돌려주는 값: 서버의 답 또는 null */
+  async function editRequest(path, body) {
+    const id = state.currentId;
+    if (!id || !state.info || isBusy('edit') || exportLocked()) {
+      return null;
+    }
+    busyBegin('edit');
+    updateActions();
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + path,
+        Object.assign({base_version: state.version}, body || {}));
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'version_conflict') {
+        await adoptConflict(e);
+      }
+      reportError('edit', e);
+      return null;
+    } finally {
+      busyEnd('edit');
+    }
+    clearError('edit');
+    if (id !== state.currentId) {
+      return answer;
+    }
+    state.version = Math.max(state.version, answer.version);
+    state.history = answer.history || state.history;
+    const changed = answer.changed || [];
+    if (changed.indexOf('analysis') >= 0 || changed.indexOf('scale') >= 0 || !state.result) {
+      // 분석이나 축척이 바뀌었습니다: 사진 정보와 결과를 다시 받습니다.
+      // 앞 분석의 알림('뺀 물체가 풀렸습니다. Ctrl+Z로 …')은 되돌린 뒤에는 맞지 않으므로 지웁니다.
+      clearNote('analysis', true);
+      await refreshCurrent();
+      await refreshList();
+      return answer;
+    }
+    if (changed.indexOf('exclusions') >= 0) {
+      applyUserExcluded(answer.user_excluded || []);
+      if (answer.summary) {
+        state.result.summary = answer.summary;
+      }
+      state.result.version = answer.version;
+      renderSummary();
+      renderSelected();
+    }
+    if (state.info) {
+      state.info.version = answer.version;
+      state.info.history = answer.history || state.info.history;
+      if (answer.status && answer.status !== state.info.status) {
+        state.info.status = answer.status;
+        refreshList();
+      }
+    }
+    renderView();
+    updateTableChrome();
+    updateActions();
+    restoreFocus();          // [빼기]를 키보드로 눌렀으면 버튼이 잠기면서 잃은 초점을 표로 돌려줍니다(검증 U-05)
+    return answer;
+  }
+
+  /** 고른 물체를 뺍니다(Delete, [빼기]). 이미 뺀 것은 건너뜁니다. */
+  async function excludeSelected() {
+    if (!state.result || analysisRunning()) {
+      return;
+    }
+    const labels = selectedLabels().filter((label) => {
+      const row = state.rowByLabel.get(label);
+      return row && !row.user_excluded;
+    });
+    if (!labels.length) {
+      return;
+    }
+    const answer = await editRequest('/edit', {action: 'exclude', labels: labels});
+    if (answer && answer.done_text) {
+      announce(answer.done_text);
+    }
+  }
+
+  async function includeSelected() {
+    if (!state.result || analysisRunning()) {
+      return;
+    }
+    const labels = selectedLabels().filter((label) => {
+      const row = state.rowByLabel.get(label);
+      return row && row.user_excluded;
+    });
+    if (!labels.length) {
+      return;
+    }
+    const answer = await editRequest('/edit', {action: 'include', labels: labels});
+    if (answer && answer.done_text) {
+      announce(answer.done_text);
+    }
+  }
+
+  async function undo() {
+    if (exportLocked() || $('undo-button').disabled) {
+      return;
+    }
+    const answer = await editRequest('/undo');
+    if (answer) {
+      const text = answer.done_text ? '되돌렸습니다(' + answer.done_text + ').' : '되돌렸습니다.';
+      toast(text);
+      announce(text);
+    }
+  }
+
+  async function redo() {
+    if (exportLocked() || $('redo-button').disabled) {
+      return;
+    }
+    const answer = await editRequest('/redo');
+    if (answer) {
+      const text = answer.done_text ? '다시 했습니다(' + answer.done_text + ').' : '다시 했습니다.';
+      toast(text);
+      announce(text);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 내보내기(계획 8장)와 결과 폴더 열기
+  // ---------------------------------------------------------------------------
+
+  function leftOutItems(list) {
+    return (list || []).map((item) => item.name + ': ' + item.reason + (item.advice ? ' ' + item.advice : ''));
+  }
+
+  /** 작업이 오류로 끝났을 때: 서버의 글·할 일·파일 이름을 빨강 글로 보입니다.
+      이름이 겹쳐 못 내보낸 경우(same_name)에는 폴더마다 [이 폴더만 내보내기]를 붙입니다. */
+  function exportFailed(error) {
+    const actions = [];
+    if (error.code === 'same_name' && Array.isArray(error.folders)) {
+      for (const group of error.folders) {
+        const name = baseName(group.folder);
+        actions.push({
+          label: '이 폴더만 내보내기',
+          name: name + '(사진 ' + group.image_ids.length + '장)',
+          aria: name + ' 폴더만 내보내기',
+          run: () => startExport(group.image_ids),
+        });
+      }
+    }
+    const reread = rereadActions(error);
+    // 바뀐 사진이 여럿이면 이름은 [다시 읽기] 버튼 옆에 하나씩 적습니다. 위에 목록으로 한 번 더 적지 않습니다(R1-06).
+    const shown = reread.length > 1 ? Object.assign({}, error, {names: []}) : error;
+    setError('export', shown, {actions: actions.concat(reread)});
+  }
+
+  /** 연 뒤에 원본 파일이 바뀐 사진(source_changed)에는 [다시 읽기]를 붙입니다(검증 U-02). 서버가 사진 번호를
+      함께 보냈을 때만 붙입니다. 누르면 그 사진을 새로 읽고, 분석이 필요한 상태가 됩니다. */
+  function rereadActions(error) {
+    if (!error || error.code !== 'source_changed' || !Array.isArray(error.image_ids)) {
+      return [];
+    }
+    return error.image_ids.map((id) => {
+      const brief = imageBrief(id);
+      const name = brief ? brief.name : '';
+      // 사진이 하나면 이름은 오류 글에 이미 있습니다. 버튼 옆에 한 번 더 적지 않습니다.
+      // 누른 버튼은 오류 글과 함께 사라집니다. 초점은 다음 할 일인 [분석]으로 옮깁니다(focus).
+      return {label: TEXT.reread, name: error.image_ids.length > 1 ? name : '', rereadId: id,
+              aria: (name ? name + ' ' : '') + TEXT.reread, run: () => rereadImage(id), focus: ['analyze-button']};
+    });
+  }
+
+  /** 내보내기 오류 글에서 그 사진의 [다시 읽기]만 뺍니다. 다시 읽을 사진이 더 없으면 오류 글도 지웁니다.
+      바뀐 사진이 여럿일 때 하나를 다시 읽어도 나머지 사진의 버튼은 남습니다(검증 R1-06). */
+  function dropRereadAction(id) {
+    state.errors = state.errors.filter((item) => {
+      if (item.source !== 'export' || !item.actions.some((action) => action.rereadId === id)) {
+        return true;
+      }
+      item.actions = item.actions.filter((action) => action.rereadId !== id);
+      return item.actions.some((action) => action.rereadId);
+    });
+  }
+
+  async function rereadImage(id) {
+    if (!imageBrief(id) || exportLocked()) {
+      return;
+    }
+    dropRereadAction(id);
+    clearError('analyze', true);
+    await selectImage(id, {reload: true});
+    const next = $('analyze-button');
+    if (!next.disabled && (!document.activeElement || document.activeElement === document.body)) {
+      next.focus();            // 누른 버튼이 오류 글과 함께 사라졌습니다. 다음 할 일인 [분석]으로 초점을 옮깁니다
+    }
+  }
+
+  /** POST /api/export 를 보내고 끝까지 따라갑니다. imageIds 를 주면 그 사진만 내보냅니다. */
+  async function startExport(imageIds) {
+    if (isBusy('export') || analysisRunning() || isBusy('analyze-request')) {
+      return;
+    }
+    if (timers.has('settings')) {
+      // 방금 고친 숫자가 아직 분석되지 않았습니다. 그 값으로 먼저 다시 분석하고, 끝나면 이어서 내보냅니다.
+      // 누른 뜻이 내보내기이므로 다시 누르게 하지 않습니다. 무슨 일을 하는지는 바로 알립니다(검증 R1-02).
+      state.exportAfter = {id: state.currentId, imageIds: imageIds || null};
+      flushDebounce('settings');
+      if (isBusy('analyze-request') || analysisRunning()) {
+        toast(TEXT.exportAfterAnalysis);
+        announce(TEXT.exportAfterAnalysis);
+        return;
+      }
+      state.exportAfter = null;      // 다시 분석이 시작되지 않았습니다. 아래에서 보내지 않은 설정이 남았는지 봅니다
+    }
+    // 보내지 않은 설정이 남은 사진이 있으면 내보내지 않습니다. 화면에 보이는 설정과 다른 값이 나가지 않게
+    // 합니다(검증 R1-01). 분석을 누르면(또는 설정을 되돌리면) 풀립니다.
+    const waiting = unsentImages(imageIds);
+    if (waiting.length) {
+      const others = waiting.some((img) => img.id !== state.currentId);
+      setError('export-unsent', {message: TEXT.unsentMessage,
+                                 advice: others ? TEXT.unsentAdviceOthers : TEXT.unsentAdvice,
+                                 names: others ? waiting.map((img) => img.name) : []});
+      return;
+    }
+    clearError('export-unsent', true);
+    clearError('export-chain', true);
+    clearError('export');
+    clearNote('export', true);
+    busyBegin('export');
+    updateActions();
+    renderLocks();
+    let exported = false;
+    try {
+      let answer = null;
+      try {
+        answer = await request('POST', '/api/export', imageIds ? {image_ids: imageIds} : {});
+      } catch (e) {
+        reportError('export', e, {items: e instanceof ApiError ? leftOutItems(e.body.left_out) : []});
+        return;
+      }
+      let job = null;
+      try {
+        job = await followJob(answer.job_id, 'export:' + answer.job_id);
+      } catch (e) {
+        reportError('export', e);
+        return;
+      }
+      if (job.status === 'error') {
+        exportFailed(job.error || {});
+        return;
+      }
+      if (job.status !== 'done') {
+        return;
+      }
+      const result = job.result || {};
+      const leftOut = result.left_out || answer.left_out || [];
+      result.left_out = leftOut;
+      state.lastExport = result;
+      renderExport();
+      // 알림에 무엇을 내보냈는지 적습니다(검증 U-03): 사진 수, 물체 수, 빠진 사진 수, 분석하지 않아 들어가지 않은 수.
+      const photos = (result.image_ids || answer.image_ids || []).length;
+      let text = '사진 ' + photos + '장, 물체 ' + (isNumber(result.n_rows) ? result.n_rows : 0) + '개를 ' + TEXT.exported;
+      if (leftOut.length) {
+        text += ' ' + leftOut.length + '장은 빠졌습니다.';
+      }
+      const notAnalyzed = imageIds ? 0
+        : state.images.filter((img) => img.status === 'new' || img.status === 'ready').length;
+      if (notAnalyzed > 0) {
+        text += ' 분석하지 않은 사진 ' + notAnalyzed + '장은 들어 있지 않습니다.';
+      }
+      toast(text);
+      announce(text);
+      if (leftOut.length) {
+        setNote('export', {title: '내보내지 않은 사진 ' + leftOut.length + '개', items: leftOutItems(leftOut)});
+        // 빠진 사진의 까닭이 보이게 합니다: 좁은 화면이면 인스펙터를 열고, 그 글이 보이는 곳까지 올립니다.
+        openInspectorForNotice();
+        const shown = $('notice-list').querySelector('.notice[data-source="export"]');
+        if (shown) {
+          shown.scrollIntoView({block: 'nearest'});
+        }
+      } else {
+        renderNotices();
+      }
+      exported = true;
+    } finally {
+      busyEnd('export');
+      if (exported) {
+        // 다음 할 일은 결과 폴더를 여는 것입니다. 초점이 [내보내기]에 있거나 없으면 [폴더 열기]로 옮깁니다(U-05).
+        const active = document.activeElement;
+        const reveal = $('reveal-button');
+        if ((!active || active === document.body || active === $('export-button')) && reveal.offsetParent !== null) {
+          reveal.focus();
+        }
+      }
+    }
+  }
+
+  /** 마지막 내보내기의 [폴더 열기]: 서버가 만든 결과 폴더만 엽니다(번호로 가리킴). */
+  async function revealExport() {
+    const last = state.lastExport;
+    if (!last || isBusy('reveal')) {
+      return;
+    }
+    clearError('reveal');
+    busyBegin('reveal');
+    try {
+      await request('POST', '/api/reveal', {export_id: last.export_id});
+    } catch (e) {
+      reportError('reveal', e, {items: e instanceof ApiError && e.body.folder ? [e.body.folder] : []});
+    } finally {
+      busyEnd('reveal');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 사진 보기 잇기(viewer.js 의 window.PlantimgViewer). 없으면 사진 자리만 비고 나머지는 그대로 돌아갑니다.
+  // ---------------------------------------------------------------------------
+
+  function tileUrl(level, tx, ty) {
+    const info = state.info || {};
+    return '/api/images/' + encodeURIComponent(info.id || 'none') + '/tiles/' + level + '/' + tx + '_' + ty
+      + '.jpg?v=' + encodeURIComponent(info.tile_version || '');
+  }
+
+  function onViewerZoom(zoom) {
+    $('zoom-readout').textContent = isNumber(zoom) ? Math.round(zoom * 100) + ' %' : '';
+  }
+
+  /** viewer.js 의 onTileError: 사진 조각(타일)을 다시 받기까지 해도 끝내 받지 못했습니다.
+      다른 창에서 다른 사진을 고르면 서버가 이 사진을 내려놓아 타일이 모두 409 가 됩니다(검증 P-04).
+      같은 주소를 한 번 물어 서버의 글을 그대로 보이고 [다시 읽기]를 붙입니다. 목록에서 같은 사진을 다시 눌러도
+      새로 읽습니다. 사진마다 한 번만 알립니다. */
+  async function onViewerTileError(tile) {
+    const id = state.currentId;
+    if (!id || state.loadingId || state.offline || state.tilesFailed === id || !tile || !tile.url) {
+      return;
+    }
+    state.tilesFailed = id;
+    try {
+      await request('GET', tile.url);
+    } catch (e) {
+      if (id !== state.currentId || state.tilesFailed !== id) {
+        return;
+      }
+      const brief = imageBrief(id);
+      const name = brief ? brief.name : '';
+      reportError('tiles', e, {actions: [{label: TEXT.reread, name: name, aria: (name ? name + ' ' : '') + TEXT.reread,
+                                         run: () => selectImage(id)}]});
+      return;
+    }
+    // 이제는 받을 수 있습니다(잠깐의 장애였습니다). 표시를 지우고 사진을 다시 그립니다.
+    if (state.tilesFailed === id) {
+      state.tilesFailed = null;
+      viewerCall('retryTiles');
+    }
+  }
+
+  function createViewer() {
+    const api = window.PlantimgViewer;
+    if (!api || typeof api.create !== 'function') {
+      return;
+    }
+    try {
+      viewer = api.create($('photo-view'), {
+        tileUrl: tileUrl,
+        onSelect: onViewerSelect,
+        onHover: (label) => setRowHover(label === undefined ? null : label, true),
+        onPoint: onViewerPoint,
+        onZoom: onViewerZoom,
+        onTileError: onViewerTileError,
+      });
+      viewerCall('setOptions', state.view);
+    } catch (e) {
+      console.error(e);
+      viewer = null;
+    }
+  }
+
+  function zoomStep(direction) {
+    if (viewer && typeof viewer.zoomStep === 'function') {
+      viewerCall('zoomStep', direction);
+    } else {
+      viewerCall('zoomBy', direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+    }
+  }
+
+  /** 윤곽·번호·뺀 물체 보기 버튼(누름 상태는 aria-pressed) */
+  function toggleViewOption(button, name) {
+    state.view[name] = !state.view[name];
+    button.setAttribute('aria-pressed', state.view[name] ? 'true' : 'false');
+    const options = {};
+    options[name] = state.view[name];
+    viewerCall('setOptions', options);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 표 높이 조절(사진과 표 사이의 띠). 높이는 이 PC 의 브라우저에 기억합니다.
+  // ---------------------------------------------------------------------------
+
+  function tableHeightMax() {
+    const room = $('work-area').clientHeight - $('view-tools').offsetHeight - $('table-splitter').offsetHeight
+      - PHOTO_HEIGHT_MIN;
+    return Math.max(TABLE_HEIGHT_MIN, room);
+  }
+
+  function setTableHeight(px, save) {
+    const max = tableHeightMax();
+    const height = Math.round(Math.max(TABLE_HEIGHT_MIN, Math.min(max, px)));
+    $('table-pane').style.height = height + 'px';
+    const splitter = $('table-splitter');
+    splitter.setAttribute('aria-valuemin', String(TABLE_HEIGHT_MIN));
+    splitter.setAttribute('aria-valuemax', String(max));
+    splitter.setAttribute('aria-valuenow', String(height));
+    splitter.setAttribute('aria-valuetext', '표 높이 ' + height + ' px');
+    if (save) {
+      tableHeightChosen = true;
+      try {
+        window.localStorage.setItem(TABLE_HEIGHT_KEY, String(height));
+      } catch (e) {
+        // 기억하지 못해도 쓰는 데는 지장이 없습니다
+      }
+    }
+    return height;
+  }
+
+  /** 처음 표 높이: 280 px 과 창 높이의 35 % 가운데 작은 쪽입니다. 낮은 창에서 사진 자리가 좁아지지 않게
+      합니다(검증 D-08). 쓰는 사람이 띠를 끌어 정한 높이가 있으면 그 값을 씁니다. */
+  function defaultTableHeight() {
+    return Math.min(TABLE_HEIGHT_DEFAULT, Math.round(window.innerHeight * TABLE_HEIGHT_SHARE));
+  }
+
+  function currentTableHeight() {
+    const styled = parseFloat($('table-pane').style.height);
+    return Number.isFinite(styled) ? styled : defaultTableHeight();
+  }
+
+  function restoreTableHeight() {
+    let stored = NaN;
+    try {
+      stored = parseFloat(window.localStorage.getItem(TABLE_HEIGHT_KEY));
+    } catch (e) {
+      stored = NaN;
+    }
+    tableHeightChosen = Number.isFinite(stored);
+    setTableHeight(tableHeightChosen ? stored : defaultTableHeight(), false);
+  }
+
+  /** 창 크기가 바뀌었을 때: 정해 둔 높이가 없으면 처음 높이를 새 창에 맞춰 다시 셉니다. */
+  function onWindowResize() {
+    setTableHeight(tableHeightChosen ? currentTableHeight() : defaultTableHeight(), false);
+  }
+
+  function wireSplitter() {
+    const splitter = $('table-splitter');
+    let drag = null;
+    splitter.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) {
+        return;
+      }
+      drag = {y: e.clientY, height: $('table-pane').offsetHeight};
+      splitter.setPointerCapture(e.pointerId);
+      document.body.classList.add('is-resizing');
+      e.preventDefault();
+    });
+    splitter.addEventListener('pointermove', (e) => {
+      if (drag) {
+        setTableHeight(drag.height + (drag.y - e.clientY), false);
+      }
+    });
+    const end = () => {
+      if (!drag) {
+        return;
+      }
+      drag = null;
+      document.body.classList.remove('is-resizing');
+      setTableHeight(currentTableHeight(), true);
+    };
+    splitter.addEventListener('pointerup', end);
+    splitter.addEventListener('pointercancel', end);
+    splitter.addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 64 : 16;
+      if (e.key === 'ArrowUp') {
+        setTableHeight(currentTableHeight() + step, true);
+      } else if (e.key === 'ArrowDown') {
+        setTableHeight(currentTableHeight() - step, true);
+      } else if (e.key === 'Home') {
+        setTableHeight(tableHeightMax(), true);
+      } else if (e.key === 'End') {
+        setTableHeight(TABLE_HEIGHT_MIN, true);
+      } else {
+        return;
+      }
+      e.preventDefault();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 단축키(계획 2.2·4장). 글자 입력칸에서는 Delete·Ctrl+Z 가 글자 편집으로 갑니다.
+  // ---------------------------------------------------------------------------
+
+  function onGlobalKey(e) {
+    if (e.defaultPrevented) {
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (state.ruler.active) {
+        e.preventDefault();
+        leaveRuler();
+        $('scale-ruler-button').focus();
+      } else if (document.body.classList.contains('inspector-open')) {
+        e.preventDefault();
+        setInspectorOpen(false);
+        $('inspector-toggle').focus();
+      }
+      return;
+    }
+    const ctrl = e.ctrlKey || e.metaKey;
+    const key = (e.key || '').toLowerCase();
+    if (ctrl && !e.shiftKey && !e.altKey && (key === 's' || e.code === 'KeyS')) {
+      // Ctrl+S: 내보내기(검증 U-12). 표에서 [내보내기]까지 Tab 을 여러 번 누르지 않아도 됩니다. 글자 입력칸에서도
+      // 받습니다(브라우저의 '쪽 저장' 창이 뜨지 않게 합니다).
+      e.preventDefault();
+      if (!$('export-button').disabled) {
+        startExport();
+      }
+      return;
+    }
+    if (isTextField(e.target) || e.altKey) {
+      return;
+    }
+    if (e.key === 'Delete' && !ctrl) {
+      if (state.selection.size) {
+        e.preventDefault();
+        excludeSelected();
+      }
+    } else if (ctrl && (key === 'z' || e.code === 'KeyZ')) {
+      e.preventDefault();
+      if (e.shiftKey) {
+        redo();
+      } else {
+        undo();
+      }
+    } else if (ctrl && !e.shiftKey && (key === 'y' || e.code === 'KeyY')) {
+      e.preventDefault();
+      redo();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 사건 잇기
+  // ---------------------------------------------------------------------------
+
+  function on(id, type, handler) {
+    $(id).addEventListener(type, handler);
+  }
+
+  function onEnter(id, handler) {
+    on(id, 'keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        handler();
+      }
+    });
+  }
+
+  function wire() {
+    // 열기
+    on('open-files-button', 'click', () => openDialog('files'));
+    on('open-folder-button', 'click', () => openDialog('folder'));
+    on('empty-open-files-button', 'click', () => openDialog('files'));
+    on('empty-open-folder-button', 'click', () => openDialog('folder'));
+    for (const id of ['path-input', 'empty-path-input']) {
+      on(id, 'keydown', onPathKey);
+      on(id, 'input', (e) => fitPathInput(e.currentTarget));
+    }
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+
+    // 사진 목록
+    on('file-list', 'click', (e) => {
+      const item = e.target.closest('.file-item');
+      if (item) {
+        selectImage(item.dataset.imageId);
+      }
+    });
+    on('file-list', 'keydown', onFileListKey);
+    on('file-list', 'focus', () => {
+      if (!state.fileCursor || !imageBrief(state.fileCursor)) {
+        setFileCursor(state.currentId || (state.images.length ? state.images[0].id : null));
+      }
+    });
+
+    // 도구 막대
+    on('analyze-button', 'click', () => {
+      state.focusTableAfterAnalysis = true;
+      startAnalysis(state.currentId);
+    });
+    on('export-button', 'click', () => startExport());
+    on('undo-button', 'click', undo);
+    on('redo-button', 'click', redo);
+    on('inspector-toggle', 'click', () => setInspectorOpen(!document.body.classList.contains('inspector-open')));
+    on('scale-chip', 'click', () => {
+      setInspectorOpen(isNarrow());
+      $('scale-section').scrollIntoView({block: 'start'});
+      $('dpi-input').focus();
+      $('dpi-input').select();
+    });
+    window.matchMedia('(max-width: 1099.98px)').addEventListener('change', (e) => {
+      if (!e.matches) {
+        setInspectorOpen(false);
+      }
+    });
+
+    // 사진 보기 도구
+    on('zoom-fit-button', 'click', () => viewerCall('fit'));
+    on('zoom-actual-button', 'click', () => viewerCall('zoomTo', 1));
+    on('zoom-out-button', 'click', () => zoomStep(-1));
+    on('zoom-in-button', 'click', () => zoomStep(1));
+    on('show-outlines-button', 'click', (e) => toggleViewOption(e.currentTarget, 'outlines'));
+    on('show-numbers-button', 'click', (e) => toggleViewOption(e.currentTarget, 'numbers'));
+    on('show-excluded-button', 'click', (e) => toggleViewOption(e.currentTarget, 'autoExcluded'));
+
+    // 개체별 표
+    wireSegmented($('definition-control'), setDefinition);
+    on('object-table-head', 'click', onHeaderClick);
+    on('object-table-body', 'click', onRowClick);
+    on('object-table-body', 'mousedown', (e) => {
+      if (e.shiftKey) {
+        e.preventDefault();        // Shift 로 범위를 고를 때 글자가 선택되지 않게 합니다
+      }
+    });
+    on('object-table-body', 'mouseover', (e) => setRowHover(rowLabelOf(e.target), false));
+    on('object-table-body', 'mouseleave', () => setRowHover(null, false));
+    on('object-table', 'keydown', onTableKey);
+    on('object-table', 'focus', () => {
+      if (state.cursor === null && state.selection.size) {
+        setCursor(selectedLabels()[0]);
+      }
+    });
+    on('exclude-button', 'click', excludeSelected);
+    on('include-button', 'click', includeSelected);
+    wireSplitter();
+    window.addEventListener('resize', onWindowResize);
+
+    // 축척
+    on('dpi-input', 'input', () => {
+      clearScaleError();          // 값을 고쳐 쓰기 시작하면 앞 오류 글은 지웁니다(검증 D-02)
+      updateDpiApply();
+    });
+    onEnter('dpi-input', applyDpi);
+    on('dpi-apply-button', 'click', applyDpi);
+    on('scale-ruler-button', 'click', enterRuler);
+    on('scale-file-button', 'click', () => putScale({method: 'dpi', dpi: null}));
+    on('scale-none-button', 'click', () => putScale({method: 'none'}));
+    on('scale-exif-button', 'click', () => putScale({method: 'dpi', from: 'exif'}));
+    on('ruler-length-input', 'input', () => {
+      clearScaleError();
+      renderRuler();
+    });
+    onEnter('ruler-length-input', applyRuler);
+    on('ruler-apply-button', 'click', applyRuler);
+    on('ruler-cancel-button', 'click', leaveRuler);
+    on('scale-folder-button', 'click', applyScaleToFolder);
+
+    // 물체 분리 설정
+    wireSegmented($('method-control'), (value) => changeSetting({method: value}));
+    on('manual-input', 'input', (e) => changeSetting({value: parseNumber(e.currentTarget.value)}, {wait: true}));
+    onEnter('manual-input', () => {
+      // 미리 채워 둔 값(지금 임계값)을 고치지 않고 Enter 를 누르면 그 값으로 분석합니다(검증 U-04).
+      const value = parseNumber($('manual-input').value);
+      if (state.manualDraft !== null && value !== null && !timers.has('settings')) {
+        changeSetting({value: value});
+      } else {
+        flushDebounce('settings');
+      }
+    });
+    on('manual-input', 'blur', renderSettings);
+    for (const id of ['split-toggle', 'fill-toggle', 'edges-toggle']) {
+      on(id, 'click', (e) => {
+        const key = e.currentTarget.dataset.key;
+        const change = {};
+        change[key] = e.currentTarget.getAttribute('aria-checked') !== 'true';
+        changeSetting({settings: change});
+      });
+    }
+    on('min-area-input', 'input', (e) => {
+      const key = e.currentTarget.dataset.key || 'min_area_px';
+      const value = parseNumber(e.currentTarget.value);
+      if (value === null) {
+        // 빈칸은 보내지 않습니다(검증 U-01). 보내면 서버가 단위 없는 기본값으로 받아 mm² 칸이 px 로 바뀌고,
+        // 이어서 넣은 숫자가 px 로 읽혔습니다. 숫자를 넣을 때까지 기다리고, 비운 채 칸을 떠나면 앞 값을 되살립니다.
+        dropPendingSetting(key);
+        return;
+      }
+      const change = {};
+      change[key] = value;
+      changeSetting({settings: change}, {wait: true});
+    });
+    onEnter('min-area-input', () => flushDebounce('settings'));
+    on('min-area-input', 'blur', renderSettings);
+    on('settings-reset-button', 'click', () => changeSetting({reset: true}));
+
+    // 마지막 내보내기
+    on('reveal-button', 'click', revealExport);
+
+    document.addEventListener('keydown', onGlobalKey);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        schedulePing(0);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 시작
+  // ---------------------------------------------------------------------------
+
+  /** 시험과 점검에 쓰는 창구입니다. 화면 상태를 읽기만 합니다. */
+  window.PlantimgApp = {
+    getState: function () {
+      return {
+        currentId: state.currentId,
+        loading: Boolean(state.loadingId),
+        version: state.version,
+        status: state.info ? state.info.status : null,
+        analyzed: Boolean(state.result),
+        rows: state.result ? state.result.rows.length : 0,
+        selection: selectedLabels(),
+        definition: state.definition,
+        sort: {key: state.sort.key, dir: state.sort.dir},
+        images: state.images.length,
+        busy: Array.from(state.busy),
+        offline: state.offline,
+        hasViewer: Boolean(viewer),
+      };
+    },
+    /** viewer.js 가 만든 사진 보기(없으면 null). 시험에서 좌표를 물을 때 씁니다. */
+    getViewer: function () {
+      return viewer;
+    },
+  };
+
+  async function init() {
+    const meta = document.querySelector('meta[name="plantimg-token"]');
+    state.token = meta ? meta.getAttribute('content') || '' : '';
+    wire();
+    createViewer();
+    restoreTableHeight();
+    renderAll();
+    let st = null;
+    try {
+      st = await request('GET', '/api/state');
+    } catch (e) {
+      reportError('state', e);
+      schedulePing(PING_LOST_MS);
+      return;
+    }
+    applyState(st);
+    // 다시 뜬 프로그램에 붙어 새로 연 화면이면 목록이 비었다고 한 번 알립니다(검증 U-11).
+    let restarted = false;
+    try {
+      restarted = window.sessionStorage.getItem(RESTART_KEY) === '1';
+      window.sessionStorage.removeItem(RESTART_KEY);
+    } catch (e) {
+      restarted = false;
+    }
+    setRestarted(restarted && state.images.length === 0);
+    renderAll();
+    ping();
+    if (st.current && imageBrief(st.current)) {
+      // 새로 고침: 보던 사진과 결과를 서버 상태에서 되살립니다.
+      state.currentId = st.current;
+      setFileCursor(st.current);
+      await refreshCurrent();
+      renderAll();
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
