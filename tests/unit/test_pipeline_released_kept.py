@@ -35,6 +35,8 @@ OLD_ORDER = [
     "holes_between_objects", "holes_between_objects_px", "excluded_edge", "excluded_small",
     "absorbed_objects", "absorbed_px", "released_from_edge",
 ]
+# 2026-12-10 SG 2단계(까락·지경 제거)에서 'released_kept' 뒤, 맨 뒤에 더한 두 키(세기 0 이면 0).
+SG_THIN_KEYS = ["thin_removed_px", "thin_removed_pieces"]
 
 
 def ell(shape, cx, cy, a, b, deg=0.0):
@@ -84,7 +86,7 @@ def test_counts_맨_뒤에_released_kept_만_더했다():
     for res in (separate_objects(ring | inner, "종자"),
                 separate_objects(np.zeros((10, 10), dtype=bool), "종자"),
                 separate_objects(np.ones((5, 5), dtype=bool), "잎")):
-        assert list(res["counts"]) == OLD_ORDER + ["released_kept"]
+        assert list(res["counts"]) == OLD_ORDER + ["released_kept"] + SG_THIN_KEYS
         assert isinstance(res["counts"]["released_kept"], int)
 
 
@@ -94,7 +96,7 @@ def test_analyze_image_의_counts_에도_있다():
     rgb = np.zeros(ring.shape + (3,), dtype=np.uint8)
     rgb[ring | inner] = 200
     res = analyze_image(rgb, auto={"method": "manual", "value": 10.0})
-    assert list(res["counts"]) == OLD_ORDER + ["released_kept"]
+    assert list(res["counts"]) == OLD_ORDER + ["released_kept"] + SG_THIN_KEYS
     assert res["counts"]["released_from_edge"] == 1
     assert res["counts"]["released_kept"] == 1
     assert len(res["rows"]) == 1

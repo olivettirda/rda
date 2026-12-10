@@ -9,14 +9,16 @@
 - 'segmentation'  : 물체 분리 방식. Phase 4 는 자동 임계값만 씁니다(결정 P4-2).
                     {'kind': 'auto_threshold', 'default_method': 'otsu', 'methods': ['otsu', 'triangle', 'manual']}
 - 'settings'      : 엔진 기본값을 덮어쓸 값(pipeline.SETTING_KEYS 의 일부). 보통 빈 dict 입니다.
-엔진 기본값(붙은 물체 분리, 구멍 메우기, 가장자리 물체 제외, 최소 면적)은 RECIPE_DEFAULTS 에만 있습니다.
+                    까락·지경 제거의 'thin_iterations'(정수 0~15), 'thin_kernel'('rect'|'disk')는 읽을 때 값도 확인합니다
+                    (엔진과 같은 규칙. 2026-12-10 SG 2단계).
+엔진 기본값(붙은 물체 분리, 구멍 메우기, 가장자리 물체 제외, 최소 면적, 까락·지경 제거)은 RECIPE_DEFAULTS 에만 있습니다.
 두 곳에 값이 생기지 않게 레시피 파일에 다시 적지 않습니다.
 """
 
 import json
 import os
 
-from ..pipeline import RECIPE_DEFAULTS, SETTING_KEYS
+from ..pipeline import RECIPE_DEFAULTS, SETTING_KEYS, _check_thin_iterations, _check_thin_kernel
 
 __all__ = ["DEFINITIONS", "THRESHOLD_METHODS", "RECIPE_DIR", "RecipeError", "list_recipes", "load_recipe"]
 
@@ -95,6 +97,12 @@ def _check(data, path):
     if not isinstance(settings, dict) or any(k not in SETTING_KEYS for k in settings):
         raise RecipeError("레시피 파일 '%s'의 settings 키는 %s 가운데에서만 쓸 수 있습니다. 받은 값: %r"
                           % (path, list(SETTING_KEYS), settings))
+    for key, check in (("thin_iterations", _check_thin_iterations), ("thin_kernel", _check_thin_kernel)):
+        if key in settings:
+            try:
+                check(settings[key])
+            except ValueError as e:
+                raise RecipeError("레시피 파일 '%s'의 settings.%s 값이 맞지 않습니다. %s" % (path, key, e)) from None
     out["settings"] = dict(settings)
     out["segmentation"] = dict(seg, methods=list(methods))
     out["id"] = os.path.splitext(os.path.basename(path))[0]
