@@ -9,6 +9,8 @@
     개체별_결과.csv         시트 1과 같은 내용. utf-8-sig, 줄 끝 CRLF, 실수는 repr(다시 읽으면 같은 값).
     QA/<원본 이름>_QA.jpg   plantimg.qa.draw_qa(notice_area='below') + plantimg.api.write_image.
                             사용자가 뺀 물체는 라벨에서 지운 사본을 그리고, 점선 상자 + '5 뺌' 알약으로 표시합니다.
+                            기본 정의가 'SG' 이면(종자 레시피) 물체마다 SG 길이 선과 폭 선(sg_rows 의 SG_draw)을
+                            흰 선 + 양쪽 검은 선으로 그립니다(SG 4단계). 다른 정의이면 선이 없는 예전 그림입니다.
     분석조건.json           재현에 필요한 기록 전부(PHASE4_PLAN 8장 '분석조건.json에 넣는 것').
 
 SG 열(SG 3단계, 사용자 결정 2026-12-10 질문 B, 추천 2·4)
@@ -846,6 +848,11 @@ THIN_WIDTH_MM_ROW = "까락·지경 제거로 사라지는 폭(mm, 이 값 미�
 SG_COLUMNS_ROW = "SG 열(SmartGrain 논문 정의)"
 SG_COLUMNS_YES = "넣음(표 맨 끝 여섯 열: 길이_SG, 폭_SG, 장폭비_SG, 면적_SG, 둘레_SG, 원형도_SG)"
 SG_COLUMNS_NO = "넣지 않음(SG 값은 종자 레시피에서만 잽니다)"
+# 시트 3 공통 줄: 기본 정의가 'SG' 일 때만 둡니다(그때만 QA 그림에 계측 선을 그림. SG 4단계)
+QA_LINES_ROW = "QA 그림의 길이 선·폭 선"
+QA_LINES_NOTE = ("기본 정의가 SG 라서 QA 그림에 물체마다 SG 길이 선(윤곽 위 가장 먼 두 점)과 폭 선(길이 선에 수직인 "
+                 "가장 긴 단면)을 흰 선 + 양쪽 검은 선으로 그렸습니다(윤곽보다 가는 선). 사용자가 뺀 물체와 SG 값을 "
+                 "잴 수 없는 물체에는 선이 없습니다.")
 
 
 def _thin_rows(obj, counts):
@@ -885,6 +892,10 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
         (common, "기본 정의(열 순서)", definition),
         (common, "열 순서", COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG),
         (common, SG_COLUMNS_ROW, SG_COLUMNS_YES if sg else SG_COLUMNS_NO),
+    ]
+    if definition == SG_DEFINITION:
+        rows.append((common, QA_LINES_ROW, QA_LINES_NOTE))
+    rows += [
         (common, "내보낸 시각", exported_at),
         (common, "사진 수", len(items)),
         (common, "개체별 값 행 수", n_rows),
@@ -1000,8 +1011,30 @@ def _banner_lines(result):
     return out or None
 
 
+def _measure_lines(it, definition, gone):
+    """QA 그림에 그릴 계측 선(SG 4단계, 사용자 결정 2026-12-10 추천 7). 기본 정의가 'SG' 이고 SG 값이 있는 결과(종자
+    레시피)이면 {물체 번호: [길이 선, 폭 선]} 이고, 아니면 None(선을 그리지 않음. 예전과 같은 그림)입니다.
+
+    선은 sg_rows 의 'SG_draw'('L', 'W') 그대로입니다(OpenCV 방식 픽셀 좌표, 정수 = 픽셀 중심). 다시 재지 않습니다.
+    사용자가 뺀 물체(gone)와 잴 수 없어 'SG_draw' 가 None 인 물체는 선이 없습니다.
+    """
+    if definition != SG_DEFINITION or it.get("sg") is None:
+        return None
+    lines = {}
+    for k, row in it["sg"].items():
+        draw = row.get("SG_draw")
+        if k in gone or not isinstance(draw, dict):
+            continue
+        lines[int(k)] = [draw["L"], draw["W"]]
+    return lines
+
+
 def _qa_image(it, rgb, labels=None, in_place=False):
     """QA 그림 배열. 사용자가 뺀 물체는 그리지 않고 점선 상자 + 'N 뺌' 알약으로 그립니다.
+
+    it['definition'](export_results 가 넣는 기본 정의)이 'SG'(SG_DEFINITION)이고 SG 값이 있는 결과이면 물체마다 SG
+    길이 선과 폭 선을 그립니다(_measure_lines). 그 밖의 정의이거나 그 키가 없으면 draw_qa 를 예전과 같은 인자로 불러
+    계측 선이 없는 예전 그림과 픽셀까지 같습니다.
 
     labels 를 주지 않으면 _labels_of(it) 로 얻습니다.
     in_place 가 거짓이면 라벨 사본에서 뺀 물체를 지웁니다(받은 배열을 건드리지 않음).
@@ -1037,7 +1070,12 @@ def _qa_image(it, rgb, labels=None, in_place=False):
     flags = [o for o in result["objects"] if int(o["label"]) not in gone]
     excluded = list(result["excluded"]) + extra
     try:
-        return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below")
+        extra_args = {}                          # 계측 선이 없으면 draw_qa 를 예전과 같은 인자로 부릅니다
+        lines = _measure_lines(it, it.get("definition"), gone)
+        if lines is not None:
+            extra_args["measure_lines"] = lines
+        return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below",
+                       **extra_args)
     finally:
         for sub, where, k in erased:
             sub[where] = k
@@ -1260,6 +1298,7 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             rgb = _read_rgb(it)
             labels = _labels_of(it)              # labels_loader 이면 이 사진의 라벨만 지금 풉니다(V4-01)
             # 방금 푼 라벨은 사본을 만들지 않고 뺀 물체의 자리만 잠깐 지웠다가 되돌립니다(검증 P-05).
+            it["definition"] = definition        # QA 그림의 계측 선을 정합니다(기본 정의가 'SG' 일 때만 그림)
             qa = _qa_image(it, rgb, labels, in_place=it["labels"] is None)
             del rgb, labels
             written.append(current)

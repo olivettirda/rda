@@ -69,6 +69,20 @@
     - 주의 줄(banner): 줄마다 '주의'(NOTICE_LABEL, 600) + 이유(400). 노랑·주황을 쓰지 않습니다(DESIGN 2.2·6장).
     - 그라데이션·글자 그림자를 쓰지 않습니다. 채움은 모두 단색입니다(글자·알약 가장자리를 매끄럽게 하는 것만 있음).
     - 틸블루(선택한 물체·부분 영역 표시)는 화면용이라 QA 그림에는 쓰지 않습니다. 값은 plantimg.colors 에 있습니다.
+    - 계측 선(SG 4단계, 사용자 결정 2026-12-10 추천 7. draw_qa 의 measure_lines. 주지 않으면 그리지 않습니다):
+      물체마다 받은 선분(SG 방식의 길이 선과 폭 선, plantimg.sg 의 SG_draw 'L'·'W')을 흰 선 + 양쪽 검은 선으로
+      그립니다. 색은 윤곽과 같은 흰색(PHOTO_OUTLINE)과 검정(PHOTO_OUTLINE_OUTER)뿐이고 새 색이 없습니다(DESIGN 2.4
+      '계측 선' 행). 굵기는 그 물체 윤곽의 흰 선보다 가늡니다(_measure_line_widths): 계측 흰 선 = 2 × floor(윤곽 흰 선
+      / 4) + 1(홀수, 윤곽 흰 2·3 px → 1 px, 4~7 → 3, 8~11 → 5), 검은 선(한쪽) = max(1, floor(계측 흰 선 / 2)).
+      좌표는 SG_draw 그대로입니다(OpenCV 방식: 정수 = 픽셀 중심. 픽셀 (행 i, 열 j)의 중심이 (x = j, y = i)).
+      이 파일의 다른 연속 좌표(지시선·알약 자리. 픽셀 j 가 [j, j + 1))와는 반 픽셀 다르므로 섞지 않습니다. 계측 선은
+      픽셀 중심에서 선분까지의 거리로 칠합니다(흰 선: 거리 <= 흰 굵기 / 2, 검은 선: <= 흰 굵기 / 2 + 검은 굵기. 끝은
+      둥긂). 그래서 0.5 를 더하거나 내림하지 않고, 가로 선 y = 59.6 은 60 행에 칠합니다. cv2.line 의 굵은 선은 굵기가
+      홀수로 늘어 굵기를 정확히 맞출 수 없어 쓰지 않습니다(_outline_bands 와 같은 까닭).
+      그리는 자리는 물체 윤곽 아래입니다(윤곽보다 먼저). 길이 선의 끝은 윤곽 위 점(경계 픽셀의 중심)이라 윤곽의 흰
+      띠에 덮이고, 선은 윤곽 안쪽 가장자리에서 반대쪽 가장자리까지 보입니다. 선 끝이 윤곽 밖으로 튀어나와 실제보다
+      길어 보이지 않게 하려는 것입니다. 번호 알약은 그 위에 그립니다. 알약의 검정 60 % 바탕 밑으로 흰 선이 회색(102)
+      으로 비치는데, 흰 사진 위 알약과 같은 밝기라 글자 대비는 5.7:1 그대로입니다.
 
 안내를 쓰는 자리(draw_qa 의 notice_area)
     'below'(기본): 사진 아래에 흰 여백을 덧붙여 씁니다(DESIGN 1장 '흑백이 기본·상자보다 여백'). 사진은 한 픽셀도
@@ -210,6 +224,8 @@ __all__ = [
     "NOTICE_RULE_COLOR",
     "PILL_MOVE_MAX",
     "PILL_UNDER_MOVE_MAX",
+    "MEASURE_LINE_COLOR",
+    "MEASURE_HALO_COLOR",
     "qa_style",
     "draw_qa",
     "notice_plan",
@@ -331,6 +347,11 @@ _LEADER_CHUNK = 2048                # 그때 한 번에 셈하는 (알약 자리
 # 보이지 않으므로 알약을 상자 바로 밖에 늘어놓습니다. 이 값이 작으면 상자 둘레가 붐벼 글자를 11 px 까지 줄여야
 # 했습니다(7016 × 4960 물체 682 개 합성 장면: 2배 → 11 px 4개, 4배 → 0개).
 PILL_UNDER_MOVE_MAX = 4.0
+
+# 계측 선(SG 길이·폭 선, draw_qa 의 measure_lines)의 흰 선과 그 양쪽 검은 선. 윤곽과 같은 색이고 새 색이 아닙니다
+# (DESIGN 2.4 '계측 선' 행, 사용자 결정 2026-12-10 추천 7).
+MEASURE_LINE_COLOR = _colors.PHOTO_OUTLINE
+MEASURE_HALO_COLOR = _colors.PHOTO_OUTLINE_OUTER
 
 _FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 _PILL_HEIGHT = 1.25                 # 알약 높이 = 글자 크기 × 이 값
@@ -1937,6 +1958,111 @@ def _paint_points(img, points, color):
 
 
 # ---------------------------------------------------------------------------
+# 계측 선(SG 길이·폭 선. draw_qa 의 measure_lines, SG 4단계)
+# ---------------------------------------------------------------------------
+
+def _measure_line_widths(outline_white):
+    """계측 선의 (흰 선 굵기, 한쪽 검은 선 굵기) px. outline_white 는 그 물체 윤곽의 흰 선 굵기(px, 2 이상)입니다.
+
+    흰 선 = 2 × floor(윤곽 흰 선 / 4) + 1. 홀수라 픽셀 중심을 지나는 선의 양쪽에 같은 굵기로 놓이고, 윤곽 흰 선보다
+    언제나 가늡니다(윤곽 흰 2·3 px → 1, 4~7 → 3, 8~11 → 5, 18 → 9). 검은 선(흰 선 양쪽에 각각) = max(1, floor(흰 / 2)).
+    전체 굵기(흰 + 검 × 2)도 윤곽의 흰 선 + 바깥 검은 선보다 굵지 않습니다(윤곽 흰 2 px 일 때만 3 px 로 같음).
+    """
+    ow = max(2, int(outline_white))
+    white = 2 * (ow // 4) + 1
+    return white, max(1, white // 2)
+
+
+def _check_point(value, where):
+    """계측 선의 점 하나를 (x, y) 실수 튜플로 확인합니다. 유한한 실수 두 개가 아니면 ValueError."""
+    try:
+        pair = tuple(value)
+    except TypeError:
+        pair = ()
+    if len(pair) != 2 or any(isinstance(v, bool) or not isinstance(v, _numbers.Real) or not math.isfinite(float(v))
+                             for v in pair):
+        raise ValueError("measure_lines 의 점은 유한한 실수 두 개 (x, y) 여야 합니다(%s). 받은 값: %r" % (where, value))
+    return float(pair[0]), float(pair[1])
+
+
+def _check_measure_lines(measure_lines, present):
+    """measure_lines 를 확인해 [(번호, (x0, y0), (x1, y1))] 로 바꿉니다(번호 순서, 같은 번호 안에서는 받은 순서).
+
+    measure_lines : None 또는 {물체 번호: [선분, ...]}. 선분은 ((x0, y0), (x1, y1)) 이고 좌표는 OpenCV 방식(정수 = 픽셀
+                    중심, plantimg.sg 의 SG_draw 'L'·'W' 그대로)입니다. 번호는 라벨 영상에 있는 물체여야 합니다
+                    (present). 길이가 0 인 선분(두 점이 같음)은 점 하나로 그립니다.
+    """
+    if measure_lines is None:
+        return []
+    if not isinstance(measure_lines, dict):
+        raise ValueError("measure_lines 는 None 이나 {물체 번호: [((x0, y0), (x1, y1)), ...]} dict 여야 합니다. "
+                         "받은 것: %s" % (type(measure_lines).__name__,))
+    out = []
+    for k, segs in measure_lines.items():
+        if isinstance(k, bool) or not isinstance(k, _numbers.Integral) or int(k) < 1:
+            raise ValueError("measure_lines 의 열쇠는 1 이상의 물체 번호(정수)여야 합니다. 받은 값: %r" % (k,))
+        if int(k) not in present:
+            raise ValueError("measure_lines 의 물체 번호 %d 는 라벨 영상에 없습니다. 그리는 라벨 영상에 있는 물체의 "
+                             "선만 넣어 주십시오(뺀 물체는 넣지 않습니다)." % int(k))
+        if isinstance(segs, (str, bytes)) or not isinstance(segs, (list, tuple)):
+            raise ValueError("measure_lines[%d] 는 선분 목록이어야 합니다. 받은 것: %r" % (int(k), segs))
+        for j, seg in enumerate(segs):
+            where = "물체 %d 의 %d 번째 선분" % (int(k), j + 1)
+            try:
+                ends = tuple(seg)
+            except TypeError:
+                ends = ()
+            if len(ends) != 2:
+                raise ValueError("measure_lines 의 선분은 두 점 ((x0, y0), (x1, y1)) 이어야 합니다(%s). 받은 값: %r"
+                                 % (where, seg))
+            out.append((int(k), _check_point(ends[0], where), _check_point(ends[1], where)))
+    out.sort(key=lambda item: item[0])
+    return out
+
+
+def _capsule_mask(p0, p1, radius, x0, y0, x1, y1):
+    """창 [y0, y1) × [x0, x1) 의 픽셀 가운데 중심(x = 열, y = 행)에서 선분 p0-p1 까지 거리가 radius 이하인 것(bool).
+
+    좌표는 OpenCV 방식(정수 = 픽셀 중심)입니다. 선분 끝은 둥급니다(끝점에서의 거리). 부동소수 오차로 경계의 픽셀이
+    빠지지 않게 1e-9 를 더해 견줍니다.
+    """
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    xx = xx.astype(np.float64) - p0[0]
+    yy = yy.astype(np.float64) - p0[1]
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    l2 = dx * dx + dy * dy
+    if l2 > 0.0:
+        t = np.clip((xx * dx + yy * dy) / l2, 0.0, 1.0)
+        xx -= t * dx
+        yy -= t * dy
+    return xx * xx + yy * yy <= radius * radius + 1e-9
+
+
+def _draw_measure_lines(img, lines):
+    """계측 선을 그립니다. lines = [(번호, p0, p1, 흰 선, 검은 선)].
+
+    모든 선의 검은 띠를 먼저 칠하고 그다음 흰 선을 칠합니다. 그래서 길이 선과 폭 선이 만나는 곳에서 검은 띠가 다른
+    선의 흰 선을 끊지 않습니다(윤곽과 같은 방식). 선분마다 그 둘레의 작은 창에서만 계산합니다(큰 영상 메모리용).
+    """
+    height, width = img.shape[:2]
+    plans = []
+    for _, p0, p1, white, black in lines:
+        r_white = white / 2.0
+        r_full = r_white + black
+        x0 = max(0, int(math.floor(min(p0[0], p1[0]) - r_full)))
+        y0 = max(0, int(math.floor(min(p0[1], p1[1]) - r_full)))
+        x1 = min(width, int(math.floor(max(p0[0], p1[0]) + r_full)) + 1)
+        y1 = min(height, int(math.floor(max(p0[1], p1[1]) + r_full)) + 1)
+        if x0 >= x1 or y0 >= y1:
+            continue
+        plans.append((p0, p1, r_white, r_full, x0, y0, x1, y1))
+    for p0, p1, _, r_full, x0, y0, x1, y1 in plans:
+        img[y0:y1, x0:x1][_capsule_mask(p0, p1, r_full, x0, y0, x1, y1)] = MEASURE_HALO_COLOR
+    for p0, p1, r_white, _, x0, y0, x1, y1 in plans:
+        img[y0:y1, x0:x1][_capsule_mask(p0, p1, r_white, x0, y0, x1, y1)] = MEASURE_LINE_COLOR
+
+
+# ---------------------------------------------------------------------------
 # 색 범주 지도
 # ---------------------------------------------------------------------------
 
@@ -3016,7 +3142,7 @@ def _draw_text_halo(img, text, org, scale, thick, halo):
 
 def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_labels=None,
             category_names=None, category_colors=None, category_background=("배경",), alpha=1.0,
-            line_width=None, banner=None, notice_area="below", info=None):
+            line_width=None, banner=None, notice_area="below", info=None, measure_lines=None):
     """원본 위에 물체 분리 결과를 그린 QA 그림을 만듭니다(SPEC 11장 'QA/<원본 이름>_QA.jpg').
 
     그림 규칙은 docs/DESIGN.md 2.4 를 따릅니다(모듈 설명 참고). 색은 흰·검과 사진에서 찍은 표본색뿐이고,
@@ -3096,7 +3222,18 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    그리지 않은 알약 글 목록. 보통 빈 목록), 'pills_leader'(지시선을 그은 '?' 알약 수),
                    'suspect_shrunk'(글자를 번호 글자의 3/4 아래로 줄인 '?' 알약 수. 정말 자리가 없을 때만),
                    'leaders'([(글, (x0, y0, x1, y1), 흰 선 굵기, 바깥 검은 선 굵기)] 지시선. (x0, y0) 은 알약
-                   가장자리 쪽 시작, (x1, y1) 은 제 물체 안 끝. 정수 px).
+                   가장자리 쪽 시작, (x1, y1) 은 제 물체 안 끝. 정수 px),
+                   'measure_lines'([(물체 번호, ((x0, y0), (x1, y1)), 흰 선 굵기, 한쪽 검은 선 굵기)] 그린 계측 선.
+                   좌표는 받은 그대로(OpenCV 방식). measure_lines 를 주지 않으면 빈 목록).
+        measure_lines : 계측 선(SG 4단계, 사용자 결정 2026-12-10 추천 7). None(기본)이면 그리지 않고, 그림은 이 인자가
+                   생기기 전과 픽셀까지 같습니다. 주면 {물체 번호: [((x0, y0), (x1, y1)), ...]} 입니다. 보통 SG 방식의
+                   길이 선과 폭 선(plantimg.sg.measure_objects_sg 의 'SG_draw' 의 'L', 'W')을 그대로 넣습니다.
+                   좌표는 OpenCV 방식(정수 = 픽셀 중심, 픽셀 (행 i, 열 j)의 중심 = (j, i))이고 픽셀 단위입니다(mm 아님).
+                   번호는 labels 에 있는 물체여야 합니다(아니면 ValueError. 뺀 물체의 선은 넣지 않습니다). 좌표는
+                   유한한 실수여야 하고, 사진 밖으로 나간 부분은 잘라 그립니다. 빈 dict 이면 아무것도 그리지 않습니다.
+                   선은 흰 선 + 양쪽 검은 선(윤곽과 같은 흰·검, 새 색 없음)이고, 그 물체 윤곽의 흰 선보다 가늡니다
+                   (_measure_line_widths). 물체 윤곽 아래(윤곽보다 먼저)에 그리고, 알약은 그 위에 그립니다(모듈 설명
+                   '계측 선').
     알약 자리(번호·'!'·'?'·'테두리'·'작음', _place_labels)
         어떤 두 알약도 겹치지 않습니다(알약 사이 여유 max(1, 글자 크기 // 8) px). 물체 안 첫 자리가 다른 알약이나
         'overlay' 상자에 막히면, 물체 경계 상자 둘레에서 PILL_MOVE_MAX × 알약 높이 안의 가장 가까운 빈자리로
@@ -3105,7 +3242,8 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
         물체 안 첫 자리에 11 px(비어 있을 때만), 'overlay' 상자에 가린 물체는 상자 밖 가장 가까운 빈자리입니다. 끝까지 빈자리가 없으면 겹쳐 그리지 않고 그 알약을 빼고
         info['pills_unplaced'] 에 남깁니다.
 
-    그리는 순서: 범주 지도 → 뺀 물체 점선(검은 띠, 흰 칸) → 물체 윤곽(먼저 모든 물체의 검은 띠, 그다음 흰 선·
+    그리는 순서: 범주 지도 → 뺀 물체 점선(검은 띠, 흰 칸) → 계측 선(measure_lines 를 줄 때만. 모든 선의 검은 띠,
+    그다음 흰 선) → 물체 윤곽(먼저 모든 물체의 검은 띠, 그다음 흰 선·
     흰 칸. 이웃 물체의 검은 띠가 흰 선을 끊지 않게) → 'overlay' 상자 → 분리 의심 '?' 알약의 지시선(검은 띠, 그다음
     흰 선) → 뺀 물체 이유 알약 → 번호 알약 → 분리 의심 알약 → 'below' 여백. 윤곽은 물체의 바깥 경계에 걸치는 띠이고, 물체 안의 구멍 둘레는 그리지 않습니다.
 
@@ -3125,6 +3263,8 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                          % (type(info).__name__,))
     marks_by_label = _flags_by_label(flags)
     banner_lines = _check_banner(banner)
+    if measure_lines is not None and not isinstance(measure_lines, dict):
+        _check_measure_lines(measure_lines, ())         # 모양이 틀리면 그리기 전에 ValueError
 
     # 0) 범주 색(칠하기 전 원본에서 평균색을 셈)과 안내 배치. 'overlay' 상자 자리는 알약 자리를 정할 때 씁니다.
     legend = []
@@ -3207,6 +3347,22 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                 centre = (corner[0] + tw / 2.0, corner[1] + th / 2.0)
                 tags.append((tag, _pill_rect((height, width), tag, centre, tf), ebox))
 
+    # 2b) 계측 선(measure_lines 를 줄 때만): 흰 선 + 양쪽 검은 선. 굵기는 그 물체 윤곽의 흰 선보다 가늘게
+    #     (_measure_line_widths). 윤곽 아래에 그려 선 끝이 윤곽에 덮이게 합니다(선이 물체 밖으로 튀어나와 보이지 않게).
+    drawn_lines = []
+    if measure_lines is not None:
+        areas = {k: a for k, _, _, a in shapes}
+        segs = _check_measure_lines(measure_lines, areas)
+        for k, p0, p1 in segs:
+            if line_width is None:
+                k_in, k_out, _, _ = _object_line(style, areas[k])
+                ow = k_in + k_out
+            else:
+                ow = w_in + w_out
+            mw, mb = _measure_line_widths(ow)
+            drawn_lines.append((k, p0, p1, mw, mb))
+        _draw_measure_lines(out, drawn_lines)
+
     # 3) 물체 윤곽: 모든 검은 띠를 먼저 칠하고 그다음 흰 선(주의 물체는 흰 칸만)을 칠합니다.
     #    검은 선은 흰 선 바깥에만 있습니다(DESIGN 2.4 '흰 선 2 px + 바깥 검은 선 1 px').
     #    line_width 를 주지 않았으면 물체마다 그 물체의 지름으로 선을 더 가늘게 할 수 있습니다(_object_line).
@@ -3277,6 +3433,7 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
             "leaders": [(t, (int(math.floor(p0[0])), int(math.floor(p0[1])), int(math.floor(p1[0])),
                              int(math.floor(p1[1]))), int(wt), int(bk))
                         for t, p0, p1, wt, bk, _ in stats.get("leaders", [])],
+            "measure_lines": [(k, (p0, p1), int(mw), int(mb)) for k, p0, p1, mw, mb in drawn_lines],
         })
     return full
 

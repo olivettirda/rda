@@ -694,8 +694,27 @@ def read_image(path):
 # 쓰기
 # ---------------------------------------------------------------------------
 
-def _encode_params(cv_ext, jpeg_quality):
-    """형식별 cv2.imencode 설정입니다. 이 OpenCV 판에 없는 설정 이름은 건너뜁니다."""
+# write_image 의 dpi 로 받는 해상도의 범위(정수 dpi). OpenCV 가 TIFF 해상도 값을 정수로만 받습니다.
+_WRITE_DPI_MAX = 1000000
+
+
+def _check_write_dpi(dpi, cv_ext):
+    """write_image 의 dpi 를 확인해 정수로 돌려줍니다(None 이면 None). TIFF 가 아니면 ImageWriteError."""
+    if dpi is None:
+        return None
+    if isinstance(dpi, bool) or not isinstance(dpi, (int, np.integer)) or not 1 <= int(dpi) <= _WRITE_DPI_MAX:
+        raise ImageWriteError(
+            f"dpi 는 1~{_WRITE_DPI_MAX} 의 정수여야 합니다(받은 것: {dpi!r}). 600 dpi 이면 600 을 주십시오.")
+    if cv_ext != ".tif":
+        raise ImageWriteError(
+            "해상도(dpi)는 TIFF(.tif, .tiff)에만 적을 수 있습니다. 다른 형식이면 dpi 를 빼고 저장해 주십시오.")
+    if not all(hasattr(cv2, n) for n in ("IMWRITE_TIFF_RESUNIT", "IMWRITE_TIFF_XDPI", "IMWRITE_TIFF_YDPI")):
+        raise ImageWriteError("이 OpenCV 판은 TIFF 에 해상도를 적지 못합니다(IMWRITE_TIFF_XDPI 없음).")
+    return int(dpi)
+
+
+def _encode_params(cv_ext, jpeg_quality, dpi=None):
+    """형식별 cv2.imencode 설정입니다. 이 OpenCV 판에 없는 설정 이름은 건너뜁니다(dpi 는 _check_write_dpi 가 확인)."""
     params = []
     if cv_ext == ".jpg":
         params += [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)]
@@ -706,10 +725,13 @@ def _encode_params(cv_ext, jpeg_quality):
             params += [cv2.IMWRITE_TIFF_COMPRESSION, 5]  # 5 = LZW
         if hasattr(cv2, "IMWRITE_TIFF_ROWSPERSTRIP"):
             params += [cv2.IMWRITE_TIFF_ROWSPERSTRIP, _TIFF_ROWS_PER_STRIP]
+        if dpi is not None:
+            # 해상도 단위 2 = 인치(TIFF ResolutionUnit). XResolution·YResolution 에 dpi/1 로 적힙니다.
+            params += [cv2.IMWRITE_TIFF_RESUNIT, 2, cv2.IMWRITE_TIFF_XDPI, int(dpi), cv2.IMWRITE_TIFF_YDPI, int(dpi)]
     return params
 
 
-def write_image(path, rgb, *, jpeg_quality=JPEG_QUALITY_DEFAULT):
+def write_image(path, rgb, *, jpeg_quality=JPEG_QUALITY_DEFAULT, dpi=None):
     """(H, W, 3) uint8 RGB 배열을 영상 파일로 저장합니다. 형식은 확장자로 정합니다.
 
     한글·공백·괄호가 든 경로와 파일 이름에서 동작합니다.
@@ -727,13 +749,19 @@ def write_image(path, rgb, *, jpeg_quality=JPEG_QUALITY_DEFAULT):
           (결과는 항상 별도 결과 폴더에 씁니다).
         - 같은 폴더의 임시 파일(이름 끝 .part)에 다 쓴 뒤 이름을 바꿉니다. 쓰다가 실패해도
           반쯤 쓰인 파일이 목적 이름으로 남지 않습니다.
-        - 해상도(dpi) 정보는 파일에 적지 않습니다.
+        - 해상도(dpi) 정보는 dpi 를 주지 않으면(기본 None) 파일에 적지 않습니다(예전과 같은 파일).
+          dpi(1 이상의 정수)를 주면 TIFF 에 해상도 태그(ResolutionUnit = 인치, XResolution = YResolution = dpi)를
+          적습니다. plantimg.scale.read_dpi 로 다시 읽으면 (dpi, dpi) 입니다. TIFF 가 아닌 형식에 dpi 를 주면
+          ImageWriteError 입니다(OpenCV 가 PNG·JPEG·BMP 에는 해상도를 적지 못합니다). SG 4단계(2026-12-10)에서
+          대조용 도형 TIFF(tools/sg_shapes_tiff.py)를 600 dpi 로 쓰려고 더했습니다. 첫 두 인자(path, rgb)는
+          SPEC 8장 그대로입니다.
         - 받은 배열은 고치지 않습니다.
 
     예외
         ImageWriteError(ValueError)  모르는 확장자, numpy 배열이 아님, uint8 이 아님,
             모양이 (H, W, 3) 이 아님(회색조 2차원, 알파가 붙은 4채널 포함), 크기가 0,
-            JPEG 품질이 1~100 밖, 그 형식으로 묶지 못하는 크기(JPEG 은 한 변 65535 px 까지).
+            JPEG 품질이 1~100 밖, 그 형식으로 묶지 못하는 크기(JPEG 은 한 변 65535 px 까지),
+            dpi 가 1 이상의 정수가 아님(bool·실수 포함), TIFF 가 아닌 형식에 dpi.
         OSError  폴더를 만들지 못하거나 파일을 쓰지 못할 때(권한, 디스크 공간 등).
     """
     p = _path_str(path, "저장할 영상")
@@ -760,9 +788,10 @@ def write_image(path, rgb, *, jpeg_quality=JPEG_QUALITY_DEFAULT):
         raise ImageWriteError(f"같은 이름의 폴더가 있어 저장할 수 없습니다: {p}")
 
     cv_ext = _WRITE_EXTENSIONS[ext]
+    dpi = _check_write_dpi(dpi, cv_ext)
     bgr = cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2BGR)
     try:
-        ok, encoded = cv2.imencode(cv_ext, bgr, _encode_params(cv_ext, jpeg_quality))
+        ok, encoded = cv2.imencode(cv_ext, bgr, _encode_params(cv_ext, jpeg_quality, dpi))
     except cv2.error as e:
         raise ImageWriteError(
             f"영상을 {ext} 형식으로 묶지 못했습니다(크기 {rgb.shape[1]} x {rgb.shape[0]}): "
