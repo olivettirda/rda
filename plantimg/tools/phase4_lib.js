@@ -60,7 +60,7 @@ function findPython() {
   return process.platform === 'win32' ? 'python' : 'python3';
 }
 
-/** 합성 사진 셋을 만듭니다(tools/phase4_scenes.py). 돌려주는 값: 그 도구가 출력한 경로 모음 */
+/** 합성 사진 넷을 만듭니다(tools/phase4_scenes.py). 돌려주는 값: 그 도구가 출력한 경로 모음 */
 function makeScenes(python, base) {
   const run = spawnSync(python, [path.join(ROOT, 'tools', 'phase4_scenes.py'), base], {
     cwd: ROOT,
@@ -425,10 +425,20 @@ async function snapshot(page) {
       exportCount: text('export-file-count'),
       exportPath: text('export-folder-path'),
       revealShown: shown(byId('reveal-button')),
+      // status 는 서버가 준 상태, shown 은 목록에 보이는 상태입니다(보내지 않은 설정이 있으면 'stale'. 검증 R2-02).
+      // words 는 화면 낭독기가 읽는 글, mark 는 상태 기호의 클래스, remove 는 [목록에서 빼기] 버튼의 이름입니다(검증 U-09).
       files: Array.from(document.querySelectorAll('.file-item')).map((n) => ({
         id: n.dataset.imageId, name: n.querySelector('.file-name').textContent, status: n.dataset.status,
         current: n.getAttribute('aria-selected') === 'true',
+        shown: n.dataset.shownStatus || '', title: n.title,
+        words: (n.querySelector('.visually-hidden') || { textContent: '' }).textContent,
+        mark: (n.querySelector('.file-mark') || { className: '' }).className,
+        remove: (n.parentElement.querySelector('.file-remove') || { getAttribute: () => '' }).getAttribute('aria-label'),
       })),
+      // 도구 막대의 '주의 N'(넓은 창)과 [설정] 버튼의 글(좁은 창). 보이지 않으면 빈 글입니다(검증 D-03).
+      noticeCounter: text('notice-counter'),
+      settingsToggle: text('inspector-toggle'),
+      noticeTotal: document.body.dataset.notices || '',
       split: byId('split-toggle').getAttribute('aria-checked'),
       method: (document.querySelector('[id="method-control"] .seg[aria-checked="true"]') || { dataset: {} }).dataset.value || '',
     };
@@ -768,8 +778,9 @@ function auditInPage() {
     if (style.textShadow !== 'none') {
       textShadows.push(describe(node));
     }
-    if (node.matches('.value-item, .value-row, .pair')) {
+    if (node.matches('.value-item, .value-row, .pair, .notice-counter:not(:hover)')) {
       // 값 몇 개는 상자·칩에 넣지 않습니다(DESIGN 1장·6장): 바탕도 테두리도 없어야 합니다.
+      // 도구 막대의 '주의 N'도 글자만입니다(검증 D-03). 마우스를 올린 동안의 바탕색(옆의 축척 글과 같음)은 보지 않습니다.
       const edges = ['Top', 'Right', 'Bottom', 'Left']
         .some((side) => parseFloat(style['border' + side + 'Width']) > 0 && style['border' + side + 'Style'] !== 'none');
       if (alphaOf(style.backgroundColor) > 0 || edges || style.boxShadow !== 'none') {

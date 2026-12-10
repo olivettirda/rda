@@ -20,6 +20,15 @@
     <span class="chip-label" id="scale-chip-label">축척</span>
     <span class="chip-value" id="scale-chip-value"></span>
   </button>
+  <!-- '주의·알림' 칸에 지금 보이는 항목 수를 글자로만 알립니다(검증 D-03). 누르면 그 칸으로 갑니다.
+       창이 1100 px 보다 좁으면 이 글은 숨기고 [설정] 버튼이 '설정 · 주의 N'으로 바뀝니다 -->
+  <button type="button" class="notice-counter" id="notice-counter" title="주의·알림을 봅니다." hidden>
+    <span class="counter-part counter-error" id="notice-counter-error" hidden><span class="counter-label">오류</span>
+      <span id="notice-error-count"></span></span>
+    <span class="counter-dot" id="notice-counter-dot" aria-hidden="true" hidden>·</span>
+    <span class="counter-part" id="notice-counter-caution" hidden><span class="counter-label">주의</span>
+      <span id="notice-caution-count"></span></span>
+  </button>
   <span class="toolbar-space"></span>
   <button type="button" class="btn" id="undo-button" title="되돌리기" aria-keyshortcuts="Control+Z" disabled>
     <span class="icon icon-undo" aria-hidden="true"></span><span class="btn-text">되돌리기</span>
@@ -31,8 +40,10 @@
   <button type="button" class="btn btn-main" id="analyze-button" disabled>분석</button>
   <button type="button" class="btn btn-main" id="export-button" title="내보내기(Ctrl+S)"
           aria-keyshortcuts="Control+S" disabled>내보내기</button>
-  <button type="button" class="btn narrow-only" id="inspector-toggle" aria-expanded="false"
-          aria-controls="inspector-panel">설정</button>
+  <!-- 주의·알림이 있으면 뒤에 ' · 주의 N'이 붙습니다(검증 D-03). 오류가 있으면 그 대신 ' · 오류 N'만 보입니다(app.css) -->
+  <button type="button" class="btn narrow-only inspector-toggle" id="inspector-toggle" aria-expanded="false"
+          aria-controls="inspector-panel">설정<span class="toggle-part" id="toggle-error-part" hidden></span><span
+          class="toggle-part toggle-caution" id="toggle-caution-part" hidden></span></button>
   <div class="progress-bar" id="progress-bar" role="progressbar" aria-label="작업 진행" aria-valuemin="0"
        aria-valuemax="100" hidden>
     <div class="progress-fill" id="progress-fill"></div>
@@ -231,7 +242,7 @@
       <div class="value-row" id="summary-line"></div>
     </section>
 
-    <section class="insp-section" id="notice-section" aria-labelledby="notice-head" hidden>
+    <section class="insp-section" id="notice-section" aria-labelledby="notice-head" tabindex="-1" hidden>
       <h2 class="section-head" id="notice-head">주의·알림</h2>
       <div class="notice-list" id="notice-list" aria-live="polite"></div>
     </section>

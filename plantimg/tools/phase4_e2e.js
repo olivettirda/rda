@@ -4,7 +4,8 @@
    맞는지 틀린지는 파이썬 시험이 판단합니다.
 
    쓰는 법
-     NODE_PATH=$(npm root -g) node tools/phase4_e2e.js --config <설정.json> --report <보고.json>
+     NODE_PATH=$(npm root -g) node tools/phase4_e2e.js --config <설정.json> --report <보고.json> [--only <흐름 이름>]
+     --only 는 그 흐름만 돌립니다(쉼표로 여럿. 예: --only finish). 고치는 동안 한 흐름만 빨리 볼 때 씁니다.
    설정(JSON)
      main    {url}                첫째 서버: 마우스 흐름(열기 → 분석 → 연동 → 빼기 → 다시 분석 → 내보내기 → 축척 없음 → 분리 의심)
      second  {url, pid}           둘째 서버: 키보드만 쓰는 흐름, 잘못된 경로, 서버 끄기(pid 를 끕니다)
@@ -12,6 +13,12 @@
      batch   {url, folder, first, second}   (선택) 넷째 서버: 사진 두 장(folder 안의 first, second. 합성 사본)으로
                                   빠진 사진이 있는 내보내기, 두 장이 함께 바뀐 내보내기, 다시 읽은 뒤의 알림을 봅니다
                                   (넷째 흐름이 두 사본을 replace_with 로 덮어씁니다)
+     finish  {url, changing, replace_with, restore_with}
+                                  (선택) 다섯째 서버: 마무리 수정을 봅니다. 물체 0개의 안내(잡티만 있는 사진), 분석이 도는 동안의
+                                  Ctrl+S, 파일 목록의 '다시 분석 필요', 이어 내보내기가 실패했을 때의 잠깐 알림, 도구 막대의
+                                  '주의 N', [목록에서 빼기]와 다시 열기, 읽지 못한 파일을 뺐을 때의 오류 글(검증 V2-02),
+                                  분석 작업이 오류로 끝났을 때의 이어 내보내기(V2-03), 뺀 뒤 바뀐 사진을 다시 열었을 때의 알림(V2-06).
+                                  changing 은 합성 사본의 경로이고, 흐름이 이것을 replace_with 로, 그다음 restore_with 로 덮어씁니다
      restart {python, results, env, pid_file}   (선택) 둘째 서버를 끈 뒤 같은 주소에 다시 띄울 때 쓸 파이썬·결과 폴더·환경 변수.
                                   다시 띄운 서버의 pid 를 pid_file 에 적고, 흐름이 끝나면(실패해도) 그 서버를 끕니다
      changing, replace_with       바뀌는 사진(합성 사본)의 경로와, 그 자리에 덮어쓸 다른 합성 사진의 경로(셋째 흐름이 덮어씁니다)
@@ -26,10 +33,10 @@
      steps   {단계 이름: 그때 화면에서 읽은 것}   단계는 흐름 순서대로 적힙니다
              몇 단계에는 audit(DESIGN 8장의 잴 수 있는 것: 채운 버튼 수, 토큰 밖의 색, 글자 대비, 글꼴, 잘림)가 붙습니다
              hover 단계는 버튼마다 마우스를 올리고 눌러 본 값입니다(밝은 화면과 어두운 화면)
-     done    끝까지 간 흐름 이름('main', 'second', 'detail', 'batch')
+     done    끝까지 간 흐름 이름('main', 'second', 'detail', 'batch', 'finish')
      restarted  {pid, url, stopped}: 둘째 흐름이 다시 띄운 서버(설정에 restart 가 있을 때)
      error   멈춘 곳과 까닭(없으면 null)
-     watch   {main, second, detail, batch}: 콘솔 오류·경고, 실패한 요청, 서버 밖으로 나간 요청(tools/phase4_lib.js 의 Watch)
+     watch   {main, second, detail, batch, finish}: 콘솔 오류·경고, 실패한 요청, 서버 밖으로 나간 요청(tools/phase4_lib.js 의 Watch)
      seconds 걸린 시간 */
 'use strict';
 
@@ -905,6 +912,381 @@ async function batchFlow(flow, config) {
   report.done.push('batch');
 }
 
+// ---------------------------------------------------------------------------
+// 다섯째 서버: 마무리 수정(검증 R2-01·R2-02·R2-03, D-03·D-10, U-09)을 화면에서 봅니다
+// ---------------------------------------------------------------------------
+
+async function finishFlow(flow, config) {
+  const page = flow.page;
+  const report = flow.report;
+  const scenes = config.scenes;
+  const baseName = (p) => p.split(/[\\/]/).pop();
+  const seg = (group, value) => lib.sel(group) + ' .seg[data-value="' + value + '"]';
+  const fileRow = (name) => '.file-row:has(.file-name:text-is("' + name + '"))';
+  const errorOf = (source) => lib.sel('notice-list') + ' .notice.is-error[data-source="' + source + '"]';
+  const serverResult = () => page.evaluate(async () => {
+    const id = window.PlantimgApp.getState().currentId;
+    const response = await fetch('/api/images/' + encodeURIComponent(id) + '/result', { cache: 'no-store' });
+    return response.json();
+  });
+  const exportPosts = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/export') {
+      exportPosts.push(req.url());
+    }
+  });
+  /** 잠깐 알림, 화면 낭독기에 알린 글, 이어 내보내기 예약, 하는 일 */
+  const now = () => page.evaluate(() => {
+    const box = document.getElementById('toast-box');
+    const app = window.PlantimgApp.getState();
+    return { toast: box.hidden ? '' : box.textContent, live: document.getElementById('live-status').textContent,
+             exportAfter: app.exportAfter, busy: app.busy, analyzing: document.body.dataset.analyzing,
+             exportDisabled: document.getElementById('export-button').disabled };
+  });
+  /** '주의·알림' 칸이 인스펙터의 보이는 자리에 들어와 있는지와 초점 */
+  const noticePlace = () => page.evaluate(() => {
+    const section = document.getElementById('notice-section').getBoundingClientRect();
+    const panel = document.getElementById('inspector-panel').getBoundingClientRect();
+    return { focus: document.activeElement ? document.activeElement.id : '',
+             inView: section.top >= panel.top - 1 && section.top < panel.bottom - 1 && panel.width > 0
+               && panel.left < window.innerWidth,
+             expanded: document.getElementById('inspector-toggle').getAttribute('aria-expanded') };
+  });
+  const analyze = async () => {
+    await page.click(lib.sel('analyze-button'));
+    await lib.waitStatus(page, 'analyzed');
+    await flow.settle();
+  };
+
+  // (D-10) 잡티만 있는 사진: 찾은 조각이 모두 최소 면적보다 작아 지워지면, 0개 안내가 그 까닭과 할 일을 말합니다
+  await lib.openPage(page, config.finish.url);
+  await lib.pastePath(page, 'empty-path-input', scenes.specks);
+  await flow.waitPhoto(baseName(scenes.specks));
+  await analyze();
+  const speckResult = await serverResult();
+  await flow.record('specks_only', { counts: speckResult.counts, serverRows: speckResult.rows.length,
+                                     autoExcluded: speckResult.summary.auto_excluded });
+  // 수동 임계값으로 분석했을 때는 최소 면적과 임계값을 함께 권합니다
+  let version = await flow.version();
+  await page.click(seg('method-control', 'manual'));
+  await page.focus(lib.sel('manual-input'));
+  await page.keyboard.press('Enter');
+  await flow.waitNewVersion(version);
+  await lib.waitStatus(page, 'analyzed');
+  await flow.record('specks_manual', { settings: (await serverResult()).settings });
+  // 지운 조각이 없는 0개는 앞의 글 그대로입니다. 그런 사진을 따로 만들지 않고, 서버가 준 결과에서 지운 조각 수만
+  // 0 으로 바꿔 화면에 줍니다(화면이 그 수를 보고 글을 고르는지 봅니다).
+  const noSpecks = async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.counts.specks_removed = 0;
+    await route.fulfill({ response: response, json: json });
+  };
+  await page.route(/\/api\/images\/[^/]+\/result$/, noSpecks);
+  version = await flow.version();
+  await page.click(lib.sel('settings-reset-button'));
+  await flow.waitNewVersion(version);
+  await lib.waitStatus(page, 'analyzed');
+  await flow.record('none_default');
+  version = await flow.version();
+  await page.click(seg('method-control', 'manual'));
+  await page.focus(lib.sel('manual-input'));
+  await page.keyboard.press('Enter');
+  await flow.waitNewVersion(version);
+  await lib.waitStatus(page, 'analyzed');
+  await flow.record('none_manual');
+  await page.unroute(/\/api\/images\/[^/]+\/result$/, noSpecks);
+  // 지운 조각이 있어도 프로그램이 뺀 물체(테두리에 닿음 등)가 있으면 0개인 까닭이 최소 면적만은 아닙니다. 앞의 글
+  // 그대로입니다. 이것도 서버가 준 결과에서 '프로그램이 뺀 물체' 수만 바꿔 봅니다(지운 조각 수는 그대로 3).
+  const withExcluded = async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.summary.auto_excluded = 2;
+    await route.fulfill({ response: response, json: json });
+  };
+  await page.route(/\/api\/images\/[^/]+\/result$/, withExcluded);
+  version = await flow.version();
+  await page.click(lib.sel('settings-reset-button'));
+  await flow.waitNewVersion(version);
+  await lib.waitStatus(page, 'analyzed');
+  await flow.record('specks_with_excluded', { counts: (await serverResult()).counts });
+  await page.unroute(/\/api\/images\/[^/]+\/result$/, withExcluded);
+
+  // (U-09) 키보드로 [목록에서 빼기]: 목록에서 Tab 을 한 번 누르면 가리키는 사진의 X 버튼입니다. 보고 있지 않은 사진을 뺍니다.
+  await lib.pastePath(page, 'path-input', scenes.seed);
+  await flow.waitPhoto(baseName(scenes.seed));
+  await page.focus(lib.sel('file-list'));
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Tab');
+  const removeButton = await page.evaluate(() => {
+    const node = document.activeElement;
+    const style = getComputedStyle(node);
+    const icon = node.querySelector('.icon');
+    return { tag: node.tagName, cls: node.className, name: node.getAttribute('aria-label'), title: node.title,
+             opacity: style.opacity, type: node.getAttribute('type'),
+             icon: icon ? getComputedStyle(icon).maskImage || getComputedStyle(icon).webkitMaskImage : '',
+             tabStops: document.querySelectorAll('.file-remove[tabindex="0"]').length,
+             buttons: document.querySelectorAll('.file-remove').length };
+  });
+  removeButton.ring = await flow.focusRing();
+  await page.keyboard.press('Enter');
+  await flow.waitToastWith('목록에서 뺐습니다.');
+  await flow.record('removed_other', { button: removeButton });
+
+  // (R2-01) 분석이 도는 동안 Ctrl+S: 버리지 않고, 분석이 끝나면 이어서 한 번만 내보냅니다.
+  // 분석이 너무 빨리 끝나 그 사이를 놓치지 않게, 작업 상태를 묻는 요청의 답만 0.7초 늦춥니다.
+  const slow = async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.continue();
+  };
+  await flow.waitToastGone();
+  await page.route(/\/api\/jobs\//, slow);
+  await page.click(lib.sel('analyze-button'));
+  await page.waitForFunction(() => document.body.dataset.analyzing === 'true', null, { timeout: lib.WAIT_MS });
+  await page.keyboard.press('Control+s');
+  const during = await now();
+  await page.keyboard.press('Control+s');              // 한 번 더 눌러도 내보내기는 한 번입니다
+  await flow.waitToastWith('내보냈습니다.');
+  await page.unroute(/\/api\/jobs\//, slow);
+  await flow.record('export_running', { during: during, exportPosts: exportPosts.length });
+
+  // (R2-02) 보내지 않은 설정이 있는 사진은 파일 목록에서도 '다시 분석 필요'(↻)로 보입니다. 그 값으로 분석하면 풀립니다.
+  await page.click(seg('method-control', 'manual'));
+  await flow.record('unsent_list');
+  version = await flow.version();
+  await page.focus(lib.sel('manual-input'));
+  await page.keyboard.press('Enter');
+  await flow.waitNewVersion(version);
+  await lib.waitStatus(page, 'analyzed');
+  await flow.record('unsent_sent');
+  version = await flow.version();
+  await page.click(lib.sel('settings-reset-button'));
+  await flow.waitNewVersion(version);
+  await lib.waitStatus(page, 'analyzed');
+
+  // (R2-03) 이어 내보내기 앞의 다시 분석이 실패하면(최소 면적 -1), '…끝나면 이어서 내보냅니다.'라던 잠깐 알림을
+  // 바로 거둡니다. 알림이 스스로 사라지는 3초를 기다리지 않고 봅니다.
+  await flow.waitToastGone();
+  flow.watch.expect(400, 'POST', /\/analyze$/);
+  await page.focus(lib.sel('min-area-input'));
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('-1');
+  const pressedAt = Date.now();
+  await page.keyboard.press('Control+s');
+  await page.waitForSelector(errorOf('export-chain'), { timeout: lib.WAIT_MS });
+  const failed = await now();
+  failed.ms = Date.now() - pressedAt;
+  await flow.record('chain_failed', { first: failed, exportPosts: exportPosts.length });
+  version = await flow.version();
+  await page.click(lib.sel('settings-reset-button'));
+  await flow.waitNewVersion(version);
+  await lib.waitStatus(page, 'analyzed');
+
+  // (D-03) 도구 막대의 '주의 N': 분리 의심 사진(주의 하나) → 오류 하나를 더함 → 키보드로 눌러 그 칸으로 감
+  await lib.pastePath(page, 'path-input', scenes.suspect);
+  await flow.waitPhoto(baseName(scenes.suspect));
+  await page.click(lib.sel('split-toggle'));
+  await analyze();
+  await flow.record('counter_caution', null, true);
+  await page.click(seg('method-control', 'manual'));
+  await page.keyboard.press('Control+s');
+  await page.waitForSelector(errorOf('export-unsent'), { timeout: lib.WAIT_MS });
+  await page.mouse.move(2, 2);
+  await flow.record('counter_both', { exportPosts: exportPosts.length }, true);
+  await page.evaluate(() => {
+    document.getElementById('inspector-panel').scrollTop = 0;
+  });
+  await page.focus(lib.sel('scale-chip'));
+  await page.keyboard.press('Tab');                    // 축척 글 다음 Tab 자리가 '주의 N'입니다
+  const counterRing = await flow.focusRing();
+  // 글자색은 화면이 tokens.css 에서 푼 값과 견줍니다(이 파일에 색 값을 적지 않습니다)
+  const counterStyle = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    document.body.append(probe);
+    const token = (name) => {
+      probe.style.color = 'var(' + name + ')';
+      return getComputedStyle(probe).color;
+    };
+    const colourOf = (id) => getComputedStyle(document.getElementById(id)).color;
+    const out = {
+      tag: document.getElementById('notice-counter').tagName,
+      errorIsDanger: colourOf('notice-counter-error') === token('--danger'),
+      cautionIsText: colourOf('notice-counter-caution') === token('--text'),
+      labelWeight: getComputedStyle(document.querySelector('[id="notice-counter-caution"] .counter-label')).fontWeight,
+      toolbarIsWhite: getComputedStyle(document.querySelector('.toolbar')).backgroundColor === token('--bg'),
+    };
+    probe.remove();
+    return out;
+  });
+  await page.keyboard.press('Enter');
+  const jumped = await noticePlace();
+  report.steps.counter_jump = { ring: counterRing, style: counterStyle, place: jumped };
+
+  // 좁은 창(1099 px): '주의 N'은 [설정] 버튼에 붙습니다. 오류가 있으면 '설정 · 오류 N', 오류 글을 닫으면 '설정 · 주의 N'
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 1099, height: size.height });
+  await flow.settle();
+  await flow.record('counter_narrow', null, true);
+  await page.click(lib.sel('inspector-toggle'));
+  const opened = await noticePlace();
+  await page.click(errorOf('export-unsent') + ' .notice-close');
+  await flow.record('counter_narrow_caution', { opened: opened });
+  await page.keyboard.press('Escape');
+  // 더 좁은 창(760, 600 px)에서도, 아주 좁은 창(420·400·380 px, 검증 V2-05)에서도 도구 막대와 쪽이 창 밖으로 넘치지 않습니다
+  const widths = {};
+  for (const width of [760, 600, 420, 400, 380]) {
+    await page.setViewportSize({ width: width, height: 800 });
+    await flow.settle();
+    widths[width] = await page.evaluate(() => {
+      const bar = document.querySelector('.toolbar');
+      const toggle = document.getElementById('inspector-toggle');
+      // (RC2-01) 축척 글 칸이 줄어도 '축척' 글이 칸 밖으로 나와 되돌리기 버튼 밑으로 들어가지 않습니다.
+      // 칸 밖으로 나온 글은 칸이 자르므로(overflow) 보이는 오른쪽 끝은 칸의 오른쪽 끝입니다.
+      const chip = document.getElementById('scale-chip');
+      const label = document.getElementById('scale-chip-label');
+      const undo = document.getElementById('undo-button');
+      const box = (node) => node.getBoundingClientRect();
+      const visibleRight = getComputedStyle(chip).overflowX === 'hidden'
+        ? Math.min(box(label).right, box(chip).right) : box(label).right;
+      return { toolbar: [bar.scrollWidth, bar.clientWidth],
+               page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+               toggle: toggle.innerText.replace(/\s+/g, ' ').trim(),
+               toggleFits: toggle.scrollWidth <= toggle.clientWidth + 1,
+               chipOverflow: getComputedStyle(chip).overflowX,
+               labelRight: Math.round(visibleRight * 10) / 10, undoLeft: Math.round(box(undo).left * 10) / 10,
+               labelCut: Math.round((box(label).right - box(chip).right) * 10) / 10 };
+    });
+  }
+  report.steps.counter_widths = widths;
+  await page.setViewportSize(size);
+  await flow.settle();
+  version = await flow.version();
+  await page.click(lib.sel('settings-reset-button'));
+  await flow.waitNewVersion(version);
+  await lib.waitStatus(page, 'analyzed');
+  // 주의·알림이 없으면 [설정] 버튼의 글은 '설정'뿐입니다(넓은 창에서는 버튼이 숨어 있어 글만 읽습니다)
+  await flow.record('counter_gone', {
+    toggleRaw: await page.evaluate(() => document.getElementById('inspector-toggle').textContent),
+  });
+
+  // (U-09) 축척 없는 사진을 열어 분석하고 물체 하나를 뺍니다. mm 사진과 함께라 내보내기가 막힙니다.
+  await lib.pastePath(page, 'path-input', scenes.noscale);
+  await flow.waitPhoto(baseName(scenes.noscale));
+  await analyze();
+  version = await flow.version();
+  await page.click(lib.sel('object-row-5'));
+  await page.keyboard.press('Delete');
+  await flow.waitNewVersion(version);
+  await flow.waitToastGone();
+  await page.click(lib.sel('export-button'));
+  await page.waitForSelector(errorOf('export'), { timeout: lib.WAIT_MS });
+  await flow.record('remove_blocked', { exportPosts: exportPosts.length });
+  // 그 사진을 목록에서 뺍니다(마우스): X 는 올려야 보입니다. 지금 보는 사진을 뺐으므로 다음 사진으로 옮겨 갑니다.
+  const row = fileRow(baseName(scenes.noscale));
+  const opacityOf = () => page.locator(row + ' .file-remove').evaluate((node) => getComputedStyle(node).opacity);
+  await page.mouse.move(700, 20);
+  const opacity = { away: await opacityOf() };
+  await page.hover(row + ' .file-item');
+  opacity.over = await opacityOf();
+  await page.click(row + ' .file-remove');
+  await flow.waitToastWith('목록에서 뺐습니다.');
+  await flow.waitPhoto(baseName(scenes.suspect));
+  await flow.record('removed', { opacity: opacity });
+  // 빼고 나면 내보내기가 풀립니다
+  await page.click(lib.sel('export-button'));
+  await flow.waitToastWith('내보냈습니다.');
+  await flow.record('removed_export', { exportPosts: exportPosts.length });
+  // 같은 경로를 다시 열면 분석과 뺀 물체가 돌아옵니다. 되돌리기 기록도 그대로입니다(Ctrl+Z 로 뺀 물체가 돌아옴).
+  await flow.waitToastGone();
+  await lib.pastePath(page, 'path-input', scenes.noscale);
+  await flow.waitToastWith('다시 열었습니다.');
+  const backToast = await page.evaluate(() => document.getElementById('toast-box').textContent);
+  await flow.waitPhoto(baseName(scenes.noscale));
+  await flow.record('restored', { backToast: backToast });
+  version = await flow.version();
+  await page.click(lib.sel('object-row-1'));
+  await page.keyboard.press('Control+z');
+  await flow.waitNewVersion(version);
+  await flow.record('restored_undo');
+
+  // (V2-02) 읽지 못한 파일을 고르면 그 파일의 읽기 오류가 보이고 도구 막대에 '오류 1'이 붙습니다. 그 파일을 목록에서
+  // 빼면 오류 글과 '오류 N'도 함께 사라집니다(읽기에 실패한 사진은 지금 보는 사진이 아닙니다).
+  await flow.waitToastGone();
+  await lib.pastePath(page, 'path-input', config.broken);
+  await page.waitForSelector(errorOf('load'), { timeout: lib.WAIT_MS });
+  const brokenRow = fileRow(baseName(config.broken));
+  // (V2-04) 읽지 못한 줄에 마우스를 올리면 상태 기호(읽지 못함)와 [목록에서 빼기] 버튼이 함께 보입니다. 둘의 그림이 달라야 합니다.
+  await page.hover(brokenRow + ' .file-item');
+  const marks = await page.locator(brokenRow).evaluate((node) => {
+    const mask = (el) => (el ? getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage : null);
+    const mark = node.querySelector('.file-mark');
+    const button = node.querySelector('.file-remove');
+    return { markClass: mark ? mark.className : null, markMask: mask(mark),
+             removeMask: mask(button ? button.querySelector('.icon') : null),
+             removeOpacity: button ? getComputedStyle(button).opacity : null };
+  });
+  await flow.record('broken_failed', { marks: marks });
+  await page.click(brokenRow + ' .file-remove');
+  await flow.waitToastWith('목록에서 뺐습니다.');
+  await flow.record('broken_removed');
+
+  // (V2-03) 분석이 도는 동안 Ctrl+S 를 눌렀는데 그 분석 작업이 오류로 끝나는 길: 사본을 읽은 뒤 원본을 다른 합성 사진으로
+  // 덮어쓰고 분석합니다. 서버의 분석 작업은 '연 뒤에 바뀜'으로 끝나고, 화면은 내보내지 않고 그만둔 까닭을 알립니다.
+  // 앞의 (R2-03)은 분석 '요청'이 400 으로 거절되는 길이고, 이것은 받아들여진 분석 '작업'이 오류로 끝나는 길입니다.
+  const copy = config.finish.changing;
+  await lib.pastePath(page, 'path-input', copy);
+  await flow.waitPhoto(baseName(copy));
+  await flow.waitToastGone();
+  fs.copyFileSync(config.finish.replace_with, copy);
+  await page.route(/\/api\/jobs\//, slow);
+  await page.click(lib.sel('analyze-button'));
+  await page.waitForFunction(() => document.body.dataset.analyzing === 'true', null, { timeout: lib.WAIT_MS });
+  await page.keyboard.press('Control+s');
+  const runningAt = Date.now();
+  const duringFail = await now();
+  await page.waitForSelector(errorOf('analyze'), { timeout: lib.WAIT_MS });
+  const jobFailed = await now();
+  jobFailed.ms = Date.now() - runningAt;
+  await page.unroute(/\/api\/jobs\//, slow);
+  await flow.record('running_failed', { during: duringFail, first: jobFailed, exportPosts: exportPosts.length });
+  // 알림의 [다시 읽기]로 바뀐 사진을 읽고 분석합니다(축척 없는 합성 사진이라 px 입니다)
+  await page.focus(errorOf('analyze') + ' .notice-action button');
+  await page.keyboard.press('Enter');
+  await lib.waitStatus(page, 'ready');
+  await analyze();
+  await flow.record('copy_analyzed', { exportPosts: exportPosts.length });
+
+  // (V2-06) 분석한 사진을 목록에서 빼고, 원본을 또 다른 합성 사진으로 덮어쓴 뒤 같은 경로를 다시 엽니다. 서버는 그 번호로
+  // 되살리지만 읽을 때 바뀐 것을 알아채 앞 분석을 지웁니다. 화면은 '되살렸습니다'가 아니라 '새로 읽었습니다'를 알립니다.
+  // 잠깐 알림과 화면 낭독기 글은 바뀔 때마다 모두 적습니다(곧 다른 글로 바뀌어도 놓치지 않게).
+  const copyRow = fileRow(baseName(copy));
+  await page.hover(copyRow + ' .file-item');
+  await page.click(copyRow + ' .file-remove');
+  await flow.waitToastWith('목록에서 뺐습니다.');
+  await flow.settle();
+  await flow.waitToastGone();
+  fs.copyFileSync(config.finish.restore_with, copy);
+  await page.evaluate(() => {
+    const box = document.getElementById('toast-box');
+    const live = document.getElementById('live-status');
+    window.plantimgSeen = { toasts: [], lives: [] };
+    const seen = window.plantimgSeen;
+    const add = (list, text) => {
+      if (text && list[list.length - 1] !== text) {
+        list.push(text);
+      }
+    };
+    new MutationObserver(() => add(seen.toasts, box.hidden ? '' : box.textContent))
+      .observe(box, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(() => add(seen.lives, live.textContent))
+      .observe(live, { childList: true, characterData: true, subtree: true });
+  });
+  await lib.pastePath(page, 'path-input', copy);
+  await flow.waitPhoto(baseName(copy));
+  await flow.record('reopened_changed', { seen: await page.evaluate(() => window.plantimgSeen) });
+  report.done.push('finish');
+}
+
 async function main() {
   const config = readConfig();
   const playwright = lib.loadPlaywright();
@@ -931,7 +1313,14 @@ async function main() {
     if (config.batch) {
       plans.push(['batch', config.batch, batchFlow]);
     }
+    if (config.finish) {
+      plans.push(['finish', config.finish, finishFlow]);
+    }
+    const only = typeof args.only === 'string' ? args.only.split(',').map((text) => text.trim()) : null;
     for (const [name, server, run] of plans) {
+      if (only && only.indexOf(name) < 0) {
+        continue;
+      }
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1,
                                                  locale: 'ko-KR', colorScheme: 'light' });
       const page = await context.newPage();
