@@ -415,6 +415,42 @@ def errors(snap):
     return [n for n in snap["notices"] if n["error"]]
 
 
+# 흐름 도구가 적은 알림 글 기록(tools/phase4_e2e.js 의 Flow.watchTexts. 2026-12-10). 행동 직후에 화면을 한 번만 읽으면
+# CPU 가 바쁜 PC 에서는 그 사이에 다음 글(분석 진행 등)로 바뀌어 처음 알린 글을 놓쳤습니다. 그래서 잠깐 알림과 화면
+# 낭독기 글이 바뀔 때마다, 키를 누를 때마다 그때의 화면을 적은 기록의 차례로 봅니다. 한 번의 일에서 함께 바뀐 두 칸은
+# 한 항목에 같이 적힙니다. 't' 는 화면 시계(ms)입니다.
+TOAST_SECONDS_MS = 3000          # 잠깐 알림이 스스로 사라지는 시간(docs/DESIGN.md 6장, app.js 의 TOAST_MS)
+
+
+def texts_after(s, key):
+    """그 단계의 기록에서 key 를 처음 누른 항목(누를 때의 화면)과 그 뒤의 글 항목 목록."""
+    log = s["texts"]
+    at = next((i for i, e in enumerate(log) if e["key"] == key), None)
+    assert at is not None, "기록에 %s 를 누른 것이 없습니다: %s" % (key, json.dumps(log, ensure_ascii=False))
+    return log[at], [e for e in log[at + 1:] if e["key"] == ""]
+
+
+def first_change(pressed, after, field):
+    """누른 뒤 그 칸('toast' 또는 'live')의 글이 처음 바뀐 항목."""
+    for e in after:
+        if e[field] != pressed[field]:
+            return e
+    pytest.fail("누른 뒤 %s 글이 바뀌지 않았습니다: %s" % (field, json.dumps(after, ensure_ascii=False)))
+
+
+def first_with_live(after, text):
+    """화면 낭독기 글이 처음 text 가 된 항목과 그 바로 앞 글 항목(없으면 None)."""
+    for i, e in enumerate(after):
+        if e["live"] == text:
+            return e, (after[i - 1] if i > 0 else None)
+    pytest.fail("화면 낭독기에 '%s' 를 알리지 않았습니다: %s" % (text, json.dumps(after, ensure_ascii=False)))
+
+
+def first_exporting(after):
+    """내보내기를 시작한 뒤의 첫 글 항목(하는 일에 'export' 가 있음. 내보내기 진행 글과 '내보냈습니다' 글이 여기부터)."""
+    return next((e for e in after if "export" in e["busy"]), None)
+
+
 def shown(value, digits):
     """화면 표가 보이는 글: 값을 소수 digits 자리로 줄입니다(정확한 값에서 반올림, 반은 올림. JS 의 toFixed 와 같습니다)."""
     step_ = decimal.Decimal(1).scaleb(-digits)
@@ -1146,9 +1182,17 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     """R1-02: 최소 면적을 0.5 로 고치고 바로(값을 보내기까지 기다리는 0.5초 안에) Ctrl+S 를 누릅니다.
     무슨 일을 하는지 바로 알리고, 고친 값으로 다시 분석한 뒤 이어서 내보냅니다. 내보낸 표는 고친 값으로 잰 것입니다."""
     s = step(run, "export_typed")
-    first = s["first"]
+    # 누른 뒤 처음 나온 알림 글(누른 직후 한 번 읽은 값이 아니라 바뀔 때마다 적은 기록에서 봅니다. 2026-12-10)
+    pressed, after = texts_after(s, "Control+s")
+    assert pressed["analyzing"] != "true" and "analyze-request" not in pressed["busy"], \
+        "누른 때는 고친 값을 아직 보내지 않았습니다(값을 보내기까지 기다리는 0.5초 안): %s" % pressed
+    toast, live = first_change(pressed, after, "toast"), first_change(pressed, after, "live")
+    first = {"toast": toast["toast"], "live": live["live"], "busy": live["busy"]}
     assert first["toast"] == EXPORT_AFTER_ANALYSIS and first["live"] == EXPORT_AFTER_ANALYSIS
+    assert toast["n"] == live["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     assert "export" not in first["busy"], "먼저 다시 분석합니다(내보내기는 아직 시작하지 않았습니다)"
+    exporting = first_exporting(after)
+    assert exporting is not None and exporting["n"] > live["n"], "내보내기 진행 글보다 먼저 알립니다"
     assert s["given"] == {"min_area_mm2": 0.5} and s["minAreaValue"] == "0.5"
     again = analyze_image(engine["rgb"], auto=True, mm_per_px=engine["mm"], recipe="종자",
                           settings={"min_area_mm2": 0.5})
@@ -1156,6 +1200,8 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     assert s["rows"] == n == s["rowCount"]
     assert s["exportPosts"] == 1, "내보내기는 한 번만 나갑니다"
     assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다." % n
+    done, _ = first_with_live(after, s["toast"])
+    assert done["toast"] == s["toast"] and done["n"] >= exporting["n"], "다 내보낸 뒤에 '내보냈습니다'를 알립니다"
     assert s["exportCount"] == "사진 1장 · 물체 %d개 · 파일 5개" % n and errors(s) == []
     folder = s["exportPath"]
     assert os.path.dirname(folder) == run["results_detail"]
@@ -1183,7 +1229,12 @@ def test_내보내는_동안에는_편집을_받지_않고_CtrlS_로_내보낸�
     """P-03·U-12: 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내는 동안 Delete 를 누릅니다.
     빼기는 받지 않고 까닭을 알립니다. 내보낸 표에는 5번이 그대로 있습니다."""
     s = step(run, "export_lock")
-    during = s["during"]
+    # Delete 를 받지 않는다는 알림은 바뀔 때마다 적은 기록에서 봅니다(2026-12-10)
+    pressed, after = texts_after(s, "Delete")
+    assert "export" in pressed["busy"], "내보내는 동안 Delete 를 눌렀습니다: %s" % pressed
+    refused = first_change(pressed, after, "toast")
+    assert refused["live"] == EXPORT_BUSY and "export" in refused["busy"]
+    during = dict(s["during"], toast=refused["toast"])
     assert "export" in during["busy"]
     for name in ("analyze-button", "export-button", "undo-button", "exclude-button", "split-toggle", "min-area-input",
                  "dpi-input", "settings-reset-button"):
@@ -1400,11 +1451,17 @@ def test_분석이_도는_동안_CtrlS_를_누르면_끝난_뒤_한_번_내보�
     """R2-01: 처음 하는 분석이 도는 동안 Ctrl+S 를 두 번 눌렀습니다. 버리지 않고 일어날 일을 한 문장으로 알리고,
     분석이 끝나면 이어서 한 번만 내보냅니다. 처음 분석이므로 '고친 값으로'라고 하지 않습니다."""
     s = step(run, "export_running")
-    during = s["during"]
+    # 누른 뒤 처음 나온 알림 글(바뀔 때마다 적은 기록에서 봅니다. 그 사이에 분석 진행 글로 바뀔 수 있음. 2026-12-10)
+    pressed, after = texts_after(s, "Control+s")
+    assert pressed["analyzing"] == "true", "분석이 도는 동안 누른 것입니다"
+    during = first_change(pressed, after, "toast")
+    assert first_change(pressed, after, "live")["n"] == during["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     assert during["analyzing"] == "true" and during["exportDisabled"] is True, "분석이 도는 동안 누른 것입니다"
     assert during["toast"] == EXPORT_AFTER_RUNNING == during["live"]
     assert "고친 값" not in during["toast"]
     assert during["exportAfter"] is True and "export" not in during["busy"], "내보내기는 아직 시작하지 않았습니다"
+    exporting = first_exporting(after)
+    assert exporting is not None and exporting["n"] > during["n"], "내보내기 진행 글보다 먼저 알립니다"
     n = len(engine["otsu"]["rows"])
     assert s["exportPosts"] == 1, "두 번 눌러도 내보내기는 한 번입니다"
     assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다." % n and s["rowCount"] == n
@@ -1436,8 +1493,17 @@ def test_이어_내보내기가_실패하면_잠깐_알림을_바로_거둔다(r
     """R2-03: 최소 면적을 -1 로 고치고 바로 Ctrl+S 를 눌렀습니다. 다시 분석이 400 으로 실패하면 '…끝나면 이어서
     내보냅니다.'라던 잠깐 알림은 스스로 사라지는 3초를 기다리지 않고 바로 보이지 않습니다."""
     s = step(run, "chain_failed")
-    first = s["first"]
-    assert first["ms"] < 2500, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
+    # 알림 글은 바뀔 때마다 적은 기록에서 봅니다(2026-12-10). 실패를 알린 항목에서 잠깐 알림이 없고, 바로 앞 항목까지는
+    # 그 알림이 보였으면 실패를 알린 그 일에서 거둔 것입니다(3초 타이머는 따로 일어나 따로 적힙니다). 걸린 시간은
+    # 부하에 흔들리지 않게 화면 시계로 잽니다.
+    pressed, after = texts_after(s, "Control+s")
+    shown = first_change(pressed, after, "toast")
+    assert shown["toast"] == EXPORT_AFTER_ANALYSIS == shown["live"], "먼저 다시 분석한다고 알렸습니다"
+    failed, previous = first_with_live(after, EXPORT_CHAIN_FAILED)
+    first = dict(failed, ms=failed["t"] - shown["t"])
+    assert first["ms"] < TOAST_SECONDS_MS, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
+    assert previous is not None and previous["toast"] == EXPORT_AFTER_ANALYSIS, \
+        "실패를 알리기 바로 앞까지 알림이 보였습니다(스스로 사라진 것이 아님): %s" % previous
     assert first["toast"] == "", "잠깐 알림이 보이지 않습니다"
     assert first["live"] == EXPORT_CHAIN_FAILED and first["exportAfter"] is False
     assert [n["source"] for n in errors(s)] == ["analyze", "export-chain"]
@@ -1593,11 +1659,18 @@ def test_분석_작업이_오류로_끝나면_이어_내보내기를_그만두�
     뒤에 바뀌어 작업이 오류로 끝납니다. 이어서 내보내지 않고, '…끝나면 이어서 내보냅니다.' 잠깐 알림을 바로 거두고,
     내보내지 않았다는 오류 글을 보입니다(R2-01 의 실패 길. R2-03 은 분석 '요청'이 400 인 길입니다)."""
     s = step(run, "running_failed")
-    during = s["during"]
+    # 알림 글은 바뀔 때마다 적은 기록에서 봅니다(2026-12-10. test_이어_내보내기가_실패하면_잠깐_알림을_바로_거둔다 와 같은 방법)
+    pressed, after = texts_after(s, "Control+s")
+    assert pressed["analyzing"] == "true", "분석이 도는 동안 누른 것입니다"
+    during = first_change(pressed, after, "toast")
+    assert first_change(pressed, after, "live")["n"] == during["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     assert during["analyzing"] == "true" and during["toast"] == EXPORT_AFTER_RUNNING == during["live"]
     assert during["exportAfter"] is True, "분석이 끝나면 이어서 내보내려고 걸어 둡니다"
-    first = s["first"]
-    assert first["ms"] < 2500, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
+    failed, previous = first_with_live(after, EXPORT_CHAIN_FAILED)
+    first = dict(failed, ms=failed["t"] - during["t"])
+    assert first["ms"] < TOAST_SECONDS_MS, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
+    assert previous is not None and previous["toast"] == EXPORT_AFTER_RUNNING, \
+        "실패를 알리기 바로 앞까지 알림이 보였습니다(스스로 사라진 것이 아님): %s" % previous
     assert first["exportAfter"] is False, "이어 내보내기를 그만둡니다"
     assert first["toast"] == "", "'끝나면 이어서 내보냅니다' 잠깐 알림을 바로 거둡니다"
     assert first["live"] == EXPORT_CHAIN_FAILED

@@ -222,16 +222,21 @@ def test_SG_정의는_SG_값이_없는_결과에_쓰지_않는다(runs, tmp_path
         sheet1_columns("mm", "Feret", sg=1)
 
 
-def test_SG_값이_있는_결과와_없는_결과는_한_표로_내보내지_않는다(runs, tmp_path):
+def test_SG_값이_있는_결과와_없는_결과도_한_표로_내보낸다(runs, tmp_path):
+    """V-NUM-02(2026-12-10): SG 3단계는 이 경우를 ValueError 로 막았으나, 바탕 커밋 3bf6b07 처럼 받도록 되돌렸습니다.
+    SG 여섯 열은 맨 끝이고 SG 값이 없는 잎 사진의 행은 그 여섯 칸이 빈칸입니다. 자세한 시험은 test_export_sg_mixed.py."""
     seed_out, seed_res, seed_args = runs[SEED_CASES[0][0]]
     leaf_out, leaf_res, _ = runs[OTHER_CASES[0][0]]
     seed_path = os.path.join(os.path.dirname(os.path.dirname(seed_out["folder"])), "원본 사진", "현미 스캔.png")
     leaf_path = os.path.join(os.path.dirname(os.path.dirname(leaf_out["folder"])), "원본 사진", "잎.png")
     target = str(tmp_path / "결과")
     items = [E.entry(seed_path, seed_res[0], [], True), E.entry(leaf_path, leaf_res[0], [], True)]
-    with pytest.raises(ValueError, match="섞"):
-        export_results(items, target, now=E.NOW)
-    assert not os.path.exists(target)
+    got = export_results(items, target, now=E.NOW)
+    table = read_csv(got["folder"])
+    assert table[0] == OLD_MM + SG_MM
+    leaf_rows = [r for r in table[1:] if r[0] == "잎.png"]
+    assert leaf_rows and all(r[18:] == [""] * 6 and all(c != "" for c in r[:18]) for r in leaf_rows)
+    assert all(r[18] != "" for r in table[1:] if r[0] == "현미 스캔.png")
 
 
 def test_sg_rows_번호가_rows_와_다르면_막는다(runs, tmp_path):

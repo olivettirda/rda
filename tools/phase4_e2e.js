@@ -148,6 +148,69 @@ class Flow {
     throw new Error(key + ' 를 ' + limit + '번 눌러도 초점이 ' + id + ' 에 가지 않았습니다: ' + seen.join(' → '));
   }
 
+  /** 잠깐 알림(toast-box)과 화면 낭독기 글(live-status)이 바뀔 때마다, 그리고 키를 누를 때마다 적기 시작합니다.
+      행동 직후에 화면을 한 번만 읽으면 느린 PC(다른 일로 CPU 가 바쁜 때)에서는 그 사이에 다음 글(분석 진행 등)로 바뀌어
+      처음 알린 글을 놓칩니다(2026-12-10, 부하에서 흔들리던 흐름 시험). 그래서 바뀌는 순간마다 적고, 맞는지는 파이썬
+      시험이 기록의 차례로 봅니다. MutationObserver 하나가 두 칸을 함께 보므로, 한 번의 일(같은 작업)에서 함께 바뀐 두
+      칸은 한 항목에 같이 적힙니다. 키는 화면의 처리보다 먼저(window 의 capture 단계에서) 그때의 화면과 함께 적습니다.
+      항목: {n: 차례, t: 기록을 시작한 뒤 화면 시계의 ms, key: 누른 키('Control+s' 꼴, 글 항목은 ''),
+             toast: 보이는 잠깐 알림 글(숨었으면 ''), live: 화면 낭독기 글, busy: 하는 일 목록,
+             exportAfter: 이어 내보내기 예약, analyzing: 분석이 도는지(body 의 data-analyzing, 'true' 또는 'false'),
+             exportDisabled: [내보내기] 잠김}
+      첫 항목(n = 0)은 기록을 시작할 때의 화면입니다. 글 항목은 두 칸 가운데 하나라도 바뀌었을 때만 적습니다.
+      돌려주는 값: 기록을 꺼내는 함수(꺼내면 기록을 멈춥니다). */
+  async watchTexts() {
+    const page = this.page;
+    await page.evaluate(() => {
+      if (window.plantimgTextLog) {
+        window.plantimgTextLog.stop();
+      }
+      const box = document.getElementById('toast-box');
+      const live = document.getElementById('live-status');
+      const started = performance.now();
+      const entries = [];
+      const read = (key) => {
+        const app = window.PlantimgApp.getState();
+        return { n: entries.length, t: Math.round((performance.now() - started) * 10) / 10, key: key,
+                 toast: box.hidden ? '' : box.textContent, live: live.textContent, busy: app.busy.slice(),
+                 exportAfter: app.exportAfter, analyzing: document.body.dataset.analyzing || '',
+                 exportDisabled: document.getElementById('export-button').disabled };
+      };
+      const onText = () => {
+        const now = read('');
+        const last = entries.filter((e) => e.key === '').pop();
+        if (!last || last.toast !== now.toast || last.live !== now.live) {
+          entries.push(now);
+        }
+      };
+      const onKey = (event) => {
+        const mods = ['Control', 'Alt', 'Shift', 'Meta'].filter((m) => event.getModifierState(m) && event.key !== m);
+        const key = mods.concat([event.key.length === 1 ? event.key.toLowerCase() : event.key]).join('+');
+        entries.push(read(key));
+      };
+      entries.push(read(''));
+      const observer = new MutationObserver(onText);
+      observer.observe(box, { childList: true, characterData: true, subtree: true, attributes: true,
+                              attributeFilter: ['hidden'] });
+      observer.observe(live, { childList: true, characterData: true, subtree: true });
+      window.addEventListener('keydown', onKey, true);
+      window.plantimgTextLog = {
+        entries: entries,
+        stop: () => {
+          onText();                                    // 아직 넘겨받지 않은 바뀜이 있으면 적고 멈춥니다
+          observer.disconnect();
+          window.removeEventListener('keydown', onKey, true);
+        },
+      };
+    });
+    return () => page.evaluate(() => {
+      const log = window.plantimgTextLog;
+      log.stop();
+      window.plantimgTextLog = null;
+      return log.entries;
+    });
+  }
+
   /** 초점 링의 모양(DESIGN 6장: 2 px 틸블루 링, 2 px 띄움) */
   async focusRing() {
     return this.page.evaluate(() => {
@@ -642,20 +705,19 @@ async function detailFlow(flow, config) {
 
   // 숫자를 고치자마자(값을 보내기까지 기다리는 0.5초 안에) Ctrl+S 를 누르면, 고친 값으로 먼저 다시 분석하고
   // 이어서 내보냅니다(검증 R1-02). 다시 누르게 하지 않고, 무슨 일을 하는지 바로 알립니다.
+  // 누른 직후에 한 번만 읽지 않고, 누르기 전부터 알림 글이 바뀔 때마다 적어 차례로 봅니다(부하에서 흔들렸음. 기록은
+  // 고친 값을 넣기 전에 시작합니다: 넣은 뒤에 시작하면 그 사이에 0.5초가 지나 값이 먼저 보내질 수 있습니다).
   await flow.waitToastGone();
   const before0 = exportPosts.length;
+  const takeTexts = await flow.watchTexts();
   await page.focus(lib.sel('min-area-input'));
   await page.keyboard.press('Control+a');
   await page.keyboard.insertText('0.5');
   await page.keyboard.press('Control+s');
-  const chained = await page.evaluate(() => {
-    const box = document.getElementById('toast-box');
-    return { toast: box.hidden ? '' : box.textContent, live: document.getElementById('live-status').textContent,
-             busy: window.PlantimgApp.getState().busy };
-  });
   await flow.waitToastWith('내보냈습니다.');
+  const texts = await takeTexts();
   const typed = await serverResult();
-  await flow.record('export_typed', { first: chained, given: typed.settings.given, rows: typed.rows.length,
+  await flow.record('export_typed', { texts: texts, given: typed.settings.given, rows: typed.rows.length,
                                       exportPosts: exportPosts.length - before0 });
   version = await flow.version();
   await page.click(lib.sel('settings-reset-button'));
@@ -668,18 +730,21 @@ async function detailFlow(flow, config) {
     await new Promise((resolve) => setTimeout(resolve, 800));
     await route.continue();
   };
+  // Delete 를 받지 않는다는 잠깐 알림도 누른 직후에 한 번만 읽지 않고, 바뀔 때마다 적은 기록에서 봅니다.
   await page.click(lib.sel('object-row-5'));
   await flow.waitToastGone();
   await page.route(/\/api\/jobs\//, slow);
+  const takeLockTexts = await flow.watchTexts();
   await page.keyboard.press('Control+s');
   await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') >= 0, null,
     { timeout: lib.WAIT_MS });
   const during = await lib.snapshot(page);
   await page.keyboard.press('Delete');
-  const refused = await page.evaluate(() => document.getElementById('toast-box').textContent);
   await flow.waitToastWith('내보냈습니다.');
+  const lockTexts = await takeLockTexts();
   await page.unroute(/\/api\/jobs\//, slow);
-  await flow.record('export_lock', { during: { disabled: during.disabled, busy: during.app.busy, toast: refused } });
+  await flow.record('export_lock', { during: { disabled: during.disabled, busy: during.app.busy },
+                                     texts: lockTexts });
 
   // 좁고 낮은 창(D-08·U-13): 표가 사진을 밀어내지 않고, 도구 막대가 창 밖으로 넘치지 않습니다
   const size = page.viewportSize();
@@ -935,14 +1000,7 @@ async function finishFlow(flow, config) {
       exportPosts.push(req.url());
     }
   });
-  /** 잠깐 알림, 화면 낭독기에 알린 글, 이어 내보내기 예약, 하는 일 */
-  const now = () => page.evaluate(() => {
-    const box = document.getElementById('toast-box');
-    const app = window.PlantimgApp.getState();
-    return { toast: box.hidden ? '' : box.textContent, live: document.getElementById('live-status').textContent,
-             exportAfter: app.exportAfter, busy: app.busy, analyzing: document.body.dataset.analyzing,
-             exportDisabled: document.getElementById('export-button').disabled };
-  });
+  // 잠깐 알림·화면 낭독기 글·이어 내보내기 예약·하는 일은 한 번 읽지 않고 flow.watchTexts 의 기록으로 봅니다.
   /** '주의·알림' 칸이 인스펙터의 보이는 자리에 들어와 있는지와 초점 */
   const noticePlace = () => page.evaluate(() => {
     const section = document.getElementById('notice-section').getBoundingClientRect();
@@ -1039,16 +1097,18 @@ async function finishFlow(flow, config) {
     await new Promise((resolve) => setTimeout(resolve, 700));
     await route.continue();
   };
+  // 누른 직후에 한 번만 읽지 않고, 알림 글이 바뀔 때마다 적은 기록에서 봅니다(그 사이에 분석 진행 글로 바뀔 수 있음).
   await flow.waitToastGone();
   await page.route(/\/api\/jobs\//, slow);
   await page.click(lib.sel('analyze-button'));
   await page.waitForFunction(() => document.body.dataset.analyzing === 'true', null, { timeout: lib.WAIT_MS });
+  const takeRunningTexts = await flow.watchTexts();
   await page.keyboard.press('Control+s');
-  const during = await now();
   await page.keyboard.press('Control+s');              // 한 번 더 눌러도 내보내기는 한 번입니다
   await flow.waitToastWith('내보냈습니다.');
+  const runningTexts = await takeRunningTexts();
   await page.unroute(/\/api\/jobs\//, slow);
-  await flow.record('export_running', { during: during, exportPosts: exportPosts.length });
+  await flow.record('export_running', { texts: runningTexts, exportPosts: exportPosts.length });
 
   // (R2-02) 보내지 않은 설정이 있는 사진은 파일 목록에서도 '다시 분석 필요'(↻)로 보입니다. 그 값으로 분석하면 풀립니다.
   await page.click(seg('method-control', 'manual'));
@@ -1066,17 +1126,18 @@ async function finishFlow(flow, config) {
 
   // (R2-03) 이어 내보내기 앞의 다시 분석이 실패하면(최소 면적 -1), '…끝나면 이어서 내보냅니다.'라던 잠깐 알림을
   // 바로 거둡니다. 알림이 스스로 사라지는 3초를 기다리지 않고 봅니다.
+  // 알림 글은 바뀔 때마다 적은 기록에서 봅니다. 잠깐 알림을 거둔 때는 화면 시계로 재고, 실패를 알린 바로 그 순간에
+  // 함께 거뒀는지(그 앞 항목까지 알림이 보였는지)를 파이썬 시험이 봅니다(부하로 늦어져도 3초 타이머와 가를 수 있게).
   await flow.waitToastGone();
   flow.watch.expect(400, 'POST', /\/analyze$/);
+  const takeChainTexts = await flow.watchTexts();
   await page.focus(lib.sel('min-area-input'));
   await page.keyboard.press('Control+a');
   await page.keyboard.insertText('-1');
-  const pressedAt = Date.now();
   await page.keyboard.press('Control+s');
   await page.waitForSelector(errorOf('export-chain'), { timeout: lib.WAIT_MS });
-  const failed = await now();
-  failed.ms = Date.now() - pressedAt;
-  await flow.record('chain_failed', { first: failed, exportPosts: exportPosts.length });
+  const chainTexts = await takeChainTexts();
+  await flow.record('chain_failed', { texts: chainTexts, exportPosts: exportPosts.length });
   version = await flow.version();
   await page.click(lib.sel('settings-reset-button'));
   await flow.waitNewVersion(version);
@@ -1241,14 +1302,13 @@ async function finishFlow(flow, config) {
   await page.route(/\/api\/jobs\//, slow);
   await page.click(lib.sel('analyze-button'));
   await page.waitForFunction(() => document.body.dataset.analyzing === 'true', null, { timeout: lib.WAIT_MS });
+  const takeFailTexts = await flow.watchTexts();        // 알림 글은 바뀔 때마다 적은 기록에서 봅니다
   await page.keyboard.press('Control+s');
-  const runningAt = Date.now();
-  const duringFail = await now();
   await page.waitForSelector(errorOf('analyze'), { timeout: lib.WAIT_MS });
-  const jobFailed = await now();
-  jobFailed.ms = Date.now() - runningAt;
+  await page.waitForSelector(errorOf('export-chain'), { timeout: lib.WAIT_MS });
+  const failTexts = await takeFailTexts();
   await page.unroute(/\/api\/jobs\//, slow);
-  await flow.record('running_failed', { during: duringFail, first: jobFailed, exportPosts: exportPosts.length });
+  await flow.record('running_failed', { texts: failTexts, exportPosts: exportPosts.length });
   // 알림의 [다시 읽기]로 바뀐 사진을 읽고 분석합니다(축척 없는 합성 사진이라 px 입니다)
   await page.focus(errorOf('analyze') + ' .notice-action button');
   await page.keyboard.press('Enter');
