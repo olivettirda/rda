@@ -4,11 +4,12 @@
 
 쓰는 법(저장소 뿌리에서)
     python tools/phase4_scenes.py <바탕 폴더>
-<바탕 폴더> 아래에 한글·공백·괄호가 든 폴더 셋을 만들고, 만든 경로를 JSON 한 줄로 출력합니다.
+<바탕 폴더> 아래에 한글·공백·괄호가 든 폴더 넷을 만들고, 만든 경로를 JSON 한 줄로 출력합니다.
     시범 사진 (합성)/현미 600dpi.png      합성 현미 스캔(tools/phase3_qa.py 의 make_seed_scan, 1600×1100, 600 dpi)
     축척 없는 사진 (합성)/현미 축척없음.png  같은 픽셀, 해상도 정보 없음(축척 없음 · px 단위 장면)
     분리 의심 (합성)/세 원 600dpi.png      서로 맞닿은 원 셋(붙은 물체 분리를 켜면 가운데 조각에 '?' 가 붙는 장면)
-<바탕 폴더>가 이미 있으면 위 세 폴더만 새로 만듭니다(다른 것은 건드리지 않습니다).
+    잡티만 (합성)/잡티 셋 600dpi.png       최소 면적보다 작은 조각 셋뿐인 사진(물체 0개, 지운 조각 3개 장면. 검증 D-10)
+<바탕 폴더>가 이미 있으면 위 네 폴더만 새로 만듭니다(다른 것은 건드리지 않습니다).
 """
 
 import importlib.util
@@ -26,8 +27,8 @@ if ROOT not in sys.path:
 
 from plantimg.api import write_image  # noqa: E402
 
-__all__ = ["make_scenes", "make_three_discs", "SEED_FOLDER", "SEED_NAME", "NO_SCALE_FOLDER", "NO_SCALE_NAME",
-           "SUSPECT_FOLDER", "SUSPECT_NAME", "DPI"]
+__all__ = ["make_scenes", "make_three_discs", "make_specks", "SEED_FOLDER", "SEED_NAME", "NO_SCALE_FOLDER",
+           "NO_SCALE_NAME", "SUSPECT_FOLDER", "SUSPECT_NAME", "SPECKS_FOLDER", "SPECKS_NAME", "SPECK_COUNT", "DPI"]
 
 DPI = 600
 SEED_FOLDER = "시범 사진 (합성)"
@@ -36,6 +37,9 @@ NO_SCALE_FOLDER = "축척 없는 사진 (합성)"
 NO_SCALE_NAME = "현미 축척없음.png"
 SUSPECT_FOLDER = "분리 의심 (합성)"
 SUSPECT_NAME = "세 원 600dpi.png"
+SPECKS_FOLDER = "잡티만 (합성)"
+SPECKS_NAME = "잡티 셋 600dpi.png"
+SPECK_COUNT = 3
 
 
 def _phase3_tool():
@@ -79,11 +83,28 @@ def make_three_discs(radius=120, overlap=8, seed=20261209):
     return np.clip(img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
 
 
-def make_scenes(base):
-    """base 아래에 합성 사진 셋을 만들고 경로를 돌려줍니다.
+def make_specks(count=SPECK_COUNT, size=5, shape=(400, 600)):
+    """검정 배경에 작은 밝은 조각(가로·세로 size 픽셀) count 개만 있는 사진. 낟알은 없습니다. 돌려주는 값: (H, W, 3) uint8.
 
-    돌려주는 값: {'base', 'seed_folder', 'seed', 'noscale_folder', 'noscale', 'suspect_folder', 'suspect', 'dpi',
-    'note'}. 폴더 셋은 지우고 새로 만듭니다.
+    600 dpi 에서 5 × 5 = 25 px 는 종자 레시피의 기본 최소 면적(0.0896 mm² = 50 px)보다 작습니다. 그래서 분석하면
+    조각은 모두 지워져 물체는 0개이고, 지운 조각 수(counts.specks_removed)는 count 입니다(검증 D-10 의 장면).
+    조각은 사진 테두리에서 떨어져 있고 서로도 떨어져 있습니다.
+    """
+    height, width = shape
+    img = np.empty((height, width, 3), dtype=np.uint8)
+    img[...] = (10, 10, 12)
+    for i in range(count):
+        x = int(round(width * (i + 1) / (count + 1.0)))
+        y = height // 2 + (i % 2) * 40 - 20
+        img[y:y + size, x:x + size] = (196, 160, 104)
+    return img
+
+
+def make_scenes(base):
+    """base 아래에 합성 사진 넷을 만들고 경로를 돌려줍니다.
+
+    돌려주는 값: {'base', 'seed_folder', 'seed', 'noscale_folder', 'noscale', 'suspect_folder', 'suspect',
+    'specks_folder', 'specks', 'dpi', 'note'}. 폴더 넷은 지우고 새로 만듭니다.
     """
     tool = _phase3_tool()
     base = os.path.abspath(base)
@@ -93,6 +114,7 @@ def make_scenes(base):
         ("seed", SEED_FOLDER, SEED_NAME, rgb, DPI),
         ("noscale", NO_SCALE_FOLDER, NO_SCALE_NAME, rgb, None),
         ("suspect", SUSPECT_FOLDER, SUSPECT_NAME, make_three_discs(), DPI),
+        ("specks", SPECKS_FOLDER, SPECKS_NAME, make_specks(), DPI),
     )
     for key, folder_name, file_name, pixels, dpi in plan:
         folder = os.path.join(base, folder_name)

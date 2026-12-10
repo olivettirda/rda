@@ -24,6 +24,10 @@
 분석 중
     분석(또는 축척을 바꿔 다시 분석)을 기다리는 사진은 빼기·되살리기·되돌리기·다시 하기·같은 폴더에 적용을 받지 않습니다
     (409 'busy'). 분석과 축척 요청은 받아서 앞 요청을 밀어냅니다(마지막 것만 계산, 계획 4장).
+목록에서 빼기(검증 U-09)
+    remove_image 는 사진을 목록에서만 뺍니다. 원본 파일은 읽지도 고치지도 않습니다. 뺀 사진의 상태(분석 결과 보관본,
+    내가 뺀 물체, 되돌리기 기록, 축척, 설정)는 프로그램을 끌 때까지 간직하고(픽셀과 피라미드는 버림), 같은 경로를 다시
+    열면 그 상태 그대로 목록에 되살립니다. 그 사진의 읽기·분석 작업이 돌고 있으면 빼지 않습니다(409).
 """
 
 import copy
@@ -64,6 +68,7 @@ __all__ = [
     "MM_PER_PX_MAX",
     "SCALE_RANGE_TEXT",
     "EXPORT_ADVICE",
+    "EXPORT_ADVICE_MORE",
 ]
 
 HISTORY_LIMIT = 100               # 사진마다 되돌리기 기록 단계 수(계획 4장)
@@ -103,6 +108,8 @@ TEXT = {
     "version_conflict": ("사진 상태가 바뀌어 요청을 받지 않았습니다.", "바뀐 화면을 확인한 뒤 다시 해 주십시오."),
     "no_version": ("요청에 판 번호가 없습니다.", "화면을 새로 고쳐 주십시오."),
     "busy": ("분석이 끝나지 않아 받지 않았습니다.", "분석이 끝난 뒤 다시 해 주십시오."),
+    # 검증 U-09: 읽는 중인 사진은 목록에서 빼지 않습니다(읽기가 끝나면 그 사진이 지금 보는 사진이 되기 때문입니다).
+    "busy_load": ("사진을 읽는 중이라 받지 않았습니다.", "읽기가 끝난 뒤 다시 해 주십시오."),
     "not_analyzed": ("이 사진은 아직 분석하지 않았습니다.", "분석을 눌러 주십시오."),
     "not_loaded": ("이 사진은 아직 화면에 준비되지 않았습니다.", "목록에서 사진을 다시 눌러 주십시오."),
     "unknown_label": ("없는 물체 번호가 있습니다.", "화면을 새로 고쳐 주십시오."),
@@ -139,6 +146,13 @@ TEXT = {
 # 열 때의 'holds_results' 권고(plantimg.app.paths.HOLDS_RESULTS_ADVICE)와 같은 글입니다.
 EXPORT_ADVICE = {
     "out_in_source": HOLDS_RESULTS_ADVICE,
+}
+# 내보내기 오류의 권고 뒤에 화면에서만 할 수 있는 다른 길을 한 문장 덧붙이는 것: (사진이 한 장일 때, 여러 장일 때).
+# 'unit_mixed': 축척 없는 사진의 축척을 정하지 않고도, 그 사진을 목록에서 빼면 나머지를 내보낼 수 있습니다(검증 U-09).
+# 엔진의 글(plantimg.export)은 일괄 처리에도 쓰므로 그대로 둡니다.
+EXPORT_ADVICE_MORE = {
+    "unit_mixed": ("이 사진 없이 내보내려면 사진 목록에서 빼 주십시오.",
+                   "이 사진들 없이 내보내려면 사진 목록에서 빼 주십시오."),
 }
 RELEASED_NOTICE = "다시 분석해 뺀 물체 %d개가 풀렸습니다. Ctrl+Z로 되돌릴 수 있습니다."
 CHANGED_NOTICE = "'%s'가 연 뒤에 바뀌어 새로 읽었습니다. 다시 분석해 주십시오."
@@ -466,6 +480,26 @@ def _same_scale(a, b):
     return all(a.get(k) == b.get(k) for k in keys)
 
 
+def _rebase_scale(scale, old_info, new_info):
+    """한 번도 읽지 않은 사진의 파일 해상도가 연 뒤에 바뀌었을 때(검증 V2-01) 축척 하나를 새 파일 정보에 맞춥니다.
+
+    파일에서 온 축척(연 때의 처음 축척 그대로이거나, '파일에 적힌 값'을 고른 것)은 새 파일의 값으로 다시 정합니다.
+    EXIF 후보를 고른 축척은 새 파일의 EXIF 값으로 다시 정하고, 새 파일에 쓸 수 있는 EXIF 값이 없으면 처음 축척으로
+    둡니다. 사용자가 넣은 dpi·두 점·같은 폴더에서 가져온 축척·직접 고른 '축척 없음'은 값을 그대로 두고, 함께 적어 두는
+    파일 정보('파일에 적힌 값')만 새 것으로 바꿉니다. 돌려주는 값: 새 축척 dict(받은 dict 는 고치지 않습니다)."""
+    if scale == initial_scale(old_info) or scale.get("from") == "file":
+        return initial_scale(new_info)
+    if scale.get("from") == "exif":
+        try:
+            return build_scale({"method": "dpi", "from": "exif"}, new_info)
+        except SessionError:
+            return initial_scale(new_info)
+    own = _base_scale(new_info)
+    out = copy.deepcopy(scale)
+    out.update({"file": own["file"], "raw": own["raw"], "raw_unit": own["raw_unit"]})
+    return out
+
+
 # ---------------------------------------------------------------------------
 # 사진 하나의 상태
 # ---------------------------------------------------------------------------
@@ -555,6 +589,8 @@ class Session:
         self.exports = {}
         self._export_serial = 0
         self.last_export = None
+        # 목록에서 뺀 사진: 파일 열쇠(ImageState.key) → ImageState. 같은 경로를 다시 열면 되살립니다(검증 U-09)
+        self._removed = {}
 
     def close(self):
         self.jobs.close()
@@ -695,9 +731,15 @@ class Session:
     def open_paths(self, text=None, paths=None):
         """POST /api/open: 붙여 넣은 글(text) 또는 경로 목록(paths)의 사진을 목록에 더합니다.
 
-        돌려주는 값: {'added': [사진 요약], 'skipped': [{'name', 'path', 'code', 'reason', 'advice'}], 'images': [...]}
+        돌려주는 값: {'added': [사진 요약], 'skipped': [{'name', 'path', 'code', 'reason', 'advice'}], 'images': [...],
+                     'restored': [사진 번호]}
         더한 사진이 없고 건너뛴 까닭 가운데 오류(없는 경로 등)가 있으면 SessionError(404 또는 400)를 내고
         'skipped' 를 함께 보냅니다. 이미 열린 사진만 있으면 오류가 아닙니다.
+        목록에서 뺐던 사진(remove_image)의 경로면 새 번호를 만들지 않고 간직해 둔 상태(분석, 뺀 물체, 되돌리기 기록)를
+        그 번호 그대로 되살립니다. 그런 사진은 'added' 에 들어가고 번호가 'restored' 에도 적힙니다(검증 U-09).
+        그사이 파일 내용이 바뀌었는지는 여기서 보지 않습니다. 그 사진을 읽을 때(_load_work) 보고, 바뀌었으면 새로 읽습니다.
+        다만 한 번도 읽지 않은 사진(되살릴 분석이 없음)은 '바뀐 사진' 규칙이 걸리지 않으므로, 파일에 적힌 해상도와
+        축척을 여기서 방금 읽은 값으로 바꿉니다(_refresh_unread, 검증 V2-01). 뺄 때의 dpi 로 mm 값을 내지 않습니다.
         """
         with self.lock:
             known = {img.key for img in self.images.values()}
@@ -713,10 +755,20 @@ class Session:
             raise _err("bad_paths")
         infos = [self._read_resolution(entry["path"]) for entry in found["images"]]
         added = []
+        restored = []
         skipped = list(found["skipped"])
         with self.lock:
             for entry, (file_info, res_err) in zip(found["images"], infos, strict=True):
                 if any(img.key == entry["key"] for img in self.images.values()):
+                    continue
+                back = self._removed.pop(entry["key"], None)
+                if back is not None:
+                    # 목록에서 뺐던 사진입니다. 간직해 둔 상태를 그 번호 그대로 목록 끝에 되살립니다(검증 U-09).
+                    # 한 번도 읽지 않은 사진이면 뺄 때의 해상도 대신 지금 파일의 해상도를 씁니다(검증 V2-01).
+                    self._refresh_unread(back, file_info, res_err)
+                    self.images[back.id] = back
+                    added.append(back.brief(self.current_id))
+                    restored.append(back.id)
                     continue
                 self._serial += 1
                 img = ImageState("p%d" % self._serial, entry, file_info, res_err)
@@ -738,7 +790,38 @@ class Session:
                 status = 404 if all(s["code"] == "not_found" for s in errors) else 400
                 raise SessionError(first["code"], first["reason"], first["advice"], status,
                                    extra={"added": [], "skipped": skipped})
-        return {"added": added, "skipped": skipped, "images": listing}
+        return {"added": added, "skipped": skipped, "images": listing, "restored": restored}
+
+    def remove_image(self, image_id):
+        """POST /api/images/<id>/remove: 사진을 목록에서 뺍니다(검증 U-09). 원본 파일은 건드리지 않습니다.
+
+        뺀 사진은 GET /api/state 의 목록과 내보내기 대상에서 빠집니다. 그 사진의 상태(분석 결과 보관본, 내가 뺀 물체,
+        되돌리기 기록, 축척, 설정)는 프로그램을 끌 때까지 간직하고, 같은 경로를 다시 열면(open_paths) 되살립니다.
+        지금 보는 사진이면 메모리의 원본·피라미드를 버리고 지금 보는 사진을 비웁니다.
+        그 사진의 분석을 기다리는 중이면 SessionError(409, 'busy'), 읽기 작업이 돌거나 기다리는 중이면
+        SessionError(409, 'busy_load')를 냅니다. 내보내기 작업은 시작할 때 사진의 사본을 떠 두므로 막지 않습니다.
+        돌려주는 값: {'removed': {'id', 'name', 'folder'}, 'images': [사진 요약], 'current': 지금 보는 사진 번호 또는
+                     None, 'next_id': 뺀 자리 다음 사진의 번호(읽지 못한 사진은 건너뜀. 뒤에 없으면 앞쪽에서 가장
+                     가까운 사진, 그것도 없으면 None)}
+        """
+        with self.lock:
+            img = self._img(image_id)
+            self._check_idle(img)
+            if self.jobs.active_for(image_id):
+                raise _err("busy_load", 409)
+            ids = list(self.images)
+            at = ids.index(image_id)
+            del self.images[image_id]
+            if self._cache is not None and self._cache["id"] == image_id:
+                self._cache = None                # 픽셀과 피라미드는 간직하지 않습니다(다시 열 때 파일에서 읽음)
+            if self.current_id == image_id:
+                self.current_id = None
+            self._removed[img.key] = img
+            near = ids[at + 1:] + ids[:at][::-1]
+            next_id = next((i for i in near if self.images[i].status() != "failed"), None)
+            return {"removed": {"id": img.id, "name": img.name, "folder": img.folder},
+                    "images": [other.brief(self.current_id) for other in self.images.values()],
+                    "current": self.current_id, "next_id": next_id}
 
     # -- 사진 준비(읽기 작업) ---------------------------------------------------
 
@@ -817,6 +900,30 @@ class Session:
                 "tile_size": TILE_SIZE, "tile_version": img.sha256[:16], "sha256": img.sha256,
                 "read_notes": list(img.read_notes), "notice": notice}
 
+    def _refresh_unread(self, img, file_info, res_err):
+        """잠금 안에서 부릅니다. 한 번도 읽지 않은 사진(sha256 이 None: 읽기 전이거나 읽기에 실패함)의 파일 해상도를
+        지금 파일의 값(file_info, res_err: _read_resolution 의 값)으로 바꿉니다(검증 V2-01).
+
+        읽은 적이 없으니 SHA-256 으로 '바뀐 사진'인지 볼 수 없습니다. 그래서 연 때 읽어 둔 해상도로 mm 값을 내지 않게
+        여기서 견줍니다. 축척은 _rebase_scale 의 규칙으로 맞춥니다(사용자가 정한 값은 그대로, 파일에서 온 값만 새로).
+        되돌리기 기록과 기다리는 분석 요청에 든 축척도 같은 규칙으로 맞춥니다(되돌려도 옛 dpi 로 돌아가지 않게).
+        읽은 적이 있는 사진은 건드리지 않습니다(_load_work 가 SHA-256 으로 보고 _reset_changed 로 새로 읽습니다).
+        돌려주는 값: 바뀐 것이 있으면 True."""
+        if img.sha256 is not None or (file_info == img.file_info and res_err == img.resolution_error):
+            return False
+        old = img.file_info
+        img.file_info, img.resolution_error = file_info, res_err
+        img.scale = _rebase_scale(img.scale, old, file_info)
+        for entry in img.undo + img.redo:
+            for side in ("before", "after"):
+                snap = entry.get(side)
+                if snap and snap.get("scale") is not None:
+                    snap["scale"] = _rebase_scale(snap["scale"], old, file_info)
+        if img.pending is not None:
+            img.pending["scale"] = _rebase_scale(img.pending["scale"], old, file_info)
+        img.version += 1
+        return True
+
     def _reset_changed(self, img):
         """연 뒤에 파일이 바뀌었을 때: 앞 분석·기록을 지우고 파일 해상도부터 다시 봅니다."""
         img.analysis = None
@@ -834,12 +941,15 @@ class Session:
             if self._is_current(img) and not reload:
                 return self._load_result(img, "")
             path, name = img.path, img.name
+            first = img.sha256 is None    # 한 번도 읽지 않은 사진: 연 때 읽어 둔 해상도가 지금 파일과 같은지 봅니다
             self._cache = None            # 앞 사진의 원본·피라미드를 먼저 버려 최대 메모리를 줄입니다
             self.current_id = None
         try:
             stamp = self._file_stamp(path)
             rgb, notes = self._read_rgb(path, name)
             digest, size = self._file_digest(path, name)
+            # 해상도는 머리만 읽으므로 큰 파일에서도 빠릅니다(검증 V2-01: 목록에 둔 채 읽기 전에 dpi 를 바꿔 저장한 경우)
+            resolution = self._read_resolution(path) if first else None
             if stamp != self._file_stamp(path):
                 stamp = None                  # 읽는 사이에 바뀌었으면 다음 확인 때 SHA-256 으로 봅니다
         except JobError as e:
@@ -853,6 +963,8 @@ class Session:
             if img.sha256 is not None and img.sha256 != digest:
                 self._reset_changed(img)
                 notice = CHANGED_NOTICE % img.name
+            elif resolution is not None:
+                self._refresh_unread(img, *resolution)
             changed = img.sha256 != digest or img.error is not None
             img.sha256 = digest
             img.size_bytes = size
@@ -1477,7 +1589,8 @@ class Session:
         작업 결과: {'export_id', 'folder', 'folder_name', 'files', 'n_rows', 'images', 'exported_at', 'left_out'}
         같은 기록이 GET /api/state 의 'last_export' 에도 남습니다('left_out' 포함, 검증 R1-03).
         막는 경우(단위 섞임, 같은 이름, 원본이 바뀜 등)는 작업 오류로 plantimg.export.ExportError 의 code·message·advice
-        를 보냅니다. 다만 화면에서 할 수 없는 권고는 EXPORT_ADVICE 의 글로 바꿉니다('out_in_source').
+        를 보냅니다. 다만 화면에서 할 수 없는 권고는 EXPORT_ADVICE 의 글로 바꿉니다('out_in_source'). 화면에서만 할 수
+        있는 다른 길이 있으면 EXPORT_ADVICE_MORE 의 한 문장을 권고 뒤에 덧붙입니다('unit_mixed': 목록에서 빼기).
         'same_name' 이면 작업 오류에 'folders': [{'folder', 'image_ids', 'names'}](내보내려던 사진의 폴더별 묶음)를
         더합니다. 화면은 이것으로 폴더마다 image_ids 를 보내 한 폴더씩 내보낼 수 있습니다.
         """
@@ -1552,8 +1665,11 @@ class Session:
             elif e.code == "source_changed":
                 # 화면이 그 사진에 [다시 읽기]를 보일 수 있게 사진 번호를 함께 보냅니다(검증 U-02).
                 extra = {"image_ids": [it["id"] for it in items if it["name"] in (e.names or [])]}
-            raise JobError(e.code, e.message, EXPORT_ADVICE.get(e.code, e.advice), names=e.names, detail=e.detail,
-                           extra=extra) from None
+            advice = EXPORT_ADVICE.get(e.code, e.advice)
+            more = EXPORT_ADVICE_MORE.get(e.code)
+            if more:
+                advice = "%s %s" % (advice, more[0] if len(e.names or []) <= 1 else more[1])
+            raise JobError(e.code, e.message, advice, names=e.names, detail=e.detail, extra=extra) from None
         with self.lock:
             self._export_serial += 1
             export_id = "e%d" % self._export_serial

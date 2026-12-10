@@ -139,6 +139,8 @@ class JobQueue:
          'elapsed_s'(시작부터 지금 또는 끝까지의 초, 시작 전이면 0.0), 'result'(done 일 때), 'error'(error 일 때:
          {'code', 'message', 'advice', ('names', 'detail')})}
     wait(job_id, timeout=None) -> get() 과 같은 dict(끝날 때까지 기다림. 시험과 도구용)
+    busy() -> 돌고 있거나 기다리는 작업이 있으면 True
+    active_for(image_id) -> 그 사진의 작업이 돌고 있거나 기다리면 True(목록에서 빼기를 막을 때 씁니다)
     close() : 일꾼을 멈춥니다(남은 작업은 돌리지 않음).
     """
 
@@ -191,6 +193,11 @@ class JobQueue:
         """돌고 있거나 기다리는 작업이 있으면 True."""
         with self._lock:
             return any(j.status in ("queued", "running") for j in self._jobs.values())
+
+    def active_for(self, image_id):
+        """그 사진의 작업(submit 의 image_id 가 같은 것) 가운데 돌고 있거나 기다리는 것이 있으면 True."""
+        with self._lock:
+            return any(j.image_id == image_id and j.status in ("queued", "running") for j in self._jobs.values())
 
     def close(self):
         with self._cond:

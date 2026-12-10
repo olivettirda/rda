@@ -24,6 +24,9 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
                                                (검증 V4-09)
     POST /api/images/<id>/edit                 빼기·되살리기
     POST /api/images/<id>/undo, /redo          되돌리기·다시 하기
+    POST /api/images/<id>/remove               사진을 목록에서 뺍니다(원본 파일은 그대로). 그 사진의 읽기·분석이 돌고
+                                               있으면 409. 같은 경로를 다시 열면 분석과 뺀 물체가 되살아납니다
+                                               → {'removed', 'images', 'current', 'next_id'}
     POST /api/export                           내보내기 작업 → {'job_id'}. 끝나면 export_id
     POST /api/reveal                           {'export_id'} → 서버가 만든 결과 폴더만 엽니다
     GET  /api/jobs/<id>                        작업 상태
@@ -438,6 +441,11 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
     @app.route("/api/images/<image_id>/redo", methods=["POST"])
     def redo(image_id):
         return ok(session.redo(image_id, body_json().get("base_version")))
+
+    @app.route("/api/images/<image_id>/remove", methods=["POST"])
+    def remove(image_id):
+        body_json()                  # 본문은 쓰지 않지만, 읽지 못하는 본문은 다른 POST 처럼 400 으로 답합니다
+        return ok(session.remove_image(image_id))
 
     @app.route("/api/export", methods=["POST"])
     def export():

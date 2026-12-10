@@ -3,11 +3,13 @@
 
    쓰는 법
      NODE_PATH=$(npm root -g) node tools/phase4_screens.js
-         합성 사진 셋(tools/phase4_scenes.py)을 임시 폴더에 만들고, 서버를 스스로 띄워 캡처한 뒤 끕니다.
+         합성 사진 넷(tools/phase4_scenes.py)을 임시 폴더에 만들고, 서버를 스스로 띄워 캡처한 뒤 끕니다.
      NODE_PATH=$(npm root -g) node tools/phase4_screens.js --url http://127.0.0.1:NNNN/ --photo <사진이나 폴더 경로>
                                                            [--noscale <축척 없는 사진>] [--suspect <붙은 물체 사진>]
+                                                           [--specks <잡티만 있는 사진>]
          이미 떠 있는 서버와 내 사진으로 캡처합니다. 서버는 방금 띄워 아직 사진을 열지 않은 것이어야 '빈 화면'이 찍힙니다.
          이 도구는 그 서버에서 물체 하나를 빼고, 구성마다 한 번씩 내보냅니다(서버의 결과 폴더에 내보낸 폴더가 여럿 생깁니다).
+         --specks 사진은 구성마다 목록에서 뺐다가 다시 엽니다(원본 파일은 건드리지 않습니다).
    그 밖의 인자
      --out <폴더>     캡처를 둘 곳. 기본 results/phase4_screens (git 밖)
      --scale <수>     deviceScaleFactor. 기본 2(보여 드릴 캡처). 빨리 훑어볼 때는 1
@@ -16,7 +18,11 @@
 
    찍는 것
      상태  빈 화면, 분석 전, 분석함, 물체 고름(확대), 물체 뺌, 내보낸 뒤, 축척 없음, 오류, 분리 의심 '?',
+           물체 0개(찾은 조각이 모두 최소 면적보다 작아 지워진 사진의 안내), 목록에서 빼기(X 버튼에 키보드 초점),
+           목록에서 뺀 뒤(잠깐 알림),
            보내지 않은 설정([수동 값]만 고르고 아직 분석하지 않아 표가 흐리고, 내보내기가 막힌 모습)
+           도구 막대의 '주의 N'·'오류 N'(1099 px 에서는 [설정] 버튼의 '설정 · 주의 N')은 오류, 분리 의심, 보내지 않은
+           설정 캡처에 들어 있습니다.
      구성  창 폭 1100·1440·1920 px × 밝은·어두운 화면, 그리고 1099 px(인스펙터가 [설정] 뒤로 접힘)
      파일  <번호>_<상태>_<폭>_<밝음|어두움>.png 과 checks.json(캡처마다 잰 값과 어긋난 것)
            찍기 전에, 그 폴더에 있던 같은 구성(폭·밝기)의 옛 캡처는 지웁니다(상태가 늘어 번호가 바뀌어도 옛 것이 섞이지 않게).
@@ -99,6 +105,12 @@ async function middleObject(page) {
     }
     return best ? best.label : null;
   });
+}
+
+/** 파일 목록에서 그 이름의 사진이 몇째인지(0부터). 목록에 없으면 -1 */
+async function fileIndex(page, name) {
+  return page.evaluate((want) => Array.from(document.querySelectorAll('[id="file-list"] .file-item .file-name'))
+    .findIndex((node) => node.textContent === want), name);
 }
 
 /** 쓰는 사람이 하듯이: 화면에 맞춘 뒤 그 물체 위에서 휠을 굴려 키웁니다. */
@@ -312,6 +324,80 @@ function buildStates(ctx) {
     },
   });
   states.push({
+    key: '물체0개', title: '물체 0개(지운 조각 안내)',
+    skip: () => (photos.specks ? '' : '잡티만 있는 사진(--specks)을 주지 않아 찍지 않았습니다.'),
+    enter: async () => {
+      // 찾은 조각이 모두 최소 면적보다 작아 지워진 사진: 0개 안내가 지운 조각 수와 할 일을 말합니다(검증 D-10)
+      await page.fill(sel('path-input'), '');
+      await lib.pastePath(page, 'path-input', photos.specks);
+      await waitPhoto(page, watch, baseName(photos.specks));
+      await page.click(sel('analyze-button'));
+      await lib.waitStatus(page, 'analyzed');
+      await lib.settle(page, watch);
+    },
+    prepare: async () => {
+      await fit(page);
+      await showInInspector(page, '');
+    },
+  });
+  states.push({
+    key: '목록에서빼기', title: '목록에서 빼기(키보드 초점)',
+    skip: () => (photos.specks ? '' : '목록에서 뺄 사진(--specks)을 주지 않아 찍지 않았습니다.'),
+    enter: async () => {},
+    prepare: async () => {
+      // 파일 목록에서 그 사진을 가리키고 Tab 을 누르면 [목록에서 빼기] X 버튼에 초점이 갑니다(검증 U-09).
+      // 버튼은 마우스를 올리거나 초점이 갔을 때만 보입니다.
+      await fit(page);
+      await showInInspector(page, '');
+      const at = await fileIndex(page, baseName(photos.specks));
+      await page.focus(sel('file-list'));
+      await page.keyboard.press('Home');
+      for (let i = 0; i < at; i += 1) {
+        await page.keyboard.press('ArrowDown');
+      }
+      await page.keyboard.press('Tab');
+      await page.waitForFunction((want) => {
+        const active = document.activeElement;
+        return Boolean(active) && active.classList.contains('file-remove')
+          && active.getAttribute('aria-label').indexOf(want) === 0;
+      }, baseName(photos.specks), { timeout: lib.WAIT_MS });
+    },
+  });
+  states.push({
+    key: '목록에서뺀뒤', title: '목록에서 뺀 뒤',
+    toast: true,
+    skip: () => (photos.specks ? '' : '목록에서 뺄 사진(--specks)을 주지 않아 찍지 않았습니다.'),
+    enter: async () => {},
+    prepare: async () => {
+      // 구성마다 다시 뺍니다: 잠깐 알림(3초)이 캡처에 들어가게. 앞 구성에서 뺐으면 같은 경로를 다시 열어 되살립니다.
+      const name = baseName(photos.specks);
+      await waitToastGone(page);
+      if ((await fileIndex(page, name)) < 0) {
+        await page.fill(sel('path-input'), '');
+        await lib.pastePath(page, 'path-input', photos.specks);
+        await waitPhoto(page, watch, name);
+        await page.waitForFunction(() => !document.getElementById('toast-box').hidden
+          && document.getElementById('toast-box').textContent.indexOf('다시 열었습니다.') >= 0, null,
+          { timeout: lib.WAIT_MS });
+        await waitToastGone(page);
+      }
+      await fit(page);
+      await showInInspector(page, '');
+      const row = '.file-row:has(.file-name:text-is("' + name + '"))';
+      await page.hover(row);
+      await page.click(row + ' .file-remove');
+      await page.waitForFunction(() => !document.getElementById('toast-box').hidden
+        && document.getElementById('toast-box').textContent.indexOf('목록에서 뺐습니다.') >= 0, null,
+        { timeout: lib.WAIT_MS });
+      // 지금 보던 사진을 뺐으므로 다음 사진으로 넘어갑니다. 그 사진이 준비될 때까지 기다립니다.
+      await page.waitForFunction((gone) => {
+        const item = document.querySelector('.file-item[aria-selected="true"] .file-name');
+        const status = document.body.dataset.status;
+        return Boolean(item) && item.textContent !== gone && (status === 'ready' || status === 'analyzed');
+      }, name, { timeout: lib.WAIT_MS });
+    },
+  });
+  states.push({
     key: '보내지않은설정', title: '보내지 않은 설정',
     skip: () => (ctx.analyzedLast ? '' : '분석한 사진이 없어 찍지 않았습니다.'),
     enter: async () => {
@@ -348,6 +434,8 @@ async function capture(ctx, state, config, number, extraName) {
   const name = String(number).padStart(2, '0') + '_' + (extraName || state.key) + '_' + config.width + '_'
     + SCHEME_NAME[config.scheme] + '.png';
   const png = await page.screenshot({ path: path.join(ctx.out, name) });
+  // 잠깐 알림을 찍으려던 캡처인데 찍기 전에 알림이 사라졌으면 어긋난 것으로 적습니다(빈 캡처를 통과시키지 않습니다)
+  const toastShown = await page.evaluate(() => !document.getElementById('toast-box').hidden);
   const audit = await lib.designAudit(page);
   const box = await page.evaluate(() => {
     const view = document.getElementById('photo-view');
@@ -362,6 +450,9 @@ async function capture(ctx, state, config, number, extraName) {
     : null;
   const pixels = await lib.pixelAudit(ctx.helper, png, exclude, lib.allowedHues(audit.tokens));
   const problems = lib.auditProblems(audit);
+  if (state.toast && !toastShown) {
+    problems.push('잠깐 알림이 찍히기 전에 사라졌습니다.');
+  }
   if (pixels.offHue > 0) {
     problems.push('사진 밖에 틸블루·빨강이 아닌 진한 색 픽셀 ' + pixels.offHue + '개: ' + JSON.stringify(pixels.bins));
   }
@@ -457,13 +548,14 @@ async function main() {
       photo: args.photo,
       noscale: typeof args.noscale === 'string' ? args.noscale : '',
       suspect: typeof args.suspect === 'string' ? args.suspect : '',
+      specks: typeof args.specks === 'string' ? args.specks : '',
     };
     photoNote = '받은 사진';
   } else {
     const python = lib.findPython();
     work = fs.mkdtempSync(path.join(os.tmpdir(), WORK_PREFIX));
     const scenes = lib.makeScenes(python, path.join(work, '사진'));
-    photos = { photo: scenes.seed_folder, noscale: scenes.noscale, suspect: scenes.suspect };
+    photos = { photo: scenes.seed_folder, noscale: scenes.noscale, suspect: scenes.suspect, specks: scenes.specks };
     photoNote = '합성 사진(tools/phase4_scenes.py). 실제 사진이 아닙니다.';
     server = await lib.startServer(python, path.join(work, '결과'));
     url = server.url;
