@@ -735,7 +735,7 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 | 분석 뒤 지운 것이 있을 때 | '까락·지경 제거로 지운 픽셀 N개 · 통째로 지워진 조각 M개(지우는 폭보다 가는 조각)'(재수정 2차 RC-02. 그 앞 글은 재수정 UX-05의 '통째로 지워진 작은 조각 M개(티끌·가는 선)', 처음 글은 '사라진 조각 M개'. 해상도가 낮거나 세기가 크면 낟알도 통째로 지워지므로 무엇인지 단정하지 않습니다). 지금 결과의 엔진 counts(`thin_removed_px`, `thin_removed_pieces`)이고, 0인 토막은 숨깁니다(B-6). |
 
 - **지우는 폭의 값.** 서버가 보낸 엔진 값(사진 정보·축척 답의 `thin`. `engine.thin_preview`)이 같은 세기의 것이면 그 값을 쓰고, 아직 보내지 않은 세기(0.5초를 기다리는 값, 분석 전에 고친 값)는 엔진과 같은 식(2N+1 px, 축척이 있으면 × mm/px)으로 셉니다(A-7, B-2). 보내기 전 글과 분석 뒤 글이 같음을 브라우저로 확인했습니다.
-- **[기본값 쓰기]**는 세기 0·원형으로도 되돌립니다(서버의 `reset_settings`). 내보내는 동안에는 세기 칸과 모양 단추가 잠깁니다.
+- **[기본값 쓰기]**는 세기 0·원형으로도 되돌립니다(서버의 `reset_settings`). (덧붙임, 2026-12-10 합치기 검증 재확인 RC-01: 일반 규칙은 '레시피 파일에 settings가 적혀 있으면 그 값으로, 적히지 않은 키는 엔진 기본값으로 되돌린다'입니다. 지금 앱이 부르는 기본 레시피 `seed_shape.json`은 settings가 비어 있어 세기 0·원형입니다. 분석 전 화면도 같은 값을 보입니다. 합치기 검증 재수정 SEAM-U1, `tests/integration/test_app_recipe_reset_e2e.py`.) 내보내는 동안에는 세기 칸과 모양 단추가 잠깁니다.
 - **되돌리기.** 세기·모양을 바꿔 다시 분석한 것은 4장의 '분리 설정 바꾸기'와 같이 Ctrl+Z로 되돌립니다(기록 글 '다시 분석').
 - **흐름 시험 장면에서 본 값**(합성 정조 600 dpi, D 단계에서 다시 돌림): 세기 4·원형은 '까락·지경 제거로 지운 픽셀 3760개 · 통째로 지워진 작은 조각 13개(티끌·가는 선)', 세기 4·정사각형은 '… 3996개 · 통째로 지워진 작은 조각 13개(티끌·가는 선)'였습니다(재수정에서 다시 돌림). 재수정 2차에서 글을 바꾼 뒤에는 세기 4·원형이 '까락·지경 제거로 지운 픽셀 3760개 · 통째로 지워진 조각 13개(지우는 폭보다 가는 조각)'입니다(값은 같음).
 
@@ -784,7 +784,7 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 | GET `/api/state`의 `recipe` | `definitions` 끝에 'SG'(종자), `sg`(bool), `thin_limits` {`min` 0, `max` 15, `kernels` ['disk', 'rect'](화면 순서), `default_kernel` 'disk'}. `defaults`에는 엔진 기본값 그대로 `thin_iterations` 0·`thin_kernel` 'disk'가 있고, `setting_keys` 끝에 두 키가 있습니다. |
 | GET `/api/state`의 `last_export`, 내보내기 작업 결과 | `definition`(내보낸 정의), `qa_lines`(bool) |
 | GET `/api/images/<id>`, PUT `/api/images/<id>/scale`의 답 | `thin` {`iterations`, `kernel`, `removed_width_px`, `removed_width_mm`}. 엔진 `thin_preview`의 값입니다(세기 0이면 두 폭이 null, 축척이 없으면 mm가 null). `settings.resolved`에 두 키 |
-| POST `/api/images/<id>/analyze`의 `settings` | `thin_iterations`(JSON 정수 0~15만. true·4.0·'4'·null은 400 `bad_thin`), `thin_kernel`('disk'·'rect'만. 아니면 400 `bad_thin_kernel`). `reset_settings: true`이면 두 키도 기본값입니다. |
+| POST `/api/images/<id>/analyze`의 `settings` | `thin_iterations`(JSON 정수 0~15만. true·4.0·'4'·null은 400 `bad_thin`), `thin_kernel`('disk'·'rect'만. 아니면 400 `bad_thin_kernel`). `reset_settings: true`이면 두 키도 기본값입니다(기본값은 레시피 파일의 값이고, 레시피 파일에 없으면 엔진 기본값인 세기 0·원형입니다. 2026-12-10 합치기 검증 재확인 RC-01). |
 | GET `/api/images/<id>/result` | `sg_measured`(bool), `definitions` 끝에 'SG'. `columns` 끝에 SG 여섯 열(key `SG_L`, `SG_W`, `SG_LWR`, `SG_AS`, `SG_PL`, `SG_CS`, group 'SG', `source` 'sg', `role` length·width·ratio, `replaces` Area·Perim.·Circ.). `rows[].values`에 같은 key의 값(NaN은 null), `rows[].sg_lines`(`SG_draw` 그대로 {L, W, CG, IS}, 없으면 null), `summary.means`에 SG 평균, `thin`(위 넷 + `removed_px`, `removed_pieces`) |
 | POST `/api/export` | 본문 `definition`(선택), 답에 `definition` |
 
