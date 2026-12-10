@@ -41,7 +41,8 @@ THIN_IDS = ["thin-box", "thin-head", "thin-input", "thin-unit", "thin-error", "t
 SG_NOTE = ("SG: SmartGrain 논문 정의로 잰 값입니다. ImageJ 정의와 값이 다른 것이 정상입니다. "
            "충실도는 SG 정의가 없어 숨겼습니다.")
 SG_TITLE = "SmartGrain 논문 정의(Tanabata 등 2012)"
-# 세기 0 의 안내, '잽니다' 앞의 조사, 단위 칸(빈칸)은 SG 화면 재수정에서 바꿨습니다(UX-02, 사용자 답 '나머지는 추천안대로').
+# 세기 0 의 안내, '잽니다' 앞의 조사, 단위 칸(빈칸)은 SG 화면 재수정에서 바꿨습니다(UX-02. 사용자가 맡긴 범위 '헷갈리지
+# 않게'에서 검증 추천 A 를 따라 정함, 사용자 확인 권장. 2차 RC-04 로 근거를 바로잡음).
 THIN_OFF = "0이면 끕니다. 세기를 올릴수록 더 굵은 까락·지경까지 지웁니다."
 THIN_RES = "해상도가 다르면 같은 세기라도 지우는 폭이 다릅니다."
 THIN_RECT = "정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다."
@@ -117,10 +118,21 @@ def test_thin_input_label_and_error(page):
     assert field["attrs"].get("type") == "text" and field["attrs"].get("inputmode") == "numeric"
     assert field["attrs"].get("autocomplete") == "off" and field["attrs"].get("spellcheck") == "false"
     assert field["attrs"].get("aria-describedby") == "thin-error thin-help"
-    # 단위 칸은 비워 둡니다. 세기는 반복 횟수이지 px 가 아닙니다(SG 화면 재수정 UX-02). 자리는 남겨 칸 폭이 그대로입니다
+    # 단위 칸은 비워 둡니다. 세기는 반복 횟수이지 px 가 아닙니다(SG 화면 재수정 UX-02). 빈 자리는 폭이 0 이 되므로
+    # 최소 면적 단위와 같은 폭을 data-match 로 남깁니다(2차 RC-03, test_thin_unit_keeps_min_area_unit_width)
     assert by["thin-unit"]["tag"] == "span" and inner_text(page, by["thin-unit"]) == ""
     error = by["thin-error"]
     assert error["attrs"].get("role") == "alert" and "hidden" in error["attrs"] and has_class(error, "error-text")
+
+
+def test_thin_unit_keeps_min_area_unit_width(page, rules):
+    """세기 칸의 빈 단위 자리가 최소 면적 칸의 단위('mm²'·'px')와 같은 폭을 갖게 합니다(SG 화면 재수정 2차 RC-03).
+    글을 보이지 않게 깔아 폭만 쓰므로 화면 글(textContent)은 빈칸 그대로이고, 화면 읽기 프로그램에는 숨깁니다.
+    두 칸의 오른쪽 끝이 실제로 맞는지는 흐름 시험(test_app_sg_e2e.py 의 test_세기_칸의_오른쪽_끝은…)이 봅니다."""
+    by = by_id(page)
+    assert by["thin-unit"]["attrs"].get("aria-hidden") == "true" and has_class(by["thin-unit"], "unit")
+    plain = {sel: d for media, sel, d in rules if media == ""}
+    assert plain[".unit[data-match]::before"] == {"content": "attr(data-match)", "visibility": "hidden"}
 
 
 def test_thin_kernel_radiogroup(page):
@@ -141,11 +153,14 @@ def test_thin_fixed_texts(page, js):
     assert inner_text(page, by["thin-rect-note"]) == THIN_RECT and "hidden" in by["thin-rect-note"]["attrs"]
     for text in (THIN_OFF, THIN_SCOPE_OFF, THIN_SCOPE_ON, THIN_BAD, THIN_RECT, THIN_RECT_OFF, SG_UNMEASURED):
         assert text in js["strings"], text
-    for part in ("폭 ", "보다 가는 부분을 지웁니다.", "까락·지경 제거로 지운 픽셀 ", "통째로 지워진 작은 조각 ",
-                 "개(티끌·가는 선)", "까지의 정수를 넣어 주십시오.", "SG로 잴 수 없는 물체 ", "개는 SG 평균에서 뺐습니다."):
+    # 통째로 지워진 조각은 무엇인지 단정하지 않고 어떤 조각인지만 적습니다(SG 화면 재수정 2차 RC-02. 해상도가 낮거나 세기가
+    # 크면 낟알도 여기에 듭니다)
+    for part in ("폭 ", "보다 가는 부분을 지웁니다.", "까락·지경 제거로 지운 픽셀 ", "통째로 지워진 조각 ",
+                 "개(지우는 폭보다 가는 조각)", "까지의 정수를 넣어 주십시오.", "SG로 잴 수 없는 물체 ",
+                 "개는 SG 평균에서 뺐습니다."):
         assert part in js["strings"], part
-    # 예전 글이 남아 있지 않습니다(SG 화면 재수정 UX-02, UX-05)
-    for old in ("2N+1 px", "지운 모양으로 잽니다.", "사라진 조각 "):
+    # 예전 글이 남아 있지 않습니다(SG 화면 재수정 UX-02, UX-05, 2차 RC-02)
+    for old in ("2N+1 px", "지운 모양으로 잽니다.", "사라진 조각 ", "작은 조각", "티끌·가는 선"):
         assert not any(old in text for text in js["strings"]), old
 
 
@@ -164,6 +179,42 @@ def test_thin_wiring(js_text):
     assert re.search(r"changeSetting\(\{ ?settings: \{ ?thin_iterations: [\w.]+ ?\} ?\}, \{ ?wait: true ?\}\)", code)
     assert re.search(r"changeSetting\(\{ ?settings: \{ ?thin_kernel: \w+ ?\} ?\}\)", code)
     assert re.search(r"dropPendingSetting\('thin_iterations'\)", code)
+
+
+def _call_args(text, start):
+    """text[start] 가 '(' 일 때 짝 괄호까지의 인자를 맨 위 쉼표로 나눕니다(글 안의 쉼표는 이 파일의 대상 호출에 없음)."""
+    depth, args, piece = 0, [], ""
+    for ch in text[start:]:
+        if ch in "([{":
+            depth += 1
+            if depth == 1:
+                continue
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                args.append(piece.strip())
+                return [a for a in args if a]
+        elif ch == "," and depth == 1:
+            args.append(piece.strip())
+            piece = ""
+            continue
+        piece += ch
+    raise AssertionError("괄호가 닫히지 않았습니다")
+
+
+def test_every_tracked_analysis_gets_the_overlay_number(js):
+    """분석 작업을 따라가는 곳은 모두 보낼 설정(overlay)의 번호를 줍니다(SG 화면 재수정 2차 RC-01).
+
+    번호 없이 부르면 작업이 끝날 때 보낼 설정을 조건 없이 지워, 그 작업이 도는 동안 넣은 값이 말없이 버려졌습니다(축척
+    바꾸기와 새로 고침 뒤 찾은 작업). 축척 바꾸기는 흐름 시험(test_app_sg_e2e.py 의 test_축척을_…)이 실제로 보고, 새로 고침
+    뒤 찾은 작업은 흐름으로 만들기 어려워 여기서 부르는 꼴만 봅니다."""
+    code = js["code"]
+    calls = [m.end() - 1 for m in re.finditer(r"(?<![\w.])trackAnalysis\s*\(", code)
+             if not code[max(0, m.start() - 9):m.start()].endswith("function ")]
+    assert len(calls) >= 3, "startAnalysis, putScale, refreshCurrent 세 곳이 있어야 합니다"
+    for at in calls:
+        args = _call_args(code, at)
+        assert len(args) == 3, (code[at - 40:at + 80], args)
 
 
 # ---------------------------------------------------------------------------
@@ -305,6 +356,35 @@ out.help.served5 = thinHelpText(5);
         assert got["help"]["mm%d" % n] == "폭 %.2f mm(%d px)보다 가는 부분을 지웁니다." % (width * mm, width)
     assert got["help"]["served4"] == "폭 0.50 mm(9 px)보다 가는 부분을 지웁니다."
     assert got["help"]["served5"] == "폭 %.2f mm(11 px)보다 가는 부분을 지웁니다." % (11 * mm)
+
+
+def test_number_waiting_belongs_to_one_image(tmp_path, js_text):
+    """숫자 칸의 0.5초 기다림은 그 사진의 것으로 적힙니다(debounce 의 owner). 다른 사진의 분석 작업이 끝날 때 이 사진의
+    기다림을 보고 그 사진의 보낼 설정을 남기면 안 됩니다(SG 화면 재수정 2차 RC-01, numberWaiting). 기다림이 끝나거나
+    취소되면 더는 기다리는 중이 아닙니다."""
+    _need_node()
+    stubs = """
+const timers = new Map();
+let fired = [];
+"""
+    body = "\n".join(js_function(js_text, n) for n in ("debounce", "cancelDebounce", "numberWaiting"))
+    run = """
+out = {};
+debounce('settings', 60000, () => fired.push('p1'), 'p1');
+out.p1 = numberWaiting('p1');
+out.p2 = numberWaiting('p2');
+debounce('settings', 60000, () => fired.push('p2'), 'p2');
+out.afterOther = [numberWaiting('p1'), numberWaiting('p2')];
+cancelDebounce('settings');
+out.cancelled = [numberWaiting('p1'), numberWaiting('p2')];
+debounce('other', 60000, () => fired.push('x'), 'p1');
+out.otherKey = numberWaiting('p1');
+cancelDebounce('other');
+out.fired = fired;
+"""
+    got = run_node(tmp_path, stubs + body + run, {})
+    assert got == {"p1": True, "p2": False, "afterOther": [False, True], "cancelled": [False, False],
+                   "otherKey": False, "fired": []}
 
 
 @pytest.fixture(scope="module")

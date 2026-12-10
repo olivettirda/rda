@@ -54,7 +54,8 @@ HEAD_SG_PX = ["번호", "면적 px²", "길이 px", "폭 px", "장폭비 SG", "�
 SG_TITLE = "SmartGrain 논문 정의(Tanabata 등 2012)"
 SG_NOTE = ("SG: SmartGrain 논문 정의로 잰 값입니다. ImageJ 정의와 값이 다른 것이 정상입니다. "
            "충실도는 SG 정의가 없어 숨겼습니다.")
-# 세기 0 의 안내와 '잽니다' 앞의 조사, 단위 칸(빈칸)은 SG 화면 재수정에서 바꿨습니다(UX-02, 사용자 답 '나머지는 추천안대로').
+# 세기 0 의 안내와 '잽니다' 앞의 조사, 단위 칸(빈칸)은 SG 화면 재수정에서 바꿨습니다(UX-02. 사용자가 맡긴 범위 '헷갈리지
+# 않게'에서 검증 추천 A 를 따라 정함, 사용자 확인 권장. 2차 RC-04 로 근거를 바로잡음).
 # 예전 글: '0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다.', '…지운 모양으로 잽니다.', 단위 'px'
 THIN_OFF = "0이면 끕니다. 세기를 올릴수록 더 굵은 까락·지경까지 지웁니다."
 THIN_RES = "해상도가 다르면 같은 세기라도 지우는 폭이 다릅니다."
@@ -175,16 +176,18 @@ def test_SG_흐름이_끝까지_갔다(run):
     assert run["node_exit"] == 0, run["node_stderr"]
 
 
-def test_SG_흐름은_60초_안에_끝난다(run):
+def test_SG_흐름은_90초_안에_끝난다(run):
     """흐름 도구가 잰 시간(브라우저를 띄운 때부터 둘째 창을 닫을 때까지)입니다.
 
     SG 화면 단계 C 에서는 19.0초를 재고 약 1.6배인 30초를 상한으로 두었습니다. 검증(VT-02)에서 CPU 하나에 다른 일 둘을
     함께 돌리자 32.8초가 걸려 30초를 넘었습니다(재수정에서 다시 재어 같은 실패를 봄). 재수정에서 단계를 더해(경쟁 입력 둘,
-    800 % 선 끝, 세기 0 정사각형 등) 흐름이 길어졌으므로, 바쁜 PC 에서 잰 값(아래)의 약 1.3배이자 혼자 돌 때의 두 배가
-    넘는 60초를 상한으로 둡니다. 이 시험은 흐름이 몇 배씩 느려지는 것(멈춤, 기다림 누락)을 잡으려는 것이지 빠르기를
-    재려는 것이 아닙니다. 잰 값은 docs/PHASE4_PLAN.md 23.7 에 적었습니다."""
+    800 % 선 끝, 세기 0 정사각형 등) 흐름이 길어졌으므로, 바쁜 PC 에서 잰 값의 약 1.3배이자 혼자 돌 때의 두 배가
+    넘는 60초를 상한으로 두었습니다. 재수정 2차(RC-01)에서 축척을 바꾸는 단계 다섯(다시 분석이 아홉 번 더 돎)을 더하자
+    혼자 30.9초, CPU 하나 + 바쁜 일 둘이면 58.5초가 되어 60초에 바짝 붙었습니다. 그래서 바쁜 때의 약 1.5배이자 혼자일 때의
+    약 2.9배인 90초로 올립니다. 이 시험은 흐름이 몇 배씩 느려지는 것(멈춤, 기다림 누락)을 잡으려는 것이지 빠르기를
+    재려는 것이 아닙니다. 잰 값은 docs/PHASE4_PLAN.md 23.7·23.11 에 적었습니다."""
     step(run, "dpr2_feret")
-    assert run["report"]["seconds"] < 60, run["report"]["seconds"]
+    assert run["report"]["seconds"] < 90, run["report"]["seconds"]
 
 
 def test_콘솔_오류와_실패한_요청과_외부_요청이_없다(run):
@@ -512,8 +515,9 @@ def thin_help(result):
 
 
 def thin_removed(result):
-    # '사라진 조각'이 무엇인지 알 수 없다는 검증(UX-05)에 따라 '통째로 지워진 작은 조각 …개(티끌·가는 선)'으로 바꿨습니다
-    return "까락·지경 제거로 지운 픽셀 %d개 · 통째로 지워진 작은 조각 %d개(티끌·가는 선)" % (
+    # '사라진 조각'이 무엇인지 알 수 없다는 검증(UX-05)에 따라 '통째로 지워진 작은 조각 …개(티끌·가는 선)'으로 바꿨고,
+    # 낟알도 들어갈 수 있는데 '작은 조각(티끌·가는 선)'이라 단정한다는 2차 검증(RC-02)에 따라 어떤 조각인지만 적습니다
+    return "까락·지경 제거로 지운 픽셀 %d개 · 통째로 지워진 조각 %d개(지우는 폭보다 가는 조각)" % (
         result["counts"]["thin_removed_px"], result["counts"]["thin_removed_pieces"])
 
 
@@ -605,6 +609,68 @@ def test_앞_분석이_끝날_때_넣은_값도_버리지_않고_다시_분석�
     assert s["field"] == str(second)
     if key == "thin_iterations":
         assert s["api"]["thin"]["iterations"] == second
+
+
+@pytest.mark.parametrize("name, key, value, dpi", [("scale_race_thin", "thin_iterations", 3, 300),
+                                                   ("scale_race_min_area", "min_area_mm2", 0.02, 600)])
+def test_축척을_바꿔_다시_분석하는_동안_넣은_값도_버리지_않고_다시_분석한다(run, name, key, value, dpi):
+    """dpi 를 바꾸고 Enter 를 누르면 서버가 다시 분석합니다. 화면이 그 작업이 끝났음을 알기 전에 칸에 값을 넣으면(Enter 없음)
+    그 값이 0.5초 뒤 다시 분석에 실려야 합니다. 흐름 도구가 작업을 묻는 응답과 0.5초 기다림을 붙잡아, '축척 작업이 끝났다고
+    화면이 안 뒤 기다림이 끝나는' 순서를 시간에 기대지 않고 만듭니다(SG 화면 재수정 2차 RC-01). 고치기 전에는 축척 작업이
+    끝날 때 넣은 값까지 지워, 이어진 분석 요청에 설정이 없고 칸을 떠나면 앞 값으로 돌아갔습니다."""
+    s = step(run, name)
+    race = s["race"]
+    assert race["put"]["job"] is True
+    assert race["beforeRelease"] == 0 and race["held"] == 1, race
+    assert len(race["bodies"]) == 1, race["bodies"]
+    assert race["bodies"][0].get("settings") == {key: value}, race["bodies"]
+    assert s["api"]["settings"]["given"][key] == value
+    assert s["api"]["scale"]["dpi"] == dpi
+    assert race["field"] == str(value)
+    if key == "thin_iterations":
+        assert s["api"]["thin"]["iterations"] == value
+
+
+def test_축척을_바꾸기_바로_앞에_넣은_값도_기다렸다가_보낸다(run):
+    """세기 5 를 넣고(0.5초 기다림 중) 곧 dpi 를 바꿉니다. 사진이 작아 축척 다시 분석이 0.5초 안에 끝나도, 기다리던 값은
+    아직 보내지 않은 값이므로 지우지 않고 기다림이 끝나면 보내야 합니다(SG 화면 재수정 2차 RC-01). 고치기 전에는 축척
+    작업이 끝날 때 지워 설정 없는 분석이 나갔습니다(요청을 보낸 때의 번호만 견주는 고침으로도 같았습니다)."""
+    s = step(run, "scale_wait_thin")
+    race = s["race"]
+    assert race["beforeRelease"] == 0 and race["held"] == 1, race
+    assert len(race["bodies"]) == 1 and race["bodies"][0].get("settings") == {"thin_iterations": 5}, race["bodies"]
+    assert s["api"]["settings"]["given"]["thin_iterations"] == 5 and s["api"]["thin"]["iterations"] == 5
+    assert s["api"]["scale"]["dpi"] == 300
+    assert race["field"] == "5"
+
+
+def test_축척을_바꿔_다시_분석하는_동안_고른_수동_값은_남는다(run):
+    """축척 작업이 도는 동안 [수동 값]을 고르면(값은 아직 정하지 않음) 작업이 끝나도 그 고름이 남아야 합니다. 값을 정할 때까지
+    다시 분석하지 않습니다(SG 화면 재수정 2차 RC-01. 고치기 전에는 축척 작업이 끝날 때 지워져 'Otsu'로 돌아갔습니다)."""
+    s = step(run, "scale_manual")
+    race = s["race"]
+    assert race["bodies"] == [] and race["held"] == 0, race
+    assert race["method"] == "manual" and race["manualHidden"] is False
+    assert s["api"]["scale"]["dpi"] == 600
+
+
+def test_축척을_되돌린_뒤의_SG_표는_처음과_같다(run, engine):
+    """축척 단계 넷과 [기본값 쓰기], [파일의 해상도] 뒤에는 처음(파일의 600 dpi, 기본 설정)의 SG 값과 같습니다."""
+    s = step(run, "scale_restored")
+    assert s["api"]["settings"]["given"] == {}
+    assert s["api"]["scale"]["from"] == "file" and s["api"]["scale"]["mm_per_px"] == engine["mm"]
+    assert s["snap"]["definition"] == "SG"
+    assert value_cells(s) == want_sg_cells(engine["base"], s["snap"]["order"])
+
+
+@pytest.mark.parametrize("name, unit", [("opened", "mm²"), ("noscale_sg", "px")])
+def test_세기_칸의_오른쪽_끝은_최소_면적_칸과_맞는다(run, name, unit):
+    """세기 칸의 단위 자리는 글 없이(UX-02) 최소 면적 단위와 같은 폭을 남겨 두 칸의 오른쪽 끝을 맞춥니다(SG 화면 재수정 2차
+    RC-03). 고치기 전에는 빈 단위 자리의 폭이 0 이 되어 세기 칸이 약 14 px 넓어졌고, 끝이 축척 있는 사진에서 26.8 px,
+    없는 사진에서 13.9 px 어긋났습니다."""
+    edges = step(run, name)["edges"]
+    assert edges["thinUnit"] == THIN_UNIT and edges["minAreaUnit"] == unit
+    assert abs(edges["thin"] - edges["minArea"]) < 0.5, edges
 
 
 # ---------------------------------------------------------------------------
