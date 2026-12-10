@@ -266,3 +266,25 @@
 **남은 일**
 - 화면 단계: 정의 단추에 'SG', SG를 고르면 면적·둘레·원형도도 SG 값으로, 화면 위 길이·폭 선, '까락·지경 제거' 설정(세기 0~15, 요소 모양, 사라지는 폭 mm).
 - 사진이 오면: 정조 레시피의 세기와 붙은 종자 표시 기준 정하기, 추가 명세 9장 대조, 11장 표 셋을 실제 사진으로 다시 내기.
+
+### 2026-12-10 SG 화면 단계 A: 서버·API (클라우드 세션, Linux·Python 3.13.18·3.11.18·3.12.3, Chromium·Playwright)
+
+**한 일**
+- 화면 서버만 고쳤습니다(`plantimg/app/session.py`, `server.py`, `engine.py`). 엔진 파일과 화면 그림(`static/`)은 고치지 않았습니다. 정한 것은 `docs/DECISIONS.md` 'SG 화면 단계 A' 절(A-1~A-8)에 적었습니다.
+  - 정의 목록에 'SG'(SG 값이 있는 종자 결과만). 먼저 보이는 정의는 레시피 기본(Feret) 그대로입니다.
+  - 결과 열 맨 끝에 SG 여섯 열(역할 표시 `role`, SG를 고른 표에서 맡는 자리 `replaces`), 행마다 SG 값과 길이·폭 선(`sg_lines`), 요약 평균에 SG 값.
+  - 설정 `thin_iterations`(정수 0~15)·`thin_kernel`('disk'·'rect')을 받고, 틀리면 `bad_thin`·`bad_thin_kernel`로 알립니다. 지우는 폭(px·mm)은 엔진의 분석 조건 값을 보냅니다(`thin`).
+  - 내보내기 본문의 `definition`: 화면이 SG를 보고 있으면 QA 그림에 SG 길이·폭 선을 넣고 분석 조건의 기본 정의를 SG로 남깁니다. 결과표의 열 순서·값은 그대로입니다.
+- 새 시험 `tests/unit/test_app_sg_api.py`(43개). 기존 시험 둘을 '더하는' 방식으로 고쳤습니다(`tests/unit/test_export_sg.py`의 화면 API 시험, `tests/unit/test_app_api.py`의 열 수 확인 한 줄).
+
+**결과(직접 돌려 확인한 것)**
+- 바탕 6df0a10: 전체 시험 2930 passed, 3 xfailed, 0 skipped(3.13).
+- 이번 단계: 전체 시험(`PLANTIMG_REQUIRE_BROWSER=1 python -m pytest -q`) 2973 passed, 3 xfailed, 0 skipped. 3.13(403초)·3.11(413초)·3.12(428초) 모두 같았습니다.
+- 변종 시험 26개(설정 검사, 값 합치기, 선, 정의 처리, 지운 폭, 기본값 쓰기, 내보내기 정의)를 하나씩 넣어 보니 새 시험이 모두 잡았습니다.
+- 'SG'로 내보낸 CSV는 Feret으로 내보낸 CSV와 바이트까지 같고, QA 그림만 다릅니다(합성 장면).
+
+**확인하지 못한 것**
+- 실제 사진, Windows. 모두 합성 장면과 Linux입니다.
+
+**남은 일**
+- B 단계: 화면(정의 단추 'SG', SG 표, 까락·지경 제거 칸, 사진 위 길이·폭 선). C 단계: 브라우저 흐름 시험과 캡처.

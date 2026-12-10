@@ -543,19 +543,23 @@ def test_레시피는_SG_정의를_종자에서만_받는다(tmp_path):
         assert r["definition"] == "Feret"
 
 
-def test_화면_API_는_SG_를_보내지_않고_내보낸_파일에는_SG_열이_있다(tmp_path, rgbs):
-    """화면 단계 전까지 화면 API(/api/state, /result)는 지금과 같이 세 정의와 18열입니다(SG 3단계 결정).
-    레시피의 기본 정의가 'SG' 여도 화면은 Feret 으로 보입니다. 내보낸 결과 파일에는 SG 열이 맨 끝에 있습니다."""
+def test_화면_API_는_SG_를_맨_뒤에_더해_보내고_내보낸_파일에는_SG_열이_있다(tmp_path, rgbs):
+    """SG 3단계에서는 화면 API(/api/state, /result)가 세 정의와 16열만 보냈습니다. SG 화면 단계 A(2026-12-10)부터는
+    SG 값이 있는 결과(종자 레시피)에 정의 'SG' 와 SG 여섯 열을 맨 뒤에 더해 보냅니다(앞의 세 정의와 16열은 그대로).
+    먼저 보이는 정의는 레시피의 기본 정의입니다(seed_shape 의 Feret 은 그대로. 레시피의 기본 정의가 'SG' 이면 SG 3단계
+    에는 화면에 SG 가 없어 Feret 으로 보였지만, 이제는 SG 입니다). 내보낸 결과 파일에는 SG 열이 맨 끝에 있습니다.
+    SG 값과 선의 자세한 시험은 tests/unit/test_app_sg_api.py 에 있습니다."""
     from plantimg.api import write_image
     from plantimg.app.server import create_app
-    from plantimg.app.session import SCREEN_DEFINITIONS, Session
+    from plantimg.app.session import IMAGEJ_DEFINITIONS, SCREEN_DEFINITIONS, Session
     from tests.unit.test_app_api import COOKIE, PORT, TOKEN, Api
 
     src = tmp_path / "원본 사진"
     src.mkdir()
     path = str(src / "현미 스캔.png")
     write_image(path, rgbs["현미 스캔"])
-    assert SCREEN_DEFINITIONS == ("Feret", "타원", "사각형")
+    assert SCREEN_DEFINITIONS == ("Feret", "타원", "사각형", "SG")
+    assert IMAGEJ_DEFINITIONS == ("Feret", "타원", "사각형")
     for definition in ("Feret", "SG"):
         recipe = dict(load_recipe(), definition=definition)
         session = Session(recipe=recipe, results_dir=str(tmp_path / ("결과 " + definition)),
@@ -565,16 +569,25 @@ def test_화면_API_는_SG_를_보내지_않고_내보낸_파일에는_SG_열이
         client = Api(app)
         try:
             state = client.get("/api/state").get_json()
-            assert state["recipe"]["definitions"] == ["Feret", "타원", "사각형"]
-            assert state["recipe"]["definition"] == "Feret"
+            assert state["recipe"]["definitions"] == ["Feret", "타원", "사각형", "SG"]
+            assert state["recipe"]["definition"] == definition
             (pid,) = client.open(path)
             client.load(pid)
             client.analyze(pid)
             res = client.result(pid)
-            assert res["definitions"] == ["Feret", "타원", "사각형"] and res["definition"] == "Feret"
-            assert len(res["columns"]) == 16 and not any(c["group"] == "SG" for c in res["columns"])
-            assert not any(k.startswith("SG_") for row in res["rows"] for k in row["values"])
-            assert res["summary"]["definition"] == "Feret" and not any(k.startswith("SG_") for k in res["summary"]["means"])
+            assert res["definitions"] == ["Feret", "타원", "사각형", "SG"] and res["definition"] == definition
+            assert len(res["columns"]) == 16 + 6 and not any(c["group"] == "SG" for c in res["columns"][:16])
+            assert [c["key"] for c in res["columns"][16:]] == SG_KEYS
+            assert all(c["group"] == "SG" for c in res["columns"][16:])
+            assert all(list(row["values"])[16:] == SG_KEYS for row in res["rows"])
+            assert not any(k.startswith("SG_") for row in res["rows"] for k in list(row["values"])[:16])
+            assert res["summary"]["definition"] == definition and list(res["summary"]["means"])[16:] == SG_KEYS
+            assert not any(k.startswith("SG_") for k in list(res["summary"]["means"])[:16])
+            direct_px = analyze_image(rgbs["현미 스캔"], auto=True, mm_per_px=None, recipe="종자")
+            for row, r in zip(res["rows"], direct_px["sg_rows"], strict=True):
+                assert row["label"] == r["label"]
+                for k in SG_KEYS:
+                    assert row["values"][k] == r[k] if math.isfinite(r[k]) else row["values"][k] is None
             out = client.done(client.post("/api/export"))
             table = read_csv(out["folder"])
             assert table[0] == [h.replace("_mm", "_px") for h in OLD_MM] + SG_PX

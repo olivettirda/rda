@@ -15,7 +15,8 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
     GET  /api/images/<id>/tiles/<L>/<x>_<y>.jpg?v=  타일 JPEG
     PUT  /api/images/<id>/scale                축척(dpi·points·none) → 축척, 분석한 뒤라면 다시 분석 작업 번호
     POST /api/images/<id>/scale/apply-folder   {'base_version'} → 같은 폴더의 열린 사진에 축척 적용(판 번호 필수)
-    POST /api/images/<id>/analyze              {'method', 'value', 'settings'(보낸 키만 지금 값 위에),
+    POST /api/images/<id>/analyze              {'method', 'value', 'settings'(보낸 키만 지금 값 위에. 까락·지경 제거
+                                               'thin_iterations' 정수 0~15, 'thin_kernel' 'disk'|'rect' 포함),
                                                'reset_settings', 'base_version'} → 분석 작업 {'job_id'}
     GET  /api/images/<id>/result?v=            열 정의, 행, 요약, 주의·알림, 뺀 물체, 기록 상태. 물체마다 번호 자리
                                                ('anchor')와 경계 상자('bbox')는 여기 rows 에 있습니다
@@ -27,7 +28,10 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
     POST /api/images/<id>/remove               사진을 목록에서 뺍니다(원본 파일은 그대로). 그 사진의 읽기·분석이 돌고
                                                있으면 409. 같은 경로를 다시 열면 분석과 뺀 물체가 되살아납니다
                                                → {'removed', 'images', 'current', 'next_id'}
-    POST /api/export                           내보내기 작업 → {'job_id'}. 끝나면 export_id
+    POST /api/export                           {'image_ids'(선택), 'definition'(선택: 화면이 보는 길이·폭 정의)}
+                                               → 내보내기 작업 {'job_id', 'definition'}. 끝나면 export_id.
+                                               'definition' 이 'SG' 이고 사진 모두에 SG 값이 있으면 QA 그림에 SG
+                                               길이·폭 선을 넣습니다(Session.request_export)
     POST /api/reveal                           {'export_id'} → 서버가 만든 결과 폴더만 엽니다
     GET  /api/jobs/<id>                        작업 상태
     GET  /fonts/<파일>                          plantimg/fonts 의 OTF
@@ -450,7 +454,7 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
     @app.route("/api/export", methods=["POST"])
     def export():
         data = body_json()
-        return ok(session.request_export(data.get("image_ids")), 202)
+        return ok(session.request_export(data.get("image_ids"), data.get("definition")), 202)
 
     @app.route("/api/reveal", methods=["POST"])
     def reveal_folder():

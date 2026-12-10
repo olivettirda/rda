@@ -601,7 +601,9 @@ def test_분석_작업을_끝까지(api, scene):
     assert [row["label"] for row in res["rows"]] == list(range(1, N_DEFAULT + 1))
     names = [c["name"] for c in res["columns"]]
     assert names[0] == "면적" and "최대 지름" in names and "장축" in names and "긴 변" in names
-    assert {c["group"] for c in res["columns"]} >= {"feret", "ellipse", "rect"} or len(res["columns"]) == 16
+    # SG 화면 단계 A(2026-12-10): 종자 레시피 결과에는 기존 16열 뒤에 SG 여섯 열(group 'SG')이 더해집니다
+    assert ({c["group"] for c in res["columns"]} >= {"feret", "ellipse", "rect"} or len(res["columns"]) == 16
+            or (len(res["columns"]) == 16 + 6 and [c["group"] for c in res["columns"][16:]] == ["SG"] * 6))
     assert res["summary"]["n"] == N_DEFAULT and res["summary"]["n_measured"] == N_DEFAULT
     area = [row["values"]["Area"] for row in res["rows"]]
     assert res["summary"]["means"]["Area"] == pytest.approx(math.fsum(area) / len(area), rel=1e-15)
