@@ -425,10 +425,37 @@
     }
   }
 
+  /* SG 길이 선·폭 선(결과 행의 sg_lines = 엔진의 SG_draw)을 사진 좌표 선분 둘로 바꿉니다(SG 화면 단계 C).
+     sg_lines 의 좌표는 OpenCV 방식(정수 = 픽셀 중심. 픽셀 (행 i, 열 j)의 중심이 (x=j, y=i))이고, 이 보기의 사진 좌표는
+     픽셀 (i, j) 가 [j, j+1] × [i, i+1] 이므로 x, y 에 0.5 를 더합니다. 값은 옮기기만 하고 다시 재지 않습니다.
+     돌려주는 것: Float64Array [Lx0, Ly0, Lx1, Ly1, Wx0, Wy0, Wx1, Wy1] 또는 null(잴 수 없는 물체, SG 값이 없는 결과,
+     꼴이 맞지 않는 값). */
+  function measureSegments(sgLines) {
+    if (!sgLines || typeof sgLines !== 'object') return null;
+    var out = new Float64Array(8);
+    var keys = ['L', 'W'];
+    for (var k = 0; k < 2; k++) {
+      var seg = sgLines[keys[k]];
+      if (!seg || seg.length !== 2) return null;
+      for (var e = 0; e < 2; e++) {
+        var p = seg[e];
+        if (!p || p.length !== 2) return null;
+        var x = Number(p[0]);
+        var y = Number(p[1]);
+        if (typeof p[0] !== 'number' || typeof p[1] !== 'number' || !isFinite(x) || !isFinite(y)) return null;
+        out[4 * k + 2 * e] = x + 0.5;
+        out[4 * k + 2 * e + 1] = y + 0.5;
+      }
+    }
+    return out;
+  }
+
   /* 물체 자료를 누르기·그리기용으로 고릅니다.
-     rows: [{label, bbox: [x, y, w, h], anchor: [x, y], area_px, mark, user_excluded}], outlines: decodeOutlines 의 Map.
-     돌려주는 것: [{label, x0, y0, x1, y1, ax, ay, areaPx, mark, userExcluded, xs, ys, polyArea, inset}]
+     rows: [{label, bbox: [x, y, w, h], anchor: [x, y], area_px, mark, user_excluded, sg_lines}],
+       outlines: decodeOutlines 의 Map.
+     돌려주는 것: [{label, x0, y0, x1, y1, ax, ay, areaPx, mark, userExcluded, xs, ys, polyArea, inset, lines}]
        polyArea 는 바깥 윤곽이 두른 넓이, inset 은 번호 자리에서 윤곽까지의 거리(물체 두께의 절반)입니다.
+       lines 는 SG 길이 선·폭 선(measureSegments, 사진 좌표) 또는 null 입니다.
        윤곽이 없는 물체는 경계 상자를 윤곽으로 씁니다. */
   function prepareObjects(rows, outlines) {
     var out = [];
@@ -449,7 +476,8 @@
       out.push({
         label: row.label, x0: b[0], y0: b[1], x1: b[0] + b[2], y1: b[1] + b[3], ax: ax, ay: ay,
         areaPx: row.area_px || 0, mark: row.mark || '', userExcluded: !!row.user_excluded,
-        xs: xs, ys: ys, polyArea: polygonArea(xs, ys), inset: distanceToPolygon(xs, ys, ax, ay)
+        xs: xs, ys: ys, polyArea: polygonArea(xs, ys), inset: distanceToPolygon(xs, ys, ax, ay),
+        lines: measureSegments(row.sg_lines)
       });
     }
     return out;
@@ -629,7 +657,8 @@
     var autoExcluded = [];
     var selection = new Set();
     var hover = null;
-    var show = { outlines: true, numbers: true, autoExcluded: false, dimmed: false };
+    // measureLines: SG 길이 선·폭 선(SG 화면 단계 C). 길이·폭 정의 SG 를 보는 동안 app.js 가 켭니다. 윤곽을 끄면 함께 꺼집니다.
+    var show = { outlines: true, numbers: true, autoExcluded: false, dimmed: false, measureLines: false };
     var mode = 'pan';
     var points = [];
     var style = null;
@@ -642,7 +671,7 @@
     var destroyed = false;
     var atlas = { pages: [], map: new Map(), cur: null, version: 0, full: false };
     var stats = { frames: 0, tilesMs: 0, overlayMs: 0, overlayMaxMs: 0, objectsDrawn: 0, vertices: 0, labelsDrawn: 0,
-      lod: 0, level: 0, tilesReady: 0, tilesLoading: 0, tilesRequested: 0, tilesFailed: 0 };
+      lod: 0, level: 0, tilesReady: 0, tilesLoading: 0, tilesRequested: 0, tilesFailed: 0, measureLines: 0 };
     var reduceMotion = win.matchMedia ? win.matchMedia('(prefers-reduced-motion: reduce)') : null;
     var deviceBox = null;           // ResizeObserver 가 알려 준 기기 픽셀 크기
 
@@ -674,6 +703,10 @@
         fontFamily: cs.fontFamily || 'sans-serif'
       };
       s.font = s.fontWeight + ' ' + s.fontPx + 'px ' + s.fontFamily;
+      // SG 계측 선의 굵기(CSS px, DESIGN 2.4): 흰 선 = 2 × ⌊윤곽 흰 선 / 4⌋ + 1(홀수), 검은 선(한쪽) = max(1, ⌊흰 선 / 2⌋).
+      // 윤곽 흰 선 2 px 이면 흰 1 px + 양쪽 검정 1 px 입니다(plantimg.qa._measure_line_widths 와 같은 식).
+      s.measureWhite = 2 * Math.floor(Math.max(2, s.outlinePx) / 4) + 1;
+      s.measureBlack = Math.max(1, Math.floor(s.measureWhite / 2));
       // 꼴마다: 안쪽 선 굵기 w, 바깥 선 굵기 outer·색 outerColor, 안쪽 선 색 color, 점선이면 밑에 깔 색 under 와 점 길이 dash
       s.lines = [];
       s.lines[STYLE_SOLID] = { w: s.outlinePx, outer: s.outlineOuterPx, outerColor: s.outlineOuter, color: s.outline,
@@ -1194,6 +1227,7 @@
       stats.objectsDrawn = 0;
       stats.vertices = 0;
       stats.labelsDrawn = 0;
+      stats.measureLines = 0;
       if (!image || !style) return;
       var zoom = view.zoom;
       var a = zoom * dpr;
@@ -1277,6 +1311,12 @@
           ctx.globalCompositeOperation = 'destination-out';
           for (j = 0; j < g.all.length; j++) ctx.fill(g.all[j]);
           ctx.globalCompositeOperation = 'source-over';
+        }
+        // 2b) SG 길이 선·폭 선(SG 화면 단계 C, DESIGN 2.4 '계측 선'). 바깥 선을 지운 뒤, 안쪽(흰) 선 앞에 그립니다.
+        //     그래야 물체 안쪽 지우기에 지워지지 않고, 선 끝이 윤곽 흰 선 아래로 들어갑니다. 번호 알약은 그 위입니다.
+        if (show.measureLines && show.outlines) {
+          drawMeasureLines(ctx, vis, a, ox, oy);
+          ctx.setTransform(a, 0, 0, a, -ox, -oy);
         }
         for (s = 0; s < STYLE_COUNT; s++) {               // 고른 물체의 선이 맨 위에 오게 꼴 순서로
           for (d = 0; d < groups.length; d++) {
@@ -1382,6 +1422,56 @@
         }
         stamp(ctx, sp, dx, dy);
       }
+    }
+
+    /* SG 길이 선·폭 선(SG 화면 단계 C, DESIGN 2.4 '계측 선'). 흰 선 + 양쪽 검은 선이고 새 색을 쓰지 않습니다.
+       굵기(CSS px)는 윤곽 흰 선에 맞춘 DESIGN 2.4 의 식(readStyle 의 measureWhite·measureBlack: 윤곽 흰 선 2 px 이면 흰 1 px
+       + 양쪽 검정 1 px)이고 화면 배율과 상관없습니다. QA 그림(plantimg.qa._draw_measure_lines)처럼 모든 선의 검은 띠를
+       먼저 긋고 그다음 흰 선을 그어, 길이 선과 폭 선이 만나는 곳에서 검은 띠가 다른 선의 흰 선을 끊지 않게 합니다.
+       선분은 엔진 값 그대로입니다(윤곽 픽셀의 중심을 잇는 선). 끝은 자르듯 긋습니다(butt): 선 끝은 윤곽 픽셀 가운데,
+       곧 물체 경계에서 반 픽셀 안쪽에 있고, 200 % 까지는 그 자리가 윤곽 흰 선(경계 안쪽 1 px) 밑에 들어가 선 끝이 윤곽에
+       닿아 보입니다. 더 확대하면 선 끝과 윤곽 사이에 그 반 픽셀이 보입니다(SG 가 재는 자리 그대로). 둥근 끝은 쓰지
+       않습니다: 검은 띠의 둥근 끝이 물체 안에 어두운 점으로 남고, 고해상 화면에서 그리기가 느렸습니다.
+       기기 픽셀 좌표로 긋고, 선 굵기가 기기 픽셀 정수이면 끝점을 기기 픽셀 격자에 맞춥니다(홀수 굵기는 픽셀 가운데,
+       짝수 굵기는 픽셀 경계. 가로·세로 선이 번지지 않게. 옮기는 거리는 기기 픽셀 반 개 이하입니다).
+       선분마다 따로 긋습니다(한 경로로 묶어 긋는 것보다 물체 600개, 화면 배율 200 % 에서 두 배쯤 빨랐습니다).
+       내가 뺀 물체는 그리지 않습니다(QA 그림과 같음). 프로그램이 뺀 물체와 잴 수 없는 물체는 선이 없습니다. */
+    function drawMeasureLines(ctx, vis, a, ox, oy) {
+      var white = style.measureWhite * dpr;
+      var full = (style.measureWhite + 2 * style.measureBlack) * dpr;
+      var snap = -1;                                       // 끝점을 맞출 자리: 0.5(픽셀 가운데), 0(픽셀 경계), -1(맞추지 않음)
+      if (Math.abs(white - Math.round(white)) < 0.01 && Math.abs(full - Math.round(full)) < 0.01) {
+        snap = Math.round(white) % 2 === 1 ? 0.5 : 0;
+      }
+      var place = function (v) { return snap < 0 ? v : Math.round(v - snap) + snap; };
+      var segs = [];
+      for (var k = 0; k < vis.length; k++) {
+        var o = objects[vis[k]];
+        var p = o.lines;
+        if (!p || o.userExcluded) continue;
+        for (var q = 0; q < 8; q += 4) {
+          segs.push(place(p[q] * a - ox), place(p[q + 1] * a - oy), place(p[q + 2] * a - ox), place(p[q + 3] * a - oy));
+        }
+      }
+      var n = segs.length / 4;
+      stats.measureLines = n;
+      if (!n) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.setLineDash([]);
+      ctx.lineCap = 'butt';
+      var pass = function (color, width) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        for (var i = 0; i < segs.length; i += 4) {
+          ctx.beginPath();
+          ctx.moveTo(segs[i], segs[i + 1]);
+          ctx.lineTo(segs[i + 2], segs[i + 3]);
+          ctx.stroke();
+        }
+      };
+      pass(style.outlineOuter, full);
+      pass(style.outline, white);
+      ctx.beginPath();
     }
 
     function drawPoints(ctx, a, ox, oy) {
@@ -1779,7 +1869,7 @@
 
     function setOptions(o) {
       if (!o) return;
-      ['outlines', 'numbers', 'autoExcluded', 'dimmed'].forEach(function (k) {
+      ['outlines', 'numbers', 'autoExcluded', 'dimmed', 'measureLines'].forEach(function (k) {
         if (typeof o[k] === 'boolean') show[k] = o[k];
       });
       overlayCanvas.style.opacity = show.dimmed ? DIM_OPACITY : '';
@@ -1823,7 +1913,8 @@
         imageWidth: image ? image.width : 0, imageHeight: image ? image.height : 0,
         devicePixelRatio: dpr, mode: mode, animating: !!anim, pendingTiles: loading,
         idle: !anim && !raf && loading === 0, pixelated: !!image && tv.zoom > PIXEL_ZOOM,
-        selection: Array.from(selection), hover: hover, failedTiles: failedTiles()
+        selection: Array.from(selection), hover: hover, failedTiles: failedTiles(),
+        measureLines: show.measureLines && show.outlines
       };
     }
 

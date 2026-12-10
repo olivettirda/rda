@@ -86,6 +86,8 @@
     thinScopeOff: '켜면 모든 값을 까락·지경을 지운 모양으로 잽니다.',               // 세기 0: 켜면 기존 열도 지운 모양으로 잼
     thinScopeOn: '모든 값을 까락·지경을 지운 모양으로 잽니다.',                     // 세기 1 이상
     thinBadMessage: '까락·지경 제거 세기 값이 맞지 않습니다.',                      // 칸 아래 오류 글(서버의 bad_thin 과 같은 글)
+    // 아래는 SG 화면 단계 C(2026-12-10)에서 더한 글입니다. SG 를 보며 내보냈을 때 '마지막 내보내기' 칸에 한 줄.
+    exportQaLines: 'QA 그림에 SG 길이·폭 선을 넣었습니다.',
   };
   // 길이·폭 정의 가운데 SmartGrain 논문 정의(SG 화면 단계 B). 종자 레시피의 결과에만 있습니다(서버가 definitions 에 넣음).
   const SG_DEFINITION = 'SG';
@@ -165,6 +167,7 @@
   };
 
   let viewer = null;
+  let measureLinesOn = false;      // viewer 에 SG 길이 선·폭 선을 켜 두었는지(syncMeasureLines)
   let tableHeightChosen = false;   // 쓰는 사람이 표 높이를 정했는지(띠를 끌었거나 기억해 둔 값이 있음)
   let toastTimer = null;
   let pingTimer = null;
@@ -1487,7 +1490,19 @@
     }
     viewerCall('setObjects', {rows: result.rows, autoExcluded: result.auto_excluded, outlines: outlines});
     viewerCall('setSelection', Array.from(state.selection));
+    syncMeasureLines();
     renderTable();
+  }
+
+  /** SG 를 보는 동안 사진 위에 물체마다 SG 길이 선·폭 선을 그립니다(SG 화면 단계 C, DESIGN 2.4 '계측 선').
+      선은 결과 행의 sg_lines(엔진 SG_draw 그대로)이고, viewer 가 윤곽 아래·번호 알약 아래에 그립니다. 윤곽을 끄면
+      viewer 가 선도 함께 끕니다. 다른 정의로 돌아오면 끄므로 사진 그림은 예전과 같습니다. 바뀔 때만 viewer 에 알립니다. */
+  function syncMeasureLines() {
+    const on = Boolean(state.result) && Boolean(state.result.sg_measured) && state.definition === SG_DEFINITION;
+    if (on !== measureLinesOn) {
+      measureLinesOn = on;
+      viewerCall('setOptions', {measureLines: on});
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1858,6 +1873,7 @@
     if (state.result && outsideIds(before) !== outsideIds(name)) {
       state.sort = {key: carriedSortKey(state.sort.key, name), dir: state.sort.dir};
       state.definition = name;
+      syncMeasureLines();
       const scroll = $('table-scroll');
       const top = scroll.scrollTop;
       const left = scroll.scrollLeft;
@@ -1877,6 +1893,7 @@
       return;
     }
     state.definition = name;
+    syncMeasureLines();
     renderDefinitionControl();
     if (state.result) {
       const specs = tableColumns().filter((spec) => spec.role);
@@ -3250,7 +3267,7 @@
     const after = state.exportAfter;
     if (after && after.id === id && !state.analysisJobs.has(id)) {
       state.exportAfter = null;
-      startExport(after.imageIds || undefined);
+      startExport(after.imageIds || undefined, after.definition || undefined);
     }
   }
 
@@ -3357,6 +3374,10 @@
       parts.push('빠진 사진 ' + last.left_out.length + '장');
     }
     $('export-file-count').textContent = parts.join(' · ');
+    // SG 를 보며 내보냈으면(서버 기록의 qa_lines) QA 그림에 SG 길이·폭 선이 들어갔다고 한 줄 적습니다(SG 화면 단계 C).
+    const qaLines = $('export-qa-lines');
+    qaLines.textContent = last.qa_lines === true ? TEXT.exportQaLines : '';
+    qaLines.hidden = last.qa_lines !== true;
     $('export-folder-path').textContent = last.folder || '';
   }
 
@@ -3553,16 +3574,22 @@
     }
   }
 
-  /** POST /api/export 를 보내고 끝까지 따라갑니다. imageIds 를 주면 그 사진만 내보냅니다. */
-  async function startExport(imageIds) {
+  /** POST /api/export 를 보내고 끝까지 따라갑니다. imageIds 를 주면 그 사진만 내보냅니다.
+      definition 은 내보내기를 누를 때 화면이 보던 길이·폭 정의입니다(주지 않으면 지금 보는 정의. SG 화면 단계 C).
+      서버는 그것이 'SG' 이고 내보낼 사진 모두에 SG 값이 있을 때만 SG 로 내보내 QA 그림에 SG 길이·폭 선을 넣고, 그 밖에는
+      예전처럼 레시피 기본 정의로 내보냅니다. 결과표의 열 순서는 어느 쪽이든 같습니다. 분석이 끝난 뒤 이어서 내보낼 때도
+      누를 때의 정의로 내보냅니다. */
+  async function startExport(imageIds, definition) {
     if (isBusy('export')) {
       return;
     }
+    const shownDefinition = definition || state.definition || null;
     if (analysisRunning() || isBusy('analyze-request')) {
       // 지금 보는 사진의 분석이 돌고 있습니다. 누른 것을 말없이 버리지 않고, 분석이 끝나면 이어서 내보냅니다
       // (검증 R2-01). 처음 하는 분석일 수도 있으므로 '고친 값으로'라고 하지 않고 일어날 일만 한 문장으로 알립니다.
       // 분석이 실패하면 dropExportAfter 가 내보내지 않았다고 알립니다. 여러 번 눌러도 내보내기는 한 번입니다.
       state.exportAfter = {id: state.currentId, imageIds: imageIds || null};
+      state.exportAfter.definition = shownDefinition;      // 누를 때 보던 정의로 이어서 내보냅니다(SG 화면 단계 C)
       toast(TEXT.exportAfterRunning);
       announce(TEXT.exportAfterRunning);
       return;
@@ -3571,6 +3598,7 @@
       // 방금 고친 숫자가 아직 분석되지 않았습니다. 그 값으로 먼저 다시 분석하고, 끝나면 이어서 내보냅니다.
       // 누른 뜻이 내보내기이므로 다시 누르게 하지 않습니다. 무슨 일을 하는지는 바로 알립니다(검증 R1-02).
       state.exportAfter = {id: state.currentId, imageIds: imageIds || null};
+      state.exportAfter.definition = shownDefinition;      // 누를 때 보던 정의로 이어서 내보냅니다(SG 화면 단계 C)
       flushDebounce('settings');
       if (isBusy('analyze-request') || analysisRunning()) {
         toast(TEXT.exportAfterAnalysis);
@@ -3600,7 +3628,11 @@
     try {
       let answer = null;
       try {
-        answer = await request('POST', '/api/export', imageIds ? {image_ids: imageIds} : {});
+        const body = imageIds ? {image_ids: imageIds} : {};
+        if (shownDefinition) {
+          body.definition = shownDefinition;
+        }
+        answer = await request('POST', '/api/export', body);
       } catch (e) {
         reportError('export', e, {items: e instanceof ApiError ? leftOutItems(e.body.left_out) : []});
         return;
