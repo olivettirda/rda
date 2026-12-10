@@ -178,3 +178,16 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 23초(이 세�
   세기를 고치자마자 Ctrl+S(다시 분석한 뒤 누를 때 보던 SG 로 내보냄), 축척 없는 사진의 px 표, 1100 × 720 창의 쪽 넘침,
   DESIGN 8장의 잴 수 있는 것, 콘솔 오류·실패한 요청·서버 밖으로 나간 요청 0, 원본 폴더가 그대로인지.
 - `PLANTIMG_E2E_KEEP=<폴더>` 를 주면 보고 JSON(`sg_report.json`)과 단계별 캡처가 남습니다.
+- 단계는 31개이고 보고 JSON 의 `steps` 에 이 순서로 적힙니다(단계마다 캡처 한 장): 열기(`opened`), 분석(`analyzed`),
+  마우스로 [SG](`sg_mouse`), 사진 위 선(`lines_on`, 윤곽 끔·켬 `lines_outlines_off`·`lines_outlines_on`, Feret 으로 `lines_feret`,
+  물체 빼기·되살리기 `lines_excluded`·`lines_restored`), 키보드(`key_home`·`key_end`·`key_left`·`key_right`),
+  정렬(`sort_length_asc`·`sort_length_desc`·`sort_area_asc`), 고른 물체(`selected`), 세기 4(`thin4`)·정사각형(`thin4_rect`),
+  잘못된 세기(`bad_16`·`bad_abc`·`bad_half`, 칸을 떠날 때 `bad_left`), 기본값 쓰기(`reset`), 내보내기(`export_sg`·`export_feret`,
+  세기를 고치자마자 Ctrl+S `export_deferred`), 축척 없는 사진(`noscale_sg`), 1100 × 720 창(`small_window`),
+  기기 픽셀 2배 창(`dpr2_lines`·`dpr2_feret`). SG 화면 단계 C 보고에는 '단계 32개'라고 적었으나 보고 JSON 을 다시 세면 31개입니다
+  (`docs/DECISIONS.md` 2026-12-10 'SG 화면 정리' 절 D-5).
+- SG 화면 단계 D(2026-12-10)에서 Python 3.13 으로 다시 돌린 결과: 28 passed, 25.96초. 흐름 자체(보고 JSON 의 `seconds`)는
+  20.909초로 상한 30초 안입니다. 위 '약 23초'·'약 19초'는 단계 C 에서 잰 값이고, 시간은 그때그때 조금씩 다릅니다.
+- 같은 화면을 브라우저 없이(또는 node 함수 하나씩) 보는 단위 시험은 `tests/unit/test_app_sg_api.py`(43개),
+  `tests/unit/test_app_sg_ui.py`(11개), `tests/unit/test_app_sg_lines.py`(14개)입니다. 무엇을 보는지와 화면 규칙 전체는
+  `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
