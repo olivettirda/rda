@@ -20,7 +20,8 @@
                                   분석 작업이 오류로 끝났을 때의 이어 내보내기(V2-03), 뺀 뒤 바뀐 사진을 다시 열었을 때의 알림(V2-06).
                                   changing 은 합성 사본의 경로이고, 흐름이 이것을 replace_with 로, 그다음 restore_with 로 덮어씁니다
      restart {python, results, env, pid_file}   (선택) 둘째 서버를 끈 뒤 같은 주소에 다시 띄울 때 쓸 파이썬·결과 폴더·환경 변수.
-                                  다시 띄운 서버의 pid 를 pid_file 에 적고, 흐름이 끝나면(실패해도) 그 서버를 끕니다
+                                  다시 띄운 서버의 pid 를 pid_file 에 적고, 흐름이 끝나면(실패해도) 그 서버를 끕니다.
+                                  다른 주소에 뜨면 그 자식을 끄고 포트가 빌 때까지 기다렸다가 다시 띄웁니다(lib.startServerAt)
      changing, replace_with       바뀌는 사진(합성 사본)의 경로와, 그 자리에 덮어쓸 다른 합성 사진의 경로(셋째 흐름이 덮어씁니다)
      odd                          가로·세로가 4 의 배수가 아닌 합성 사진의 경로(거친 단계 타일의 자리를 잽니다)
      broken                       사진이 아닌 내용이 든 .png 파일의 경로(읽지 못하는 사진)
@@ -34,7 +35,8 @@
              몇 단계에는 audit(DESIGN 8장의 잴 수 있는 것: 채운 버튼 수, 토큰 밖의 색, 글자 대비, 글꼴, 잘림)가 붙습니다
              hover 단계는 버튼마다 마우스를 올리고 눌러 본 값입니다(밝은 화면과 어두운 화면)
      done    끝까지 간 흐름 이름('main', 'second', 'detail', 'batch', 'finish')
-     restarted  {pid, url, stopped}: 둘째 흐름이 다시 띄운 서버(설정에 restart 가 있을 때)
+     restarted  {pid, url, stopped, attempts}: 둘째 흐름이 다시 띄운 서버(설정에 restart 가 있을 때). attempts 는 다시 띄워 본
+                기록({url, pid, ms, holders}. 주소가 달랐을 때 holders 에 그 포트를 쥔 소켓)
      error   멈춘 곳과 까닭(없으면 null)
      watch   {main, second, detail, batch, finish}: 콘솔 오류·경고, 실패한 요청, 서버 밖으로 나간 요청(tools/phase4_lib.js 의 Watch)
      seconds 걸린 시간 */
@@ -153,7 +155,12 @@ class Flow {
       처음 알린 글을 놓칩니다(2026-12-10, 부하에서 흔들리던 흐름 시험). 그래서 바뀌는 순간마다 적고, 맞는지는 파이썬
       시험이 기록의 차례로 봅니다. MutationObserver 하나가 두 칸을 함께 보므로, 한 번의 일(같은 작업)에서 함께 바뀐 두
       칸은 한 항목에 같이 적힙니다. 키는 화면의 처리보다 먼저(window 의 capture 단계에서) 그때의 화면과 함께 적습니다.
-      항목: {n: 차례, t: 기록을 시작한 뒤 화면 시계의 ms, key: 누른 키('Control+s' 꼴, 글 항목은 ''),
+      글 항목을 읽는 때(검증 R-03): 글이 바뀐 바로 그 순간이 아니라, 그 바뀜을 일으킨 일(task)의 동기 실행이 끝난 뒤
+      MutationObserver 가 부를 때 읽습니다. 그래서 글 항목의 busy·exportAfter·analyzing·exportDisabled 는 그 일이 끝난
+      때의 상태입니다. 같은 일 안에서 글을 바꾼 뒤 상태를 바꾸면 그 글의 항목에 바뀐 상태가 적힙니다(예: '분석이
+      끝났습니다' 알림 뒤 같은 일에서 내보내기를 시작하면 그 항목의 busy 에 이미 'export' 가 있음). toast·live 는 그때 보이는
+      글이고, 한 일에서 여러 번 바뀌었으면 마지막 글만 적힙니다. 키 항목(key 가 빈 글이 아닌 항목)은 누른 순간의 상태입니다.
+      항목: {n: 차례, t: 기록을 시작한 뒤 화면 시계의 ms(위의 읽는 때), key: 누른 키('Control+s' 꼴, 글 항목은 ''),
              toast: 보이는 잠깐 알림 글(숨었으면 ''), live: 화면 낭독기 글, busy: 하는 일 목록,
              exportAfter: 이어 내보내기 예약, analyzing: 분석이 도는지(body 의 data-analyzing, 'true' 또는 'false'),
              exportDisabled: [내보내기] 잠김}
@@ -473,18 +480,24 @@ async function secondFlow(flow, config) {
 
   // 꺼진 프로그램을 같은 주소에 다시 띄우면(실행.bat 을 다시 누른 것과 같습니다) 화면이 스스로 새로 열리고,
   // 목록이 비었다는 것을 한 번 알립니다(U-11, 검증 R1-07). 다시 띄운 서버는 이 흐름이 끕니다.
+  // 그 포트를 다른 프로세스가 잠깐 쥐고 있으면 다른 주소에 뜰 수 있으므로, 그 자식을 끄고 포트가 빌 때까지 기다렸다가
+  // 다시 띄웁니다(lib.startServerAt, 검증 R-01). 해 본 기록은 report.restarted.attempts 에 남습니다.
   if (config.restart) {
     flow.step = 'restarted';
     const port = Number(new URL(config.second.url).port);
-    const again = await lib.startServer(config.restart.python, config.restart.results, config.restart.env, port);
-    report.restarted = { pid: again.pid, url: again.url, stopped: false };
-    if (config.restart.pid_file) {
-      fs.writeFileSync(config.restart.pid_file, String(again.pid), 'utf8');
-    }
+    report.restarted = { pid: null, url: null, stopped: false, attempts: [] };
+    const again = await lib.startServerAt(config.restart.python, config.restart.results, config.restart.env, port, {
+      want: config.second.url,
+      attempts: report.restarted.attempts,
+      onStart: (pid) => {
+        if (config.restart.pid_file) {
+          fs.writeFileSync(config.restart.pid_file, String(pid), 'utf8');
+        }
+      },
+    });
+    report.restarted.pid = again.pid;
+    report.restarted.url = again.url;
     try {
-      if (again.url !== config.second.url) {
-        throw new Error('서버를 같은 주소에 다시 띄우지 못했습니다: ' + again.url + ' (바라는 주소 ' + config.second.url + ')');
-      }
       await page.waitForFunction(() => {
         const note = document.getElementById('empty-note');
         return Boolean(window.PlantimgApp) && document.body.dataset.view === 'empty' && Boolean(note) && !note.hidden

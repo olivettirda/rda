@@ -12,15 +12,21 @@ SG 3단계가 SG 값이 있는 결과와 없는 결과를 섞어 내보내는 �
 - SG 값: analyze_image 가 돌려준 'sg_rows' 그대로(float.hex 로 마지막 비트까지). 요약은 statistics.fmean·stdev.
 - 빈칸의 뜻을 적은 글: 이 파일 안에 따로 적었습니다(구현의 상수를 쓰지 않음).
 - QA 그림: 같은 실행에서 사진 하나만 내보낸 QA 그림의 바이트와 견줍니다(JPEG 바이트는 PC 마다 다를 수 있어 고정하지 않음).
+- 엑셀의 빈칸: values_only 의 None 과 함께, 파일의 XML 에 그 칸이 아예 없는지(빈 글 칸이 아닌지) 봅니다(검증 V2-02).
+- 엑셀 한 칸의 한도 32,767자(UTF-16 단위): 엑셀의 사양 값을 이 파일에 따로 적었습니다(검증 V2-01).
 """
 
 import json
 import math
 import os
 import statistics
+import zipfile
+from xml.etree import ElementTree
 
+import numpy as np
 import pytest
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
 from plantimg.export import export_results
 
@@ -46,9 +52,18 @@ SG_KEYS = ["SG_L", "SG_W", "SG_LWR", "SG_AS", "SG_PL", "SG_CS"]
 SG_COLUMNS_ITEM = "SG 열(SmartGrain 논문 정의)"
 MIXED_ITEM = "SG 열 빈칸(SG 값이 없는 사진)"
 MIXED_IMAGES_ITEM = "SG 열 빈칸인 사진"
-MIXED_TEXT = ("SG 값이 없는 사진(SG 값을 재지 않는 잎·줄기 단면 레시피로 분석한 사진)의 행은 SG 여섯 칸이 빈칸이고, "
-              "영상별 요약에서도 그 사진의 SG 평균·표준편차가 빈칸입니다. 잴 수 없어 빈칸인 물체('SG 열 요약 계산' 줄)와는 "
-              "까닭이 다릅니다.")
+# SG 값이 없는 까닭은 잎·줄기 단면 레시피만이 아닙니다. SG 값을 재기 전 판에서 분석한 종자 결과도 있습니다(검증 V2-03).
+MIXED_TEXT = ("SG 값이 없는 사진(SG 값을 재지 않는 잎·줄기 단면 레시피로 분석했거나, SG 값을 재기 전 판에서 분석한 결과)의 "
+              "행은 SG 여섯 칸이 빈칸이고, 영상별 요약에서도 그 사진의 SG 평균·표준편차가 빈칸입니다. 잴 수 없어 빈칸인 "
+              "물체('SG 열 요약 계산' 줄)와는 까닭이 다릅니다.")
+# 섞인 내보내기에서 사진마다 두는 줄(시트 3 의 사진 블록, '엔진 레시피' 줄 바로 뒤. 검증 V2-01)
+PER_IMAGE_ITEM = "SG 열 값"
+PER_IMAGE_YES = "있음"
+PER_IMAGE_NO = "없음(이 사진의 행과 영상별 요약의 SG 칸은 빈칸)"
+# 이름을 이으면 엑셀 한 칸(32,767자)을 넘을 때 'SG 열 빈칸인 사진' 줄에 이름 대신 적는 글
+XLSX_CELL_MAX = 32767
+MIXED_IMAGES_LONG = ("%d장(이름을 이으면 엑셀 한 칸에 들어가지 않아 여기에 적지 않았습니다. 사진마다의 'SG 열 값' 줄과 "
+                     "분석조건.json 의 sg_mixed.images 에 있습니다)")
 SG_SUMMARY_TEXT = ("잴 수 없어 빈칸인 물체는 SG 열의 평균·표준편차에서 뺍니다. 그래서 SG 열은 개수보다 적은 물체로 "
                    "계산될 수 있고, 값이 하나뿐이면 표준편차가 빕니다.")
 QA_LINES_ITEM = "QA 그림의 길이 선·폭 선"
@@ -131,6 +146,43 @@ def json_of(folder):
 
 def common_items(folder):
     return [(r[1], r[2]) for r in sheets(folder)["분석 조건"][1:] if r[0] == "(공통)"]
+
+
+def photo_items(folder, book="개체별_결과.xlsx"):
+    """시트 3 의 사진 블록: {사진 이름: [(항목, 값)]}(파일의 차례 그대로)."""
+    out = {}
+    for r in sheets(folder, book)["분석 조건"][1:]:
+        if r[0] != "(공통)":
+            out.setdefault(r[0], []).append((r[1], r[2]))
+    return out
+
+
+_XML_MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_XML_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+
+
+def xml_cells(path, title):
+    """엑셀 파일에서 그 시트의 XML 에 실제로 있는 칸: {칸 주소: (형식 t, 값이 든 자식이 있는지)}.
+
+    openpyxl 은 값이 None 인 칸을 아예 쓰지 않고, 빈 글('')은 <c t="inlineStr"/> 같은 칸으로 씁니다. values_only 로
+    읽으면 둘 다 None 이라 가를 수 없으므로 XML 을 직접 봅니다(검증 V2-02)."""
+    with zipfile.ZipFile(path) as z:
+        book = ElementTree.fromstring(z.read("xl/workbook.xml"))
+        rels = ElementTree.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        rid = next(s.get(_XML_REL + "id") for s in book.iter(_XML_MAIN + "sheet") if s.get("name") == title)
+        target = next(r.get("Target") for r in rels if r.get("Id") == rid).lstrip("/")
+        if not target.startswith("xl/"):
+            target = "xl/" + target
+        sheet = ElementTree.fromstring(z.read(target))
+    return {c.get("r"): (c.get("t"), len(c) > 0) for c in sheet.iter(_XML_MAIN + "c")}
+
+
+def tiny_scene():
+    """64×64 합성 사진: 어두운 바탕에 밝은 타원 하나(실제 사진이 아님)."""
+    rgb = np.full((64, 64, 3), 20, np.uint8)
+    yy, xx = np.mgrid[:64, :64]
+    rgb[((yy - 32) ** 2 / 15.0 ** 2 + (xx - 32) ** 2 / 9.0 ** 2) <= 1] = (220, 200, 150)
+    return rgb
 
 
 def file_bytes(path):
@@ -248,6 +300,46 @@ def test_xlsx_종자_행의_SG_값과_SG_값이_없는_사진의_빈_셀(mixed, 
                     assert abs(g - v) <= 1e-15 * abs(v), (g, v)
 
 
+@pytest.mark.parametrize("name", MIXED_NAMES)
+def test_xlsx_SG_값이_없는_사진의_SG_칸은_파일에_칸이_없고_잴_수_없는_물체의_칸과_같다(mixed, name):
+    """검증 V2-02: values_only 로 읽은 None 은 '칸 없음'과 '빈 글 칸'을 가르지 못합니다. 파일의 XML 에서 SG 값이 없는
+    사진의 SG 칸(시트 1 의 여섯 칸, 영상별 요약의 열두 칸)이 잴 수 없는 물체(NaN)의 칸처럼 아예 없는지 봅니다.
+    값이 있는 칸은 숫자 칸(t="n")입니다."""
+    out, results, args = mixed[name]
+    want = expected_rows(results, args)
+    sg_cols = [get_column_letter(c) for c in range(19, 25)]
+    for book in ("개체별_결과.xlsx", "개체별_결과_서식.xlsx"):
+        path = os.path.join(out["folder"], book)
+        cells = xml_cells(path, "개체별 값")
+        blank_refs = []
+        for r, (i, label, vals) in enumerate(want, start=2):
+            assert cells["A%d" % r][0] == "inlineStr" and cells["R%d" % r] == ("n", True), "기존 열은 값이 있습니다"
+            for k, col in enumerate(sg_cols):
+                ref = "%s%d" % (col, r)
+                if vals is None or math.isnan(vals[k]):
+                    assert ref not in cells, (book, ref, cells.get(ref))
+                    blank_refs.append(ref)
+                else:
+                    assert cells[ref] == ("n", True), (book, ref, cells.get(ref))
+        assert blank_refs
+        cells = xml_cells(path, "영상별 요약")
+        n_cols = len(sheets(out["folder"], book)["영상별 요약"][0])
+        sg_summary = [get_column_letter(c) for c in range(n_cols - 11, n_cols + 1)]
+        for r, a in enumerate(args, start=2):
+            assert cells["C%d" % r] == ("n", True), "면적 평균(기존 열)은 어느 사진이든 값입니다"
+            mine = [vals for j, _, vals in want if j == r - 2]
+            for k, col in enumerate(sg_summary):
+                ref = "%s%d" % (col, r)
+                if not is_seed(a):
+                    assert ref not in cells, (book, ref, cells.get(ref))
+                    continue
+                n_vals = sum(1 for v in mine if not math.isnan(v[k // 2]))
+                has_value = n_vals >= (1 if k % 2 == 0 else 2)          # 평균은 값 하나, 표준편차는 둘부터
+                assert (ref in cells) == has_value, (book, ref, cells.get(ref))
+                if has_value:
+                    assert cells[ref] == ("n", True), (book, ref, cells.get(ref))
+
+
 def test_SG_값이_없는_사진의_빈칸은_잴_수_없는_물체의_빈칸과_같은_표기(mixed):
     """'잎+정조+선' 사례: 정조 장면의 1 px 선(SG 로 잴 수 없음, NaN)의 SG 칸과 잎 행의 SG 칸이 CSV 에서는 빈 글,
     xlsx 에서는 빈 셀로 같습니다. 기존 18열은 둘 다 값이 있습니다."""
@@ -265,6 +357,17 @@ def test_SG_값이_없는_사진의_빈칸은_잴_수_없는_물체의_빈칸과
     rows = sheets(out["folder"])["개체별 값"][1:]
     (x_nan,) = [r for r in rows if r[0] == "정조 장면+선.png" and r[1] == nan_label]
     assert all(r[18:] == x_nan[18:] == [None] * 6 for r in rows if r[0] == "잎.png")
+    # 파일의 XML 에서도 같은 표기입니다: 두 행 모두 SG 여섯 칸이 아예 없습니다(검증 V2-02. 빈 글 칸이 아님)
+    for book in ("개체별_결과.xlsx", "개체별_결과_서식.xlsx"):
+        cells = xml_cells(os.path.join(out["folder"], book), "개체별 값")
+        row_of = {(r[0], r[1]): k for k, r in enumerate(rows, start=2)}
+        leaf_numbers = [row_of[(r[0], r[1])] for r in rows if r[0] == "잎.png"]
+        nan_number = row_of[("정조 장면+선.png", nan_label)]
+
+        def sg_cells(n):
+            return [cells.get("%s%d" % (get_column_letter(c), n)) for c in range(19, 25)]
+        assert sg_cells(nan_number) == [None] * 6
+        assert all(sg_cells(n) == sg_cells(nan_number) for n in leaf_numbers)
 
 
 @pytest.mark.parametrize("name", MIXED_NAMES)
@@ -320,6 +423,114 @@ def test_섞이지_않은_내보내기는_이_수정_앞_ff678f4_와_전체_지�
     keys = [k for k, _ in common_items(out["folder"])]
     assert MIXED_ITEM not in keys and MIXED_IMAGES_ITEM not in keys
     assert "sg_mixed" not in json_of(out["folder"])
+    assert all(r[1] != PER_IMAGE_ITEM for r in sheets(out["folder"])["분석 조건"]), "사진마다의 줄도 섞일 때만입니다"
+
+
+@pytest.mark.parametrize("name", MIXED_NAMES)
+def test_섞인_내보내기는_사진마다_엔진_레시피_뒤에_SG_열_값_줄을_둔다(mixed, name):
+    """검증 V2-01: 사진 이름을 한 칸에 잇는 'SG 열 빈칸인 사진' 줄은 사진이 많으면 엑셀 한 칸을 넘을 수 있으므로, 사진
+    수와 상관없이 잘리지 않게 사진 블록마다 SG 값이 있는지 한 줄 적습니다(분석조건.json 에는 사진마다 sg_measured)."""
+    out, results, args = mixed[name]
+    for book in ("개체별_결과.xlsx", "개체별_결과_서식.xlsx"):
+        blocks = photo_items(out["folder"], book)
+        assert list(blocks) == [im["name"] for im in out["images"]]
+        for im, a in zip(out["images"], args):
+            lines = blocks[im["name"]]
+            keys = [k for k, _ in lines]
+            assert keys.count(PER_IMAGE_ITEM) == 1
+            k = keys.index("엔진 레시피")
+            assert lines[k + 1] == (PER_IMAGE_ITEM, PER_IMAGE_YES if is_seed(a) else PER_IMAGE_NO), im["name"]
+    assert [im["sg_measured"] for im in json_of(out["folder"])["images"]] == [is_seed(a) for a in args]
+
+
+def test_SG_값을_재기_전_판의_종자_결과도_함께_받고_빈칸의_뜻에_그_까닭을_적는다(rgbs, tmp_path):
+    """검증 V2-03: 엔진 레시피가 '종자'인데 'sg_rows' 가 없는 결과(SG 값을 재기 전 판에서 분석한 결과를 API·일괄 처리로
+    넘긴 때)를 새 종자 결과와 함께 내보냅니다. 받고, 그 사진의 SG 칸은 빈칸이며, 빈칸의 뜻 글은 잎·줄기 단면 레시피만이
+    아니라 이 까닭도 적습니다(잎·줄기 단면 레시피로 분석한 사진이라고 단정하지 않음)."""
+    args = {"recipe": "종자", "split": False, "scale": True, "excluded": []}
+    new = E.analyze(rgbs["현미 스캔"], args)
+    old = {k: v for k, v in new.items() if k != "sg_rows"}          # SG 앞 판의 결과처럼 'sg_rows' 키가 없음
+    src = str(tmp_path / "원본 사진")
+    items = [E.entry(E.write_scene(src, "현미 새 판", rgbs["현미 스캔"]), new, [], True),
+             E.entry(E.write_scene(src, "현미 예전 판", rgbs["현미 스캔"]), old, [], True)]
+    out = export_results(items, str(tmp_path / "결과"), recipe_name="섞음", now=E.NOW)
+    table = E.read_csv(out["folder"])
+    assert table[0] == OLD_MM + SG_NAMES["mm"]
+    new_rows = [r for r in table[1:] if r[0] == "현미 새 판.png"]
+    old_rows = [r for r in table[1:] if r[0] == "현미 예전 판.png"]
+    assert len(new_rows) == len(old_rows) == len(new["rows"]) > 0
+    assert [r[1:18] for r in old_rows] == [r[1:18] for r in new_rows], "기존 열은 같은 결과라 같습니다"
+    assert all(r[18:] == [""] * 6 for r in old_rows)
+    assert all(c != "" for r in new_rows for c in r[18:])
+    items3 = dict(common_items(out["folder"]))
+    assert items3[MIXED_ITEM] == MIXED_TEXT
+    assert items3[MIXED_IMAGES_ITEM] == "현미 예전 판.png"
+    blocks = {k: dict(v) for k, v in photo_items(out["folder"]).items()}
+    assert blocks["현미 예전 판.png"]["엔진 레시피"] == blocks["현미 새 판.png"]["엔진 레시피"] == "종자"
+    assert blocks["현미 예전 판.png"][PER_IMAGE_ITEM] == PER_IMAGE_NO
+    assert blocks["현미 새 판.png"][PER_IMAGE_ITEM] == PER_IMAGE_YES
+    d = json_of(out["folder"])
+    assert d["sg_mixed"] == {"note": MIXED_TEXT, "images": ["현미 예전 판.png"]}
+    assert [im["sg_measured"] for im in d["images"]] == [True, False]
+
+
+def _long_names(count, length, prefix):
+    """길이가 length 인 서로 다른 사진 이름 count 개(확장자 '.png' 포함)."""
+    names = []
+    for k in range(count):
+        stem = "%s_%04d_" % (prefix, k)
+        names.append(stem + "x" * (length - len(stem) - 4) + ".png")
+    return names
+
+
+def test_SG_값이_없는_사진이_많아_이름이_엑셀_한_칸을_넘으면_장수와_있는_곳을_적고_이름은_사진마다_남긴다(tmp_path):
+    """검증 V2-01: 'SG 열 빈칸인 사진' 줄은 사진 이름을 ', ' 로 이어 한 칸에 씁니다. 이은 글이 엑셀 한 칸(32,767자)을
+    넘으면 예전에는 openpyxl 이 알리지 않고 잘라 써서 뒤쪽 이름이 빠졌습니다. 이제는 이름 대신 장수와 이름이 있는 곳을
+    적고, 이름은 사진마다의 'SG 열 값' 줄과 분석조건.json 의 sg_mixed.images 에 온전히 남습니다.
+    합성 사진 한 장(64×64)을 이름만 바꿔 301장으로 씁니다: 종자 결과 1장 + SG 값이 없는 잎 결과 300장(이름 120자,
+    이으면 300 × 120 + 299 × 2 = 36,598자)."""
+    rgb = tiny_scene()
+    seed = E.analyze(rgb, {"recipe": "종자", "split": False, "scale": True})
+    leaf = E.analyze(rgb, {"recipe": "잎", "split": False, "scale": True})
+    assert seed["sg_rows"] is not None and leaf.get("sg_rows") is None
+    src = str(tmp_path / "원본")
+    names = ["종자 한 장.png"] + _long_names(300, 120, "잎")
+    items = []
+    for k, name in enumerate(names):
+        path = E.write_scene(src, name[:-4], rgb)
+        items.append(E.entry(path, seed if k == 0 else leaf, [], True))
+    no_sg = names[1:]
+    assert len(", ".join(no_sg)) == 36598 > XLSX_CELL_MAX
+    out = export_results(items, str(tmp_path / "결과"), recipe_name="섞음", now=E.NOW)
+    for book in ("개체별_결과.xlsx", "개체별_결과_서식.xlsx"):
+        rows3 = sheets(out["folder"], book)["분석 조건"][1:]
+        for r in rows3:
+            assert not isinstance(r[2], str) or len(r[2].encode("utf-16-le")) // 2 <= XLSX_CELL_MAX, r[:2]
+        common = {r[1]: r[2] for r in rows3 if r[0] == "(공통)"}
+        assert common[MIXED_IMAGES_ITEM] == MIXED_IMAGES_LONG % 300
+        assert common[MIXED_ITEM] == MIXED_TEXT
+        per = {r[0]: r[2] for r in rows3 if r[1] == PER_IMAGE_ITEM}
+        assert list(per) == names, "사진마다 한 줄씩, 이름이 온전합니다"
+        assert per[names[0]] == PER_IMAGE_YES and all(per[n] == PER_IMAGE_NO for n in no_sg)
+    assert json_of(out["folder"])["sg_mixed"]["images"] == no_sg
+
+
+def test_SG_열_빈칸인_사진_줄은_엑셀_한_칸에_꼭_맞으면_이름을_넘으면_장수를_적는다():
+    """검증 V2-01 의 경계: 이은 글이 32,767자이면 이름 그대로, 한 자라도 넘으면 장수입니다. 엑셀은 BMP 밖의 글자를 두
+    자로 세므로(UTF-16) 그런 글자가 든 이름은 파이썬 글자 수가 같아도 넘을 수 있습니다."""
+    from plantimg.export import _no_sg_images_text
+    names = _long_names(321, 100, "잎")                       # 321 × 100 + 320 × 2 = 32,740자
+    names[-1] = names[-1][:-4] + "x" * 27 + ".png"             # 32,767자
+    joined = ", ".join(names)
+    assert len(joined) == XLSX_CELL_MAX
+    assert _no_sg_images_text(names) == joined
+    over = names[:-1] + [names[-1][:-4] + "y.png"]
+    assert len(", ".join(over)) == XLSX_CELL_MAX + 1
+    assert _no_sg_images_text(over) == MIXED_IMAGES_LONG % 321
+    wide = names[:-1] + ["\U0001D538" + names[-1][1:]]       # 글자 수는 같고 UTF-16 으로는 한 자 더
+    assert len(", ".join(wide)) == XLSX_CELL_MAX
+    assert _no_sg_images_text(wide) == MIXED_IMAGES_LONG % 321
+    assert _no_sg_images_text(["잎.png", "줄기 단면.png"]) == "잎.png, 줄기 단면.png"
 
 
 # ---------------------------------------------------------------------------

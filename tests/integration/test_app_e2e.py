@@ -5,6 +5,8 @@
     2) 화면 서버를 다섯 띄웁니다(python -m plantimg.app --no-browser --port 0 --results <임시 폴더>).
        첫째는 마우스 흐름, 둘째는 키보드만 쓰는 흐름·잘못된 경로·서버 끄기에 씁니다. 둘째 서버를 끈 뒤에는 흐름 도구가
        같은 주소에 서버를 다시 띄워, 화면이 스스로 새로 열리고 목록이 비었다고 알리는지 봅니다(그 서버는 도구가 끕니다).
+       둘째 서버만은 끈 사이에 남이 그 포트를 가져가지 않게 임시 포트 범위 밖의 빈 포트에 '--port N' 으로 띄웁니다
+       (e2e_ports.py, 검증 R-01).
        셋째는 검증 지적을 다시 보는 흐름입니다: 표의 칸 값·정의 바꾸기·정렬·여러 개 고르기, 캔버스 픽셀(윤곽선 단면,
        화면 배율 150 %, 거친 단계 타일의 자리), 자로 축척 정하기, 보내지 않은 설정, 내보내는 동안 잠금, 연 뒤에 바뀐 원본,
        받지 못한 타일.
@@ -45,6 +47,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -57,6 +60,8 @@ import pytest
 
 from plantimg.api import analyze_image, read_image, write_image
 from plantimg.scale import mm_per_px_from_dpi, read_resolution
+
+from .e2e_ports import ephemeral_range, quiet_candidates, quiet_port
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 E2E_JS = os.path.join(ROOT, "tools", "phase4_e2e.js")
@@ -164,9 +169,10 @@ def _no_browser(reason):
 # ---------------------------------------------------------------------------
 
 class Server:
-    """python -m plantimg.app --no-browser --port 0 --results <폴더> 를 띄우고 주소를 읽습니다."""
+    """python -m plantimg.app --no-browser --port <port> --results <폴더> 를 띄우고 주소를 읽습니다(port 기본 0 = 빈 포트).
+    port 를 주면 프로그램이 그 포트부터 찾으므로(find_port) 다른 포트에 뜰 수 있습니다. 그때 port_ok 는 거짓입니다."""
 
-    def __init__(self, results, extra_env):
+    def __init__(self, results, extra_env, port=0):
         env = dict(os.environ)
         env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
         env.update(extra_env)
@@ -174,13 +180,15 @@ class Server:
         self.url = None
         self._found = threading.Event()
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "plantimg.app", "--no-browser", "--port", "0", "--results", results],
+            [sys.executable, "-m", "plantimg.app", "--no-browser", "--port", str(port), "--results", results],
             cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
         if not self._found.wait(START_TIMEOUT) or self.url is None:
             self.stop()
             raise RuntimeError("서버가 뜨지 않았습니다: %s" % "".join(self.lines))
+        # 바란 포트에 이 프로세스가 떠 있는지(다른 포트에 뜨거나, 옆 포트의 다른 plantimg 를 알리고 끝났으면 거짓)
+        self.port_ok = port == 0 or (self.url == "http://127.0.0.1:%d/" % port and self.proc.poll() is None)
 
     def _read(self):
         for raw in self.proc.stdout:
@@ -204,6 +212,20 @@ class Server:
                 self.proc.kill()
                 self.proc.wait(10)
         self._reader.join(5)
+
+
+def _second_server(results, extra_env):
+    """둘째 서버: 임시 포트 범위 밖의 빈 포트에 띄웁니다(검증 R-01. 끈 뒤 같은 주소에 다시 띄울 때 남이 그 포트를 가져가지
+    않게. tests/integration/e2e_ports.py). 그 포트에 뜨지 못하면 다른 포트로 몇 번 해 보고, 고를 수 없으면 '--port 0'."""
+    for _ in range(5):
+        port = quiet_port()
+        if port == 0:
+            break
+        server = Server(results, extra_env, port=port)
+        if server.port_ok:
+            return server
+        server.stop()
+    return Server(results, extra_env)
 
 
 def _answers(url):
@@ -325,7 +347,7 @@ def run(tmp_path_factory):
     try:
         main = Server(results_main, env_main)
         servers.append(main)
-        second = Server(results_second, env_second)
+        second = _second_server(results_second, env_second)
         servers.append(second)
         second_url = second.url
         detail = Server(results_detail, {})
@@ -419,6 +441,9 @@ def errors(snap):
 # CPU 가 바쁜 PC 에서는 그 사이에 다음 글(분석 진행 등)로 바뀌어 처음 알린 글을 놓쳤습니다. 그래서 잠깐 알림과 화면
 # 낭독기 글이 바뀔 때마다, 키를 누를 때마다 그때의 화면을 적은 기록의 차례로 봅니다. 한 번의 일에서 함께 바뀐 두 칸은
 # 한 항목에 같이 적힙니다. 't' 는 화면 시계(ms)입니다.
+# 글 항목의 상태(busy·exportAfter·analyzing·exportDisabled)는 글이 바뀐 순간이 아니라 그 바뀜을 일으킨 일(task)이 끝난 뒤
+# 읽은 것입니다(검증 R-03). 같은 일에서 글을 바꾸고 이어서 내보내기를 시작하면(분석이 끝났다는 알림 뒤 이어 내보내기)
+# 그 글의 항목에 이미 'export' 가 있습니다. 그래서 '먼저 알림'은 상태가 아니라 항목의 차례로 가릅니다(notice_before_export).
 TOAST_SECONDS_MS = 3000          # 잠깐 알림이 스스로 사라지는 시간(docs/DESIGN.md 6장, app.js 의 TOAST_MS)
 
 
@@ -447,8 +472,20 @@ def first_with_live(after, text):
 
 
 def first_exporting(after):
-    """내보내기를 시작한 뒤의 첫 글 항목(하는 일에 'export' 가 있음. 내보내기 진행 글과 '내보냈습니다' 글이 여기부터)."""
+    """내보내기를 시작한 뒤의 첫 글 항목(하는 일에 'export' 가 있음. 내보내기 진행 글과 '내보냈습니다' 글이 여기부터).
+    상태는 그 글을 바꾼 일이 끝난 뒤에 읽으므로, 같은 일에서 내보내기를 시작했으면 내보내기 진행 글이 아니라 그 앞의
+    글(예: '분석이 끝났습니다. 물체 36개입니다.')의 항목일 수 있습니다. 내보내기 진행 글 없이 끝나면 None 일 수 있습니다."""
     return next((e for e in after if "export" in e["busy"]), None)
+
+
+def notice_before_export(after, notice, done):
+    """'알림이 내보내기보다 먼저'인지(검증 R-03): 내보내기를 시작한 뒤의 첫 글 항목(first_exporting)이 있으면 그 항목이,
+    없으면(내보내기 진행 글 없이 끝나 'export' 가 든 글 항목이 없음) '내보냈습니다' 항목(done)이 알림 항목(notice)보다
+    뒤입니다. 돌려주는 값: (참·거짓, 견준 항목)."""
+    later = first_exporting(after)
+    if later is None:
+        later = done
+    return later["n"] > notice["n"], later
 
 
 def shown(value, digits):
@@ -472,6 +509,55 @@ def want_cells(rows, definition, area_digits=3):
 def value_cells(snap):
     """화면에서 읽은 표의 칸에서 마지막 '주의' 칸을 뺀 것."""
     return [line[:-1] for line in snap["cells"]]
+
+
+# ---------------------------------------------------------------------------
+# 시험의 도움 함수(브라우저 없이 돕니다)
+# ---------------------------------------------------------------------------
+
+def _entry(n, live, busy):
+    """합성 기록 항목(Flow.watchTexts 의 글 항목 꼴)."""
+    return {"n": n, "t": 10.0 * n, "key": "", "toast": live, "live": live, "busy": list(busy), "exportAfter": False,
+            "analyzing": "false", "exportDisabled": False}
+
+
+def test_먼저_알림은_내보내기_진행_글이_없어도_내보냈습니다_항목으로_가른다():
+    """검증 R-03: 글 항목의 상태는 그 글을 바꾼 일이 끝난 뒤에 읽습니다. 지금 앱은 '분석이 끝났습니다' 알림과 같은 일에서
+    내보내기를 시작하므로 그 항목에 'export' 가 있고, 다섯째 흐름에서는 그 뒤에 내보내기 진행 글 없이 '내보냈습니다'가
+    나왔습니다. 앱이 내보내기를 다음 일에서 시작하고 진행 글 없이 끝내면 'export' 가 든 글 항목이 없으므로, 그때는
+    '내보냈습니다' 항목과 견줍니다(예전 확인은 이 경우 앱이 맞아도 실패했습니다). 합성 기록입니다."""
+    notice = _entry(1, EXPORT_AFTER_ANALYSIS, ["analyze-request"])
+    analyzed = _entry(2, "분석이 끝났습니다. 물체 36개입니다.", [])
+    done = _entry(3, "사진 1장, 물체 36개를 내보냈습니다.", [])
+    after = [notice, analyzed, done]
+    assert first_exporting(after) is None
+    assert notice_before_export(after, notice, done) == (True, done)
+    # 지금 앱처럼 같은 일에서 내보내기를 시작하면 그 항목과 견줍니다
+    started = _entry(2, "분석이 끝났습니다. 물체 36개입니다.", ["export"])
+    assert notice_before_export([notice, started, done], notice, done) == (True, started)
+    # 알림이 내보내기보다 늦으면 거짓입니다
+    late = _entry(4, EXPORT_AFTER_ANALYSIS, [])
+    assert notice_before_export([started, done, late], late, done) == (False, started)
+    assert notice_before_export([analyzed, done, late], late, done) == (False, done)
+
+
+def test_둘째_서버의_포트는_임시_포트_범위와_find_port_가_보는_옆_포트까지_피한다():
+    """검증 R-01: 고를 수 있는 포트는 그 포트부터 20개(plantimg.app 의 find_port 가 보는 수)가 모두 20000~32767 안이고
+    임시 포트 범위 밖입니다. 고른 포트는 지금 붙을 수 있습니다."""
+    linux = quiet_candidates((32768, 60999))
+    assert linux[0] == 20000 and linux[-1] == 32767 - 19 and len(linux) == 32767 - 19 - 20000 + 1
+    assert quiet_candidates((49152, 65535)) == linux                     # Windows·macOS 기본 범위
+    assert quiet_candidates((20000, 65535)) == [] and quiet_candidates((1024, 65535)) == []
+    mid = quiet_candidates((25000, 60999))
+    assert mid and max(mid) + 19 < 25000 and min(mid) == 20000
+    port = quiet_port()
+    if not quiet_candidates():
+        assert port == 0
+        return
+    low, high = ephemeral_range()
+    assert all(not (low <= p <= high) for p in range(port, port + 20)), (port, low, high)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", port))                     # 지금 붙을 수 있는 포트입니다
 
 
 # ---------------------------------------------------------------------------
@@ -891,6 +977,20 @@ def test_아_프로그램을_다시_띄우면_화면이_새로_열리고_목록�
     assert restarted["url"] == run["config"]["second"]["url"], "같은 주소에 다시 띄웠습니다"
     assert restarted["pid"] != run["config"]["second"]["pid"], "끈 서버가 아니라 새로 띄운 서버입니다"
     assert restarted["stopped"] is True and run["restart_left"] is False, "다시 띄운 서버는 흐름 도구가 껐어야 합니다"
+    # 다시 띄워 본 기록(검증 R-01): 마지막이 바라는 주소이고, 그 앞(있으면)은 다른 주소에 떠서 끈 자식입니다
+    attempts = restarted["attempts"]
+    assert attempts and attempts[-1]["url"] == restarted["url"] and attempts[-1]["pid"] == restarted["pid"]
+    assert all(a["url"] != restarted["url"] for a in attempts[:-1]), attempts
+
+
+def test_아_둘째_서버는_임시_포트_범위_밖의_포트에_띄운다(run):
+    """검증 R-01: 둘째 서버는 끈 뒤 같은 주소에 다시 띄우므로, 운영체제가 임시 포트로 나눠 주지 않는 포트(그 포트부터
+    find_port 가 보는 20개까지 범위 밖)에 띄웁니다. 그래야 끈 사이에 다른 소켓이 그 포트를 가져가기 어렵습니다.
+    고를 수 있는 포트가 없는 PC(임시 포트 범위가 20000~32767 을 덮음)에서는 예전처럼 빈 포트에 띄우므로 보지 않습니다."""
+    port = int(run["config"]["second"]["url"].rsplit(":", 1)[1].strip("/"))
+    if not quiet_candidates():
+        pytest.skip("이 PC 의 임시 포트 범위 %s 밖에서 고를 수 있는 포트가 없습니다" % (ephemeral_range(),))
+    assert port in quiet_candidates(), (port, ephemeral_range())
 
 
 # ---------------------------------------------------------------------------
@@ -1191,8 +1291,9 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     assert first["toast"] == EXPORT_AFTER_ANALYSIS and first["live"] == EXPORT_AFTER_ANALYSIS
     assert toast["n"] == live["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     assert "export" not in first["busy"], "먼저 다시 분석합니다(내보내기는 아직 시작하지 않았습니다)"
-    exporting = first_exporting(after)
-    assert exporting is not None and exporting["n"] > live["n"], "내보내기 진행 글보다 먼저 알립니다"
+    # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
+    ok, exporting = notice_before_export(after, live, first_with_live(after, s["toast"])[0])
+    assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
     assert s["given"] == {"min_area_mm2": 0.5} and s["minAreaValue"] == "0.5"
     again = analyze_image(engine["rgb"], auto=True, mm_per_px=engine["mm"], recipe="종자",
                           settings={"min_area_mm2": 0.5})
@@ -1460,8 +1561,9 @@ def test_분석이_도는_동안_CtrlS_를_누르면_끝난_뒤_한_번_내보�
     assert during["toast"] == EXPORT_AFTER_RUNNING == during["live"]
     assert "고친 값" not in during["toast"]
     assert during["exportAfter"] is True and "export" not in during["busy"], "내보내기는 아직 시작하지 않았습니다"
-    exporting = first_exporting(after)
-    assert exporting is not None and exporting["n"] > during["n"], "내보내기 진행 글보다 먼저 알립니다"
+    # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
+    ok, exporting = notice_before_export(after, during, first_with_live(after, s["toast"])[0])
+    assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
     n = len(engine["otsu"]["rows"])
     assert s["exportPosts"] == 1, "두 번 눌러도 내보내기는 한 번입니다"
     assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다." % n and s["rowCount"] == n
@@ -1818,5 +1920,9 @@ def test_흐름은_오래_걸리지_않는다(run):
     (첫째 28초, 둘째 9초, 셋째 27초, 넷째 9초, 다섯째 21초).
     2026-12-10 재수정(다섯째 흐름에 깨진 파일 빼기, 분석 작업이 오류로 끝나는 이어 내보내기, 뺀 뒤 바뀐 사진 다시 열기,
     좁은 창 폭 셋)을 더한 뒤에는 약 109초였습니다(첫째 29초, 둘째 9초, 셋째 27초, 넷째 9초, 다섯째 34초).
-    다른 시험과 함께 도는 느린 PC 를 생각해 여기서는 잰 값의 약 1.6배인 175초까지 봅니다(앞서는 94초에 150초였습니다)."""
+    다른 시험과 함께 도는 느린 PC 를 생각해 여기서는 잰 값의 약 1.6배인 175초까지 봅니다(앞서는 94초에 150초였습니다).
+    이 상한은 다른 무거운 일이 없는 PC 를 기준으로 한 값입니다. CPU 를 바쁘게 쓰는 일과 다른 시험이 여럿 함께 도는 PC 에서는
+    넘을 수 있습니다(2026-12-10 검증 R-02: 파이썬 바쁜 반복 3개와 다른 시험이 함께 돈 때 178.4초. 그 일이 없을 때는 같은
+    코드가 107~112초). 그때는 함께 도는 일이 끝난 뒤 다시 재 주십시오. 상한을 올리면 흐름이 느려진 것을 잡지 못하므로
+    올리지 않았습니다."""
     assert run["report"]["seconds"] < 175, run["report"]["seconds"]

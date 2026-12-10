@@ -23,9 +23,11 @@ SG 열(SG 3단계, 사용자 결정 2026-12-10 질문 B, 추천 2·4)
   정의도 받지 않습니다.
 - SG 값이 있는 결과와 없는 결과를 함께 내보내면(예: 종자 사진과 잎 사진. V-NUM-02, 2026-12-10) 바탕 커밋처럼 한 표로
   받습니다. SG 여섯 열은 표 맨 끝에 있고, SG 값이 없는 사진의 행은 그 여섯 칸이 빈칸입니다(잴 수 없는 물체와 같은
-  표기). 영상별 요약의 SG 평균·표준편차도 그 사진은 빈칸입니다. 이때만 분석 조건에 'SG 열 빈칸…' 두 줄을, 분석조건.json
-  에 'sg_mixed' 키를 더합니다(섞이지 않은 내보내기의 파일은 그대로). 기본 정의 'SG' 도 받습니다(열 순서는 Feret 과
-  같고, QA 그림의 계측 선은 SG 값이 있는 사진에만 그립니다).
+  표기). 영상별 요약의 SG 평균·표준편차도 그 사진은 빈칸입니다. 이때만 분석 조건에 'SG 열 빈칸…' 두 줄과 사진마다
+  'SG 열 값' 줄을, 분석조건.json 에 'sg_mixed' 키를 더합니다(섞이지 않은 내보내기의 파일은 그대로). SG 값이 없는
+  사진은 잎·줄기 단면 레시피의 결과일 수도, SG 값을 재기 전 판에서 분석한 종자 결과일 수도 있습니다(빈칸의 뜻 글에
+  둘 다 적음). 기본 정의 'SG' 도 받습니다(열 순서는 Feret 과 같고, QA 그림의 계측 선은 SG 값이 있는 사진에만
+  그립니다).
 - 분석조건.json 의 형식 이름은 'plantimg.export/1' 그대로입니다. 키와 열을 더하기만 했고(기존 키를 지우거나 뜻을
   바꾸지 않음), 열은 이름으로 찾으면 예전 파일을 읽던 방법이 그대로 맞기 때문입니다.
 
@@ -93,6 +95,11 @@ __all__ = [
     "SG_MIXED_ROW",
     "SG_MIXED_IMAGES_ROW",
     "SG_MIXED_NOTE",
+    "SG_PER_IMAGE_ROW",
+    "SG_PER_IMAGE_YES",
+    "SG_PER_IMAGE_NO",
+    "SG_MIXED_IMAGES_LONG",
+    "XLSX_CELL_MAX",
 ]
 
 XLSX_FILE = "개체별_결과.xlsx"
@@ -116,11 +123,22 @@ SG_SUMMARY_NOTE = ("잴 수 없어 빈칸인 물체는 SG 열의 평균·표준�
                    "계산될 수 있고, 값이 하나뿐이면 표준편차가 빕니다.")
 # SG 값이 있는 사진과 없는 사진을 함께 내보낼 때만(V-NUM-02, 2026-12-10) 시트 3 의 'SG 열(…)' 줄 바로 뒤에 두는 두 줄과
 # 분석조건.json 의 'sg_mixed'. 섞이지 않은 내보내기에는 없어 그 파일은 예전과 같습니다.
+# SG 값이 없는 까닭은 둘입니다: SG 값을 재지 않는 레시피(잎·줄기 단면)이거나, SG 값을 재기 전 판에서 분석한 결과(예전
+# 결과를 API·일괄 처리로 넘긴 때. 엔진 레시피가 '종자'여도 'sg_rows' 가 없음). 그래서 뜻 글에 둘 다 적습니다(검증 V2-03).
 SG_MIXED_ROW = "SG 열 빈칸(SG 값이 없는 사진)"
 SG_MIXED_IMAGES_ROW = "SG 열 빈칸인 사진"
-SG_MIXED_NOTE = ("SG 값이 없는 사진(SG 값을 재지 않는 잎·줄기 단면 레시피로 분석한 사진)의 행은 SG 여섯 칸이 빈칸이고, "
-                 "영상별 요약에서도 그 사진의 SG 평균·표준편차가 빈칸입니다. 잴 수 없어 빈칸인 물체('%s' 줄)와는 "
-                 "까닭이 다릅니다." % SG_SUMMARY_ROW)
+SG_MIXED_NOTE = ("SG 값이 없는 사진(SG 값을 재지 않는 잎·줄기 단면 레시피로 분석했거나, SG 값을 재기 전 판에서 분석한 "
+                 "결과)의 행은 SG 여섯 칸이 빈칸이고, 영상별 요약에서도 그 사진의 SG 평균·표준편차가 빈칸입니다. 잴 수 "
+                 "없어 빈칸인 물체('%s' 줄)와는 까닭이 다릅니다." % SG_SUMMARY_ROW)
+# 섞인 내보내기에서 사진마다(시트 3 의 사진 블록, '엔진 레시피' 줄 바로 뒤) 두는 줄(검증 V2-01). 사진 이름을 한 칸에 이어
+# 쓰는 'SG 열 빈칸인 사진' 줄은 사진이 많으면 엑셀 한 칸 한도를 넘으므로, 사진 수와 상관없이 잘리지 않는 이 줄에도 적습니다.
+SG_PER_IMAGE_ROW = "SG 열 값"
+SG_PER_IMAGE_YES = "있음"
+SG_PER_IMAGE_NO = "없음(이 사진의 행과 영상별 요약의 SG 칸은 빈칸)"
+# 엑셀 한 칸에 들어가는 글자 수(UTF-16 단위). openpyxl 은 이보다 긴 글을 알리지 않고 잘라 씁니다.
+XLSX_CELL_MAX = 32767
+SG_MIXED_IMAGES_LONG = ("%d장(이름을 이으면 엑셀 한 칸에 들어가지 않아 여기에 적지 않았습니다. 사진마다의 '" + SG_PER_IMAGE_ROW
+                        + "' 줄과 분석조건.json 의 sg_mixed.images 에 있습니다)")
 EXCLUDED_NOTE = "내가 뺀 물체와 프로그램이 뺀 물체(테두리·작음)는 개체별 값에 넣지 않았습니다."
 # 열 순서 설명. SG 열이 있는 표(종자 레시피)는 COLUMN_ORDER_NOTE, 없는 표(잎·줄기 단면)는 예전 글 그대로인
 # COLUMN_ORDER_NOTE_NO_SG 를 씁니다(SG 3단계, 2026-12-10).
@@ -910,9 +928,25 @@ def _thin_rows(obj, counts):
     return rows
 
 
+def _xlsx_length(text):
+    """엑셀이 세는 글자 수(UTF-16 단위. 한글은 한 자, BMP 밖의 글자는 두 자)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _no_sg_images_text(no_sg):
+    """'SG 열 빈칸인 사진' 줄의 값: 사진 이름을 ', ' 로 이은 글. 엑셀 한 칸(XLSX_CELL_MAX)에 들어가지 않으면 이름 대신
+    장수와 이름이 있는 곳을 적습니다(openpyxl 이 알리지 않고 잘라 쓰지 않게. 검증 V2-01). 이름은 사진마다의
+    'SG 열 값' 줄과 분석조건.json 의 sg_mixed.images 에 온전히 있습니다."""
+    text = ", ".join(no_sg)
+    if _xlsx_length(text) <= XLSX_CELL_MAX:
+        return text
+    return SG_MIXED_IMAGES_LONG % len(no_sg)
+
+
 def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, n_rows, sg=False, no_sg=()):
     """시트 3(분석 조건): (영상 이름, 항목, 값) 목록. 주의·경고 글은 넣지 않습니다(V-07).
-    no_sg: SG 열이 있는 표에서 SG 값이 없는 사진의 이름(_no_sg_names). 있을 때만 그 뜻과 이름을 두 줄로 적습니다."""
+    no_sg: SG 열이 있는 표에서 SG 값이 없는 사진의 이름(_no_sg_names). 있을 때만 그 뜻과 이름을 두 줄로 적고, 사진마다
+    'SG 열 값' 줄(있음·없음)을 더합니다(섞인 내보내기. 섞이지 않은 내보내기의 시트 3 은 예전과 같음)."""
     common = COMMON_IMAGE_NAME
     rows = [
         (common, "프로그램", "식물 영상 분석기(plantimg) %s" % __version__),
@@ -926,7 +960,7 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
     ]
     if no_sg:
         rows.append((common, SG_MIXED_ROW, SG_MIXED_NOTE))
-        rows.append((common, SG_MIXED_IMAGES_ROW, ", ".join(no_sg)))
+        rows.append((common, SG_MIXED_IMAGES_ROW, _no_sg_images_text(no_sg)))
     if definition == SG_DEFINITION:
         rows.append((common, QA_LINES_ROW, QA_LINES_NOTE + (" " + QA_LINES_MIXED_NOTE if no_sg else "")))
     rows += [
@@ -973,6 +1007,8 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
                 lines.append(("배경색 R, G, B(%s)" % _BACKGROUND_SOURCES.get(source, str(source)),
                               ", ".join(repr(v) for v in _json_value(auto["background_rgb"]))))
         lines.append(("엔진 레시피", str(obj.get("recipe", ""))))
+        if no_sg:                                       # 섞인 내보내기에서만(검증 V2-01)
+            lines.append((SG_PER_IMAGE_ROW, SG_PER_IMAGE_YES if it["sg"] is not None else SG_PER_IMAGE_NO))
         lines.extend(_thin_rows(obj, counts))           # 까락·지경 제거는 다른 후처리보다 먼저 합니다(SG 2단계)
         lines.append(("붙은 물체 분리", _on_off(obj.get("split"))))
         lines.append(("구멍 메우기", _on_off(obj.get("fill"))))
@@ -1190,8 +1226,8 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             'result'        (필수) plantimg.api.analyze_image 가 돌려준 dict 그대로('labels', 'rows', 'unit',
                             'objects', 'excluded', 'counts', 'auto_info', 'conditions', 'warnings', 'sg_rows').
                             'sg_rows' 가 있으면(종자 레시피) SG 여섯 열을 맨 끝에 넣습니다. 없거나 None 이면(잎·줄기
-                            단면 레시피) 넣지 않습니다. 있는 사진과 없는 사진을 함께 주면 SG 열을 넣고, 없는 사진의 행과
-                            영상별 요약의 SG 칸은 빈칸입니다(V-NUM-02).
+                            단면 레시피, SG 값을 재기 전 판의 결과) 넣지 않습니다. 있는 사진과 없는 사진을 함께 주면 SG
+                            열을 넣고, 없는 사진의 행과 영상별 요약의 SG 칸은 빈칸입니다(V-NUM-02).
                             'labels_loader' 를 주면 'labels' 는 없어도 되고, 있어도 쓰지 않습니다.
             'labels_loader' (선택) 인자 없이 부르면 이 사진의 라벨 영상(2차원 정수)을 돌려주는 함수. 주면 라벨을 QA
                             그림을 그릴 때만 사진마다 하나씩 불러 쓰고 버립니다(사진 여러 장의 라벨을 한꺼번에 메모리에
