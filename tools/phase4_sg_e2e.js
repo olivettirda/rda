@@ -15,7 +15,9 @@
      → 내가 뺀 물체 → 800 % 에서 선 끝의 픽셀 → 키보드로 정의 옮기기 → SG 표 정렬 → 고른 물체(잴 수 있는 것·잴 수 없는 것)
      → 까락·지경 제거 세기 4 → 정사각형 → 잘못된 세기 → [기본값 쓰기] → 세기 0 에서 정사각형
      → 앞 분석이 끝나는 때와 겹친 입력(세기, 최소 면적) → SG 로 내보내기 → Feret 으로 내보내기
-     → 세기를 고치자마자 Ctrl+S(이어 내보내기) → 축척 없는 사진 → 낮은 창(1100 × 720)의 쪽 넘침 → 좁은 창(480 px)의 SG 안내 줄
+     → 세기를 고치자마자 Ctrl+S(이어 내보내기)
+     → 축척(dpi)을 바꿔 다시 분석하는 때와 겹친 설정 변경(세기, 최소 면적, 바로 앞에 친 세기, 수동 값. 끝나면 축척을 되돌림)
+     → 축척 없는 사진 → 낮은 창(1100 × 720)의 쪽 넘침 → 좁은 창(480 px)의 SG 안내 줄
      → 화면 배율 200 %(기기 픽셀 2배)에서 선의 픽셀
    칸에 값을 넣을 때는 page.fill 로 한 번에 넣습니다(SG 화면 재수정 VT-06: 한 글자씩 치면 '16' 의 '1' 처럼 중간 값이
    글자 사이의 시간에 따라 분석될 수 있었습니다).
@@ -117,7 +119,7 @@ async function apiResult(page) {
     const r = await response.json();
     return {
       version: r.version, definition: r.definition, definitions: r.definitions, sg_measured: r.sg_measured,
-      columns: r.columns, summary: r.summary, thin: r.thin, settings: r.settings,
+      columns: r.columns, summary: r.summary, thin: r.thin, settings: r.settings, scale: r.scale,
       rows: r.rows.map((row) => ({ label: row.label, values: row.values, sg_lines: row.sg_lines,
                                    user_excluded: row.user_excluded, anchor: row.anchor })),
     };
@@ -222,6 +224,17 @@ async function waitAnalyzedAfter(page, watch, before) {
 
 async function version(page) {
   return page.evaluate(() => Number(document.body.dataset.version || 0));
+}
+
+/** 세기 칸과 최소 면적 칸의 오른쪽 끝(CSS px)과 두 단위 자리의 글(SG 화면 재수정 2차 RC-03). 세기 칸의 단위 자리는
+    글 없이 최소 면적 단위와 같은 폭을 남겨 두 칸의 오른쪽 끝이 맞아야 합니다. */
+async function fieldEdges(page) {
+  return page.evaluate(() => {
+    const right = (id) => document.getElementById(id).getBoundingClientRect().right;
+    return { thin: right('thin-input'), minArea: right('min-area-input'),
+             thinUnit: document.getElementById('thin-unit').textContent,
+             minAreaUnit: document.getElementById('min-area-unit').textContent };
+  });
 }
 
 /** 칸에 글을 한 번에 넣습니다(입력 사건 하나). 한 글자씩 치면 글자 사이의 시간에 따라 중간 값('16' 의 '1')이
@@ -341,6 +354,159 @@ async function raceStep(page, watch, config, field, first, second) {
   return { bodies: bodies, versions: versions };
 }
 
+// 숫자 칸의 기다림(app.js NUMBER_WAIT_MS). 아래 holdNumberWait 가 이 길이의 타이머만 붙잡습니다. app.js 의 값이 바뀌면
+// 붙잡은 수(held)가 0 이 되어 파이썬 시험이 알아챕니다.
+const NUMBER_WAIT_MS = 500;
+
+/** 숫자 칸의 0.5초 기다림(setTimeout(…, NUMBER_WAIT_MS))을 붙잡아 둡니다. releaseNumberWait 를 부를 때 한꺼번에 끝냅니다.
+    기다림이 끝나는 때를 시험이 정해, 시간에 기대지 않고 '다른 분석 작업이 먼저 끝난 뒤 기다림이 끝나는' 순서를
+    만듭니다(SG 화면 재수정 2차 RC-01). 화면과 사진 보기의 다른 타이머는 이 길이를 쓰지 않습니다. */
+async function holdNumberWait(page) {
+  await page.evaluate((ms) => {
+    if (window.__plantimgNumberWait) {
+      return;
+    }
+    const realSet = window.setTimeout;
+    const realClear = window.clearTimeout;
+    const held = new Map();
+    let next = -1;
+    window.__plantimgNumberWait = { realSet: realSet, realClear: realClear, held: held };
+    window.setTimeout = function (fn, delay, ...rest) {
+      if (delay === ms && typeof fn === 'function') {
+        const id = next;
+        next -= 1;
+        held.set(id, () => fn(...rest));
+        return id;
+      }
+      return realSet.call(window, fn, delay, ...rest);
+    };
+    window.clearTimeout = function (id) {
+      if (held.has(id)) {
+        held.delete(id);
+        return undefined;
+      }
+      return realClear.call(window, id);
+    };
+  }, NUMBER_WAIT_MS);
+}
+
+/** 붙잡아 둔 기다림을 지금 끝내고 타이머를 원래대로 돌립니다. 돌려주는 값: 끝낸 기다림의 수(그사이 취소된 것은 빼고) */
+async function releaseNumberWait(page) {
+  return page.evaluate(() => {
+    const hold = window.__plantimgNumberWait;
+    if (!hold) {
+      return 0;
+    }
+    window.setTimeout = hold.realSet;
+    window.clearTimeout = hold.realClear;
+    delete window.__plantimgNumberWait;
+    const fns = Array.from(hold.held.values());
+    hold.held.clear();
+    fns.forEach((fn) => fn());
+    return fns.length;
+  });
+}
+
+/** 서버에서 그 작업이 끝날 때까지 기다립니다. page.request 는 이 창의 쿠키를 함께 쓰고 page.route 에 걸리지 않습니다. */
+async function waitServerJob(page, config, jobId) {
+  const jobUrl = new URL('/api/jobs/' + encodeURIComponent(jobId), config.url).toString();
+  for (let i = 0; ; i += 1) {
+    const view = await (await page.request.get(jobUrl)).json();
+    if (view.status === 'done') {
+      return;
+    }
+    if (i > 300 || view.status === 'error' || view.status === 'superseded') {
+      throw new Error('축척 다시 분석이 끝나지 않았습니다: ' + JSON.stringify(view).slice(0, 200));
+    }
+    await page.waitForTimeout(50);
+  }
+}
+
+/** 축척(dpi)을 바꿔 서버가 다시 분석하는 때와 설정 변경이 겹쳐도, 바꾼 설정을 버리지 않는지 봅니다(SG 화면 재수정 2차
+    RC-01). 고치기 전에는 축척 작업이 끝날 때 보낼 설정을 조건 없이 지워, 이어진 분석 요청에 설정이 없었습니다.
+    mode
+      'after'  dpi + Enter 로 축척을 바꾸고, 화면이 그 작업이 끝났음을 알기 전에(작업을 묻는 응답을 잡아 둠) 칸에 값을
+               넣습니다(Enter 없음). 응답을 풀어 작업이 끝났다고 알리고 화면이 가라앉은 뒤에 0.5초 기다림을 끝냅니다.
+      'before' 칸에 값을 넣고(0.5초 기다림은 붙잡아 둠) 바로 dpi + Enter. 화면이 축척 작업이 끝났음을 안 뒤에 기다림을
+               끝냅니다(작은 사진처럼 다시 분석이 0.5초 안에 끝나는 경우).
+      'manual' 'after' 와 같되 칸 대신 [수동 값]을 고릅니다(0.5초 기다림 없이 값을 기다리는 변경. 다시 분석하지 않음).
+    돌려주는 값: {mode, put: PUT 답, bodies: 이 단계에서 보낸 분석 요청의 본문들, beforeRelease: 기다림을 끝내기 전에 나간
+    분석 요청 수, held: 끝낸 기다림 수, field: 칸을 떠난 뒤의 칸 값, method: 골라진 임계값 방법, manualHidden} */
+async function scaleRaceStep(page, watch, config, mode, dpi, field, value) {
+  const bodies = [];
+  const isAnalyze = (request) => request.method() === 'POST' && /\/api\/images\/[^/]+\/analyze$/.test(new URL(request.url()).pathname);
+  const isScale = (request) => request.method() === 'PUT' && /\/api\/images\/[^/]+\/scale$/.test(new URL(request.url()).pathname);
+  const onRequest = (request) => {
+    if (isAnalyze(request)) {
+      bodies.push(request.postDataJSON());
+    }
+  };
+  let release = null;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const hold = async (route) => {
+    await gate;
+    await route.continue();
+  };
+  const held = mode !== 'before';
+  const out = { mode: mode, bodies: bodies };
+  page.on('request', onRequest);
+  await holdNumberWait(page);
+  if (held) {
+    await page.route('**/api/jobs/**', hold);
+  }
+  try {
+    if (mode === 'before') {
+      await fillField(page, field, value);
+    }
+    const putAnswer = page.waitForResponse((r) => isScale(r.request()), { timeout: lib.WAIT_MS });
+    await fillField(page, 'dpi-input', dpi);
+    await page.keyboard.press('Enter');
+    const answer = await (await putAnswer).json();
+    out.put = { version: answer.version, job: Boolean(answer.job_id) };
+    if (!answer.job_id) {
+      throw new Error('축척을 바꿨는데 다시 분석 작업이 없습니다');
+    }
+    await waitServerJob(page, config, answer.job_id);
+    if (mode === 'after') {
+      await fillField(page, field, value);
+    } else if (mode === 'manual') {
+      await page.click(seg('method-control', 'manual'));
+    }
+    release();
+    // 화면이 축척 작업이 끝났음을 알고 사진 정보·결과를 다시 받을 때까지 기다립니다(보낼 설정을 지울지 이때 정합니다)
+    await lib.settle(page, watch);
+    out.beforeRelease = bodies.length;
+    const next = mode === 'manual' ? null
+      : page.waitForResponse((r) => isAnalyze(r.request()), { timeout: lib.WAIT_MS });
+    out.held = await releaseNumberWait(page);
+    if (next) {
+      const again = await (await next).json();
+      out.version = again.version;
+      await page.waitForFunction((v) => Number(document.body.dataset.version || 0) >= v
+        && document.body.dataset.status === 'analyzed' && document.body.dataset.analyzing !== 'true', again.version,
+      { timeout: lib.WAIT_MS });
+    }
+  } finally {
+    release();
+    await releaseNumberWait(page);
+    if (held) {
+      await page.unroute('**/api/jobs/**', hold);
+    }
+    page.off('request', onRequest);
+  }
+  await lib.settle(page, watch);
+  // 칸을 떠나면 보인 값(서버가 쓴 값)으로 되돌립니다. 그 값이 넣은 값이어야 합니다
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await lib.settle(page, watch);
+  out.field = field ? await page.evaluate((id) => document.getElementById(id).value, field) : null;
+  out.method = await page.evaluate(() => {
+    const on = document.querySelector('#method-control .seg[aria-checked="true"]');
+    return on ? on.dataset.value : null;
+  });
+  out.manualHidden = await page.evaluate(() => document.getElementById('manual-row').hidden);
+  return out;
+}
+
 /** 내보내기를 누르고 '내보냈습니다' 알림과 마지막 내보내기 칸이 바뀔 때까지 기다립니다. */
 async function exportNow(page, watch, before) {
   await page.click(sel('export-button'));
@@ -392,7 +558,7 @@ async function flowSg(page, watch, report, config) {
   await lib.pastePath(page, 'empty-path-input', scenes.sg);
   await lib.waitStatus(page, 'ready');
   await lib.waitTiles(page);
-  await flow.record('opened');
+  await flow.record('opened', { edges: await fieldEdges(page) });
 
   // 2) 분석: 먼저 보이는 정의는 Feret. 사진 위 선은 없습니다
   let before = await version(page);
@@ -554,6 +720,28 @@ async function flowSg(page, watch, report, config) {
   await page.click(sel('settings-reset-button'));
   await waitAnalyzedAfter(page, watch, before);
 
+  // 12c) 축척을 바꿔 다시 분석하는 때와 겹친 설정 변경(SG 화면 재수정 2차 RC-01): dpi 300 으로 바꾸는 동안 세기 3,
+  //      dpi 600 으로 바꾸는 동안 최소 면적 0.02, 세기 5 를 넣자마자 dpi 300, dpi 600 으로 바꾸는 동안 [수동 값].
+  //      바꾼 설정은 이어서 쌓입니다(단계마다 바꾼 열쇠만 봅니다). 끝나면 [기본값 쓰기]로 설정을, [파일의 해상도]로 축척을
+  //      처음(파일의 600 dpi)으로 되돌립니다
+  for (const [name, mode, dpi, field, value] of [['scale_race_thin', 'after', '300', 'thin-input', '3'],
+                                                 ['scale_race_min_area', 'after', '600', 'min-area-input', '0.02'],
+                                                 ['scale_wait_thin', 'before', '300', 'thin-input', '5'],
+                                                 ['scale_manual', 'manual', '600', null, null]]) {
+    const race = await scaleRaceStep(page, watch, config, mode, dpi, field, value);
+    await flow.record(name, { race: race }, { api: true });
+  }
+  before = await version(page);
+  await page.click(sel('settings-reset-button'));
+  await waitAnalyzedAfter(page, watch, before);
+  before = await version(page);
+  await page.click(sel('scale-file-button'));
+  await waitAnalyzedAfter(page, watch, before);
+  await page.click(seg('definition-control', 'SG'));
+  await flow.record('scale_restored', null, { api: true });
+  await page.click(seg('definition-control', 'Feret'));
+  await lib.settle(page, watch);
+
   // 13) 축척 없는 사진: SG 표는 px 단위
   await lib.pastePath(page, 'path-input', scenes.sg_noscale);
   await lib.waitStatus(page, 'ready');
@@ -561,7 +749,7 @@ async function flowSg(page, watch, report, config) {
   await page.click(sel('analyze-button'));
   await waitAnalyzedAfter(page, watch, before);
   await page.click(seg('definition-control', 'SG'));
-  await flow.record('noscale_sg', null, { api: true });
+  await flow.record('noscale_sg', { edges: await fieldEdges(page) }, { api: true });
 
   // 14) 낮은 창(1100×720): 쪽이 창보다 넘치지 않습니다. 축척 없는 사진은 축척 칸(dpi 입력 등)이 길어 까락·지경 제거 칸이
   //     창 아래에 놓입니다. 그 칸의 화면 읽기용 글(absolute)이 인스펙터 밖에 붙어 쪽을 76 px 늘리던 것을 SG 화면 단계 C 에서

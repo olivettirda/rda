@@ -150,6 +150,13 @@ button, input, textarea {
   line-height: 20px;
   color: var(--text-secondary);
 }
+/* 글이 없는 단위 자리가 다른 칸의 단위와 같은 폭을 갖게 합니다: data-match 의 글을 보이지 않게 깔아 폭만 씁니다.
+   까락·지경 제거의 세기 칸(#thin-unit)이 최소 면적 칸의 단위('mm²' 또는 'px', app.js 가 넣음)와 오른쪽 끝을 맞춥니다
+   (SG 화면 재수정 2차 RC-03. 재수정 UX-02 에서 'px' 를 비우자 칸이 약 14 px 넓어져 끝이 어긋났습니다). */
+.unit[data-match]::before {
+  content: attr(data-match);
+  visibility: hidden;
+}
 .path-text {
   word-break: break-all;
   user-select: all;

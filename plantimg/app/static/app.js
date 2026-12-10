@@ -82,7 +82,8 @@
     sgNoteMore: 'ImageJ 정의와 값이 다른 것이 정상입니다. 충실도는 SG 정의가 없어 숨겼습니다.',
     // 세기 0 의 안내. 세기 1 이상의 안내('폭 … 보다 가는 부분을 지웁니다.')는 thinHelpText 가 짓습니다.
     // '해상도가 다르면 …'·'정사각형은 …' 두 줄은 index.html 에 글이 있고 여기서는 보이고 숨기기만 합니다.
-    // 세기 0 의 안내. SG 화면 재수정(UX-02, 사용자 답 '나머지는 추천안대로'에 따라 추천 A 로 정함)에서 식(2N+1)을 빼고 뜻만
+    // 세기 0 의 안내. SG 화면 재수정(UX-02. 사용자가 맡긴 범위 '헷갈리지 않게'에서 검증 추천 A 를 따라 정함, 사용자 확인 권장.
+    // 2차 RC-04: 사용자 답 '나머지는 추천안대로'는 그 앞의 검토 보고서 추천에 대한 것이라 근거로 적지 않음)에서 식(2N+1)을 빼고 뜻만
     // 적었습니다. 예전 글: '0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다.' 세기를 넣으면
     // 아래 thinHelpText 가 지우는 폭(mm·px)을 그대로 보입니다.
     // (바로잡음, 합치기 검증 재수정 R-03: UX-02 는 사용자가 보고 답하신 것이 아니라 작업자가 검증의 추천 A 를 골라 정한
@@ -104,8 +105,10 @@
     // 'SG 열 요약 계산' 줄과 같은 뜻입니다(두 갈래를 합치면 함께 있습니다. 2026-12-10 에 합쳤고, sgwork 는 그 갈래를
     // 만든 임시 작업 폴더의 이름입니다).
     sgMeanNote: (n) => 'SG로 잴 수 없는 물체 ' + n + '개는 SG 평균에서 뺐습니다.',
-    // 세기를 1 이상으로 올렸을 때 통째로 지워진 조각(티끌·가는 선. 낟알이 아님)의 수(UX-05)
-    thinPieces: (n) => '통째로 지워진 작은 조각 ' + n + '개(티끌·가는 선)',
+    // 세기를 1 이상으로 올렸을 때 통째로 지워진 조각의 수(UX-05). 무엇인지 단정하지 않고 어떤 조각인지만 적습니다(SG 화면
+    // 재수정 2차 RC-02). 티끌·가는 선만이 아니라, 해상도가 낮거나 세기가 크면 지우는 폭보다 가는 낟알도 여기에 듭니다(합성
+    // 장면을 150 dpi 로 줄이고 세기 15 이면 물체 23개가 모두 지워져 조각 37개). 예전 글: '통째로 지워진 작은 조각 N개(티끌·가는 선)'
+    thinPieces: (n) => '통째로 지워진 조각 ' + n + '개(지우는 폭보다 가는 조각)',
     thinRectOff: '켜면 정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다.',   // 세기 0 에서 정사각형(UX-07)
   };
   // SG 안내 줄의 토막: [글, 좁은 창에서 눈에만 숨길지]. 이어 붙이면 sgNoteLead + ' ' + sgNoteMore 와 같습니다(시험이 봄).
@@ -305,10 +308,11 @@
     return tag === 'textarea' || (tag === 'input' && !node.readOnly) || node.isContentEditable;
   }
 
-  /** 잠깐 기다렸다가 한 번만 합니다. 같은 열쇠로 다시 부르면 앞의 것은 버립니다(마지막 것만). */
-  function debounce(key, ms, fn) {
+  /** 잠깐 기다렸다가 한 번만 합니다. 같은 열쇠로 다시 부르면 앞의 것은 버립니다(마지막 것만). owner 는 누구의 일인지
+      적어 둡니다(설정 숫자 칸은 사진 id. numberWaiting 이 봅니다, SG 화면 재수정 2차 RC-01). */
+  function debounce(key, ms, fn, owner) {
     cancelDebounce(key);
-    const entry = {fn: fn, timer: null};
+    const entry = {fn: fn, timer: null, owner: owner};
     entry.timer = setTimeout(() => {
       timers.delete(key);
       fn();
@@ -1457,7 +1461,8 @@
       return;
     }
     if (info.pending_job && state.analysisJobs.get(id) !== info.pending_job) {
-      trackAnalysis(id, info.pending_job);
+      // 화면이 보내지 않은 작업이라 설정을 싣지 않았습니다. 지금 번호를 주어, 이 뒤에 바뀐 설정은 남깁니다(RC-01)
+      trackAnalysis(id, info.pending_job, overlayGenOf(id));
     }
     if (info.analyzed) {
       await loadResult(0);
@@ -2675,6 +2680,9 @@
     setScaleError(null);
     busyBegin('scale');
     let answer = null;
+    // 이 요청을 보내는 때의 overlay 번호. 서버가 넣은 다시 분석 작업이 끝날 때, 이 뒤에 바뀐 설정(작업이 도는 동안 세기
+    // 칸에 친 값 등)은 지우지 않고 남겨 이어지는 다시 분석이 보내게 합니다(SG 화면 재수정 2차 RC-01)
+    const sentGen = overlayGenOf(id);
     try {
       answer = await request('PUT', '/api/images/' + encodeURIComponent(id) + '/scale',
         Object.assign({base_version: state.version}, body));
@@ -2694,7 +2702,7 @@
       // thin: 새 축척으로 본 까락·지경 제거의 지우는 폭(엔진 값, SG 화면 단계 B 에서 더함)
       state.pendingScale.set(id, {scale: answer.scale, warnings: answer.warnings || [], min_area: answer.min_area,
                                   thin: answer.thin || null});
-      trackAnalysis(id, answer.job_id);
+      trackAnalysis(id, answer.job_id, sentGen);
       renderAll();
     } else {
       state.pendingScale.delete(id);
@@ -2986,7 +2994,8 @@
     }
     if (done.removed_pieces > 0) {
       // 통째로 지워진 조각에는 최소 면적보다 작은 티끌도 들어갑니다(세기 1 이상이면 '최소 면적보다 작아 지운 조각' 줄 대신
-      // 여기에 셈). 낟알이 사라진 것으로 읽히지 않게 무엇인지 적습니다(SG 화면 재수정 UX-05. 예전 글 '사라진 조각 M개').
+      // 여기에 셈). 지우는 폭보다 가는 낟알도 들어갈 수 있어, 무엇인지 단정하지 않고 어떤 조각인지만 적습니다(SG 화면 재수정
+      // UX-05, 2차 RC-02. 예전 글 '사라진 조각 M개', '통째로 지워진 작은 조각 M개(티끌·가는 선)').
       parts.push(TEXT.thinPieces(done.removed_pieces));
     }
     const removed = $('thin-removed');
@@ -3078,6 +3087,8 @@
     }
     input.dataset.key = key;
     $('min-area-unit').textContent = minArea && minArea.unit === 'mm2' ? 'mm²' : 'px';
+    // 세기 칸의 빈 단위 자리를 최소 면적 단위와 같은 폭으로 둡니다(두 칸의 오른쪽 끝을 맞춤, app.css. SG 화면 재수정 2차 RC-03)
+    $('thin-unit').dataset.match = $('min-area-unit').textContent;
     $('min-area-note').textContent = note;
     // 지금 분석에서 최소 면적보다 작아 지운 조각 수(검증 U-08). 값을 올리면 낟알도 여기에 들어갑니다.
     const counts = state.result && state.result.counts ? state.result.counts : {};
@@ -3139,7 +3150,7 @@
       }
     }
     if (options && options.wait) {
-      debounce('settings', NUMBER_WAIT_MS, () => startAnalysis(id));
+      debounce('settings', NUMBER_WAIT_MS, () => startAnalysis(id), id);
       renderWaiting();
     } else {
       cancelDebounce('settings');
@@ -3172,6 +3183,20 @@
   function touchOverlay(overlay) {
     state.overlayGen += 1;
     overlay.gen = state.overlayGen;
+  }
+
+  /** 그 사진의 보낼 설정(overlay)의 지금 번호(없으면 0). 분석 작업을 따라가기 시작할 때 trackAnalysis 에 줍니다. 작업이
+      끝났을 때 overlay 의 번호가 이와 같으면 그 작업으로 끝난 변경으로 보고 지우고, 다르면(그 뒤에 바뀜) 남깁니다. */
+  function overlayGenOf(id) {
+    const overlay = state.overlay.get(id);
+    return overlay && overlay.gen ? overlay.gen : 0;
+  }
+
+  /** 그 사진의 숫자 칸 변경이 0.5초를 기다리는 중인지(아직 보내지 않음). 기다리는 동안 다른 분석 작업(축척 바꾸기 등)이
+      끝나도 그 변경은 지우지 않습니다. 곧 그 값으로 다시 분석합니다(SG 화면 재수정 2차 RC-01). */
+  function numberWaiting(id) {
+    const entry = timers.get('settings');
+    return Boolean(entry) && entry.owner === id;
   }
 
   /** 아직 보내지 않은 설정 값 하나를 버립니다(숫자 칸을 비웠을 때). 그것 말고 기다리던 변경이 없으면 보내려던
@@ -3228,8 +3253,7 @@
     try {
       for (let attempt = 0; attempt < 2 && !answer; attempt += 1) {
         try {
-          const sending = state.overlay.get(id);
-          sentGen = sending && sending.gen ? sending.gen : 0;
+          sentGen = overlayGenOf(id);
           answer = await request('POST', url, analysisBody(id));
         } catch (e) {
           // 그 사이에 판 번호가 바뀌었으면(앞 분석이 막 끝남 등) 서버 상태를 받아 한 번만 다시 보냅니다.
@@ -3279,7 +3303,11 @@
       번호입니다(startAnalysis 가 줌. 없으면 0). 끝났을 때 overlay 가 그 뒤에 또 바뀌었으면(분석이 도는 동안 숫자 칸에 새
       값을 쳐서 0.5초를 기다리는 중 등) 그 overlay 를 남겨, 기다리던 다시 분석이 새 값을 보내게 합니다. 예전에는 조건 없이
       지워서, 분석이 0.5초 안에 끝나면 새 값이 말없이 버려지고 설정 없는 분석이 한 번 더 나갔습니다(검증 V-FUNC-01).
-      sentGen 을 주지 않는 곳(축척 바꾸기, 새로 고침 뒤 이어 따라가기)은 예전처럼 지웁니다. */
+      화면이 설정을 싣지 않은 작업(축척 바꾸기, 새로 고침 뒤 찾은 작업)도 따라가기 시작할 때의 번호(overlayGenOf)를
+      받습니다. 그때 있던 변경은 예전처럼 작업이 끝나면 지우고, 그 뒤에 바뀐 값은 남깁니다. 숫자 칸 변경이 아직 0.5초를
+      기다리는 중이면(numberWaiting) 번호가 같아도 남깁니다. 예전에는 이 두 곳이 번호 없이 불러 조건 없이 지웠고, 축척을
+      바꾼 뒤 세기 칸에 친 값이 같은 꼴로 버려졌습니다(SG 화면 재수정 2차 RC-01). sentGen 이 없으면(undefined) 예전처럼
+      지웁니다. */
   async function trackAnalysis(id, jobId, sentGen) {
     state.analysisJobs.set(id, jobId);
     updateTableChrome();
@@ -3324,7 +3352,7 @@
       return;
     }
     const left = state.overlay.get(id);
-    if (!left || sentGen === undefined || (left.gen || 0) === sentGen) {
+    if (!left || ((sentGen === undefined || (left.gen || 0) === sentGen) && !numberWaiting(id))) {
       state.overlay.delete(id);
     }
     clearError('analyze');

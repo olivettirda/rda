@@ -244,8 +244,10 @@
           <label class="field-label" for="thin-input"><span class="visually-hidden">까락·지경 제거 </span>세기</label>
           <input class="text-input" id="thin-input" type="text" inputmode="numeric" autocomplete="off"
                  spellcheck="false" aria-describedby="thin-error thin-help">
-          <!-- 단위 자리. 세기는 단위 없이 보입니다(지우는 폭은 아래 안내 줄에 mm·px 로. SG 화면 재수정 UX-02, 예전에는 'px') -->
-          <span class="unit" id="thin-unit"></span>
+          <!-- 단위 자리. 세기는 단위 없이 보입니다(지우는 폭은 아래 안내 줄에 mm·px 로. SG 화면 재수정 UX-02, 예전에는 'px').
+               글은 비워 두되 최소 면적 칸의 단위와 같은 폭을 남겨 두 칸의 오른쪽 끝을 맞춥니다(data-match, app.css.
+               SG 화면 재수정 2차 RC-03). 읽을 글이 없으므로 화면 읽기 프로그램에는 숨깁니다 -->
+          <span class="unit" id="thin-unit" aria-hidden="true"></span>
         </div>
         <p class="error-text" id="thin-error" role="alert" hidden></p>
         <div class="field-row">
