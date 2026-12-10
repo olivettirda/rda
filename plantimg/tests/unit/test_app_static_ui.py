@@ -767,13 +767,14 @@ def test_buttons_have_type_role_and_name(page):
     assert [by[s["attrs"]["aria-labelledby"]]["text"].strip() for s in switches] == \
         ["붙은 물체 분리", "구멍 메우기", "가장자리 물체 제외"]            # 계획 2.1 인스펙터의 이름 그대로
     # 구획 버튼: role="radiogroup" 안의 role="radio" + aria-checked. 임계값 방법은 Otsu, Triangle, 수동 값(결정 P4-2).
+    # SG 화면 단계 B: 까락·지경 제거의 모양 [원형 | 정사각형](thin-kernel-control)을 더했습니다.
     groups = [e for e in page.elements if e["attrs"].get("role") == "radiogroup"]
-    assert sorted(g["attrs"]["id"] for g in groups) == ["definition-control", "method-control"]
+    assert sorted(g["attrs"]["id"] for g in groups) == ["definition-control", "method-control", "thin-kernel-control"]
     for g in groups:
         assert has_class(g, "segmented") and g["attrs"].get("aria-labelledby") in by
     radios = [e for e in page.elements if e["attrs"].get("role") == "radio"]
     assert [(r["attrs"].get("data-value"), r["text"].strip()) for r in radios] == \
-        [("otsu", "Otsu"), ("triangle", "Triangle"), ("manual", "수동 값")]
+        [("otsu", "Otsu"), ("triangle", "Triangle"), ("manual", "수동 값"), ("disk", "원형"), ("rect", "정사각형")]
     for r in radios:
         assert r["attrs"].get("aria-checked") in ("true", "false") and has_class(r, "seg")
     # 눌린 상태로 남는 버튼은 aria-pressed 를 가집니다.

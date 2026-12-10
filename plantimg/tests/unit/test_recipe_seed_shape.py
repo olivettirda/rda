@@ -20,7 +20,8 @@ def test_종자_형태_레시피():
     assert r["id"] == "seed_shape" and r == load_recipe("seed_shape")
     assert r["name"] == "종자 형태"
     assert r["engine_recipe"] == "종자" and r["engine_recipe"] in RECIPE_DEFAULTS
-    assert r["definition"] == "Feret" and DEFINITIONS == ("Feret", "타원", "사각형")
+    # SG 3단계(2026-12-10): 네 번째 정의 'SG' 를 맨 뒤에 더했습니다(앞의 셋과 순서는 그대로, 기본 정의는 Feret 그대로)
+    assert r["definition"] == "Feret" and DEFINITIONS == ("Feret", "타원", "사각형") + ("SG",)
     assert r["segmentation"] == {"kind": "auto_threshold", "default_method": "otsu",
                                  "methods": ["otsu", "triangle", "manual"]}
     assert r["settings"] == {}

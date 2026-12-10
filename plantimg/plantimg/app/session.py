@@ -61,6 +61,9 @@ __all__ = [
     "ARCHIVE_LIMIT",
     "MEMORY_BYTES_PER_PIXEL",
     "SCREEN_NAMES",
+    "SCREEN_DEFINITIONS",
+    "IMAGEJ_DEFINITIONS",
+    "SG_REPLACES",
     "notice_kind",
     "DPI_MIN",
     "DPI_MAX",
@@ -96,11 +99,32 @@ SCREEN_NAMES = {
     "Round": "둥글기",
     "X": "무게중심 X",
     "Y": "무게중심 Y",
+    # SG 여섯 열(SmartGrain 논문 정의, SG 화면 단계 A). 정의 이름 'SG' 는 화면이 머리글에 붙입니다(예: '길이(SG)').
+    "SG_L": "길이",
+    "SG_W": "폭",
+    "SG_LWR": "장폭비",
+    "SG_AS": "면적",
+    "SG_PL": "둘레",
+    "SG_CS": "원형도",
 }
+# 화면에 보내는 길이·폭 정의(SG 화면 단계 A, 2026-12-10). 엔진의 네 정의(Feret, 타원, 사각형, SG) 그대로입니다.
+# 'SG' 는 SG 값(엔진 결과의 'sg_rows')이 있을 때만 보냅니다: 레시피 보기(/api/state 의 recipe)는 엔진 레시피가
+# SG 값을 재는 것(engine.SG_RECIPES, 종자)일 때, 결과(/result)는 그 결과에 sg_rows 가 있을 때입니다.
+# SG 값이 없으면 앞의 세 정의(IMAGEJ_DEFINITIONS)만 보내고 SG 열도 넣지 않습니다(SG 3단계까지와 같은 응답).
+# 기본 정의는 레시피의 기본 정의 그대로입니다(seed_shape 는 Feret, 추천 13). 레시피의 기본 정의가 'SG' 인데 SG 값이
+# 없는 결과이면(엔진이 막으므로 생기지 않지만) 첫 정의(Feret)로 보냅니다.
+SCREEN_DEFINITIONS = tuple(engine.DEFINITIONS)
+IMAGEJ_DEFINITIONS = tuple(d for d in SCREEN_DEFINITIONS if d != engine.SG_DEFINITION)
+
 # 정의 묶음 안에서 열이 맡는 자리(화면의 '길이', '폭', '장폭비' 열)
 _ROLES = {"Feret": "length", "MinFeret": "width", "AR_Feret": "ratio",
           "Major": "length", "Minor": "width", "AR": "ratio",
-          "RectL": "length", "RectW": "width", "AR_Rect": "ratio"}
+          "RectL": "length", "RectW": "width", "AR_Rect": "ratio",
+          "SG_L": "length", "SG_W": "width", "SG_LWR": "ratio"}
+# SG 를 고른 표에서 SG 열이 맡는 정의 밖 열의 자리(추천 3: SG 를 고르면 면적·둘레·원형도도 SG 값으로 보임).
+# 결과 columns 의 SG 열에 'replaces': <그 자리의 ImageJ 열 key> 로 보냅니다. 충실도(Solidity)는 SG 정의가 없어
+# 맡는 열이 없습니다(SG 를 고른 동안 화면이 숨김). 다른 열의 'replaces' 는 None 입니다.
+SG_REPLACES = {"SG_AS": "Area", "SG_PL": "Perim.", "SG_CS": "Circ."}
 
 # 화면 문구(DESIGN 7장: 존댓말, 한 문장에 한 뜻, 느낌표 없음. 오류는 '무엇 + 할 일')
 TEXT = {
@@ -133,6 +157,12 @@ TEXT = {
     # 검증 U-10: 어느 칸의 값이 틀렸는지와 넣을 수 있는 값을 적습니다.
     "bad_min_area": ("최소 면적 값이 맞지 않습니다.", "0 이상의 숫자를 넣어 주십시오."),
     "min_area_needs_scale": ("축척이 없어 최소 면적을 mm²로 쓸 수 없습니다.", "축척을 정하거나 최소 면적을 px로 넣어 주십시오."),
+    # 까락·지경 제거(SG 화면 단계 A): 세기는 정수 0~15(엔진 THIN_MAX_ITERATIONS), 모양은 'disk'(원형)·'rect'(정사각형)
+    "bad_thin": ("까락·지경 제거 세기 값이 맞지 않습니다.",
+                 "0부터 %d까지의 정수를 넣어 주십시오." % engine.THIN_MAX_ITERATIONS),
+    "bad_thin_kernel": ("까락·지경 제거 모양 값이 맞지 않습니다.", "원형이나 정사각형을 골라 주십시오."),
+    # 내보내기의 길이·폭 정의(SG 화면 단계 A): 엔진의 네 정의(Feret, 타원, 사각형, SG) 밖의 값
+    "bad_definition": ("모르는 길이·폭 정의입니다.", "화면을 새로 고쳐 주십시오."),
     "unknown_export": ("이 내보내기 기록을 찾지 못했습니다.", "다시 내보낸 뒤 폴더 열기를 눌러 주십시오."),
     "empty_text": (EMPTY_TEXT_MESSAGE, EMPTY_TEXT_ADVICE),
     "bad_paths": ("경로 목록을 읽지 못했습니다.", "파일이나 폴더 경로를 붙여 넣어 주십시오."),
@@ -627,14 +657,27 @@ class Session:
     def _is_current(self, img):
         return self._cache is not None and self._cache["id"] == img.id
 
+    def _recipe_sg(self):
+        """이 레시피의 결과에 SG 값(sg_rows)이 있는지: 엔진 레시피가 engine.SG_RECIPES(종자)의 하나이면 True."""
+        return self.engine_recipe in engine.SG_RECIPES
+
     def _recipe_view(self):
+        """GET /api/state 의 'recipe'. SG 화면 단계 A(2026-12-10)에 더한 키: 'sg'(이 레시피가 SG 값을 재는지),
+        'thin_limits'(까락·지경 제거 세기의 범위와 모양 목록). 'definitions' 에는 'sg' 가 참일 때 'SG' 가 맨 뒤에
+        더해집니다. 'defaults' 에는 엔진 기본값 그대로 thin_iterations(0)·thin_kernel('disk')이 들어 있습니다."""
         r = self.recipe
+        sg = self._recipe_sg()
         return {"id": r.get("id"), "name": r["name"], "engine_recipe": self.engine_recipe,
-                "definition": r["definition"], "definitions": list(engine.DEFINITIONS),
+                "definition": self._screen_definition(sg), "definitions": self._definitions(sg),
                 "methods": list(r["segmentation"]["methods"]), "default_method": r["segmentation"]["default_method"],
                 "settings": dict(r.get("settings") or {}), "setting_keys": list(engine.SETTING_KEYS),
                 "defaults": dict(engine.RECIPE_DEFAULTS[self.engine_recipe]),
-                "default_min_area_mm2": engine.DEFAULT_MIN_AREA_MM2}
+                "default_min_area_mm2": engine.DEFAULT_MIN_AREA_MM2,
+                "sg": sg,
+                # 화면의 '까락·지경 제거' 칸: 세기 정수 min~max, 모양은 화면 순서([원형 | 정사각형])
+                "thin_limits": {"min": 0, "max": engine.THIN_MAX_ITERATIONS,
+                                "kernels": sorted(engine.THIN_KERNELS, key=lambda k: k != "disk"),
+                                "default_kernel": engine.THIN_DEFAULT_KERNEL}}
 
     def _settings_view(self, settings, mm_per_px):
         try:
@@ -655,6 +698,27 @@ class Session:
                 "mm2": used.get("value") if unit == "mm2" else None,
                 "px": used.get("value") if unit == "px" else None,
                 "px_equivalent": used.get("px_equivalent"), "source": used.get("source")}
+
+    def _thin_view(self, settings, mm_per_px, cond=None, counts=None):
+        """까락·지경 제거 보기(SG 화면 단계 A): {'iterations', 'kernel', 'removed_width_px', 'removed_width_mm'}.
+
+        값은 엔진의 분석 조건 그대로입니다. 분석 전(cond 가 None)에는 engine.thin_preview(1×1 빈 마스크로 부른
+        엔진)의 값이고, 분석 결과에서는 그 결과의 conditions['objects'] 입니다. 그래서 같은 설정·축척이면 두 값이
+        같습니다. 지우는 폭은 세기 N 이 1 이상일 때 2N + 1 px, 축척이 있으면 그 값 × mm/px(mm)이고, 세기 0 이면 둘 다
+        None, 축척이 없으면 mm 가 None 입니다. counts(분석 결과의 counts)를 주면 'removed_px'(이 단계에서 지운 픽셀
+        수)와 'removed_pieces'(통째로 사라진 조각 수)를 더합니다. 설정이 엔진 규칙에 맞지 않으면 None 입니다."""
+        if cond is None:
+            try:
+                cond = engine.thin_preview(self.engine_recipe, settings["given"], mm_per_px)
+            except (ValueError, ArithmeticError):     # 응답을 만들다 500 이 나지 않게(_min_area_view 와 같음)
+                return None
+        out = {"iterations": cond.get("thin_iterations"), "kernel": cond.get("thin_kernel"),
+               "removed_width_px": cond.get("thin_removed_width_px"),
+               "removed_width_mm": cond.get("thin_removed_width_mm")}
+        if counts is not None:
+            out["removed_px"] = int(counts.get("thin_removed_px", 0))
+            out["removed_pieces"] = int(counts.get("thin_removed_pieces", 0))
+        return out
 
     @staticmethod
     def _read_note_notices(notes):
@@ -688,6 +752,7 @@ class Session:
             "tile_size": TILE_SIZE, "tile_version": img.sha256[:16] if img.sha256 else "", "levels": levels,
             "scale": copy.deepcopy(img.scale), "scale_warnings": swarn,
             "settings": self._settings_view(img.settings, mm), "min_area": self._min_area_view(img.settings, mm),
+            "thin": self._thin_view(img.settings, mm),
             "read_notes": list(img.read_notes), "warnings": swarn + self._read_note_notices(img.read_notes),
             "history": img.history(), "analyzed": img.analysis is not None,
             "error": dict(img.error) if img.error else None, "resolution_error": img.resolution_error,
@@ -1010,7 +1075,7 @@ class Session:
         분석하기 전이면 바로 바꾸고 기록에 '축척 바꾸기'를 넣습니다. 분석한 뒤면 새 축척으로 다시 분석하는 작업을 넣고
         (최소 면적의 px 문턱이 바뀌므로) 작업이 끝날 때 축척과 결과를 함께 바꿉니다(되돌리기 한 단계).
         돌려주는 값: {'image_id', 'version', 'status', 'scale', 'warnings', 'job_id'(다시 분석할 때만, 아니면 None),
-                     'history', 'min_area'}
+                     'history', 'min_area', 'thin'(새 축척으로 본 까락·지경 제거 보기, _thin_view. SG 화면 단계 A)}
         """
         with self.lock:
             img = self._img(image_id)
@@ -1021,6 +1086,7 @@ class Session:
             self._validate_settings(settings, new["mm_per_px"], overflow_code="bad_scale")
             # 응답에 쓸 값을 상태를 바꾸기 전에 셉니다(바꾼 뒤에 실패해 상태가 깨진 채 남지 않게, 검증 V4-08)
             min_area = self._min_area_view(settings, new["mm_per_px"])
+            thin = self._thin_view(settings, new["mm_per_px"])
             warnings_out = scale_warnings(new)
             job_id = None
             if img.analysis is not None or pend is not None:
@@ -1034,7 +1100,8 @@ class Session:
                 self._push(img, {"kind": "scale", "text": "축척 바꾸기", "before": before, "after": img.snapshot()})
                 img.version += 1
             return {"image_id": img.id, "version": img.version, "status": img.status(), "scale": copy.deepcopy(new),
-                    "warnings": warnings_out, "job_id": job_id, "history": img.history(), "min_area": min_area}
+                    "warnings": warnings_out, "job_id": job_id, "history": img.history(), "min_area": min_area,
+                    "thin": thin}
 
     def apply_scale_to_folder(self, image_id, base_version=None):
         """POST /api/images/<id>/scale/apply-folder: 이 사진의 축척을 같은 폴더의 다른 열린 사진에 적용합니다.
@@ -1104,6 +1171,9 @@ class Session:
         최소 면적은 단위가 둘(min_area_px, min_area_mm2)이고 엔진이 둘을 함께 받지 않으므로, 둘 가운데 하나를 보내면
         지금 값의 두 키를 모두 지운 뒤 보낸 것을 씁니다. reset 이 참이면 지금 값 대신 레시피 설정에서 시작합니다
         (레시피 기본값으로 되돌리기. settings 를 함께 보내면 그 위에 덮어씀).
+        까락·지경 제거(SG 화면 단계 A): 'thin_iterations' 는 JSON 정수 0~engine.THIN_MAX_ITERATIONS(15)만 받습니다
+        (true·false, 4.0 같은 실수, '4' 같은 글자, null 은 'bad_thin'). 'thin_kernel' 은 'disk'(원형)나 'rect'(정사각형)만
+        받습니다(그 밖은 'bad_thin_kernel'). 엔진 규칙(pipeline._check_thin_iterations·_check_thin_kernel)과 같습니다.
         """
         if raw is None:
             raw = {}
@@ -1120,6 +1190,16 @@ class Session:
             if key in ("split", "fill", "exclude_edges"):
                 if not isinstance(value, bool):
                     raise _err("bad_settings", detail="%s: %r" % (key, value))
+            elif key == "thin_iterations":
+                # 숫자 칸이지만 정수만 받습니다. _number 로 바꾸면 4.0 이 엔진에서 거절되어 '분리 설정' 오류가 됩니다.
+                if (isinstance(value, bool) or not isinstance(value, int)
+                        or not 0 <= value <= engine.THIN_MAX_ITERATIONS):
+                    raise _err("bad_thin", detail="%s: %r" % (key, value))
+                value = int(value)
+            elif key == "thin_kernel":
+                # 글자 값 설정입니다. 숫자 설정처럼 _number 로 바꾸지 않습니다.
+                if not isinstance(value, str) or value not in engine.THIN_KERNELS:
+                    raise _err("bad_thin_kernel", detail="%s: %r" % (key, value))
             elif value is not None:
                 # 숫자 설정은 최소 면적 둘(min_area_px, min_area_mm2)입니다. 어느 칸인지 적어 알립니다(검증 U-10).
                 code = "bad_min_area" if key in ("min_area_px", "min_area_mm2") else "bad_settings"
@@ -1151,7 +1231,8 @@ class Session:
         """POST /api/images/<id>/analyze. body: {'method', 'value'(수동만), 'settings', 'base_version'}.
 
         method 는 레시피의 segmentation.methods('otsu', 'triangle', 'manual'), settings 는 엔진 SETTING_KEYS 의
-        일부(split, fill, exclude_edges: bool, min_area_px·min_area_mm2: 0 이상의 수 또는 null. 엔진 규칙 그대로).
+        일부(split, fill, exclude_edges: bool, min_area_px·min_area_mm2: 0 이상의 수 또는 null, thin_iterations: 정수
+        0~15, thin_kernel: 'disk'|'rect'. 엔진 규칙 그대로. 까락·지경 제거 두 키는 _parse_settings 를 보십시오).
         method·settings 를 빼면 지금 값(기다리는 분석이 있으면 그 요청의 값)을 씁니다. settings 는 보낸 키만 지금 값
         위에 덮어쓰고, 빠진 키는 지금 값 그대로입니다. 최소 면적은 두 키 가운데 하나를 보내면 그 값만 씁니다
         (다른 단위의 지금 값은 지움). 값(null 포함)의 뜻은 엔진 resolve_settings 규칙 그대로입니다.
@@ -1444,40 +1525,88 @@ class Session:
 
     # -- 결과 보기 -------------------------------------------------------------
 
-    def _columns(self, unit):
-        """화면 표의 열 정의(세 정의 모두). 순서는 결과 파일의 시트 1 과 같습니다(레시피 기본 정의 먼저)."""
+    @staticmethod
+    def _definitions(sg):
+        """화면에 보내는 정의 목록: SG 값이 있으면(sg 가 참) 네 정의(SCREEN_DEFINITIONS), 없으면 앞의 셋."""
+        return list(SCREEN_DEFINITIONS if sg else IMAGEJ_DEFINITIONS)
+
+    def _screen_definition(self, sg):
+        """화면에 먼저 보이는 정의: 레시피의 기본 정의(seed_shape 는 Feret, 추천 13). 그 정의가 이 응답의 정의 목록
+        (_definitions(sg))에 없으면(SG 값이 없는데 기본 정의가 'SG') 첫 정의(Feret)입니다."""
+        d = self.recipe["definition"]
+        names = self._definitions(sg)
+        return d if d in names else names[0]
+
+    @staticmethod
+    def _has_sg(res):
+        """분석 결과에 SG 값(엔진의 'sg_rows', 종자 레시피)이 있으면 True."""
+        return res.get("sg_rows") is not None
+
+    def _columns(self, unit, sg=False):
+        """화면 표의 열 정의. 순서는 결과 파일의 시트 1 과 같습니다(레시피 기본 정의 먼저, SG 열은 맨 끝).
+
+        sg 가 참이면(결과에 SG 값이 있으면) SG 여섯 열(길이 SG_L, 폭 SG_W, 장폭비 SG_LWR, 면적 SG_AS, 둘레 SG_PL,
+        원형도 SG_CS. group 'SG')을 맨 끝에 더합니다(SG 화면 단계 A). 앞의 16열(Feret·타원·사각형과 정의 밖 열)은
+        sg 와 상관없이 key·순서·값이 같습니다. SG 열에만 'source': 'sg' 와 'replaces'(SG_REPLACES: SG 를 고른 표에서
+        맡는 ImageJ 열의 key 또는 None)가 있습니다. SG 면적(SG_AS)은 px 단위에서도 0.5 px² 단위의 값(윤곽 다각형의
+        넓이)이라 자릿수를 1로 둡니다(ImageJ 면적은 픽셀 수라 0)."""
+        definition = self._screen_definition(sg)
         cols = []
-        for c in engine.sheet1_columns(unit, self.recipe["definition"]):
+        for c in engine.sheet1_columns(unit, definition, sg=sg):
             if c["id"] in ("image", "Label"):
                 continue
             ratio = c.get("ratio")
-            cols.append({
+            is_sg = c.get("source") == "sg"
+            if c["kind"] == "area" and unit == "px":
+                digits = 1 if is_sg else 0
+            else:
+                digits = 3
+            col = {
                 "key": c["id"], "name": SCREEN_NAMES.get(c["id"], c["id"]), "unit": c["unit"] or "",
-                "imagej": c["imagej"], "digits": 0 if (c["kind"] == "area" and unit == "px") else 3,
+                "imagej": c["imagej"], "digits": digits,
                 "group": c["group"], "role": _ROLES.get(c["id"]), "kind": c["kind"], "file_name": c["name"],
                 "engine_key": c["key"], "ratio_of": list(ratio) if ratio else None,
-            })
+            }
+            if is_sg:
+                col["source"] = "sg"
+                col["replaces"] = SG_REPLACES.get(c["id"])
+            cols.append(col)
         return cols
 
     @staticmethod
-    def _row_values(cols, row):
+    def _row_values(cols, row, sg_row=None):
         """엔진 행 하나 → {열 key: 값}. 잰 값 그대로이고, 장폭비_Feret·장폭비_사각형만 이 표의 두 값으로 나눕니다
-        (plantimg.export 와 같은 계산). 유한하지 않은 값은 None(JSON null)입니다."""
+        (plantimg.export 와 같은 계산). 유한하지 않은 값은 None(JSON null)입니다.
+        SG 열('source': 'sg')의 값은 같은 번호의 sg_rows 행(sg_row)의 값 그대로입니다(SG_LWR 도 다시 나누지 않음).
+        잴 수 없는 물체(값 NaN)는 None 입니다."""
         values = {}
         for c in cols:
-            if c["engine_key"] is not None:
+            if c.get("source") == "sg":
+                values[c["key"]] = _finite(sg_row.get(c["engine_key"])) if sg_row is not None else None
+            elif c["engine_key"] is not None:
                 values[c["key"]] = _finite(row.get(c["engine_key"]))
             else:
                 num, den = values.get(c["ratio_of"][0]), values.get(c["ratio_of"][1])
                 values[c["key"]] = _finite(num / den) if (num is not None and den is not None and den != 0.0) else None
         return values
 
+    @staticmethod
+    def _sg_by_label(res):
+        """결과의 sg_rows → {물체 번호: 행}. SG 값이 없으면 빈 dict."""
+        return {int(r["label"]): r for r in res.get("sg_rows") or []}
+
+    def _result_values(self, res, cols):
+        """결과의 모든 행 → {물체 번호: {열 key: 값}}(_row_values). SG 열은 같은 번호의 sg_rows 행에서 가져옵니다."""
+        sg = self._sg_by_label(res)
+        return {int(r["Label"]): self._row_values(cols, r, sg.get(int(r["Label"]))) for r in res["rows"]}
+
     def _summary(self, img, cols=None, values=None):
         arch = img.archives[img.analysis]
         res = arch["result"]
-        cols = cols if cols is not None else self._columns(res["unit"])
+        sg = self._has_sg(res)
+        cols = cols if cols is not None else self._columns(res["unit"], sg)
         if values is None:
-            values = {int(r["Label"]): self._row_values(cols, r) for r in res["rows"]}
+            values = self._result_values(res, cols)
         kept = [v for k, v in values.items() if k not in img.user_excluded]
         means = {}
         for c in cols:
@@ -1490,7 +1619,7 @@ class Session:
             "excluded_edge": int(counts.get("excluded_edge", 0)), "excluded_small": int(counts.get("excluded_small", 0)),
             "absorbed_objects": int(counts.get("absorbed_objects", 0)),
             "released_kept": int(counts.get("released_kept", 0)),
-            "means": means, "unit": res["unit"], "definition": self.recipe["definition"],
+            "means": means, "unit": res["unit"], "definition": self._screen_definition(sg),
         }
 
     @staticmethod
@@ -1510,6 +1639,17 @@ class Session:
 
         행(rows)은 분석에서 잰 모든 물체이고, 내가 뺀 물체는 'user_excluded': true 로 남깁니다(화면은 회색 행).
         values 에는 세 정의(Feret·타원·사각형)의 값이 모두 들어 있어 화면이 정의를 바꿔 볼 수 있습니다.
+
+        SG 값(SG 화면 단계 A, 2026-12-10). 결과에 엔진의 sg_rows 가 있으면(종자 레시피)
+        - 'sg_measured' 가 true 이고 'definitions' 맨 뒤에 'SG' 가 있습니다. 'definition'(먼저 보일 정의)은 레시피
+          기본 정의 그대로입니다(seed_shape 는 Feret).
+        - 'columns' 맨 끝에 SG 여섯 열(group 'SG', 'source': 'sg', 'replaces', _columns 참고)이 있고, rows[].values 에
+          같은 key(SG_L, SG_W, SG_LWR, SG_AS, SG_PL, SG_CS)로 sg_rows 의 값이 그대로 들어 있습니다(NaN 은 null).
+          summary.means 에도 SG 열의 평균이 있습니다.
+        - rows[].sg_lines 는 그 물체의 sg_rows 'SG_draw' 그대로입니다({'L': [[x, y], [x, y]], 'W': [[x, y], [x, y]],
+          'CG': [x, y], 'IS': [x, y]}, OpenCV 방식 픽셀 좌표: 정수 = 픽셀 중심). 잴 수 없는 물체는 null 입니다.
+        SG 값이 없으면 'sg_measured' 는 false, 정의는 세 개, SG 열은 없고 rows[].sg_lines 는 모두 null 입니다.
+        'thin' 은 이 분석의 까락·지경 제거 보기(_thin_view: 세기, 모양, 지운 폭 px·mm, 지운 픽셀 수, 사라진 조각 수)입니다.
         """
         with self.lock:
             img = self._img(image_id)
@@ -1517,21 +1657,26 @@ class Session:
                 raise _err("not_analyzed", 404)
             arch = img.archives[img.analysis]
             res = arch["result"]
-            cols = self._columns(res["unit"])
+            sg = self._has_sg(res)
+            cols = self._columns(res["unit"], sg)
+            sg_rows = self._sg_by_label(res)
             flags = {int(o["label"]): list(o.get("flags") or []) for o in res.get("objects") or []}
             geom = {g["label"]: g for g in arch["geometry"]}
             values = {}
             rows = []
             for r in res["rows"]:
                 label = int(r["Label"])
-                v = self._row_values(cols, r)
+                sg_row = sg_rows.get(label)
+                v = self._row_values(cols, r, sg_row)
                 values[label] = v
                 f = flags.get(label, [])
                 mark = "?" if "split_suspect" in f else ("!" if ("split" in f or "edge" in f) else "")
                 g = geom.get(label, {})
+                draw = sg_row.get("SG_draw") if sg_row is not None else None
                 rows.append({"label": label, "values": v, "flags": f, "mark": mark,
                              "user_excluded": label in img.user_excluded,
-                             "bbox": g.get("bbox"), "anchor": g.get("anchor"), "area_px": g.get("area_px")})
+                             "bbox": g.get("bbox"), "anchor": g.get("anchor"), "area_px": g.get("area_px"),
+                             "sg_lines": copy.deepcopy(draw) if isinstance(draw, dict) else None})
             auto_excluded = [{"reason": e.get("reason"), "tag": engine.EXCLUDED_TAGS.get(e.get("reason"), e.get("reason")),
                               "bbox": e.get("bbox"), "area_px": e.get("area_px"), "area_mm2": e.get("area_mm2"),
                               "centroid": e.get("centroid"), "first_pixel": e.get("first_pixel")}
@@ -1553,7 +1698,8 @@ class Session:
             return {
                 "image_id": img.id, "version": img.version, "status": img.status(), "analysis_id": arch["id"],
                 "analyzed_at": arch["analyzed_at"], "unit": res["unit"],
-                "definition": self.recipe["definition"], "definitions": list(engine.DEFINITIONS),
+                "definition": self._screen_definition(sg), "definitions": self._definitions(sg),
+                "sg_measured": sg,
                 "columns": cols, "rows": rows, "auto_excluded": auto_excluded,
                 "summary": self._summary(img, cols, values), "warnings": warnings_out,
                 "threshold": {"method": auto.get("method"), "value": auto.get("threshold"),
@@ -1567,6 +1713,8 @@ class Session:
                 "min_area": self._min_area_view(arch["settings"], arch["mm_per_px"],
                                                 used=objects_cond.get("min_area_used")),
                 "settings": settings_view, "counts": dict(res.get("counts") or {}),
+                "thin": self._thin_view(arch["settings"], arch["mm_per_px"], cond=objects_cond,
+                                        counts=res.get("counts") or {}),
                 "width": arch["shape"][1], "height": arch["shape"][0],
             }
 
@@ -1580,13 +1728,18 @@ class Session:
 
     # -- 내보내기 --------------------------------------------------------------
 
-    def request_export(self, image_ids=None):
+    def request_export(self, image_ids=None, definition=None):
         """POST /api/export: 분석한 사진 모두(또는 image_ids)를 결과 폴더 하나로 내보내는 작업(결정 P4-5).
 
         '다시 분석 필요'(stale)·분석 중인 사진은 넣지 않고 left_out 에 적습니다. image_ids 를 주면 그 가운데 분석하지
         않은 사진도 left_out 에 적습니다. 넣을 사진이 없으면 SessionError(400, 'no_images', left_out 함께).
-        돌려주는 값: {'job_id', 'image_ids', 'left_out': [{'id', 'name', 'status', 'reason', 'advice'}]}
-        작업 결과: {'export_id', 'folder', 'folder_name', 'files', 'n_rows', 'images', 'exported_at', 'left_out'}
+        definition(SG 화면 단계 A, 2026-12-10): 화면이 보고 있는 길이·폭 정의(선택). _export_definition 의 규칙으로
+        내보낼 정의를 정합니다. 'SG' 이고 넣을 사진 모두에 SG 값이 있을 때만 'SG' 로 내보내고(QA 그림에 SG 길이·폭 선이
+        들어가고 분석 조건의 기본 정의가 SG. 결과표의 열 순서는 Feret 과 같음), 빠지거나(None) 다른 정의이면 레시피의
+        기본 정의입니다(예전과 같음). 엔진의 네 정의 밖의 값이면 SessionError(400, 'bad_definition')입니다.
+        돌려주는 값: {'job_id', 'image_ids', 'left_out': [{'id', 'name', 'status', 'reason', 'advice'}], 'definition'}
+        작업 결과: {'export_id', 'folder', 'folder_name', 'files', 'n_rows', 'images', 'exported_at', 'left_out',
+                   'definition'(내보낸 정의), 'qa_lines'(QA 그림에 SG 길이·폭 선을 넣었으면 true)}
         같은 기록이 GET /api/state 의 'last_export' 에도 남습니다('left_out' 포함, 검증 R1-03).
         막는 경우(단위 섞임, 같은 이름, 원본이 바뀜 등)는 작업 오류로 plantimg.export.ExportError 의 code·message·advice
         를 보냅니다. 다만 화면에서 할 수 없는 권고는 EXPORT_ADVICE 의 글로 바꿉니다('out_in_source'). 화면에서만 할 수
@@ -1594,6 +1747,7 @@ class Session:
         'same_name' 이면 작업 오류에 'folders': [{'folder', 'image_ids', 'names'}](내보내려던 사진의 폴더별 묶음)를
         더합니다. 화면은 이것으로 폴더마다 image_ids 를 보내 한 폴더씩 내보낼 수 있습니다.
         """
+        self._check_definition(definition)
         with self.lock:
             if image_ids is None:
                 candidates = list(self.images.values())
@@ -1619,9 +1773,30 @@ class Session:
             if not chosen:
                 raise _err("no_images", extra={"left_out": left_out})
             items = [self._export_item(img) for img in chosen]
-            job_id = self.jobs.submit("export", lambda report: self._export_work(items, left_out, report),
+            used = self._export_definition(definition, items)
+            job_id = self.jobs.submit("export", lambda report: self._export_work(items, left_out, report, used),
                                       steps=2 * len(items) + 4)
-            return {"job_id": job_id, "image_ids": [img.id for img in chosen], "left_out": left_out}
+            return {"job_id": job_id, "image_ids": [img.id for img in chosen], "left_out": left_out,
+                    "definition": used}
+
+    @staticmethod
+    def _check_definition(definition):
+        """내보내기 요청의 definition 이 None 이거나 엔진의 네 정의(engine.DEFINITIONS) 가운데 하나인지 봅니다.
+        아니면 SessionError(400, 'bad_definition')."""
+        if definition is not None and (not isinstance(definition, str) or definition not in engine.DEFINITIONS):
+            raise _err("bad_definition", detail="definition: %r" % (definition,))
+
+    def _export_definition(self, definition, items):
+        """내보낼 기본 정의(SG 화면 단계 A, 계획 PHASE4_PLAN 336행 '열 순서는 레시피 기본 정의'를 지키면서).
+
+        화면이 'SG' 를 보고 있고(definition == 'SG') 넣을 사진 모두의 결과에 SG 값(sg_rows)이 있으면 'SG' 입니다.
+        그 밖(None, 'Feret'·'타원'·'사각형', SG 값이 없는 사진이 섞임)은 레시피의 기본 정의입니다. 'SG' 로 내보내도
+        결과표(시트 1·CSV)의 열 순서는 Feret 과 같으므로(plantimg.export: SG 열은 언제나 맨 끝), 같은 레시피의 파일은
+        언제나 열 순서가 같습니다. 바뀌는 것은 QA 그림의 SG 길이·폭 선과 분석 조건의 '기본 정의' 줄입니다."""
+        if definition == engine.SG_DEFINITION and items and all(
+                it["result"].get("sg_rows") is not None for it in items):
+            return engine.SG_DEFINITION
+        return self.recipe["definition"]
 
     def _export_item(self, img):
         arch = img.archives[img.analysis]
@@ -1632,7 +1807,7 @@ class Session:
                 "shape": arch["shape"], "folder_key": img.folder_key,
                 "rgb": self._cache["rgb"] if self._is_current(img) else None}
 
-    def _export_work(self, items, left_out, report):
+    def _export_work(self, items, left_out, report, definition=None):
         report(0, "내보낼 준비를 하고 있습니다")
         images = []
         for it in items:
@@ -1653,9 +1828,11 @@ class Session:
             # 엔진은 끝낸 단계 수(0 부터)를 알리고, 작업 줄은 '지금 하는 단계'(1 부터)를 보입니다(검증 V4-07).
             report(min(done + 1, total), text)
 
+        if definition is None:
+            definition = self.recipe["definition"]
         try:
             out = engine.export_results(images, self.results_dir, recipe_name=self.recipe["name"],
-                                        definition=self.recipe["definition"], app_info=self.app_info,
+                                        definition=definition, app_info=self.app_info,
                                         progress=progress, recipe=self.recipe)
         except engine.ExportError as e:
             extra = None
@@ -1678,7 +1855,11 @@ class Session:
             record = {"export_id": export_id, "folder": out["folder"], "folder_name": out["folder_name"],
                       "files": list(out["files"]), "n_rows": out["n_rows"], "images": copy.deepcopy(out["images"]),
                       "exported_at": out["exported_at"], "image_ids": [it["id"] for it in items],
-                      "left_out": copy.deepcopy(left_out)}
+                      "left_out": copy.deepcopy(left_out),
+                      # 내보낸 정의와 QA 그림의 계측 선(SG 화면 단계 A). export_results 는 정의가 'SG' 이고 SG 값이
+                      # 있는 결과일 때만 선을 그리고, _export_definition 은 모든 사진에 SG 값이 있을 때만 'SG' 를 줍니다.
+                      "definition": definition,
+                      "qa_lines": definition == engine.SG_DEFINITION}
             self.exports[export_id] = record
             self.last_export = record
             return copy.deepcopy(record)

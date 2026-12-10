@@ -6,7 +6,7 @@
          합성 사진 넷(tools/phase4_scenes.py)을 임시 폴더에 만들고, 서버를 스스로 띄워 캡처한 뒤 끕니다.
      NODE_PATH=$(npm root -g) node tools/phase4_screens.js --url http://127.0.0.1:NNNN/ --photo <사진이나 폴더 경로>
                                                            [--noscale <축척 없는 사진>] [--suspect <붙은 물체 사진>]
-                                                           [--specks <잡티만 있는 사진>]
+                                                           [--specks <잡티만 있는 사진>] [--sg-photo <SG 로 볼 사진>]
          이미 떠 있는 서버와 내 사진으로 캡처합니다. 서버는 방금 띄워 아직 사진을 열지 않은 것이어야 '빈 화면'이 찍힙니다.
          이 도구는 그 서버에서 물체 하나를 빼고, 구성마다 한 번씩 내보냅니다(서버의 결과 폴더에 내보낸 폴더가 여럿 생깁니다).
          --specks 사진은 구성마다 목록에서 뺐다가 다시 엽니다(원본 파일은 건드리지 않습니다).
@@ -15,6 +15,7 @@
      --scale <수>     deviceScaleFactor. 기본 2(보여 드릴 캡처). 빨리 훑어볼 때는 1
      --only <이름>    그 구성만 찍습니다. '폭-밝기' 꼴이고 쉼표로 여럿 줍니다(예: 1440-light,1099-light)
      --keep           스스로 만든 임시 폴더(합성 사진과 내보낸 결과)를 지우지 않습니다
+     --no-sg          SG 캡처(아래)를 찍지 않습니다
 
    찍는 것
      상태  빈 화면, 분석 전, 분석함, 물체 고름(확대), 물체 뺌, 내보낸 뒤, 축척 없음, 오류, 분리 의심 '?',
@@ -24,6 +25,12 @@
            도구 막대의 '주의 N'·'오류 N'(1099 px 에서는 [설정] 버튼의 '설정 · 주의 N')은 오류, 분리 의심, 보내지 않은
            설정 캡처에 들어 있습니다.
      구성  창 폭 1100·1440·1920 px × 밝은·어두운 화면, 그리고 1099 px(인스펙터가 [설정] 뒤로 접힘)
+     SG    위 상태를 다 찍은 뒤, 같은 서버의 새 창에서 까락·지경이 달린 정조 사진(tools/phase4_scenes.py --sg. --url 을 주면
+           --sg-photo 의 사진)을 열어 찍습니다(SG 화면 단계 C, 2026-12-10). 상태 넷: SG 표·안내 줄(까락·지경 제거 0),
+           사진 위 길이·폭 선(고른 물체를 가운데에, 고른 물체 칸의 SG 값), 세기 4, 세기 4·모양 정사각형.
+           구성 다섯: 1440 px 밝은·어두운 화면, 1100 px, 좁은 창 480·380 px(높이 800). 좁은 창은 인스펙터를 접은 모습과
+           [설정]으로 편 모습을 함께 찍습니다(상태마다 7장, 모두 28장). 파일은 sg<번호>_<상태>_<폭>_<밝음|어두움>.png 입니다.
+           좁은 창에서 SG 작업 전부터 잘리던 것(NARROW_KNOWN_CLIPPED)은 어긋난 것으로 세지 않고 knownClipped 에 적습니다.
      파일  <번호>_<상태>_<폭>_<밝음|어두움>.png 과 checks.json(캡처마다 잰 값과 어긋난 것)
            찍기 전에, 그 폴더에 있던 같은 구성(폭·밝기)의 옛 캡처는 지웁니다(상태가 늘어 번호가 바뀌어도 옛 것이 섞이지 않게).
            이 도구가 붙인 이름 꼴의 PNG 만 지웁니다.
@@ -417,8 +424,185 @@ function buildStates(ctx) {
   return states;
 }
 
-/** 캡처 한 장: 화면을 가라앉히고 찍은 뒤, 그 화면과 그 픽셀을 잽니다. */
-async function capture(ctx, state, config, number, extraName) {
+// ---------------------------------------------------------------------------
+// SG 캡처(SG 화면 단계 C, 2026-12-10). 위 상태들을 다 찍은 뒤 같은 서버의 새 창에서 SG 사진(까락·지경이 달린 정조)을
+// 열어 찍습니다. 파일 이름은 sg<번호>_<상태>_<폭>_<밝음|어두움>.png 이고, 위 캡처의 번호와 이름은 그대로입니다.
+// ---------------------------------------------------------------------------
+
+/** 좁은 창(760 px 미만)에서 SG 와 상관없이 원래부터 잘리던 것. 바탕(6df0a10, SG 작업 전)의 화면을 같은 점검으로 480·380 px 에서
+    재 보니 이것들이 이미 잘렸습니다(2026-12-10, SG 화면 단계 C): 사이드바가 접히지 않아 사진 칸이 좁아 사진 보기 도구 줄의
+    배율 글·[-] 버튼이 밀려나고, 380 px 에서는 표 도구 줄의 '물체 N개'가 밀려납니다. 축척 글은 480 px 보다 좁으면 칸 안에서
+    자르도록 정한 것입니다(재확인 RC2-01). 그 밖의 잘림(SG 단추·까락·지경 제거 칸 등)은 그대로 어긋난 것으로 셉니다. */
+const NARROW_KNOWN_CLIPPED = [
+  /^span\[id=zoom-readout\] 가 div\[id=view-tools\] 밖으로 밀려 잘림$/,
+  /^button\[id=zoom-(out|in|fit)-button\] 가 div\[id=view-tools\] 밖으로 밀려 잘림$/,
+  /^span\[id=table-count\] 가 div\.table-tools 밖으로 밀려 잘림$/,
+  /^(button\[id=scale-chip\]|span\[id=scale-chip-value\]) \d+>\d+$/,
+];
+
+/** SG 캡처 구성: 1440 px 밝은·어두운 화면, 1100 px, 좁은 창 480·380 px(표 도구 줄의 정의 단추 넷이 꺾이는 폭).
+    --only 를 주면 그 이름(폭-밝기)만 찍습니다. */
+function sgConfigs() {
+  const all = [
+    { width: 1440, height: 900, scheme: 'light' }, { width: 1440, height: 900, scheme: 'dark' },
+    { width: 1100, height: 720, scheme: 'light' },
+    { width: 480, height: 800, scheme: 'light' }, { width: 380, height: 800, scheme: 'light' },
+  ];
+  all.forEach((config) => { config.name = config.width + '-' + config.scheme; });
+  if (typeof args.only !== 'string') {
+    return all;
+  }
+  const wanted = args.only.split(',').map((text) => text.trim());
+  return all.filter((config) => wanted.indexOf(config.name) >= 0);
+}
+
+async function waitReanalyzed(page, watch, before) {
+  await page.waitForFunction((old) => Number(document.body.dataset.version || 0) > old
+    && document.body.dataset.status === 'analyzed' && document.body.dataset.analyzing !== 'true', before,
+  { timeout: lib.WAIT_MS });
+  await lib.settle(page, watch);
+}
+
+/** SG 값이 가장 긴 물체(까락이 달린 낟알). 사진 위 선을 크게 보일 물체입니다. */
+async function longestSgObject(page) {
+  return page.evaluate(async () => {
+    const id = window.PlantimgApp.getState().currentId;
+    const result = await (await fetch('/api/images/' + encodeURIComponent(id) + '/result', { cache: 'no-store' })).json();
+    let best = null;
+    for (const row of result.rows) {
+      const value = row.values.SG_L;
+      if (typeof value === 'number' && (best === null || value > best.value)) {
+        best = { value: value, label: row.label };
+      }
+    }
+    return best ? best.label : null;
+  });
+}
+
+/** SG 상태 목록. 찍는 순서: SG 표(까락·지경 제거 0) → 사진 위 선(확대, 고른 물체의 SG 값) → 세기 4 → 모양 정사각형.
+    view 는 사진 보기를 맞추고(인스펙터를 펴기 전에 합니다. 좁은 창에서는 편 인스펙터가 [화면에 맞춤]을 덮습니다),
+    panel 은 인스펙터 안에서 보이게 굴릴 곳입니다. */
+function buildSgStates(ctx) {
+  const page = ctx.page;
+  const watch = ctx.watch;
+  const states = [];
+  states.push({
+    key: 'SG표_까락0', title: 'SG 표·안내 줄(까락·지경 제거 0)',
+    enter: async () => {
+      await lib.pastePath(page, ctx.startedEmpty ? 'empty-path-input' : 'path-input', ctx.sgPhoto);
+      await waitPhoto(page, watch, baseName(ctx.sgPhoto));
+      await page.click(sel('analyze-button'));
+      await lib.waitStatus(page, 'analyzed');
+      await lib.settle(page, watch);
+      await page.click(sel('definition-control') + ' .seg[data-value="SG"]');
+      await lib.settle(page, watch);
+    },
+    view: async () => {
+      await fit(page);
+    },
+    panel: '[id="thin-box"]',
+  });
+  states.push({
+    key: 'SG선_확대', title: 'SG 사진 위 길이·폭 선(확대, 고른 물체)',
+    skip: () => (ctx.sgLabel === null ? 'SG 로 잰 물체가 없어 고르지 못했습니다.' : ''),
+    enter: async () => {
+      ctx.sgLabel = await longestSgObject(page);
+      if (ctx.sgLabel !== null) {
+        await page.click(sel('object-row-' + ctx.sgLabel));
+        await lib.settle(page, watch);
+      }
+    },
+    view: async (config) => {
+      // 그 물체를 사진 칸 가운데에 둡니다(200 %. 사진 칸이 좁은 760 px 미만 창은 100 %)
+      await lib.showObject(page, ctx.sgLabel, config.width < 760 ? 1 : ZOOM_WANTED);
+      await lib.waitTiles(page);
+      await page.evaluate((label) => document.getElementById('object-row-' + label).scrollIntoView({ block: 'center' }),
+        ctx.sgLabel);
+    },
+    panel: '[id="selected-section"]',
+  });
+  states.push({
+    key: 'SG까락4', title: 'SG 까락·지경 제거 세기 4',
+    enter: async () => {
+      await page.keyboard.press('Escape');
+      await setNarrowInspector(page, true);                // 좁은 창에서는 설정 칸이 [설정] 뒤에 있습니다
+      const before = await page.evaluate(() => Number(document.body.dataset.version || 0));
+      await page.click(sel('thin-input'), { clickCount: 3 });
+      await page.keyboard.press('Control+A');
+      await page.keyboard.type('4');
+      await waitReanalyzed(page, watch, before);
+    },
+    view: async () => {
+      await fit(page);
+    },
+    panel: '[id="thin-box"]',
+  });
+  states.push({
+    key: 'SG까락4_정사각형', title: 'SG 까락·지경 제거 세기 4, 모양 정사각형',
+    enter: async () => {
+      await setNarrowInspector(page, true);
+      const before = await page.evaluate(() => Number(document.body.dataset.version || 0));
+      await page.click(sel('thin-kernel-control') + ' .seg[data-value="rect"]');
+      await waitReanalyzed(page, watch, before);
+    },
+    view: async () => {
+      await fit(page);
+    },
+    panel: '[id="thin-box"]',
+  });
+  return states;
+}
+
+/** SG 캡처를 찍습니다. 좁은 창(1100 px 미만)에서는 인스펙터를 접은 모습(사진·표)과 [설정]으로 편 모습을 함께 찍습니다. */
+async function captureSg(browser, url, out, scale, checks, sgPhoto, chosen) {
+  const context = await browser.newContext({ viewport: { width: chosen[0].width, height: chosen[0].height },
+                                             deviceScaleFactor: scale, locale: 'ko-KR', colorScheme: chosen[0].scheme });
+  const page = await context.newPage();
+  const helper = await context.newPage();
+  await page.bringToFront();
+  const watch = new lib.Watch(page, url);
+  const ctx = { page: page, helper: helper, watch: watch, out: out, scale: scale, checks: checks, sgPhoto: sgPhoto,
+                sgLabel: null, startedEmpty: false };
+  try {
+    await lib.openPage(page, url);
+    ctx.startedEmpty = await page.evaluate(() => document.body.dataset.view === 'empty');
+    let number = 0;
+    for (const state of buildSgStates(ctx)) {
+      number += 1;
+      const tag = 'sg' + String(number).padStart(2, '0');
+      await applyConfig(ctx, chosen[0]);
+      await setNarrowInspector(page, false);
+      await state.enter();
+      const why = state.skip ? state.skip() : '';
+      if (why) {
+        checks.skipped.push({ state: state.title, why: why });
+        process.stdout.write('건너뜀 ' + state.title + ': ' + why + '\n');
+        continue;
+      }
+      for (const config of chosen) {
+        await applyConfig(ctx, config);
+        await setNarrowInspector(page, false);
+        await state.view(config);
+        await showInInspector(page, state.panel);
+        const known = config.width < 760 ? NARROW_KNOWN_CLIPPED : null;
+        await capture(ctx, state, config, tag, null, known);
+        if (config.width < 1100) {
+          await setNarrowInspector(page, true);
+          await showInInspector(page, state.panel);
+          await capture(ctx, state, config, tag, state.key + '_설정', known);
+        }
+      }
+    }
+  } finally {
+    checks.sgWatch = watch.summary();
+    await context.close();
+  }
+}
+
+/** 캡처 한 장: 화면을 가라앉히고 찍은 뒤, 그 화면과 그 픽셀을 잽니다.
+    knownClipped(정규식 목록)를 주면 그에 맞는 '잘린 글자'는 어긋난 것으로 세지 않고 checks.json 의 knownClipped 에 따로
+    적습니다(SG 캡처의 좁은 창만 줍니다. NARROW_KNOWN_CLIPPED 참고). */
+async function capture(ctx, state, config, number, extraName, knownClipped) {
   const page = ctx.page;
   const started = Date.now();
   await page.mouse.move(2, 2);          // 마우스가 버튼 위에 남아 호버 색이 찍히지 않게 합니다
@@ -437,6 +621,8 @@ async function capture(ctx, state, config, number, extraName) {
   // 잠깐 알림을 찍으려던 캡처인데 찍기 전에 알림이 사라졌으면 어긋난 것으로 적습니다(빈 캡처를 통과시키지 않습니다)
   const toastShown = await page.evaluate(() => !document.getElementById('toast-box').hidden);
   const audit = await lib.designAudit(page);
+  const known = knownClipped ? audit.clipped.filter((text) => knownClipped.some((pattern) => pattern.test(text))) : [];
+  audit.clipped = audit.clipped.filter((text) => known.indexOf(text) < 0);
   const box = await page.evaluate(() => {
     const view = document.getElementById('photo-view');
     if (!view || !view.getClientRects().length) {
@@ -476,6 +662,9 @@ async function capture(ctx, state, config, number, extraName) {
               offHue: pixels.offHue, bins: pixels.bins, examples: pixels.examples },
     seconds: (Date.now() - started) / 1000,
   };
+  if (knownClipped) {
+    entry.knownClipped = known;
+  }
   ctx.checks.captures.push(entry);
   process.stdout.write((problems.length ? '어긋남 ' : '찍음   ') + name + (problems.length ? '\n  ' + problems.join('\n  ') : '')
     + '\n');
@@ -511,6 +700,36 @@ function summarize(checks, watch) {
   };
 }
 
+/** 위 상태들을 찍지 않을 때(--only 가 SG 구성만 고름) 첫째 부분을 건너뛰는 표시입니다. */
+class SkipMain extends Error {}
+
+/** SG 합성 사진(tools/phase4_scenes.py --sg)을 만듭니다. 돌려주는 값은 그 도구가 찍은 JSON 입니다. */
+function makeSgScenes(python, base) {
+  const run = require('child_process').spawnSync(python, [path.join(lib.ROOT, 'tools', 'phase4_scenes.py'), '--sg', base], {
+    cwd: lib.ROOT,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' }),
+  });
+  if (run.status !== 0) {
+    throw new Error('SG 합성 사진을 만들지 못했습니다: ' + (run.stderr || run.stdout || run.error));
+  }
+  return JSON.parse(run.stdout.trim().split('\n').pop());
+}
+
+/** 두 창의 요청 지켜보기를 합칩니다(없는 쪽은 뺍니다). */
+function mergeWatch(list) {
+  const out = { requests: 0, external: [], unexpected: [] };
+  for (const one of list) {
+    if (!one) {
+      continue;
+    }
+    out.requests += one.requests;
+    out.external = out.external.concat(one.external);
+    out.unexpected = out.unexpected.concat(one.unexpected);
+  }
+  return out;
+}
+
 async function main() {
   const playwright = lib.loadPlaywright();
   if (!playwright) {
@@ -518,7 +737,8 @@ async function main() {
     process.exit(3);
   }
   const chosen = configs();
-  if (!chosen.length) {
+  const sgChosen = args['no-sg'] ? [] : sgConfigs();
+  if (!chosen.length && !sgChosen.length) {
     process.stderr.write('--only 에 맞는 구성이 없습니다. 예: --only 1440-light\n');
     process.exit(2);
   }
@@ -526,10 +746,12 @@ async function main() {
   fs.mkdirSync(out, { recursive: true });
   const scale = Number(args.scale) > 0 ? Number(args.scale) : 2;
   // 앞서 찍은 같은 구성의 캡처는 지웁니다. 상태가 늘거나 번호가 바뀌어도 옛 캡처가 섞여 남지 않게 합니다.
-  const stale = new RegExp('^\\d\\d_.+_(' + chosen.map((config) => config.width + '_' + SCHEME_NAME[config.scheme]).join('|')
-    + ')\\.png$');
+  const staleOf = (prefix, list) => new RegExp('^' + prefix + '\\d\\d_.+_('
+    + list.map((config) => config.width + '_' + SCHEME_NAME[config.scheme]).join('|') + ')\\.png$');
+  const stale = [chosen.length ? staleOf('', chosen) : null, sgChosen.length ? staleOf('sg', sgChosen) : null]
+    .filter(Boolean);
   for (const name of fs.readdirSync(out)) {
-    if (stale.test(name)) {
+    if (stale.some((pattern) => pattern.test(name))) {
       fs.rmSync(path.join(out, name), { force: true });
     }
   }
@@ -539,6 +761,7 @@ async function main() {
   let url = typeof args.url === 'string' ? args.url : '';
   let photos = null;
   let photoNote = '';
+  let sgPhoto = '';
   if (url) {
     if (typeof args.photo !== 'string') {
       process.stderr.write('--url 을 줄 때는 --photo <사진이나 폴더 경로>도 주십시오.\n');
@@ -551,12 +774,16 @@ async function main() {
       specks: typeof args.specks === 'string' ? args.specks : '',
     };
     photoNote = '받은 사진';
+    sgPhoto = typeof args['sg-photo'] === 'string' ? args['sg-photo'] : '';
   } else {
     const python = lib.findPython();
     work = fs.mkdtempSync(path.join(os.tmpdir(), WORK_PREFIX));
     const scenes = lib.makeScenes(python, path.join(work, '사진'));
     photos = { photo: scenes.seed_folder, noscale: scenes.noscale, suspect: scenes.suspect, specks: scenes.specks };
     photoNote = '합성 사진(tools/phase4_scenes.py). 실제 사진이 아닙니다.';
+    if (sgChosen.length) {
+      sgPhoto = makeSgScenes(python, path.join(work, 'SG 사진')).sg;
+    }
     server = await lib.startServer(python, path.join(work, '결과'));
     url = server.url;
   }
@@ -567,6 +794,9 @@ async function main() {
   let failed = false;
   const browser = await playwright.chromium.launch();
   try {
+    if (!chosen.length) {
+      throw new SkipMain();
+    }
     const context = await browser.newContext({ viewport: { width: chosen[0].width, height: chosen[0].height },
                                                deviceScaleFactor: scale, locale: 'ko-KR', colorScheme: chosen[0].scheme });
     const page = await context.newPage();
@@ -608,8 +838,26 @@ async function main() {
       await lastState.prepare(narrow);
       await capture(ctx, lastState, narrow, number + 1, '인스펙터펼침');
     }
-    checks.summary = summarize(checks, watch.summary());
+    checks.mainWatch = watch.summary();
     await context.close();
+  } catch (e) {
+    if (!(e instanceof SkipMain)) {
+      failed = true;
+      process.stderr.write(String((e && e.stack) || e) + '\n');
+    }
+  }
+  try {
+    if (!failed && sgChosen.length) {
+      if (sgPhoto) {
+        await captureSg(browser, url, out, scale, checks, sgPhoto, sgChosen);
+      } else {
+        checks.skipped.push({ state: 'SG 캡처', why: '--url 을 줄 때 SG 사진(--sg-photo)을 주지 않아 찍지 않았습니다.' });
+        process.stdout.write('건너뜀 SG 캡처: --sg-photo 를 주지 않았습니다.\n');
+      }
+    }
+    if (!failed) {
+      checks.summary = summarize(checks, mergeWatch([checks.mainWatch, checks.sgWatch]));
+    }
   } catch (e) {
     failed = true;
     process.stderr.write(String((e && e.stack) || e) + '\n');

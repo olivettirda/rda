@@ -117,7 +117,8 @@
     <section class="table-pane" id="table-pane" aria-label="개체별 표">
       <div class="table-tools">
         <span class="small-head" id="definition-head">길이·폭 정의</span>
-        <div class="segmented" id="definition-control" role="radiogroup" aria-labelledby="definition-head"></div>
+        <div class="segmented" id="definition-control" role="radiogroup" aria-labelledby="definition-head"
+             aria-describedby="definition-note"></div>
         <span class="tools-space"></span>
         <div class="table-actions">
           <span class="table-count" id="table-count"></span>
@@ -125,6 +126,8 @@
                   disabled>빼기</button>
           <button type="button" class="btn" id="include-button" title="고른 물체 되살리기" disabled>되살리기</button>
         </div>
+        <!-- SG 정의를 고른 동안만 보이는 한 줄 안내(SG 화면 단계 B). 표 도구 줄의 아랫줄이라 표를 가리지 않습니다 -->
+        <p class="note definition-note" id="definition-note" hidden></p>
       </div>
       <div class="table-scroll" id="table-scroll">
         <table class="object-table" id="object-table" role="grid" tabindex="0" aria-multiselectable="true"
@@ -231,6 +234,35 @@
       </div>
       <p class="note" id="min-area-note"></p>
       <p class="note" id="min-area-removed" hidden></p>
+
+      <!-- 까락·지경 제거(SG 화면 단계 B, 사용자 결정 2026-12-10): 세기 N(정수 0~15, 0이면 끔)과 요소 모양(원형·정사각형).
+           종자 레시피에서만 보입니다. 세기 칸은 최소 면적 칸처럼 0.5초 뒤 또는 Enter 로 다시 분석하고, 칸을 떠나면 보인
+           값으로 되돌립니다. 잘못된 값은 칸 아래 오류 글로 알리고 보내지 않습니다 -->
+      <div class="thin-box" id="thin-box" hidden>
+        <div class="small-head" id="thin-head">까락·지경 제거</div>
+        <div class="field-row">
+          <label class="field-label" for="thin-input"><span class="visually-hidden">까락·지경 제거 </span>세기</label>
+          <input class="text-input" id="thin-input" type="text" inputmode="numeric" autocomplete="off"
+                 spellcheck="false" aria-describedby="thin-error thin-help">
+          <!-- 단위 자리. 세기는 단위 없이 보입니다(지우는 폭은 아래 안내 줄에 mm·px 로. SG 화면 재수정 UX-02, 예전에는 'px').
+               글은 비워 두되 최소 면적 칸의 단위와 같은 폭을 남겨 두 칸의 오른쪽 끝을 맞춥니다(data-match, app.css.
+               SG 화면 재수정 2차 RC-03). 읽을 글이 없으므로 화면 읽기 프로그램에는 숨깁니다 -->
+          <span class="unit" id="thin-unit" aria-hidden="true"></span>
+        </div>
+        <p class="error-text" id="thin-error" role="alert" hidden></p>
+        <div class="field-row">
+          <span class="field-label" id="thin-kernel-name"><span class="visually-hidden">까락·지경 제거 </span>모양</span>
+          <div class="segmented" id="thin-kernel-control" role="radiogroup" aria-labelledby="thin-kernel-name">
+            <button type="button" class="seg" role="radio" aria-checked="false" data-value="disk" tabindex="-1">원형</button>
+            <button type="button" class="seg" role="radio" aria-checked="false" data-value="rect" tabindex="-1">정사각형</button>
+          </div>
+        </div>
+        <p class="note" id="thin-help"></p>
+        <p class="note" id="thin-resolution" hidden>해상도가 다르면 같은 세기라도 지우는 폭이 다릅니다.</p>
+        <p class="note" id="thin-rect-note" hidden>정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다.</p>
+        <p class="note" id="thin-scope"></p>
+        <p class="note" id="thin-removed" hidden></p>
+      </div>
       <div class="button-row">
         <button type="button" class="btn" id="settings-reset-button">기본값 쓰기</button>
       </div>
@@ -240,6 +272,8 @@
     <section class="insp-section" id="summary-section" aria-labelledby="summary-head" hidden>
       <h2 class="section-head" id="summary-head">결과 요약</h2>
       <div class="value-row" id="summary-line"></div>
+      <!-- SG 를 보는 동안 SG 로 잴 수 없는 물체가 있으면 보입니다(SG 화면 재수정 V-FUNC-02·UX-01. 글은 app.js) -->
+      <p class="note is-centered" id="summary-sg-note" hidden></p>
     </section>
 
     <section class="insp-section" id="notice-section" aria-labelledby="notice-head" tabindex="-1" hidden>
@@ -256,6 +290,8 @@
       <h2 class="section-head" id="export-head">마지막 내보내기</h2>
       <p class="export-name" id="export-folder-name"></p>
       <p class="note" id="export-file-count"></p>
+      <!-- SG 를 보며 내보냈을 때만 보입니다(SG 화면 단계 C. 글은 app.js 의 TEXT.exportQaLines) -->
+      <p class="note" id="export-qa-lines" hidden></p>
       <p class="note path-text" id="export-folder-path"></p>
       <div class="button-row">
         <button type="button" class="btn" id="reveal-button">폴더 열기</button>

@@ -13,7 +13,8 @@ ImageJ 대신 쓰는 식물 영상 계측 도구다. 종자·잎·줄기 사진�
 ## 코드만 봐서는 알 수 없는 결정
 - 형태 계측값의 기준은 ImageJ 1.x다. 기준값은 `tests/fixtures/imagej_reference.csv`(ImageJ 1.54u로 생성), 정의는 `docs/SPEC.md` 4장.
 - OpenCV의 `contourArea`·`fitEllipse`, scikit-image의 `axis_major_length`·`perimeter`는 ImageJ와 값이 다르다(직사각형에서 장축 최대 14 %, 속 빈 물체에서 면적 63 % 차이를 확인함). 검증된 구현은 `tools/reference/reference_impl.py`에 있고 그대로 가져다 써도 된다.
-- 길이·폭·장폭비는 정의가 셋(타원, Feret, 최소 외접 사각형)이다. 결과 열 이름에 정의를 밝히고, 한 표 안에서 정의를 섞지 않는다.
+- 길이·폭·장폭비는 정의가 넷(타원, Feret, 최소 외접 사각형, SG)이다. 결과 열 이름에 정의를 밝히고, 한 표 안에서 정의를 섞지 않는다.
+- `SG_` 열은 SmartGrain 논문 정의대로 OpenCV 윤곽(픽셀 중심 다각형)으로 잰다. ImageJ 정의 열과 값이 다른 것이 정상이며 맞추지 않는다. 종자 레시피에서만 내고 결과표 맨 끝 여섯 열이다. 구현 `plantimg/sg.py`, 대조 기준 `tools/reference/sg_reference.py`(명세 7장 그대로), 정의 `docs/SPEC_추가_SG방식_종자형태.md` 3장.
 - '배 비율'은 사진에서 잰 2차원 면적비다. 문헌의 배 비율은 대부분 무게비이므로 화면과 결과표에 '면적비'라고 적는다.
 - 결과 수치는 잰 값 그대로 낸다. 보정·평활·추정으로 값을 바꾸지 않는다. 영상 전처리(밝기 보정 등)를 켰으면 분석 조건 기록에 남긴다.
 - 주의·경고는 화면과 QA 그림에 보여 주고, 결과표에는 기본으로 넣지 않는다.

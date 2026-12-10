@@ -6,22 +6,31 @@
 - 'name'          : 화면과 결과 폴더 이름에 쓰는 레시피 이름(예: '종자 형태')
 - 'engine_recipe' : 엔진 레시피 이름(plantimg.pipeline.RECIPE_DEFAULTS 의 키, 예: '종자')
 - 'definition'    : 기본 길이·폭 정의(DEFINITIONS 가운데 하나). 결과표의 열 순서를 정합니다.
+                    'SG' 는 종자 레시피(engine_recipe 가 plantimg.pipeline.SG_RECIPES 의 하나)에서만 받습니다(SG 3단계,
+                    사용자 결정 2026-12-10 추천 2). SG 열 여섯은 어느 정의를 고르든 결과표 맨 끝에 있으므로, 'SG' 를
+                    골라도 결과표의 열 순서는 'Feret' 과 같습니다(분석 조건에 고른 정의가 남습니다).
 - 'segmentation'  : 물체 분리 방식. Phase 4 는 자동 임계값만 씁니다(결정 P4-2).
                     {'kind': 'auto_threshold', 'default_method': 'otsu', 'methods': ['otsu', 'triangle', 'manual']}
 - 'settings'      : 엔진 기본값을 덮어쓸 값(pipeline.SETTING_KEYS 의 일부). 보통 빈 dict 입니다.
-엔진 기본값(붙은 물체 분리, 구멍 메우기, 가장자리 물체 제외, 최소 면적)은 RECIPE_DEFAULTS 에만 있습니다.
+                    까락·지경 제거의 'thin_iterations'(정수 0~15), 'thin_kernel'('rect'|'disk')는 읽을 때 값도 확인합니다
+                    (엔진과 같은 규칙. 2026-12-10 SG 2단계).
+엔진 기본값(붙은 물체 분리, 구멍 메우기, 가장자리 물체 제외, 최소 면적, 까락·지경 제거)은 RECIPE_DEFAULTS 에만 있습니다.
 두 곳에 값이 생기지 않게 레시피 파일에 다시 적지 않습니다.
 """
 
 import json
 import os
 
-from ..pipeline import RECIPE_DEFAULTS, SETTING_KEYS
+from ..pipeline import RECIPE_DEFAULTS, SETTING_KEYS, SG_RECIPES, _check_thin_iterations, _check_thin_kernel
 
-__all__ = ["DEFINITIONS", "THRESHOLD_METHODS", "RECIPE_DIR", "RecipeError", "list_recipes", "load_recipe"]
+__all__ = ["DEFINITIONS", "SG_DEFINITION", "THRESHOLD_METHODS", "RECIPE_DIR", "RecipeError", "list_recipes",
+           "load_recipe"]
 
-# 길이·폭·장폭비의 세 정의(docs/SPEC.md 4.1). 결과표 열 이름에 쓰는 이름 그대로입니다(장폭비_Feret 등).
-DEFINITIONS = ("Feret", "타원", "사각형")
+# 길이·폭·장폭비의 네 정의(docs/SPEC.md 4.1). 결과표 열 이름에 쓰는 이름 그대로입니다(장폭비_Feret, 장폭비_SG 등).
+# 처음 셋은 ImageJ 정의 값(rows)으로 재고, 'SG' 는 SmartGrain 논문 정의(plantimg.sg, sg_rows)로 잽니다.
+# 'SG' 는 2026-12-10 SG 3단계에서 맨 뒤에 더했습니다(앞의 셋과 그 순서는 그대로).
+DEFINITIONS = ("Feret", "타원", "사각형", "SG")
+SG_DEFINITION = "SG"
 # 자동 임계값 방법(plantimg.segment.segment_auto 의 method)
 THRESHOLD_METHODS = ("otsu", "triangle", "manual")
 RECIPE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -79,6 +88,10 @@ def _check(data, path):
     if out.get("definition") not in DEFINITIONS:
         raise RecipeError("레시피 파일 '%s'의 definition 은 %s 가운데 하나여야 합니다. 받은 값: %r"
                           % (path, list(DEFINITIONS), out.get("definition")))
+    if out["definition"] == SG_DEFINITION and out["engine_recipe"] not in SG_RECIPES:
+        raise RecipeError("레시피 파일 '%s'의 definition 'SG' 는 종자 레시피(engine_recipe %s)에서만 쓸 수 있습니다. "
+                          "받은 engine_recipe: %r" % (path, " 또는 ".join("'%s'" % r for r in SG_RECIPES),
+                                                    out["engine_recipe"]))
     seg = out.get("segmentation")
     if not isinstance(seg, dict) or seg.get("kind") != "auto_threshold":
         raise RecipeError("레시피 파일 '%s'의 segmentation.kind 는 'auto_threshold' 여야 합니다"
@@ -95,6 +108,12 @@ def _check(data, path):
     if not isinstance(settings, dict) or any(k not in SETTING_KEYS for k in settings):
         raise RecipeError("레시피 파일 '%s'의 settings 키는 %s 가운데에서만 쓸 수 있습니다. 받은 값: %r"
                           % (path, list(SETTING_KEYS), settings))
+    for key, check in (("thin_iterations", _check_thin_iterations), ("thin_kernel", _check_thin_kernel)):
+        if key in settings:
+            try:
+                check(settings[key])
+            except ValueError as e:
+                raise RecipeError("레시피 파일 '%s'의 settings.%s 값이 맞지 않습니다. %s" % (path, key, e)) from None
     out["settings"] = dict(settings)
     out["segmentation"] = dict(seg, methods=list(methods))
     out["id"] = os.path.splitext(os.path.basename(path))[0]

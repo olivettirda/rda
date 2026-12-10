@@ -5,6 +5,8 @@
     2) 화면 서버를 다섯 띄웁니다(python -m plantimg.app --no-browser --port 0 --results <임시 폴더>).
        첫째는 마우스 흐름, 둘째는 키보드만 쓰는 흐름·잘못된 경로·서버 끄기에 씁니다. 둘째 서버를 끈 뒤에는 흐름 도구가
        같은 주소에 서버를 다시 띄워, 화면이 스스로 새로 열리고 목록이 비었다고 알리는지 봅니다(그 서버는 도구가 끕니다).
+       둘째 서버만은 끈 사이에 남이 그 포트를 가져가지 않게 임시 포트 범위 밖의 빈 포트에 '--port N' 으로 띄웁니다
+       (e2e_ports.py, 검증 R-01).
        셋째는 검증 지적을 다시 보는 흐름입니다: 표의 칸 값·정의 바꾸기·정렬·여러 개 고르기, 캔버스 픽셀(윤곽선 단면,
        화면 배율 150 %, 거친 단계 타일의 자리), 자로 축척 정하기, 보내지 않은 설정, 내보내는 동안 잠금, 연 뒤에 바뀐 원본,
        받지 못한 타일.
@@ -45,6 +47,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -57,6 +60,8 @@ import pytest
 
 from plantimg.api import analyze_image, read_image, write_image
 from plantimg.scale import mm_per_px_from_dpi, read_resolution
+
+from .e2e_ports import ephemeral_range, quiet_candidates, quiet_port
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 E2E_JS = os.path.join(ROOT, "tools", "phase4_e2e.js")
@@ -77,6 +82,13 @@ HEADER_MM = [
 ]
 SOURCE = [None, "Label", "Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Major", "Minor", "AR",
           "RectL", "RectW", ("RectL", "RectW"), "Perim.", "Circ.", "Solidity", "Round", "X", "Y"]
+# SG 3단계(2026-12-10, 사용자 결정 질문 B): 종자 레시피를 내보낸 표에는 SmartGrain 논문 정의로 잰 여섯 열이 맨 끝
+# (무게중심Y 뒤)에 붙습니다. 위 18열은 그대로입니다. 값은 analyze_image 의 'sg_rows' 에서 같은 물체 번호의 행(이 키)입니다.
+# 화면에도 SG 화면 단계(2026-12-10)부터 SG 값이 있습니다: 화면 API 의 결과(columns)는 앞 16열 뒤에 SG 여섯 열을 보내고,
+# 화면 표는 정의 [SG]를 고르면 SG 표가 됩니다(그 흐름은 tests/integration/test_app_sg_e2e.py). 아래 HEAD_MM·HEAD_PX 는
+# Feret 을 볼 때의 머리글이라 SG 열이 없습니다. (SG 3단계에 적은 '화면 표에는 아직 SG 열이 없습니다'를 고쳤습니다.)
+SG_HEADER_MM = ["길이_SG_mm", "폭_SG_mm", "장폭비_SG", "면적_SG_mm2", "둘레_SG_mm", "원형도_SG"]
+SG_SOURCE = ["SG_L", "SG_W", "SG_LWR", "SG_AS", "SG_PL", "SG_CS"]
 EXPORT_FILES = ["개체별_결과.xlsx", "개체별_결과_서식.xlsx", "개체별_결과.csv", "분석조건.json"]
 HEAD_MM = ["번호", "면적 mm²", "최대 지름 mm", "최소 지름 mm", "장폭비 Feret", "둘레 mm", "원형도", "충실도", "주의"]
 HEAD_PX = ["번호", "면적 px²", "최대 지름 px", "최소 지름 px", "장폭비 Feret", "둘레 px", "원형도", "충실도", "주의"]
@@ -159,9 +171,10 @@ def _no_browser(reason):
 # ---------------------------------------------------------------------------
 
 class Server:
-    """python -m plantimg.app --no-browser --port 0 --results <폴더> 를 띄우고 주소를 읽습니다."""
+    """python -m plantimg.app --no-browser --port <port> --results <폴더> 를 띄우고 주소를 읽습니다(port 기본 0 = 빈 포트).
+    port 를 주면 프로그램이 그 포트부터 찾으므로(find_port) 다른 포트에 뜰 수 있습니다. 그때 port_ok 는 거짓입니다."""
 
-    def __init__(self, results, extra_env):
+    def __init__(self, results, extra_env, port=0):
         env = dict(os.environ)
         env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
         env.update(extra_env)
@@ -169,13 +182,15 @@ class Server:
         self.url = None
         self._found = threading.Event()
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "plantimg.app", "--no-browser", "--port", "0", "--results", results],
+            [sys.executable, "-m", "plantimg.app", "--no-browser", "--port", str(port), "--results", results],
             cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
         if not self._found.wait(START_TIMEOUT) or self.url is None:
             self.stop()
             raise RuntimeError("서버가 뜨지 않았습니다: %s" % "".join(self.lines))
+        # 바란 포트에 이 프로세스가 떠 있는지(다른 포트에 뜨거나, 옆 포트의 다른 plantimg 를 알리고 끝났으면 거짓)
+        self.port_ok = port == 0 or (self.url == "http://127.0.0.1:%d/" % port and self.proc.poll() is None)
 
     def _read(self):
         for raw in self.proc.stdout:
@@ -199,6 +214,20 @@ class Server:
                 self.proc.kill()
                 self.proc.wait(10)
         self._reader.join(5)
+
+
+def _second_server(results, extra_env):
+    """둘째 서버: 임시 포트 범위 밖의 빈 포트에 띄웁니다(검증 R-01. 끈 뒤 같은 주소에 다시 띄울 때 남이 그 포트를 가져가지
+    않게. tests/integration/e2e_ports.py). 그 포트에 뜨지 못하면 다른 포트로 몇 번 해 보고, 고를 수 없으면 '--port 0'."""
+    for _ in range(5):
+        port = quiet_port()
+        if port == 0:
+            break
+        server = Server(results, extra_env, port=port)
+        if server.port_ok:
+            return server
+        server.stop()
+    return Server(results, extra_env)
 
 
 def _answers(url):
@@ -320,7 +349,7 @@ def run(tmp_path_factory):
     try:
         main = Server(results_main, env_main)
         servers.append(main)
-        second = Server(results_second, env_second)
+        second = _second_server(results_second, env_second)
         servers.append(second)
         second_url = second.url
         detail = Server(results_detail, {})
@@ -410,6 +439,57 @@ def errors(snap):
     return [n for n in snap["notices"] if n["error"]]
 
 
+# 흐름 도구가 적은 알림 글 기록(tools/phase4_e2e.js 의 Flow.watchTexts. 2026-12-10). 행동 직후에 화면을 한 번만 읽으면
+# CPU 가 바쁜 PC 에서는 그 사이에 다음 글(분석 진행 등)로 바뀌어 처음 알린 글을 놓쳤습니다. 그래서 잠깐 알림과 화면
+# 낭독기 글이 바뀔 때마다, 키를 누를 때마다 그때의 화면을 적은 기록의 차례로 봅니다. 한 번의 일에서 함께 바뀐 두 칸은
+# 한 항목에 같이 적힙니다. 't' 는 화면 시계(ms)입니다.
+# 글 항목의 상태(busy·exportAfter·analyzing·exportDisabled)는 글이 바뀐 순간이 아니라 그 바뀜을 일으킨 일(task)이 끝난 뒤
+# 읽은 것입니다(검증 R-03). 같은 일에서 글을 바꾸고 이어서 내보내기를 시작하면(분석이 끝났다는 알림 뒤 이어 내보내기)
+# 그 글의 항목에 이미 'export' 가 있습니다. 그래서 '먼저 알림'은 상태가 아니라 항목의 차례로 가릅니다(notice_before_export).
+TOAST_SECONDS_MS = 3000          # 잠깐 알림이 스스로 사라지는 시간(docs/DESIGN.md 6장, app.js 의 TOAST_MS)
+
+
+def texts_after(s, key):
+    """그 단계의 기록에서 key 를 처음 누른 항목(누를 때의 화면)과 그 뒤의 글 항목 목록."""
+    log = s["texts"]
+    at = next((i for i, e in enumerate(log) if e["key"] == key), None)
+    assert at is not None, "기록에 %s 를 누른 것이 없습니다: %s" % (key, json.dumps(log, ensure_ascii=False))
+    return log[at], [e for e in log[at + 1:] if e["key"] == ""]
+
+
+def first_change(pressed, after, field):
+    """누른 뒤 그 칸('toast' 또는 'live')의 글이 처음 바뀐 항목."""
+    for e in after:
+        if e[field] != pressed[field]:
+            return e
+    pytest.fail("누른 뒤 %s 글이 바뀌지 않았습니다: %s" % (field, json.dumps(after, ensure_ascii=False)))
+
+
+def first_with_live(after, text):
+    """화면 낭독기 글이 처음 text 가 된 항목과 그 바로 앞 글 항목(없으면 None)."""
+    for i, e in enumerate(after):
+        if e["live"] == text:
+            return e, (after[i - 1] if i > 0 else None)
+    pytest.fail("화면 낭독기에 '%s' 를 알리지 않았습니다: %s" % (text, json.dumps(after, ensure_ascii=False)))
+
+
+def first_exporting(after):
+    """내보내기를 시작한 뒤의 첫 글 항목(하는 일에 'export' 가 있음. 내보내기 진행 글과 '내보냈습니다' 글이 여기부터).
+    상태는 그 글을 바꾼 일이 끝난 뒤에 읽으므로, 같은 일에서 내보내기를 시작했으면 내보내기 진행 글이 아니라 그 앞의
+    글(예: '분석이 끝났습니다. 물체 36개입니다.')의 항목일 수 있습니다. 내보내기 진행 글 없이 끝나면 None 일 수 있습니다."""
+    return next((e for e in after if "export" in e["busy"]), None)
+
+
+def notice_before_export(after, notice, done):
+    """'알림이 내보내기보다 먼저'인지(검증 R-03): 내보내기를 시작한 뒤의 첫 글 항목(first_exporting)이 있으면 그 항목이,
+    없으면(내보내기 진행 글 없이 끝나 'export' 가 든 글 항목이 없음) '내보냈습니다' 항목(done)이 알림 항목(notice)보다
+    뒤입니다. 돌려주는 값: (참·거짓, 견준 항목)."""
+    later = first_exporting(after)
+    if later is None:
+        later = done
+    return later["n"] > notice["n"], later
+
+
 def shown(value, digits):
     """화면 표가 보이는 글: 값을 소수 digits 자리로 줄입니다(정확한 값에서 반올림, 반은 올림. JS 의 toFixed 와 같습니다)."""
     step_ = decimal.Decimal(1).scaleb(-digits)
@@ -431,6 +511,55 @@ def want_cells(rows, definition, area_digits=3):
 def value_cells(snap):
     """화면에서 읽은 표의 칸에서 마지막 '주의' 칸을 뺀 것."""
     return [line[:-1] for line in snap["cells"]]
+
+
+# ---------------------------------------------------------------------------
+# 시험의 도움 함수(브라우저 없이 돕니다)
+# ---------------------------------------------------------------------------
+
+def _entry(n, live, busy):
+    """합성 기록 항목(Flow.watchTexts 의 글 항목 꼴)."""
+    return {"n": n, "t": 10.0 * n, "key": "", "toast": live, "live": live, "busy": list(busy), "exportAfter": False,
+            "analyzing": "false", "exportDisabled": False}
+
+
+def test_먼저_알림은_내보내기_진행_글이_없어도_내보냈습니다_항목으로_가른다():
+    """검증 R-03: 글 항목의 상태는 그 글을 바꾼 일이 끝난 뒤에 읽습니다. 지금 앱은 '분석이 끝났습니다' 알림과 같은 일에서
+    내보내기를 시작하므로 그 항목에 'export' 가 있고, 다섯째 흐름에서는 그 뒤에 내보내기 진행 글 없이 '내보냈습니다'가
+    나왔습니다. 앱이 내보내기를 다음 일에서 시작하고 진행 글 없이 끝내면 'export' 가 든 글 항목이 없으므로, 그때는
+    '내보냈습니다' 항목과 견줍니다(예전 확인은 이 경우 앱이 맞아도 실패했습니다). 합성 기록입니다."""
+    notice = _entry(1, EXPORT_AFTER_ANALYSIS, ["analyze-request"])
+    analyzed = _entry(2, "분석이 끝났습니다. 물체 36개입니다.", [])
+    done = _entry(3, "사진 1장, 물체 36개를 내보냈습니다.", [])
+    after = [notice, analyzed, done]
+    assert first_exporting(after) is None
+    assert notice_before_export(after, notice, done) == (True, done)
+    # 지금 앱처럼 같은 일에서 내보내기를 시작하면 그 항목과 견줍니다
+    started = _entry(2, "분석이 끝났습니다. 물체 36개입니다.", ["export"])
+    assert notice_before_export([notice, started, done], notice, done) == (True, started)
+    # 알림이 내보내기보다 늦으면 거짓입니다
+    late = _entry(4, EXPORT_AFTER_ANALYSIS, [])
+    assert notice_before_export([started, done, late], late, done) == (False, started)
+    assert notice_before_export([analyzed, done, late], late, done) == (False, done)
+
+
+def test_둘째_서버의_포트는_임시_포트_범위와_find_port_가_보는_옆_포트까지_피한다():
+    """검증 R-01: 고를 수 있는 포트는 그 포트부터 20개(plantimg.app 의 find_port 가 보는 수)가 모두 20000~32767 안이고
+    임시 포트 범위 밖입니다. 고른 포트는 지금 붙을 수 있습니다."""
+    linux = quiet_candidates((32768, 60999))
+    assert linux[0] == 20000 and linux[-1] == 32767 - 19 and len(linux) == 32767 - 19 - 20000 + 1
+    assert quiet_candidates((49152, 65535)) == linux                     # Windows·macOS 기본 범위
+    assert quiet_candidates((20000, 65535)) == [] and quiet_candidates((1024, 65535)) == []
+    mid = quiet_candidates((25000, 60999))
+    assert mid and max(mid) + 19 < 25000 and min(mid) == 20000
+    port = quiet_port()
+    if not quiet_candidates():
+        assert port == 0
+        return
+    low, high = ephemeral_range()
+    assert all(not (low <= p <= high) for p in range(port, port + 20)), (port, low, high)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", port))                     # 지금 붙을 수 있는 포트입니다
 
 
 # ---------------------------------------------------------------------------
@@ -669,7 +798,7 @@ def test_마_CSV_의_행과_값이_엔진으로_다시_잰_값과_완전히_같�
     assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
     with open(path, encoding="utf-8-sig", newline="") as f:
         table = list(csv.reader(f))
-    assert table[0] == HEADER_MM
+    assert table[0] == HEADER_MM + SG_HEADER_MM                         # SG 3단계: 맨 끝에 SG 여섯 열
     want_rows = [row for row in engine["otsu"]["rows"] if row["Label"] != 11]
     assert len(table) - 1 == len(want_rows) == 35
     assert [int(line[1]) for line in table[1:]] == [row["Label"] for row in want_rows], "뺀 11번이 빠지고 번호는 그대로"
@@ -678,6 +807,12 @@ def test_마_CSV_의_행과_값이_엔진으로_다시_잰_값과_완전히_같�
         for cell, source in zip(line[2:], SOURCE[2:]):
             want = row[source[0]] / row[source[1]] if isinstance(source, tuple) else row[source]
             assert float(cell) == want, (row["Label"], source, cell, want)
+    # SG 3단계: 맨 끝 여섯 칸은 엔진이 같은 물체 번호로 잰 SG 값 그대로입니다
+    sg = {x["label"]: x for x in engine["otsu"]["sg_rows"]}
+    for line, row in zip(table[1:], want_rows):
+        assert len(line) == len(HEADER_MM) + len(SG_HEADER_MM)
+        for cell, key in zip(line[len(HEADER_MM):], SG_SOURCE):
+            assert float(cell) == sg[row["Label"]][key], (row["Label"], key, cell)
 
 
 def test_마_원본_폴더는_바이트와_시각까지_그대로다(run):
@@ -844,6 +979,20 @@ def test_아_프로그램을_다시_띄우면_화면이_새로_열리고_목록�
     assert restarted["url"] == run["config"]["second"]["url"], "같은 주소에 다시 띄웠습니다"
     assert restarted["pid"] != run["config"]["second"]["pid"], "끈 서버가 아니라 새로 띄운 서버입니다"
     assert restarted["stopped"] is True and run["restart_left"] is False, "다시 띄운 서버는 흐름 도구가 껐어야 합니다"
+    # 다시 띄워 본 기록(검증 R-01): 마지막이 바라는 주소이고, 그 앞(있으면)은 다른 주소에 떠서 끈 자식입니다
+    attempts = restarted["attempts"]
+    assert attempts and attempts[-1]["url"] == restarted["url"] and attempts[-1]["pid"] == restarted["pid"]
+    assert all(a["url"] != restarted["url"] for a in attempts[:-1]), attempts
+
+
+def test_아_둘째_서버는_임시_포트_범위_밖의_포트에_띄운다(run):
+    """검증 R-01: 둘째 서버는 끈 뒤 같은 주소에 다시 띄우므로, 운영체제가 임시 포트로 나눠 주지 않는 포트(그 포트부터
+    find_port 가 보는 20개까지 범위 밖)에 띄웁니다. 그래야 끈 사이에 다른 소켓이 그 포트를 가져가기 어렵습니다.
+    고를 수 있는 포트가 없는 PC(임시 포트 범위가 20000~32767 을 덮음)에서는 예전처럼 빈 포트에 띄우므로 보지 않습니다."""
+    port = int(run["config"]["second"]["url"].rsplit(":", 1)[1].strip("/"))
+    if not quiet_candidates():
+        pytest.skip("이 PC 의 임시 포트 범위 %s 밖에서 고를 수 있는 포트가 없습니다" % (ephemeral_range(),))
+    assert port in quiet_candidates(), (port, ephemeral_range())
 
 
 # ---------------------------------------------------------------------------
@@ -1135,9 +1284,18 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     """R1-02: 최소 면적을 0.5 로 고치고 바로(값을 보내기까지 기다리는 0.5초 안에) Ctrl+S 를 누릅니다.
     무슨 일을 하는지 바로 알리고, 고친 값으로 다시 분석한 뒤 이어서 내보냅니다. 내보낸 표는 고친 값으로 잰 것입니다."""
     s = step(run, "export_typed")
-    first = s["first"]
+    # 누른 뒤 처음 나온 알림 글(누른 직후 한 번 읽은 값이 아니라 바뀔 때마다 적은 기록에서 봅니다. 2026-12-10)
+    pressed, after = texts_after(s, "Control+s")
+    assert pressed["analyzing"] != "true" and "analyze-request" not in pressed["busy"], \
+        "누른 때는 고친 값을 아직 보내지 않았습니다(값을 보내기까지 기다리는 0.5초 안): %s" % pressed
+    toast, live = first_change(pressed, after, "toast"), first_change(pressed, after, "live")
+    first = {"toast": toast["toast"], "live": live["live"], "busy": live["busy"]}
     assert first["toast"] == EXPORT_AFTER_ANALYSIS and first["live"] == EXPORT_AFTER_ANALYSIS
+    assert toast["n"] == live["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     assert "export" not in first["busy"], "먼저 다시 분석합니다(내보내기는 아직 시작하지 않았습니다)"
+    # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
+    ok, exporting = notice_before_export(after, live, first_with_live(after, s["toast"])[0])
+    assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
     assert s["given"] == {"min_area_mm2": 0.5} and s["minAreaValue"] == "0.5"
     again = analyze_image(engine["rgb"], auto=True, mm_per_px=engine["mm"], recipe="종자",
                           settings={"min_area_mm2": 0.5})
@@ -1145,6 +1303,8 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     assert s["rows"] == n == s["rowCount"]
     assert s["exportPosts"] == 1, "내보내기는 한 번만 나갑니다"
     assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다." % n
+    done, _ = first_with_live(after, s["toast"])
+    assert done["toast"] == s["toast"] and done["n"] >= exporting["n"], "다 내보낸 뒤에 '내보냈습니다'를 알립니다"
     assert s["exportCount"] == "사진 1장 · 물체 %d개 · 파일 5개" % n and errors(s) == []
     folder = s["exportPath"]
     assert os.path.dirname(folder) == run["results_detail"]
@@ -1172,7 +1332,12 @@ def test_내보내는_동안에는_편집을_받지_않고_CtrlS_로_내보낸�
     """P-03·U-12: 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내는 동안 Delete 를 누릅니다.
     빼기는 받지 않고 까닭을 알립니다. 내보낸 표에는 5번이 그대로 있습니다."""
     s = step(run, "export_lock")
-    during = s["during"]
+    # Delete 를 받지 않는다는 알림은 바뀔 때마다 적은 기록에서 봅니다(2026-12-10)
+    pressed, after = texts_after(s, "Delete")
+    assert "export" in pressed["busy"], "내보내는 동안 Delete 를 눌렀습니다: %s" % pressed
+    refused = first_change(pressed, after, "toast")
+    assert refused["live"] == EXPORT_BUSY and "export" in refused["busy"]
+    during = dict(s["during"], toast=refused["toast"])
     assert "export" in during["busy"]
     for name in ("analyze-button", "export-button", "undo-button", "exclude-button", "split-toggle", "min-area-input",
                  "dpi-input", "settings-reset-button"):
@@ -1389,11 +1554,18 @@ def test_분석이_도는_동안_CtrlS_를_누르면_끝난_뒤_한_번_내보�
     """R2-01: 처음 하는 분석이 도는 동안 Ctrl+S 를 두 번 눌렀습니다. 버리지 않고 일어날 일을 한 문장으로 알리고,
     분석이 끝나면 이어서 한 번만 내보냅니다. 처음 분석이므로 '고친 값으로'라고 하지 않습니다."""
     s = step(run, "export_running")
-    during = s["during"]
+    # 누른 뒤 처음 나온 알림 글(바뀔 때마다 적은 기록에서 봅니다. 그 사이에 분석 진행 글로 바뀔 수 있음. 2026-12-10)
+    pressed, after = texts_after(s, "Control+s")
+    assert pressed["analyzing"] == "true", "분석이 도는 동안 누른 것입니다"
+    during = first_change(pressed, after, "toast")
+    assert first_change(pressed, after, "live")["n"] == during["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     assert during["analyzing"] == "true" and during["exportDisabled"] is True, "분석이 도는 동안 누른 것입니다"
     assert during["toast"] == EXPORT_AFTER_RUNNING == during["live"]
     assert "고친 값" not in during["toast"]
     assert during["exportAfter"] is True and "export" not in during["busy"], "내보내기는 아직 시작하지 않았습니다"
+    # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
+    ok, exporting = notice_before_export(after, during, first_with_live(after, s["toast"])[0])
+    assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
     n = len(engine["otsu"]["rows"])
     assert s["exportPosts"] == 1, "두 번 눌러도 내보내기는 한 번입니다"
     assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다." % n and s["rowCount"] == n
@@ -1425,8 +1597,17 @@ def test_이어_내보내기가_실패하면_잠깐_알림을_바로_거둔다(r
     """R2-03: 최소 면적을 -1 로 고치고 바로 Ctrl+S 를 눌렀습니다. 다시 분석이 400 으로 실패하면 '…끝나면 이어서
     내보냅니다.'라던 잠깐 알림은 스스로 사라지는 3초를 기다리지 않고 바로 보이지 않습니다."""
     s = step(run, "chain_failed")
-    first = s["first"]
-    assert first["ms"] < 2500, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
+    # 알림 글은 바뀔 때마다 적은 기록에서 봅니다(2026-12-10). 실패를 알린 항목에서 잠깐 알림이 없고, 바로 앞 항목까지는
+    # 그 알림이 보였으면 실패를 알린 그 일에서 거둔 것입니다(3초 타이머는 따로 일어나 따로 적힙니다). 걸린 시간은
+    # 부하에 흔들리지 않게 화면 시계로 잽니다.
+    pressed, after = texts_after(s, "Control+s")
+    shown = first_change(pressed, after, "toast")
+    assert shown["toast"] == EXPORT_AFTER_ANALYSIS == shown["live"], "먼저 다시 분석한다고 알렸습니다"
+    failed, previous = first_with_live(after, EXPORT_CHAIN_FAILED)
+    first = dict(failed, ms=failed["t"] - shown["t"])
+    assert first["ms"] < TOAST_SECONDS_MS, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
+    assert previous is not None and previous["toast"] == EXPORT_AFTER_ANALYSIS, \
+        "실패를 알리기 바로 앞까지 알림이 보였습니다(스스로 사라진 것이 아님): %s" % previous
     assert first["toast"] == "", "잠깐 알림이 보이지 않습니다"
     assert first["live"] == EXPORT_CHAIN_FAILED and first["exportAfter"] is False
     assert [n["source"] for n in errors(s)] == ["analyze", "export-chain"]
@@ -1533,7 +1714,7 @@ def test_막힌_내보내기는_사진을_목록에서_빼면_풀린다(run, eng
     assert os.path.dirname(folder) == run["results_finish"]
     with open(os.path.join(folder, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
         table = list(csv.reader(f))
-    assert table[0] == HEADER_MM and len(table) - 1 == n
+    assert table[0] == HEADER_MM + SG_HEADER_MM and len(table) - 1 == n      # SG 3단계: 맨 끝에 SG 여섯 열
     assert set(line[0] for line in table[1:]) == {"현미 600dpi.png", "세 원 600dpi.png"}, "뺀 사진은 나가지 않습니다"
     # 막힌 내보내기와 실패한 이어 내보내기는 결과 폴더를 만들지 않았습니다: 분석 중 Ctrl+S 의 폴더와 이 폴더, 둘뿐입니다
     assert sorted(os.listdir(run["results_finish"])) == sorted(
@@ -1582,11 +1763,18 @@ def test_분석_작업이_오류로_끝나면_이어_내보내기를_그만두�
     뒤에 바뀌어 작업이 오류로 끝납니다. 이어서 내보내지 않고, '…끝나면 이어서 내보냅니다.' 잠깐 알림을 바로 거두고,
     내보내지 않았다는 오류 글을 보입니다(R2-01 의 실패 길. R2-03 은 분석 '요청'이 400 인 길입니다)."""
     s = step(run, "running_failed")
-    during = s["during"]
+    # 알림 글은 바뀔 때마다 적은 기록에서 봅니다(2026-12-10. test_이어_내보내기가_실패하면_잠깐_알림을_바로_거둔다 와 같은 방법)
+    pressed, after = texts_after(s, "Control+s")
+    assert pressed["analyzing"] == "true", "분석이 도는 동안 누른 것입니다"
+    during = first_change(pressed, after, "toast")
+    assert first_change(pressed, after, "live")["n"] == during["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     assert during["analyzing"] == "true" and during["toast"] == EXPORT_AFTER_RUNNING == during["live"]
     assert during["exportAfter"] is True, "분석이 끝나면 이어서 내보내려고 걸어 둡니다"
-    first = s["first"]
-    assert first["ms"] < 2500, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
+    failed, previous = first_with_live(after, EXPORT_CHAIN_FAILED)
+    first = dict(failed, ms=failed["t"] - during["t"])
+    assert first["ms"] < TOAST_SECONDS_MS, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
+    assert previous is not None and previous["toast"] == EXPORT_AFTER_RUNNING, \
+        "실패를 알리기 바로 앞까지 알림이 보였습니다(스스로 사라진 것이 아님): %s" % previous
     assert first["exportAfter"] is False, "이어 내보내기를 그만둡니다"
     assert first["toast"] == "", "'끝나면 이어서 내보냅니다' 잠깐 알림을 바로 거둡니다"
     assert first["live"] == EXPORT_CHAIN_FAILED
@@ -1734,5 +1922,9 @@ def test_흐름은_오래_걸리지_않는다(run):
     (첫째 28초, 둘째 9초, 셋째 27초, 넷째 9초, 다섯째 21초).
     2026-12-10 재수정(다섯째 흐름에 깨진 파일 빼기, 분석 작업이 오류로 끝나는 이어 내보내기, 뺀 뒤 바뀐 사진 다시 열기,
     좁은 창 폭 셋)을 더한 뒤에는 약 109초였습니다(첫째 29초, 둘째 9초, 셋째 27초, 넷째 9초, 다섯째 34초).
-    다른 시험과 함께 도는 느린 PC 를 생각해 여기서는 잰 값의 약 1.6배인 175초까지 봅니다(앞서는 94초에 150초였습니다)."""
+    다른 시험과 함께 도는 느린 PC 를 생각해 여기서는 잰 값의 약 1.6배인 175초까지 봅니다(앞서는 94초에 150초였습니다).
+    이 상한은 다른 무거운 일이 없는 PC 를 기준으로 한 값입니다. CPU 를 바쁘게 쓰는 일과 다른 시험이 여럿 함께 도는 PC 에서는
+    넘을 수 있습니다(2026-12-10 검증 R-02: 파이썬 바쁜 반복 3개와 다른 시험이 함께 돈 때 178.4초. 그 일이 없을 때는 같은
+    코드가 107~112초). 그때는 함께 도는 일이 끝난 뒤 다시 재 주십시오. 상한을 올리면 흐름이 느려진 것을 잡지 못하므로
+    올리지 않았습니다."""
     assert run["report"]["seconds"] < 175, run["report"]["seconds"]

@@ -9,10 +9,30 @@
     개체별_결과.csv         시트 1과 같은 내용. utf-8-sig, 줄 끝 CRLF, 실수는 repr(다시 읽으면 같은 값).
     QA/<원본 이름>_QA.jpg   plantimg.qa.draw_qa(notice_area='below') + plantimg.api.write_image.
                             사용자가 뺀 물체는 라벨에서 지운 사본을 그리고, 점선 상자 + '5 뺌' 알약으로 표시합니다.
+                            기본 정의가 'SG' 이면(종자 레시피) 물체마다 SG 길이 선과 폭 선(sg_rows 의 SG_draw)을
+                            흰 선 + 양쪽 검은 선으로 그립니다(SG 4단계). 다른 정의이면 선이 없는 예전 그림입니다.
     분석조건.json           재현에 필요한 기록 전부(PHASE4_PLAN 8장 '분석조건.json에 넣는 것').
 
+SG 열(SG 3단계, 사용자 결정 2026-12-10 질문 B, 추천 2·4)
+- 종자 레시피의 결과(analyze_image 의 'sg_rows' 가 있는 결과)를 내보내면 SmartGrain 논문 정의(Tanabata 등 2012)로
+  잰 여섯 열 길이_SG, 폭_SG, 장폭비_SG, 면적_SG, 둘레_SG, 원형도_SG 를 시트 1·CSV 의 맨 끝(무게중심Y 뒤)에 이 순서로
+  둡니다. 기본 정의를 무엇으로 고르든 이 자리는 움직이지 않고, 기존 열의 자리·이름·값은 그대로입니다.
+  '영상별 요약'에도 이 여섯의 평균·표준편차를 맨 끝에 둡니다. SG_DS 는 넣지 않습니다.
+- 값은 'sg_rows' 에서 물체 번호('label' = rows 의 'Label')로 맞춰 가져옵니다. 다시 재지 않습니다.
+- 잎·줄기 단면 레시피의 결과('sg_rows' 가 None 이거나 없음)만 내보내면 SG 열 없이 예전과 같은 표를 냅니다. 'SG'
+  정의도 받지 않습니다.
+- SG 값이 있는 결과와 없는 결과를 함께 내보내면(예: 종자 사진과 잎 사진. V-NUM-02, 2026-12-10) 바탕 커밋처럼 한 표로
+  받습니다. SG 여섯 열은 표 맨 끝에 있고, SG 값이 없는 사진의 행은 그 여섯 칸이 빈칸입니다(잴 수 없는 물체와 같은
+  표기). 영상별 요약의 SG 평균·표준편차도 그 사진은 빈칸입니다. 이때만 분석 조건에 'SG 열 빈칸…' 두 줄과 사진마다
+  'SG 열 값' 줄을, 분석조건.json 에 'sg_mixed' 키를 더합니다(섞이지 않은 내보내기의 파일은 그대로). SG 값이 없는
+  사진은 잎·줄기 단면 레시피의 결과일 수도, SG 값을 재기 전 판에서 분석한 종자 결과일 수도 있습니다(빈칸의 뜻 글에
+  둘 다 적음). 기본 정의 'SG' 도 받습니다(열 순서는 Feret 과 같고, QA 그림의 계측 선은 SG 값이 있는 사진에만
+  그립니다).
+- 분석조건.json 의 형식 이름은 'plantimg.export/1' 그대로입니다. 키와 열을 더하기만 했고(기존 키를 지우거나 뜻을
+  바꾸지 않음), 열은 이름으로 찾으면 예전 파일을 읽던 방법이 그대로 맞기 때문입니다.
+
 지키는 것
-- 잰 값을 반올림·보정하지 않습니다. 다시 재지 않고 analyze_image 의 'rows' 를 그대로 씁니다.
+- 잰 값을 반올림·보정하지 않습니다. 다시 재지 않고 analyze_image 의 'rows' 를 그대로 씁니다(SG 열은 'sg_rows' 그대로).
   xlsx 의 실수는 openpyxl 이 유효숫자 16자리로 저장합니다(분석 조건에 적음). CSV 는 완전한 값입니다.
 - 주의·경고 글은 엑셀·CSV 에 넣지 않습니다. 분석조건.json 에만 남깁니다(결정 V-07, P4-6).
 - 사용자의 원본 폴더에는 아무것도 쓰지 않습니다. 결과 폴더가 원본 사진 폴더와 같거나 바로 아래이면 막습니다
@@ -41,7 +61,7 @@ from scipy import ndimage
 from . import __version__
 from .api import read_image, write_image
 from .qa import draw_qa
-from .recipes import DEFINITIONS
+from .recipes import DEFINITIONS, SG_DEFINITION
 
 __all__ = [
     "ExportError",
@@ -67,6 +87,19 @@ __all__ = [
     "USER_EXCLUDED_TAG",
     "XLSX_DIGITS_NOTE",
     "LABEL_FORMULA",
+    "SG_COLUMN_IDS",
+    "COLUMN_ORDER_NOTE",
+    "COLUMN_ORDER_NOTE_NO_SG",
+    "SG_SUMMARY_ROW",
+    "SG_SUMMARY_NOTE",
+    "SG_MIXED_ROW",
+    "SG_MIXED_IMAGES_ROW",
+    "SG_MIXED_NOTE",
+    "SG_PER_IMAGE_ROW",
+    "SG_PER_IMAGE_YES",
+    "SG_PER_IMAGE_NO",
+    "SG_MIXED_IMAGES_LONG",
+    "XLSX_CELL_MAX",
 ]
 
 XLSX_FILE = "개체별_결과.xlsx"
@@ -83,9 +116,39 @@ XLSX_DIGITS_NOTE = ("엑셀 파일의 실수는 유효숫자 16자리로 저장�
                     "완전한 값은 %s에 있습니다." % CSV_FILE)
 SUMMARY_NOTE = ("평균과 표준편차는 개체별 값에서 그대로 계산했습니다. 표준편차는 n−1로 나눈 값입니다(엑셀 STDEV.S와 같음). "
                 "물체가 1개이면 표준편차를 비웠습니다. 무게중심은 요약하지 않았습니다.")
+# SG 열이 있는 표에서만 '요약 계산' 줄 바로 뒤에 두는 줄(SG 재수정 V-NUM-01·SV-01, 2026-12-10). 잎·줄기 단면의
+# '요약 계산' 줄(SUMMARY_NOTE)은 바꾸지 않습니다. 계산은 그대로이고(_mean_sd 가 빈칸을 건너뜀), 설명만 더한 것입니다.
+SG_SUMMARY_ROW = "SG 열 요약 계산"
+SG_SUMMARY_NOTE = ("잴 수 없어 빈칸인 물체는 SG 열의 평균·표준편차에서 뺍니다. 그래서 SG 열은 개수보다 적은 물체로 "
+                   "계산될 수 있고, 값이 하나뿐이면 표준편차가 빕니다.")
+# SG 값이 있는 사진과 없는 사진을 함께 내보낼 때만(V-NUM-02, 2026-12-10) 시트 3 의 'SG 열(…)' 줄 바로 뒤에 두는 두 줄과
+# 분석조건.json 의 'sg_mixed'. 섞이지 않은 내보내기에는 없어 그 파일은 예전과 같습니다.
+# SG 값이 없는 까닭은 둘입니다: SG 값을 재지 않는 레시피(잎·줄기 단면)이거나, SG 값을 재기 전 판에서 분석한 결과(예전
+# 결과를 API·일괄 처리로 넘긴 때. 엔진 레시피가 '종자'여도 'sg_rows' 가 없음). 그래서 뜻 글에 둘 다 적습니다(검증 V2-03).
+SG_MIXED_ROW = "SG 열 빈칸(SG 값이 없는 사진)"
+SG_MIXED_IMAGES_ROW = "SG 열 빈칸인 사진"
+SG_MIXED_NOTE = ("SG 값이 없는 사진(SG 값을 재지 않는 잎·줄기 단면 레시피로 분석했거나, SG 값을 재기 전 판에서 분석한 "
+                 "결과)의 행은 SG 여섯 칸이 빈칸이고, 영상별 요약에서도 그 사진의 SG 평균·표준편차가 빈칸입니다. 잴 수 "
+                 "없어 빈칸인 물체('%s' 줄)와는 까닭이 다릅니다." % SG_SUMMARY_ROW)
+# 섞인 내보내기에서 사진마다(시트 3 의 사진 블록, '엔진 레시피' 줄 바로 뒤) 두는 줄(검증 V2-01). 사진 이름을 한 칸에 이어
+# 쓰는 'SG 열 빈칸인 사진' 줄은 사진이 많으면 엑셀 한 칸 한도를 넘으므로, 사진 수와 상관없이 잘리지 않는 이 줄에도 적습니다.
+SG_PER_IMAGE_ROW = "SG 열 값"
+SG_PER_IMAGE_YES = "있음"
+SG_PER_IMAGE_NO = "없음(이 사진의 행과 영상별 요약의 SG 칸은 빈칸)"
+# 엑셀 한 칸에 들어가는 글자 수(UTF-16 단위). openpyxl 은 이보다 긴 글을 알리지 않고 잘라 씁니다.
+XLSX_CELL_MAX = 32767
+SG_MIXED_IMAGES_LONG = ("%d장(이름을 이으면 엑셀 한 칸에 들어가지 않아 여기에 적지 않았습니다. 사진마다의 '" + SG_PER_IMAGE_ROW
+                        + "' 줄과 분석조건.json 의 sg_mixed.images 에 있습니다)")
 EXCLUDED_NOTE = "내가 뺀 물체와 프로그램이 뺀 물체(테두리·작음)는 개체별 값에 넣지 않았습니다."
-COLUMN_ORDER_NOTE = ("길이·폭·장폭비는 세 정의를 모두 적었습니다. 레시피의 기본 정의를 먼저 두고 나머지 정의는 뒤에 "
-                     "두었습니다(docs/SPEC.md 11장). 한 묶음 안에서 정의를 섞지 않았습니다.")
+# 열 순서 설명. SG 열이 있는 표(종자 레시피)는 COLUMN_ORDER_NOTE, 없는 표(잎·줄기 단면)는 예전 글 그대로인
+# COLUMN_ORDER_NOTE_NO_SG 를 씁니다(SG 3단계, 2026-12-10).
+COLUMN_ORDER_NOTE = ("길이·폭·장폭비는 네 정의(Feret, 타원, 사각형, SG)를 모두 적었습니다. Feret·타원·사각형은 레시피의 "
+                     "기본 정의를 먼저 두고 나머지 정의는 뒤에 두었습니다(기본 정의가 SG 이면 Feret, 타원, 사각형 순서. "
+                     "docs/SPEC.md 11장). SG 여섯 열(길이_SG, 폭_SG, 장폭비_SG, 면적_SG, 둘레_SG, 원형도_SG)은 "
+                     "SmartGrain 논문 정의로 잰 값이고, 정의 선택과 상관없이 언제나 표 맨 끝에 둡니다. SG 열은 ImageJ "
+                     "정의 열과 값이 다른 것이 정상입니다. 한 묶음 안에서 정의를 섞지 않았습니다.")
+COLUMN_ORDER_NOTE_NO_SG = ("길이·폭·장폭비는 세 정의를 모두 적었습니다. 레시피의 기본 정의를 먼저 두고 나머지 정의는 뒤에 "
+                           "두었습니다(docs/SPEC.md 11장). 한 묶음 안에서 정의를 섞지 않았습니다.")
 LABEL_FORMULA = ("1부터 매긴 물체 번호(물체의 첫 픽셀을 래스터 순서로 만난 차례). ImageJ 결과표의 행 번호에 해당합니다. "
                  "ImageJ 의 'Label' 열(영상 제목)과는 다릅니다.")
 _FORMAT = "plantimg.export/1"
@@ -100,6 +163,8 @@ _HASH_CHUNK = 1 << 20
 #   ratio   : 계산한 장폭비의 (분자 열 id, 분모 열 id). 엔진 행에 장폭비 키가 없어 이 표의 두 열 값으로 나눕니다
 #   group   : 길이·폭·장폭비 정의 묶음(DEFINITIONS 의 하나) 또는 None
 #   summary : '영상별 요약'에 평균·표준편차를 낼지(무게중심과 이름·번호는 내지 않음, 결정 P4-3)
+#   source  : (SG 열만) 'sg'. 값을 엔진 행(rows)이 아니라 같은 번호의 sg_rows 행에서 가져옵니다(key 는 그 행의 키).
+#             SG 열은 group 'SG' 이지만 정의 묶음 정렬에 끼지 않고, SG 값이 있는 표에서만 맨 끝에 붙습니다.
 COLUMN_SPECS = (
     {"id": "image", "name": "영상 이름", "kind": "text", "key": None, "imagej": None, "group": None,
      "summary": False},
@@ -139,7 +204,37 @@ COLUMN_SPECS = (
      "summary": False},
     {"id": "Y", "name": "무게중심Y_{L}(Y)", "kind": "length", "key": "Y", "imagej": "Y", "group": None,
      "summary": False},
+    # SG 여섯 열(SG 3단계, 사용자 결정 2026-12-10 질문 B). 순서는 plantimg.sg.SG_TABLE_KEYS 와 같습니다.
+    # ImageJ 결과표에 없는 열이므로 이름 끝에 ImageJ 열 이름을 괄호로 붙이지 않습니다(긴변_사각형_mm 와 같은 규칙).
+    {"id": "SG_L", "name": "길이_SG_{L}", "kind": "length", "key": "SG_L", "imagej": None, "group": "SG",
+     "summary": True, "source": "sg"},
+    {"id": "SG_W", "name": "폭_SG_{L}", "kind": "length", "key": "SG_W", "imagej": None, "group": "SG",
+     "summary": True, "source": "sg"},
+    {"id": "SG_LWR", "name": "장폭비_SG", "kind": "ratio", "key": "SG_LWR", "imagej": None, "group": "SG",
+     "summary": True, "source": "sg"},
+    {"id": "SG_AS", "name": "면적_SG_{A}", "kind": "area", "key": "SG_AS", "imagej": None, "group": "SG",
+     "summary": True, "source": "sg"},
+    {"id": "SG_PL", "name": "둘레_SG_{L}", "kind": "length", "key": "SG_PL", "imagej": None, "group": "SG",
+     "summary": True, "source": "sg"},
+    {"id": "SG_CS", "name": "원형도_SG", "kind": "ratio", "key": "SG_CS", "imagej": None, "group": "SG",
+     "summary": True, "source": "sg"},
 )
+# SG 열의 id(표의 순서). plantimg.sg.SG_TABLE_KEYS 와 같습니다(시험으로 확인).
+SG_COLUMN_IDS = tuple(s["id"] for s in COLUMN_SPECS if s.get("source") == "sg")
+# SG 열 정의 글의 공통 뒷부분(사용자 결정 2026-12-10: 'SmartGrain 논문 정의로 잰 값', 'ImageJ 정의 열과 값이 다른 것이 정상')
+SG_FORMULA_COMMON = ("SmartGrain 논문 정의(Tanabata 등 2012)로 잰 값입니다. 윤곽은 OpenCV 윤곽(픽셀 중심을 이은 "
+                     "다각형)입니다. 그래서 픽셀 모서리를 따라 재는 ImageJ 정의 열과 값이 다른 것이 정상입니다. 기본 정의 "
+                     "선택과 상관없이 표 맨 끝 여섯 열에 둡니다. 잴 수 없는 물체(한 줄짜리 등)는 빈칸이고, 영상별 요약의 "
+                     "SG 평균·표준편차에서 뺍니다('%s' 줄). "
+                     "정의: docs/SPEC_추가_SG방식_종자형태.md 3장." % SG_SUMMARY_ROW)
+SG_FORMULAS = {
+    "SG_L": "SG_L: 윤곽점 두 개 사이 거리의 최댓값(길이 선분).",
+    "SG_W": "SG_W: 길이 선분에 수직인 직선으로 윤곽 다각형을 자른 단면(가장 바깥 두 교점 사이) 가운데 가장 긴 것.",
+    "SG_LWR": "SG_LWR = SG_L ÷ SG_W(plantimg.sg 가 낸 값 그대로. 이 표의 두 열로 다시 나누지 않음).",
+    "SG_AS": "SG_AS: 윤곽점을 차례로 이은 다각형의 넓이. 물체 안의 구멍은 채워서 셉니다(ImageJ 면적 열과 다름).",
+    "SG_PL": "SG_PL: 같은 다각형(윤곽점을 차례로 이은 것)의 둘레.",
+    "SG_CS": "SG_CS = 4π × SG_AS ÷ SG_PL².",
+}
 _SPEC_BY_ID = {s["id"]: s for s in COLUMN_SPECS}
 _UNIT_TEXT = {
     "mm": {"length": "mm", "area": "mm²", "L": "mm", "A": "mm2"},
@@ -183,13 +278,27 @@ def _check_definition(definition):
     return definition
 
 
-def _ordered_specs(definition):
-    """기본 정의 묶음을 먼저, 나머지 정의는 DEFINITIONS 순서로 둔 열 정의 목록(SPEC 11장 '기본 정의 먼저')."""
+def _check_sg(sg, definition):
+    if not isinstance(sg, bool):
+        raise ValueError("sg 는 True 또는 False 여야 합니다. 받은 값: %r" % (sg,))
+    if definition == SG_DEFINITION and not sg:
+        raise ValueError("기본 정의 'SG' 는 SG 열이 있는 표(sg=True. 종자 레시피의 결과)에서만 쓸 수 있습니다.")
+    return sg
+
+
+def _ordered_specs(definition, sg=False):
+    """기본 정의 묶음을 먼저, 나머지 정의는 DEFINITIONS 순서로 둔 열 정의 목록(SPEC 11장 '기본 정의 먼저').
+
+    SG 열(source 'sg')은 정의 묶음 정렬에 끼지 않고, sg 가 참일 때만 맨 끝(무게중심Y 뒤)에 붙습니다(사용자 결정
+    2026-12-10 질문 B). 기본 정의가 'SG' 이면 나머지 세 정의는 DEFINITIONS 순서(Feret, 타원, 사각형)입니다.
+    """
     groups = [definition] + [d for d in DEFINITIONS if d != definition]
-    head = [s for s in COLUMN_SPECS if s["group"] is None and s["id"] in ("image", "Label", "Area")]
-    tail = [s for s in COLUMN_SPECS if s["group"] is None and s["id"] not in ("image", "Label", "Area")]
-    middle = [s for g in groups for s in COLUMN_SPECS if s["group"] == g]
-    return head + middle + tail
+    base = [s for s in COLUMN_SPECS if s.get("source") != "sg"]
+    head = [s for s in base if s["group"] is None and s["id"] in ("image", "Label", "Area")]
+    tail = [s for s in base if s["group"] is None and s["id"] not in ("image", "Label", "Area")]
+    middle = [s for g in groups for s in base if s["group"] == g]
+    sg_cols = [s for s in COLUMN_SPECS if s.get("source") == "sg"] if sg else []
+    return head + middle + tail + sg_cols
 
 
 def _resolved(spec, unit):
@@ -205,23 +314,25 @@ def _resolved(spec, unit):
     return out
 
 
-def sheet1_columns(unit="mm", definition="Feret"):
+def sheet1_columns(unit="mm", definition="Feret", sg=False):
     """시트 1(개체별 값)과 CSV 의 열 목록. 원소: COLUMN_SPECS 의 dict 에 'name'(단위를 넣은 열 이름)과
     'unit'('mm', 'mm²', 'px', 'px²' 또는 None)을 채운 새 dict 입니다.
 
     unit       : 'mm'(축척 있음) 또는 'px'(축척 없음. _mm → _px, _mm2 → _px2).
-    definition : 기본 정의(DEFINITIONS 의 하나). 그 묶음을 먼저 둡니다.
+    definition : 기본 정의(DEFINITIONS 의 하나). 그 묶음을 먼저 둡니다. 'SG' 는 sg=True 일 때만 받습니다.
+    sg         : SG 여섯 열을 맨 끝에 붙일지(종자 레시피의 결과를 내보낼 때 참). 기본 False 이면 예전과 같은 18열입니다.
     """
     unit = _check_unit(unit)
     definition = _check_definition(definition)
-    return [_resolved(s, unit) for s in _ordered_specs(definition)]
+    sg = _check_sg(sg, definition)
+    return [_resolved(s, unit) for s in _ordered_specs(definition, sg)]
 
 
-def summary_columns(unit="mm", definition="Feret"):
+def summary_columns(unit="mm", definition="Feret", sg=False):
     """시트 2(영상별 요약)의 열 이름 목록: 영상 이름, 개수, 그리고 요약하는 열마다 '평균_<열 이름>',
-    '표준편차_<열 이름>'(시트 1 열 순서, 무게중심 제외. 결정 P4-3)."""
+    '표준편차_<열 이름>'(시트 1 열 순서, 무게중심 제외. 결정 P4-3). sg 가 참이면 SG 여섯 열의 것이 맨 끝입니다."""
     names = ["영상 이름", "개수"]
-    for col in sheet1_columns(unit, definition):
+    for col in sheet1_columns(unit, definition, sg):
         if col["summary"]:
             names.append("평균_" + col["name"])
             names.append("표준편차_" + col["name"])
@@ -229,6 +340,8 @@ def summary_columns(unit="mm", definition="Feret"):
 
 
 def _formula(col, cols_by_id):
+    if col.get("source") == "sg":
+        return "%s %s" % (SG_FORMULAS[col["id"]], SG_FORMULA_COMMON)
     if col.get("ratio"):
         num, den = col["ratio"]
         return "%s ÷ %s(이 표의 '%s' 열 값 ÷ '%s' 열 값)" % (
@@ -242,9 +355,10 @@ def _formula(col, cols_by_id):
     return "ImageJ %s" % col["imagej"]
 
 
-def column_definitions(unit="mm", definition="Feret"):
-    """열 정의 목록(분석 조건 기록용): [{'name', 'id', 'imagej', 'engine_key', 'unit', 'formula'}] 시트 1 열 순서."""
-    cols = sheet1_columns(unit, definition)
+def column_definitions(unit="mm", definition="Feret", sg=False):
+    """열 정의 목록(분석 조건 기록용): [{'name', 'id', 'imagej', 'engine_key', 'unit', 'formula'}] 시트 1 열 순서.
+    SG 열의 engine_key 는 sg_rows 행의 키(SG_L 등)입니다."""
+    cols = sheet1_columns(unit, definition, sg)
     by_id = {c["id"]: c for c in cols}
     return [{"name": c["name"], "id": c["id"], "imagej": c["imagej"], "engine_key": c["key"], "unit": c["unit"],
              "formula": _formula(c, by_id)} for c in cols]
@@ -321,13 +435,17 @@ def _finite(value):
     return v if math.isfinite(v) else None
 
 
-def _row_values(cols, name, row):
-    """엔진 행 하나를 시트 1 의 값 목록으로 바꿉니다(반올림 없음)."""
+def _row_values(cols, name, row, sg_row=None):
+    """엔진 행 하나(와 같은 번호의 sg_rows 행)를 시트 1 의 값 목록으로 바꿉니다(반올림 없음).
+    유한하지 않은 값(NaN 등)은 None(빈 칸)입니다. sg_row 가 None 이면(SG 값이 없는 사진의 행. V-NUM-02) SG 칸도
+    None(빈 칸)입니다. 잴 수 없는 물체(NaN)와 같은 표기입니다."""
     values = {}
     out = []
     for col in cols:
         if col["kind"] == "text":
             v = name
+        elif col.get("source") == "sg":
+            v = _finite(sg_row[col["key"]]) if sg_row is not None else None
         elif col["kind"] == "int":
             v = int(row[col["key"]])
         elif col["key"] is not None:
@@ -456,6 +574,7 @@ def _prepare(images):
         folder = str(img.get("folder") or os.path.dirname(path))
         labels, loader, shape = _label_source(img, result, i)
         row_labels = {int(r["Label"]) for r in result["rows"]}
+        sg = _sg_by_label(result, row_labels, i)
         excluded = img.get("user_excluded") or []
         user = sorted({int(k) for k in excluded})
         unknown = [k for k in user if k not in row_labels]
@@ -489,8 +608,46 @@ def _prepare(images):
             "scale": dict(scale) if scale is not None else None,
             "read_notes": [str(n) for n in notes],
             "rgb": rgb,
+            "sg": sg,
         })
     return prepared
+
+
+def _sg_by_label(result, row_labels, i):
+    """결과의 'sg_rows' 를 {물체 번호: 행} 으로 바꿉니다. 'sg_rows' 가 없거나 None 이면(잎·줄기 단면 레시피, 예전 결과)
+    None 입니다. 번호는 rows 의 'Label' 과 하나씩 같아야 합니다(같은 최종 라벨로 잰 값. 아니면 ValueError)."""
+    sg_rows = result.get("sg_rows")
+    if sg_rows is None:
+        return None
+    if not isinstance(sg_rows, (list, tuple)) or any(not isinstance(r, dict) or "label" not in r for r in sg_rows):
+        raise ValueError("images[%d]['result']['sg_rows'] 는 measure_objects_sg 가 돌려준 목록이어야 합니다." % i)
+    out = {}
+    for r in sg_rows:
+        k = int(r["label"])
+        if k in out:
+            raise ValueError("images[%d] 의 sg_rows 에 물체 번호 %d 가 두 번 있습니다." % (i, k))
+        out[k] = r
+    if set(out) != row_labels:
+        raise ValueError("images[%d] 의 sg_rows 물체 번호가 rows 의 물체 번호와 다릅니다(같은 최종 라벨로 잰 값이어야 "
+                         "합니다). rows 에만 있음: %s, sg_rows 에만 있음: %s"
+                         % (i, sorted(row_labels - set(out))[:10], sorted(set(out) - row_labels)[:10]))
+    return out
+
+
+def _sg_mode(items):
+    """SG 열을 넣을지: 한 사진이라도 결과에 sg_rows 가 있으면 True, 아무 사진에도 없으면 False.
+
+    SG 값이 있는 사진과 없는 사진이 섞여도 받습니다(V-NUM-02, 2026-12-10. 바탕 커밋처럼 종자 결과와 잎 결과를 한 번에
+    내보냄). 없는 사진의 행은 SG 칸이 빈칸입니다(_row_values)."""
+    return any(it["sg"] is not None for it in items)
+
+
+def _no_sg_names(items, sg):
+    """SG 열이 있는 표에서 SG 값이 없는 사진의 이름(사진 순서). SG 열이 없거나 모든 사진에 SG 값이 있으면 빈 목록이고,
+    그때는 분석 조건과 분석조건.json 에 섞임 기록을 넣지 않습니다(섞이지 않은 내보내기의 파일은 예전과 같음)."""
+    if not sg:
+        return []
+    return [it["name"] for it in items if it["sg"] is None]
 
 
 def _result_scale(result):
@@ -658,7 +815,9 @@ def _check_source(it):
 
 def _sheet1_rows(it, cols):
     user = set(it["user_excluded"])
-    return [_row_values(cols, it["name"], r) for r in it["result"]["rows"] if int(r["Label"]) not in user]
+    sg = it["sg"] or {}
+    return [_row_values(cols, it["name"], r, sg.get(int(r["Label"])))
+            for r in it["result"]["rows"] if int(r["Label"]) not in user]
 
 
 def _summary_row(it, cols, rows):
@@ -727,10 +886,67 @@ def _scale_rows(scale, unit, mm_per_px):
 # 분석 조건 시트에 쓰는 이름(json 에는 엔진 값을 그대로 둡니다)
 _THRESHOLD_NAMES = {"otsu": "Otsu", "triangle": "Triangle", "manual": "수동 값"}
 _BACKGROUND_SOURCES = {"border": "가장자리 띠에서 추정", "given": "지정한 색"}
+_THIN_KERNEL_NAMES = {"disk": "원형", "rect": "정사각형"}
+_NO_RECORD = "기록 없음"
+# 까락·지경 제거로 사라지는 폭: 폭이 이 값(2N + 1 px, 축척이 있으면 mm 로도)에 못 미치는 부분이 사라집니다.
+THIN_WIDTH_PX_ROW = "까락·지경 제거로 사라지는 폭(px, 이 값 미만)"
+THIN_WIDTH_MM_ROW = "까락·지경 제거로 사라지는 폭(mm, 이 값 미만)"
+SG_COLUMNS_ROW = "SG 열(SmartGrain 논문 정의)"
+SG_COLUMNS_YES = "넣음(표 맨 끝 여섯 열: 길이_SG, 폭_SG, 장폭비_SG, 면적_SG, 둘레_SG, 원형도_SG)"
+SG_COLUMNS_NO = "넣지 않음(SG 값은 종자 레시피에서만 잽니다)"
+# 시트 3 공통 줄: 기본 정의가 'SG' 일 때만 둡니다(그때만 QA 그림에 계측 선을 그림. SG 4단계)
+QA_LINES_ROW = "QA 그림의 길이 선·폭 선"
+QA_LINES_NOTE = ("기본 정의가 SG 라서 QA 그림에 물체마다 SG 길이 선(윤곽 위 가장 먼 두 점)과 폭 선(길이 선에 수직인 "
+                 "가장 긴 단면)을 흰 선 + 양쪽 검은 선으로 그렸습니다(윤곽보다 가는 선). 사용자가 뺀 물체와 SG 값을 "
+                 "잴 수 없는 물체에는 선이 없습니다.")
+# SG 값이 없는 사진이 섞였을 때만 QA_LINES_NOTE 뒤에 붙입니다(V-NUM-02)
+QA_LINES_MIXED_NOTE = "SG 값이 없는 사진의 QA 그림에는 선이 없습니다."
 
 
-def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, n_rows):
-    """시트 3(분석 조건): (영상 이름, 항목, 값) 목록. 주의·경고 글은 넣지 않습니다(V-07)."""
+def _thin_rows(obj, counts):
+    """까락·지경 제거(SG 2단계 설정, 추천 5)의 분석 조건 줄: [(항목, 값)]. 세기 0 이면 '끔'.
+
+    결과에 기록이 없으면(이 설정이 생기기 전의 결과) '기록 없음' 으로 적습니다."""
+    if "thin_iterations" not in obj:
+        return [("까락·지경 제거", _NO_RECORD)]
+    n = int(obj["thin_iterations"])
+    kernel = obj.get("thin_kernel")
+    rows = [
+        ("까락·지경 제거", "세기 %d" % n if n else "끔"),
+        ("까락·지경 제거 요소 모양", _THIN_KERNEL_NAMES.get(kernel, str(kernel))),
+    ]
+    if n:
+        width_px = obj.get("thin_removed_width_px")
+        width_mm = obj.get("thin_removed_width_mm")
+        rows.append((THIN_WIDTH_PX_ROW, int(width_px) if width_px is not None else _NO_RECORD))
+        rows.append((THIN_WIDTH_MM_ROW, float(width_mm) if width_mm is not None else "축척 없음"))
+    else:
+        rows.append((THIN_WIDTH_PX_ROW, "끔"))
+        rows.append((THIN_WIDTH_MM_ROW, "끔"))
+    rows.append(("까락·지경 제거로 지운 픽셀 수", int(counts.get("thin_removed_px", 0))))
+    rows.append(("까락·지경 제거로 통째로 사라진 조각 수", int(counts.get("thin_removed_pieces", 0))))
+    return rows
+
+
+def _xlsx_length(text):
+    """엑셀이 세는 글자 수(UTF-16 단위. 한글은 한 자, BMP 밖의 글자는 두 자)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _no_sg_images_text(no_sg):
+    """'SG 열 빈칸인 사진' 줄의 값: 사진 이름을 ', ' 로 이은 글. 엑셀 한 칸(XLSX_CELL_MAX)에 들어가지 않으면 이름 대신
+    장수와 이름이 있는 곳을 적습니다(openpyxl 이 알리지 않고 잘라 쓰지 않게. 검증 V2-01). 이름은 사진마다의
+    'SG 열 값' 줄과 분석조건.json 의 sg_mixed.images 에 온전히 있습니다."""
+    text = ", ".join(no_sg)
+    if _xlsx_length(text) <= XLSX_CELL_MAX:
+        return text
+    return SG_MIXED_IMAGES_LONG % len(no_sg)
+
+
+def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, n_rows, sg=False, no_sg=()):
+    """시트 3(분석 조건): (영상 이름, 항목, 값) 목록. 주의·경고 글은 넣지 않습니다(V-07).
+    no_sg: SG 열이 있는 표에서 SG 값이 없는 사진의 이름(_no_sg_names). 있을 때만 그 뜻과 이름을 두 줄로 적고, 사진마다
+    'SG 열 값' 줄(있음·없음)을 더합니다(섞인 내보내기. 섞이지 않은 내보내기의 시트 3 은 예전과 같음)."""
     common = COMMON_IMAGE_NAME
     rows = [
         (common, "프로그램", "식물 영상 분석기(plantimg) %s" % __version__),
@@ -739,15 +955,27 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
         (common, "라이브러리", ", ".join("%s %s" % (k, v) for k, v in libs.items())),
         (common, "레시피", recipe_name),
         (common, "기본 정의(열 순서)", definition),
-        (common, "열 순서", COLUMN_ORDER_NOTE),
+        (common, "열 순서", COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG),
+        (common, SG_COLUMNS_ROW, SG_COLUMNS_YES if sg else SG_COLUMNS_NO),
+    ]
+    if no_sg:
+        rows.append((common, SG_MIXED_ROW, SG_MIXED_NOTE))
+        rows.append((common, SG_MIXED_IMAGES_ROW, _no_sg_images_text(no_sg)))
+    if definition == SG_DEFINITION:
+        rows.append((common, QA_LINES_ROW, QA_LINES_NOTE + (" " + QA_LINES_MIXED_NOTE if no_sg else "")))
+    rows += [
         (common, "내보낸 시각", exported_at),
         (common, "사진 수", len(items)),
         (common, "개체별 값 행 수", n_rows),
         (common, "뺀 물체", EXCLUDED_NOTE),
         (common, "요약 계산", SUMMARY_NOTE),
+    ]
+    if sg:
+        rows.append((common, SG_SUMMARY_ROW, SG_SUMMARY_NOTE))
+    rows += [
         (common, "엑셀 자릿수", XLSX_DIGITS_NOTE),
     ]
-    for d in column_definitions(unit, definition):
+    for d in column_definitions(unit, definition, sg):
         rows.append((common, "열 정의: %s" % d["name"], d["formula"]))
     for it, qa_name in zip(items, qa_names):
         res = it["result"]
@@ -779,6 +1007,9 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
                 lines.append(("배경색 R, G, B(%s)" % _BACKGROUND_SOURCES.get(source, str(source)),
                               ", ".join(repr(v) for v in _json_value(auto["background_rgb"]))))
         lines.append(("엔진 레시피", str(obj.get("recipe", ""))))
+        if no_sg:                                       # 섞인 내보내기에서만(검증 V2-01)
+            lines.append((SG_PER_IMAGE_ROW, SG_PER_IMAGE_YES if it["sg"] is not None else SG_PER_IMAGE_NO))
+        lines.extend(_thin_rows(obj, counts))           # 까락·지경 제거는 다른 후처리보다 먼저 합니다(SG 2단계)
         lines.append(("붙은 물체 분리", _on_off(obj.get("split"))))
         lines.append(("구멍 메우기", _on_off(obj.get("fill"))))
         lines.append(("가장자리 물체 제외", _on_off(obj.get("exclude_edges"))))
@@ -854,8 +1085,30 @@ def _banner_lines(result):
     return out or None
 
 
+def _measure_lines(it, definition, gone):
+    """QA 그림에 그릴 계측 선(SG 4단계, 사용자 결정 2026-12-10 추천 7). 기본 정의가 'SG' 이고 SG 값이 있는 결과(종자
+    레시피)이면 {물체 번호: [길이 선, 폭 선]} 이고, 아니면 None(선을 그리지 않음. 예전과 같은 그림)입니다.
+
+    선은 sg_rows 의 'SG_draw'('L', 'W') 그대로입니다(OpenCV 방식 픽셀 좌표, 정수 = 픽셀 중심). 다시 재지 않습니다.
+    사용자가 뺀 물체(gone)와 잴 수 없어 'SG_draw' 가 None 인 물체는 선이 없습니다.
+    """
+    if definition != SG_DEFINITION or it.get("sg") is None:
+        return None
+    lines = {}
+    for k, row in it["sg"].items():
+        draw = row.get("SG_draw")
+        if k in gone or not isinstance(draw, dict):
+            continue
+        lines[int(k)] = [draw["L"], draw["W"]]
+    return lines
+
+
 def _qa_image(it, rgb, labels=None, in_place=False):
     """QA 그림 배열. 사용자가 뺀 물체는 그리지 않고 점선 상자 + 'N 뺌' 알약으로 그립니다.
+
+    it['definition'](export_results 가 넣는 기본 정의)이 'SG'(SG_DEFINITION)이고 SG 값이 있는 결과이면 물체마다 SG
+    길이 선과 폭 선을 그립니다(_measure_lines). 그 밖의 정의이거나 그 키가 없으면 draw_qa 를 예전과 같은 인자로 불러
+    계측 선이 없는 예전 그림과 픽셀까지 같습니다.
 
     labels 를 주지 않으면 _labels_of(it) 로 얻습니다.
     in_place 가 거짓이면 라벨 사본에서 뺀 물체를 지웁니다(받은 배열을 건드리지 않음).
@@ -891,7 +1144,12 @@ def _qa_image(it, rgb, labels=None, in_place=False):
     flags = [o for o in result["objects"] if int(o["label"]) not in gone]
     excluded = list(result["excluded"]) + extra
     try:
-        return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below")
+        extra_args = {}                          # 계측 선이 없으면 draw_qa 를 예전과 같은 인자로 부릅니다
+        lines = _measure_lines(it, it.get("definition"), gone)
+        if lines is not None:
+            extra_args["measure_lines"] = lines
+        return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below",
+                       **extra_args)
     finally:
         for sub, where, k in erased:
             sub[where] = k
@@ -966,7 +1224,10 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             'path'          (필수) 원본 파일 경로. 읽기만 합니다.
             'sha256'        (필수) 열 때 센 원본 파일의 SHA-256(16진 64자리). 내보낼 때 다시 세어 비교합니다.
             'result'        (필수) plantimg.api.analyze_image 가 돌려준 dict 그대로('labels', 'rows', 'unit',
-                            'objects', 'excluded', 'counts', 'auto_info', 'conditions', 'warnings').
+                            'objects', 'excluded', 'counts', 'auto_info', 'conditions', 'warnings', 'sg_rows').
+                            'sg_rows' 가 있으면(종자 레시피) SG 여섯 열을 맨 끝에 넣습니다. 없거나 None 이면(잎·줄기
+                            단면 레시피, SG 값을 재기 전 판의 결과) 넣지 않습니다. 있는 사진과 없는 사진을 함께 주면 SG
+                            열을 넣고, 없는 사진의 행과 영상별 요약의 SG 칸은 빈칸입니다(V-NUM-02).
                             'labels_loader' 를 주면 'labels' 는 없어도 되고, 있어도 쓰지 않습니다.
             'labels_loader' (선택) 인자 없이 부르면 이 사진의 라벨 영상(2차원 정수)을 돌려주는 함수. 주면 라벨을 QA
                             그림을 그릴 때만 사진마다 하나씩 불러 쓰고 버립니다(사진 여러 장의 라벨을 한꺼번에 메모리에
@@ -987,7 +1248,9 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             'rgb'           (선택) 이미 메모리에 있는 원본 (H, W, 3) uint8. 없으면 QA 그림을 그릴 때 다시 읽습니다.
         out_root    : 결과 폴더를 만들 상위 폴더(보통 프로젝트의 results). 없으면 만듭니다.
         recipe_name : 레시피 이름. 결과 폴더 이름과 분석 조건에 씁니다(빈칸은 폴더 이름에서 _).
-        definition  : 기본 정의(DEFINITIONS: 'Feret', '타원', '사각형'). 열 순서를 정합니다.
+        definition  : 기본 정의(DEFINITIONS: 'Feret', '타원', '사각형', 'SG'). 열 순서를 정합니다. 'SG' 는 SG 값이
+                      있는 결과(종자 레시피)가 한 장이라도 있을 때만 받습니다(SG 열이 있는 표). SG 여섯 열은 어느 정의든
+                      맨 끝입니다. 'SG' 이면 QA 그림의 계측 선은 SG 값이 있는 사진에만 그립니다.
         app_info    : 분석조건.json 의 'app' 에 그대로 남길 dict(서버 판 등). 'libraries' 키({이름: 판})가 있으면
                       라이브러리 판에도 더합니다.
         now         : 내보낸 시각(datetime, 시간대 없으면 이 PC 의 시각). None 이면 지금.
@@ -1023,7 +1286,8 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             'write_failed'   결과 파일을 쓰지 못함(detail 에 운영체제 오류 글). 이때 이번에 만든 파일과 폴더는 지웁니다.
         MemoryError : 메모리가 모자람(OpenCV 가 원본을 풀다 메모리를 얻지 못한 경우 포함). 만든 파일과 폴더는 지웁니다.
         ValueError  : 입력 구조가 약속과 다름(부르는 쪽 잘못. 키 빠짐, 없는 물체 번호, 모르는 정의,
-                      labels_loader 가 돌려준 라벨의 모양이 labels_shape 와 다름 등).
+                      labels_loader 가 돌려준 라벨의 모양이 labels_shape 와 다름, sg_rows 의 번호가 rows 와 다름,
+                      SG 값이 있는 결과가 한 장도 없는데 'SG' 정의 등).
     """
     definition = _check_definition(definition)
     stamp = _now_local(now)
@@ -1031,6 +1295,9 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
     if progress is not None and not callable(progress):
         raise ValueError("progress 는 함수이거나 None 이어야 합니다.")
     items = _prepare(images)
+    sg = _sg_mode(items)                         # SG 열을 넣을지(한 사진이라도 SG 값이 있으면. V-NUM-02)
+    no_sg = _no_sg_names(items, sg)              # SG 값이 없는 사진(섞인 내보내기일 때만. 그 행의 SG 칸은 빈칸)
+    sheet1_columns("mm", definition, sg)         # 'SG' 정의를 SG 값이 없는 결과에 주면 파일을 쓰기 전에 ValueError
     _check_blocks(items)
     _check_out_root(out_root, items)
     n = len(items)
@@ -1062,17 +1329,17 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
         raise ExportError("source_changed", SOURCE_CHANGED_MANY_TEXT, SOURCE_CHANGED_ADVICE, names=changed)
 
     unit = items[0]["result"]["unit"]
-    cols = sheet1_columns(unit, definition)
+    cols = sheet1_columns(unit, definition, sg)
     header1 = [c["name"] for c in cols]
     for it in items:
         it["rows1"] = _sheet1_rows(it, cols)
     rows1 = [r for it in items for r in it["rows1"]]
-    header2 = summary_columns(unit, definition)
+    header2 = summary_columns(unit, definition, sg)
     rows2 = [_summary_row(it, cols, it["rows1"]) for it in items]
     qa_names = qa_file_names([it["path"] for it in items])
     exported_at = stamp.astimezone().isoformat(timespec="seconds")
     libs = _versions(items, app_info)
-    rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1))
+    rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1), sg, no_sg)
     header3 = ["영상 이름", "항목", "값"]
     sheets = [(SHEET_NAMES[0], header1, rows1), (SHEET_NAMES[1], header2, rows2), (SHEET_NAMES[2], header3, rows3)]
 
@@ -1108,6 +1375,7 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             rgb = _read_rgb(it)
             labels = _labels_of(it)              # labels_loader 이면 이 사진의 라벨만 지금 풉니다(V4-01)
             # 방금 푼 라벨은 사본을 만들지 않고 뺀 물체의 자리만 잠깐 지웠다가 되돌립니다(검증 P-05).
+            it["definition"] = definition        # QA 그림의 계측 선을 정합니다(기본 정의가 'SG' 일 때만 그림)
             qa = _qa_image(it, rgb, labels, in_place=it["labels"] is None)
             del rgb, labels
             written.append(current)
@@ -1117,7 +1385,7 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
         current = JSON_FILE
         tell("'%s' 파일을 쓰고 있습니다" % JSON_FILE)
         record = _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
-                              folder_name, written + [JSON_FILE], len(rows1))
+                              folder_name, written + [JSON_FILE], len(rows1), sg, no_sg)
         written.append(JSON_FILE)
         with open(os.path.join(folder, JSON_FILE), "w", encoding="utf-8", newline="\n") as f:
             json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)
@@ -1159,8 +1427,15 @@ def _cleanup(folder, written, made_dirs):
 
 
 def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
-                 folder_name, files, n_rows):
-    """분석조건.json 의 내용(PHASE4_PLAN 8장 '분석조건.json에 넣는 것' 전부)."""
+                 folder_name, files, n_rows, sg=False, no_sg=()):
+    """분석조건.json 의 내용(PHASE4_PLAN 8장 '분석조건.json에 넣는 것' 전부).
+
+    SG 3단계(2026-12-10)에 더한 키: images[].settings 의 'thin_iterations', 'thin_kernel', 'thin_removed_width_px',
+    'thin_removed_width_mm', images[] 의 'thin_removed_px', 'thin_removed_pieces', 'sg_measured', output 의
+    'sg_columns', 맨 위의 'summary_sg'(SG 열 요약 계산 글. SG 열이 없으면 None, SG 재수정).
+    V-NUM-02(2026-12-10)에 더한 키: 맨 위의 'sg_mixed'({'note': SG_MIXED_NOTE, 'images': SG 값이 없는 사진 이름}).
+    SG 값이 있는 사진과 없는 사진을 함께 내보낼 때만 있습니다(섞이지 않은 내보내기의 파일은 예전과 같음).
+    기존 키는 그대로입니다(형식 이름 'plantimg.export/1' 그대로)."""
     images = []
     for it, qa_name in zip(items, qa_names):
         res = it["result"]
@@ -1183,10 +1458,14 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
             "mm_per_px": _result_scale(res),
             "threshold": res.get("auto_info"),
             "settings": {k: obj.get(k) for k in ("recipe", "split", "fill", "exclude_edges", "min_area_px",
-                                                 "min_area_mm2", "min_area_used")},
+                                                 "min_area_mm2", "min_area_used", "thin_iterations", "thin_kernel",
+                                                 "thin_removed_width_px", "thin_removed_width_mm")},
             "hole_rule": obj.get("hole_rule"),
             "absorbed_objects": int(counts.get("absorbed_objects", 0)),
             "released_kept": int(counts.get("released_kept", 0)),
+            "thin_removed_px": int(counts.get("thin_removed_px", 0)),
+            "thin_removed_pieces": int(counts.get("thin_removed_pieces", 0)),
+            "sg_measured": it["sg"] is not None,
             "n_measured": len(res["rows"]),
             "n_rows": len(it["rows1"]),
             "user_excluded": list(it["user_excluded"]),
@@ -1213,13 +1492,16 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
         "recipe": {"name": recipe_name, "definition": definition, "file": recipe},
         "exported_at": exported_at,
         "output": {"folder_name": folder_name, "files": files, "sheets": list(SHEET_NAMES), "unit": unit,
-                   "n_rows": n_rows},
-        "columns": column_definitions(unit, definition),
-        "summary_columns": summary_columns(unit, definition),
-        "column_order": COLUMN_ORDER_NOTE,
+                   "n_rows": n_rows, "sg_columns": sg},
+        "columns": column_definitions(unit, definition, sg),
+        "summary_columns": summary_columns(unit, definition, sg),
+        "column_order": COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG,
         "summary": SUMMARY_NOTE,
+        "summary_sg": SG_SUMMARY_NOTE if sg else None,
         "excluded_note": EXCLUDED_NOTE,
         "xlsx_digits": XLSX_DIGITS_NOTE,
         "images": images,
     }
+    if no_sg:
+        record["sg_mixed"] = {"note": SG_MIXED_NOTE, "images": list(no_sg)}
     return _json_value(record)

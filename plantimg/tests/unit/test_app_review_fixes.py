@@ -84,6 +84,10 @@ N_SPLIT = 40
 WAIT_S = 120.0
 SOURCE = ["Label", "Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Major", "Minor", "AR", "RectL", "RectW",
           ("RectL", "RectW"), "Perim.", "Circ.", "Solidity", "Round", "X", "Y"]
+# SG 3단계(2026-12-10, 사용자 결정 질문 B): 종자 레시피를 내보낸 CSV 에는 SG 여섯 열이 맨 끝에 붙습니다.
+# 값은 analyze_image 의 'sg_rows' 에서 같은 물체 번호의 행(이 키)입니다. 화면 API 의 결과(columns·rows)에도 SG 화면
+# 단계 A(2026-12-10)부터 이 여섯 열이 있습니다(tests/unit/test_app_sg_api.py. SG 3단계에 적은 '아직 없습니다'를 고쳤습니다).
+SG_SOURCE = ["SG_L", "SG_W", "SG_LWR", "SG_AS", "SG_PL", "SG_CS"]
 
 
 def load_tool():
@@ -696,7 +700,9 @@ def test_V_TQ_04_화면_서버로_내보낸_json_과_CSV_가_원본과_엔진_�
     assert im["user_excluded"] == [5, 12]
     res = analyze_image(read_image(scene["path"]), auto={"method": state["default_method"]}, mm_per_px=MM_FILE,
                         recipe=state["engine_recipe"], settings={"split": True})
+    sg = {x["label"]: x for x in res["sg_rows"]}                      # SG 3단계: 맨 끝 여섯 열
     want = [[r[s[0]] / r[s[1]] if isinstance(s, tuple) else r[s] for s in SOURCE]
+            + [sg[r["Label"]][k] for k in SG_SOURCE]
             for r in res["rows"] if r["Label"] not in (5, 12)]
     with open(os.path.join(out["folder"], "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))[1:]
@@ -872,3 +878,142 @@ def test_SEC_06_끌어다_놓은_파일은_열지_않는다고_알리고_띄운�
     assert launcher.TEXT_DROPPED in out and launcher.TEXT_DROPPED_ADVICE in out
     assert out.index(launcher.TEXT_DROPPED) < out.index("PLANTIMG_URL")
     assert launcher.TEXT_STOPPED in out
+
+
+# ---------------------------------------------------------------------------
+# Q-03(SG 재수정, 2026-12-10)과 SG 화면 단계: 까락·지경 제거 두 설정은 화면 API 가 함께 받습니다
+# ---------------------------------------------------------------------------
+# Q-03 의 지적은 화면 서버가 두 키를 서로 다르게 다룬 것이었습니다(thin_iterations 는 받고, thin_kernel 은 엉뚱한 글로
+# 거절). SG 재수정은 '화면 단계 전까지' 두 키를 함께 거절하게 했고, 같은 날 SG 화면 단계 A 가 두 키를 화면 설정으로
+# 넣었습니다(값의 규칙은 tests/unit/test_app_sg_api.py). 두 갈래를 합치며(2026-12-10) 화면 단계의 규칙을 남겼으므로,
+# 거절을 보던 시험을 '두 키를 같은 규칙으로 함께 받는다'를 보는 시험으로 바꿨습니다(매개변수 여섯 개는 그대로).
+
+# 엔진 SETTING_KEYS 와 같은 일곱 이름. 이 시험 안에 따로 적었습니다.
+SCREEN_KEYS = ["split", "fill", "exclude_edges", "min_area_px", "min_area_mm2", "thin_iterations", "thin_kernel"]
+
+
+@pytest.mark.parametrize("settings", [
+    {"thin_iterations": 4},
+    {"thin_iterations": 0},
+    {"thin_kernel": "rect"},
+    {"thin_kernel": "disk"},
+    {"thin_iterations": 4, "thin_kernel": "rect"},
+    {"split": True, "thin_kernel": "disk"},
+])
+def test_Q_03_까락_지경_제거_두_키는_화면_API_가_함께_받는다(api, scene, settings):
+    state = api.get("/api/state").get_json()
+    assert state["recipe"]["setting_keys"] == SCREEN_KEYS
+    assert not hasattr(S, "SCREEN_SETTING_KEYS") and not hasattr(S, "THIN_SETTING_KEYS")   # 거절 목록은 남지 않았습니다
+    (pid,) = api.open(scene["path"])
+    api.analyze(pid, settings=settings)                 # 400 이면 여기서 실패합니다
+    got = api.result(pid)["settings"]
+    assert got["given"] == settings
+    for key, value in settings.items():
+        assert got["resolved"][key] == value
+    # 보내지 않은 쪽은 엔진 기본값입니다(세기 0, 원형)
+    if "thin_iterations" not in settings:
+        assert got["resolved"]["thin_iterations"] == 0
+    if "thin_kernel" not in settings:
+        assert got["resolved"]["thin_kernel"] == "disk"
+
+
+def test_Q_03_레시피_파일의_까락_설정은_화면_분석에도_쓰인다(tmp_path, scene):
+    """레시피의 settings 에 적은 까락·지경 제거는 엔진이 그대로 쓰고, 화면에서 보낸 설정은 그 위에 덮어씁니다."""
+    from plantimg.recipes import load_recipe
+
+    recipe = load_recipe()
+    recipe["settings"] = {"thin_iterations": 2, "thin_kernel": "rect"}
+    session = Session(recipe=recipe, results_dir=str(tmp_path / "결과 (시험)"),
+                      app_info={"program": "plantimg", "version": "시험"}, memory_probe=lambda: None)
+    client = Api(create_app(token=TOKEN, cookie=COOKIE, port=PORT, session=session, dialog_platform="linux",
+                            run_id="시험"))
+    try:
+        assert client.get("/api/state").get_json()["recipe"]["setting_keys"] == SCREEN_KEYS
+        (pid,) = client.open(scene["path"])
+        client.analyze(pid)
+        res = client.result(pid)
+        assert res["settings"]["given"] == {"thin_iterations": 2, "thin_kernel": "rect"}
+        assert res["settings"]["resolved"]["thin_iterations"] == 2
+        assert res["settings"]["resolved"]["thin_kernel"] == "rect"
+        # reset_settings 도 레시피 설정(까락 포함)에서 시작합니다
+        client.analyze(pid, reset_settings=True, settings={"split": True})
+        assert client.result(pid)["settings"]["given"] == {"thin_iterations": 2, "thin_kernel": "rect", "split": True}
+    finally:
+        client.session.close()
+
+
+# ---------------------------------------------------------------------------
+# SEAM-T1(합치기 검증 재수정, 2026-12-10): 레시피 파일에 까락·지경 제거 설정이 있어도 화면에서 보낸 값이 이깁니다
+# ---------------------------------------------------------------------------
+# 바로 위 시험은 화면에서 {"split": True} 만 보냅니다. 레시피 파일의 thin_iterations·thin_kernel 을 화면에서 보낸 값이
+# 덮어쓰는지는 어느 시험도 보지 않아, '레시피 파일 값이 화면 값을 이기게' 바꾼 변종이 전체 시험을 모두 통과했습니다.
+# 여기서는 설정 기록(given·resolved)과 함께, 결과가 정말 그 값으로 잰 것인지(지우는 폭, 지운 픽셀 수, 통째로 지워진 조각 수,
+# 물체마다의 면적)를 봅니다. 기대값은 이 시험 안에서 같은 사진을 analyze_image 로 다시 잰 값입니다(화면 서버를 거치지 않음).
+
+THIN_FILE = {"thin_iterations": 2, "thin_kernel": "rect"}       # 레시피 파일에 적은 값(엔진 기본값 0·'disk' 와 다르게)
+
+
+def _engine_thin(scene, iterations, kernel):
+    """엔진으로 다시 잰 값: {'removed_px', 'removed_pieces', 'areas'(번호 순 Area)}. 레시피 '종자', 임계값 Otsu, 600 dpi."""
+    out = analyze_image(read_image(scene["path"]), auto={"method": "otsu"}, mm_per_px=MM_FILE, recipe="종자",
+                        settings={"thin_iterations": iterations, "thin_kernel": kernel})
+    return {"removed_px": out["counts"]["thin_removed_px"], "removed_pieces": out["counts"]["thin_removed_pieces"],
+            "areas": [r["Area"] for r in out["rows"]]}
+
+
+def _assert_thin_result(client, pid, scene, iterations, kernel):
+    """화면 API 의 결과가 그 세기·모양으로 잰 것인지 봅니다. 돌려주는 값: 엔진으로 다시 잰 값(다른 설정과 견줄 때 씀)."""
+    want = _engine_thin(scene, iterations, kernel)
+    res = client.result(pid)
+    assert res["settings"]["given"] == {"thin_iterations": iterations, "thin_kernel": kernel}
+    assert res["settings"]["resolved"]["thin_iterations"] == iterations
+    assert res["settings"]["resolved"]["thin_kernel"] == kernel
+    thin = res["thin"]
+    assert (thin["iterations"], thin["kernel"]) == (iterations, kernel)
+    assert thin["removed_width_px"] == (2 * iterations + 1 if iterations else None)
+    assert (thin["removed_px"], thin["removed_pieces"]) == (want["removed_px"], want["removed_pieces"])
+    assert res["counts"]["thin_removed_px"] == want["removed_px"]
+    assert [r["values"]["Area"] for r in res["rows"]] == want["areas"]
+    return want
+
+
+def test_SEAM_T1_레시피_파일의_까락_설정_위에_화면에서_보낸_까락_설정을_덮어쓴다(tmp_path, scene):
+    from plantimg.recipes import load_recipe
+
+    recipe = load_recipe()
+    recipe["settings"] = dict(THIN_FILE)
+    session = Session(recipe=recipe, results_dir=str(tmp_path / "결과 (시험)"),
+                      app_info={"program": "plantimg", "version": "시험"}, memory_probe=lambda: None)
+    client = Api(create_app(token=TOKEN, cookie=COOKIE, port=PORT, session=session, dialog_platform="linux",
+                            run_id="시험"))
+    try:
+        (pid,) = client.open(scene["path"])
+        # 0) 아무것도 보내지 않으면 레시피 파일의 값(세기 2, 정사각형)으로 잽니다
+        client.analyze(pid)
+        file_2_rect = _assert_thin_result(client, pid, scene, 2, "rect")
+        assert file_2_rect["removed_px"] > 0                                  # 이 장면에서 실제로 지워지는 것이 있습니다
+        # 1) 화면에서 세기만 보내면 세기는 보낸 값, 모양은 레시피 파일 값 그대로입니다
+        client.analyze(pid, settings={"thin_iterations": 5})
+        sent_5_rect = _assert_thin_result(client, pid, scene, 5, "rect")
+        assert sent_5_rect["removed_px"] > file_2_rect["removed_px"]          # 세기를 올리면 더 지웁니다
+        assert sent_5_rect["areas"] != file_2_rect["areas"]
+        # 2) 화면에서 모양만 보내면 모양은 보낸 값, 세기는 앞에서 보낸 값 그대로입니다
+        client.analyze(pid, settings={"thin_kernel": "disk"})
+        sent_5_disk = _assert_thin_result(client, pid, scene, 5, "disk")
+        assert sent_5_disk["removed_px"] != sent_5_rect["removed_px"]
+        assert sent_5_disk["areas"] != sent_5_rect["areas"]
+        # 3) reset_settings 는 레시피 파일 값에서 시작하고, 함께 보낸 값이 그 위에 덮어씁니다(세기 0 = 끔)
+        client.analyze(pid, reset_settings=True, settings={"thin_iterations": 0})
+        off = _assert_thin_result(client, pid, scene, 0, "rect")
+        assert (off["removed_px"], off["removed_pieces"]) == (0, 0)
+        assert off["areas"] != file_2_rect["areas"]
+        # 4) reset_settings 와 함께 모양만 보내면 세기는 레시피 파일 값(2), 모양은 보낸 값입니다
+        client.analyze(pid, reset_settings=True, settings={"thin_kernel": "disk"})
+        reset_2_disk = _assert_thin_result(client, pid, scene, 2, "disk")
+        assert reset_2_disk["removed_px"] != file_2_rect["removed_px"]
+        assert reset_2_disk["areas"] != file_2_rect["areas"]
+        # 5) reset_settings 만 보내면 레시피 파일 값으로 돌아옵니다
+        client.analyze(pid, reset_settings=True)
+        assert _assert_thin_result(client, pid, scene, 2, "rect") == file_2_rect
+    finally:
+        client.session.close()

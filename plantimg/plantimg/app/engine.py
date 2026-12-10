@@ -5,8 +5,8 @@
 결정 P4-8 에 적었습니다. plantimg/api.py 와 그 시험(tests/unit/test_api.py)은 바꾸지 않습니다.
 
 - 사진 읽기·쓰기는 여기서도 plantimg.api.read_image / write_image 만 씁니다(CLAUDE.md '함정').
-- 이 파일은 이름을 옮겨 줄 뿐이고 값을 바꾸지 않습니다. 새로 만든 함수는 min_area_preview 와 library_versions
-  둘이고, 둘 다 엔진 함수를 그대로 부릅니다.
+- 이 파일은 이름을 옮겨 줄 뿐이고 값을 바꾸지 않습니다. 새로 만든 함수는 min_area_preview, thin_preview,
+  library_versions 셋이고, 모두 엔진 함수를 그대로 부릅니다(thin_preview 는 SG 화면 단계 A, 2026-12-10).
 """
 
 import importlib.metadata
@@ -30,11 +30,12 @@ from ..pipeline import (
     NO_SCALE_BANNER,
     RECIPE_DEFAULTS,
     SETTING_KEYS,
+    SG_RECIPES,
     resolve_settings,
     separate_objects,
 )
 from ..qa import EXCLUDED_TAGS
-from ..recipes import DEFINITIONS, THRESHOLD_METHODS, RecipeError, load_recipe
+from ..recipes import DEFINITIONS, SG_DEFINITION, THRESHOLD_METHODS, RecipeError, load_recipe
 from ..scale import (
     MM_PER_INCH,
     NonSquarePixelError,
@@ -43,6 +44,7 @@ from ..scale import (
     mm_per_px_from_points,
     read_resolution,
 )
+from ..sg import THIN_DEFAULT_KERNEL, THIN_KERNELS, THIN_MAX_ITERATIONS
 
 __all__ = [
     "VERSION",
@@ -61,6 +63,10 @@ __all__ = [
     "resolve_settings",
     "RECIPE_DEFAULTS",
     "SETTING_KEYS",
+    "SG_RECIPES",
+    "THIN_KERNELS",
+    "THIN_DEFAULT_KERNEL",
+    "THIN_MAX_ITERATIONS",
     "NO_SCALE_BANNER",
     "DEFAULT_MIN_AREA_MM2",
     "outline_polygons",
@@ -72,9 +78,12 @@ __all__ = [
     "load_recipe",
     "RecipeError",
     "DEFINITIONS",
+    "SG_DEFINITION",
     "THRESHOLD_METHODS",
     "EXCLUDED_TAGS",
     "min_area_preview",
+    "thin_preview",
+    "THIN_PREVIEW_KEYS",
     "library_versions",
 ]
 
@@ -93,6 +102,27 @@ def min_area_preview(engine_recipe, settings=None, mm_per_px=None):
     seg = separate_objects(np.zeros((1, 1), dtype=bool), recipe=engine_recipe, settings=settings,
                            mm_per_px=mm_per_px)
     return dict(seg["conditions"]["min_area_used"])
+
+
+# 까락·지경 제거의 분석 조건 키(plantimg.pipeline 의 conditions['objects']). thin_preview 가 이 넷을 돌려줍니다.
+THIN_PREVIEW_KEYS = ("thin_iterations", "thin_kernel", "thin_removed_width_px", "thin_removed_width_mm")
+
+
+def thin_preview(engine_recipe, settings=None, mm_per_px=None):
+    """분석 전에 까락·지경 제거 설정과 '지우는 폭'을 엔진과 같은 값으로 미리 봅니다(SG 화면 단계 A, 2026-12-10).
+
+    min_area_preview 와 같이 엔진의 separate_objects 를 1×1 빈 마스크로 불러, 그 분석 조건(conditions)의
+    THIN_PREVIEW_KEYS 넷을 그대로 돌려줍니다. 그래서 지우는 폭(2N + 1 px, 축척이 있으면 그 값 × mm/px)을 화면
+    쪽에서 다시 세지 않고, 같은 설정·축척으로 분석한 결과의 조건과 언제나 같은 값입니다.
+
+    돌려주는 값: {'thin_iterations', 'thin_kernel', 'thin_removed_width_px', 'thin_removed_width_mm'} (엔진 그대로.
+                 세기 0 이면 두 폭은 None, 축척이 없으면 thin_removed_width_mm 이 None)
+    예외: ValueError(설정이 엔진 규칙에 맞지 않을 때. resolve_settings 와 같음)
+    """
+    seg = separate_objects(np.zeros((1, 1), dtype=bool), recipe=engine_recipe, settings=settings,
+                           mm_per_px=mm_per_px)
+    cond = seg["conditions"]
+    return {k: cond[k] for k in THIN_PREVIEW_KEYS}
 
 
 def library_versions():

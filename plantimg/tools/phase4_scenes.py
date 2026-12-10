@@ -10,6 +10,13 @@
     분리 의심 (합성)/세 원 600dpi.png      서로 맞닿은 원 셋(붙은 물체 분리를 켜면 가운데 조각에 '?' 가 붙는 장면)
     잡티만 (합성)/잡티 셋 600dpi.png       최소 면적보다 작은 조각 셋뿐인 사진(물체 0개, 지운 조각 3개 장면. 검증 D-10)
 <바탕 폴더>가 이미 있으면 위 네 폴더만 새로 만듭니다(다른 것은 건드리지 않습니다).
+
+SG 화면 흐름(SG 화면 단계 C, tools/phase4_sg_e2e.js)의 장면은 따로 만듭니다.
+    python tools/phase4_scenes.py --sg <바탕 폴더>
+<바탕 폴더> 아래에 폴더 둘을 만들고 경로를 JSON 한 줄로 출력합니다(make_sg_scenes).
+    SG 정조 (합성)/정조 600dpi.png           까락(폭 3 px)·지경 토막이 달린 합성 정조 장면 + 1 px 굵기 선 + 축에 맞춘
+                                            뾰족한 낟알 하나(1800×1200, 600 dpi. make_sg_paddy)
+    SG 정조 축척없음 (합성)/정조 축척없음.png   같은 픽셀, 해상도 정보 없음
 """
 
 import importlib.util
@@ -28,7 +35,8 @@ if ROOT not in sys.path:
 from plantimg.api import write_image  # noqa: E402
 
 __all__ = ["make_scenes", "make_three_discs", "make_specks", "SEED_FOLDER", "SEED_NAME", "NO_SCALE_FOLDER",
-           "NO_SCALE_NAME", "SUSPECT_FOLDER", "SUSPECT_NAME", "SPECKS_FOLDER", "SPECKS_NAME", "SPECK_COUNT", "DPI"]
+           "NO_SCALE_NAME", "SUSPECT_FOLDER", "SUSPECT_NAME", "SPECKS_FOLDER", "SPECKS_NAME", "SPECK_COUNT", "DPI",
+           "make_sg_paddy", "make_sg_scenes", "SG_STRAIGHT_GRAIN", "SG_FOLDER", "SG_NAME", "SG_NO_SCALE_FOLDER", "SG_NO_SCALE_NAME"]
 
 DPI = 600
 SEED_FOLDER = "시범 사진 (합성)"
@@ -40,6 +48,11 @@ SUSPECT_NAME = "세 원 600dpi.png"
 SPECKS_FOLDER = "잡티만 (합성)"
 SPECKS_NAME = "잡티 셋 600dpi.png"
 SPECK_COUNT = 3
+# SG 화면 흐름의 장면(SG 화면 단계 C)
+SG_FOLDER = "SG 정조 (합성)"
+SG_NAME = "정조 600dpi.png"
+SG_NO_SCALE_FOLDER = "SG 정조 축척없음 (합성)"
+SG_NO_SCALE_NAME = "정조 축척없음.png"
 
 
 def _phase3_tool():
@@ -100,6 +113,61 @@ def make_specks(count=SPECK_COUNT, size=5, shape=(400, 600)):
     return img
 
 
+def _unit_scene_module(name):
+    """tests/unit 의 장면 도움 모듈(thin_scenes.py, export_sg_scenes.py)을 불러옵니다(tools/sg_synthetic_check.py 와 같은 길)."""
+    spec = importlib.util.spec_from_file_location("phase4_scenes_" + name, os.path.join(ROOT, "tests", "unit", name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# SG 장면에 더하는 축에 맞춘 뾰족한 낟알(까락 없음): 가운데 (450, 1050)(픽셀 중심 좌표), 반 길이 70, 반 폭 30, 0도.
+# 끝이 한 픽셀이고 위아래가 대칭이라 SG 길이 선이 가로, 폭 선이 세로입니다(화면의 선 픽셀을 재는 데 씁니다).
+SG_STRAIGHT_GRAIN = (450.0, 1050.0, 70, 30, 0.0)
+
+
+def make_sg_paddy():
+    """SG 화면 흐름의 합성 사진. 돌려주는 값: (1200, 1800, 3) uint8.
+
+    합성 정조 장면(tests/unit/thin_scenes.paddy_scene, seed 1209)에 1 px 굵기 가로 선(121 px. tests/unit/
+    export_sg_scenes.paddy_with_line 과 같은 마스크)과 축에 맞춘 뾰족한 낟알 하나(SG_STRAIGHT_GRAIN, 비어 있던 칸)를 더해
+    thin_scenes.to_rgb 로 칠합니다(검정 배경 위 낟알 색).
+    까락(폭 3 px)이 달린 낟알이 있어 까락·지경 제거 세기를 올리면 SG 길이가 줄고, 선은 SG 로 잴 수 없어(다각형 넓이 0)
+    SG 값이 비는 물체가 됩니다. 더한 낟알은 길이 선이 가로, 폭 선이 세로입니다(SG_draw 의 L 이 (380, 1050)–(520, 1050),
+    W 가 (450, 1020)–(450, 1080)). 종자 레시피 기본값(Otsu, 분리 끔)으로 물체 21개, 프로그램이 뺀 물체 1개입니다
+    (2026-12-10 에 plantimg.api.analyze_image 로 잰 값)."""
+    scenes = _unit_scene_module("export_sg_scenes")
+    mask = scenes.paddy_with_line()
+    cx, cy, a, b, ang = SG_STRAIGHT_GRAIN
+    assert not mask[int(cy - b - 40):int(cy + b + 41), int(cx - a - 40):int(cx + a + 41)].any()
+    mask |= scenes.T.lens(mask.shape, cx, cy, a, b, ang)
+    return scenes.T.to_rgb(mask)
+
+
+def make_sg_scenes(base):
+    """base 아래에 SG 화면 흐름의 합성 사진 둘을 만들고 경로를 돌려줍니다.
+
+    돌려주는 값: {'base', 'sg_folder', 'sg', 'sg_noscale_folder', 'sg_noscale', 'dpi', 'note'}. 폴더 둘은 지우고 새로
+    만듭니다. 'sg' 는 600 dpi(축척 있음), 'sg_noscale' 은 같은 픽셀에 해상도 정보가 없는 사본입니다.
+    """
+    tool = _phase3_tool()
+    base = os.path.abspath(base)
+    out = {"base": base, "dpi": DPI, "note": "합성 사진입니다(실제 사진이 아닙니다)."}
+    rgb = make_sg_paddy()
+    for key, folder_name, file_name, dpi in (("sg", SG_FOLDER, SG_NAME, DPI),
+                                             ("sg_noscale", SG_NO_SCALE_FOLDER, SG_NO_SCALE_NAME, None)):
+        folder = os.path.join(base, folder_name)
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        path = os.path.join(folder, file_name)
+        write_image(path, rgb)
+        if dpi is not None:
+            tool._add_png_dpi(path, dpi)
+        out[key + "_folder"] = folder
+        out[key] = path
+    return out
+
+
 def make_scenes(base):
     """base 아래에 합성 사진 넷을 만들고 경로를 돌려줍니다.
 
@@ -131,8 +199,12 @@ def make_scenes(base):
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) == 2 and args[0] == "--sg":
+        sys.stdout.write(json.dumps(make_sg_scenes(args[1]), ensure_ascii=False) + "\n")
+        return 0
     if len(args) != 1:
-        sys.stderr.write("쓰는 법: python tools/phase4_scenes.py <바탕 폴더>\n")
+        sys.stderr.write("쓰는 법: python tools/phase4_scenes.py <바탕 폴더>\n"
+                         "        python tools/phase4_scenes.py --sg <바탕 폴더>\n")
         return 2
     sys.stdout.write(json.dumps(make_scenes(args[0]), ensure_ascii=False) + "\n")
     return 0
