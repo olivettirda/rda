@@ -47,6 +47,9 @@ NOW = datetime.datetime(2026, 12, 9, 16, 0, 0)
 SOURCE = ["Label", "Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Major", "Minor", "AR", "RectL", "RectW",
           ("RectL", "RectW"), "Perim.", "Circ.", "Solidity", "Round", "X", "Y"]
 N_SUMMARY = 14                                  # 면적 ~ 둥글기(무게중심 제외)
+# SG 3단계(2026-12-10, 사용자 결정 질문 B): 종자 레시피의 결과에는 SG 여섯 열이 표 맨 끝(무게중심Y 뒤)에 붙고, 영상별
+# 요약에도 그 평균·표준편차가 맨 끝에 붙습니다. 값은 analyze_image 의 'sg_rows' 에서 같은 물체 번호의 행(이 키)입니다.
+SG_SOURCE = ["SG_L", "SG_W", "SG_LWR", "SG_AS", "SG_PL", "SG_CS"]
 
 
 def load_tool():
@@ -70,11 +73,13 @@ def entry(path, result, user_excluded=(), scale=None, **extra):
 
 
 def expected_rows(result, excluded=()):
+    sg = {x["label"]: x for x in result.get("sg_rows") or []}        # SG 3단계: 종자 레시피의 SG 값
     rows = []
     for r in result["rows"]:
         if r["Label"] in excluded:
             continue
-        rows.append([r[s[0]] / r[s[1]] if isinstance(s, tuple) else r[s] for s in SOURCE])
+        rows.append([r[s[0]] / r[s[1]] if isinstance(s, tuple) else r[s] for s in SOURCE]
+                    + ([sg[r["Label"]][k] for k in SG_SOURCE] if sg else []))     # SG 3단계: 맨 끝 여섯 열
     return rows
 
 
@@ -160,6 +165,16 @@ def test_세_결과_모두_CSV_는_완전히_같고_xlsx_와_요약은_상대_1e
             rel = abs(got - exp) / abs(exp)
             worst_sum = max(worst_sum, rel)
             assert rel <= 1e-15, (j, got, exp)
+    # SG 3단계: SG 여섯 열(want 행의 자리 17부터. 0부터 셈)의 평균·표준편차는 요약 맨 끝입니다
+    for k in range(len(SG_SOURCE)):
+        vals = [r[17 + k] for r in want]
+        mean, sd = statistics.fmean(vals), statistics.stdev(vals)
+        j = N_SUMMARY + k
+        for got, exp in ((summary[2 + 2 * j], mean), (summary[3 + 2 * j], sd)):
+            rel = abs(got - exp) / abs(exp)
+            worst_sum = max(worst_sum, rel)
+            assert rel <= 1e-15, (j, got, exp)
+    assert len(summary) == 2 + 2 * (N_SUMMARY + len(SG_SOURCE))
     print("\n%s 뺌 %s: xlsx 최대 상대 차이 %.3g, 요약 최대 상대 차이 %.3g" % (key, list(excluded), worst, worst_sum))
 
 

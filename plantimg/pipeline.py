@@ -12,6 +12,13 @@
 - RECIPE_DEFAULTS : 레시피별 기본 설정(SPEC 5.3 표).
 - DEFAULT_MIN_AREA_MM2, DEFAULT_MIN_AREA_PX : 최소 면적의 기본값(사용자 결정 D4. 아래 '최소 면적').
 - THIN_ORDER_DESCRIPTION : 까락·지경 제거를 켰을 때 분석 조건의 처리 순서(conditions['order']) 맨 앞에 넣는 줄.
+- SG_RECIPES : SG 값(plantimg.sg.measure_objects_sg)을 재는 엔진 레시피(종자만. 사용자 결정 2026-12-10 추천 2).
+
+SG 값(SG 3단계. 사용자 결정 2026-12-10)
+    종자 레시피(SG_RECIPES)이면 analyze_image 가 최종 라벨 영상(아래 '기본 순서' 6) 뒤의 번호)을 그대로
+    plantimg.sg.measure_objects_sg(None, mm_per_px, labels=labels) 에 넘겨 'sg_rows' 에 둡니다. 그래서 sg_rows 의
+    'label' 과 rows 의 'Label' 은 같은 물체입니다. 잴 수 없는 물체(한 줄짜리 등)도 번호와 함께 행이 있고 값만 NaN
+    입니다. rows(ImageJ 정의)는 바꾸지 않습니다. 잎·줄기 단면 레시피는 SG 값을 재지 않고 'sg_rows' 가 None 입니다.
 
 까락·지경 제거(SG 2단계. 사용자 결정 2026-12-10 '원형으로', '나머지는 추천안대로'. 근거 docs/SPEC_추가_SG방식_종자형태.md 4장)
     설정 'thin_iterations'(세기 N, 정수 0~15)와 'thin_kernel'(요소 모양 'rect' 정사각형 | 'disk' 원형)입니다. 세 레시피
@@ -169,7 +176,7 @@ from .colors import BACKDROP_EXAMPLE_COLORS
 from .measure import measure_labels
 from .ratio import category_ratios, mean_color
 from .segment import classify_by_samples, mask_from_labels, segment_auto
-from .sg import THIN_DEFAULT_KERNEL, THIN_KERNELS, THIN_MAX_ITERATIONS, remove_thin_parts
+from .sg import THIN_DEFAULT_KERNEL, THIN_KERNELS, THIN_MAX_ITERATIONS, measure_objects_sg, remove_thin_parts
 from .split import split_touching_info
 
 __all__ = [
@@ -299,6 +306,10 @@ RECIPE_DEFAULTS = {
 }
 
 SETTING_KEYS = ("split", "fill", "exclude_edges", "min_area_px", "min_area_mm2", "thin_iterations", "thin_kernel")
+
+# SG 값(SmartGrain 논문 정의)을 재는 엔진 레시피(SG 3단계, 사용자 결정 2026-12-10 추천 2: 종자 레시피에서만).
+# 잎·줄기 단면은 SG 값을 재지 않습니다(analyze_image 의 'sg_rows' 가 None, 결과표에 SG 열이 없음).
+SG_RECIPES = ("종자",)
 
 ORDER_DESCRIPTION = [
     "잡티 제거(분리 전, 떨어진 조각마다 넓이가 최소 면적보다 작으면 뺌. 구멍 메우기를 켰으면 조각 안 구멍까지 친 "
@@ -2182,7 +2193,7 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         'conditions' : 분석 조건 기록용 dict(JSON 으로 쓸 수 있는 값). 'segmentation', 'objects'(separate_objects
                        의 조건), 'scale', 'image', 'versions', 'notes' 를 담습니다. 파일 이름·SHA-256·실행
                        시각은 이 함수가 모르므로 부르는 쪽(Phase 7)이 더합니다.
-        'timings_s'  : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다.
+        'timings_s'  : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다. SG 값을 재면 'measure_sg' 가 있습니다.
         'warnings'   : 경고 dict 의 목록(없으면 빈 목록). 화면과 QA 그림에 보여 주는 것이고 결과표(rows)에는
                        넣지 않습니다. 값은 바꾸지 않습니다. 원소 하나:
                        {'code': str, 'level': WARNING_LEVELS 가운데 하나('warning' 또는 'info'),
@@ -2216,6 +2227,12 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                        - 'split_suspect'(D2): separate_objects 의 것을 그대로 옮깁니다.
                        conditions['warnings'] 에는 [{'code', 'message'}] 만 같은 순서로 복사해 남깁니다(분석조건.json 용.
                        level 'info' 인 경고도 남깁니다. level 은 복사하지 않습니다).
+        'sg_rows'    : 종자 레시피(SG_RECIPES)이면 plantimg.sg.measure_objects_sg(None, mm_per_px, labels=labels) 의
+                       결과(SG 3단계, 2026-12-10). 'labels' 와 같은 최종 라벨로 재므로 행마다 'label' 이 rows 의
+                       'Label' 과 같은 물체이고, 번호 순서·행 수도 rows 와 같습니다. 잴 수 없는 물체도 행이 있고 값만
+                       NaN 입니다. 키: label, SG_AS, SG_PL, SG_L, SG_W, SG_LWR, SG_CS, SG_DS, SG_draw(QA 그림용 좌표).
+                       SmartGrain 논문 정의(OpenCV 윤곽, 픽셀 중심 다각형)라 ImageJ 정의의 rows 와 값이 다른 것이
+                       정상입니다. 잎·줄기 단면 레시피에서는 None 입니다. 결과표에 넣는 것은 plantimg.export 가 정합니다.
 
     결과 수치는 잰 그대로입니다. 메운 구멍의 픽셀은 색 범주가 '배경'으로 남아 비율의 분모에는 들어가고
     분자에는 들어가지 않습니다(plantimg.ratio.category_ratios).
@@ -2263,6 +2280,13 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
     t = time.perf_counter()
     rows = measure_labels(labels, mm_per_px=scale)
     timings["measure"] = time.perf_counter() - t
+
+    # SG 값(종자 레시피만). 같은 최종 라벨을 넘기므로 번호가 rows 와 같습니다. rows 는 그대로 둡니다.
+    sg_rows = None
+    if recipe in SG_RECIPES:
+        t = time.perf_counter()
+        sg_rows = measure_objects_sg(None, mm_per_px=scale, labels=labels)
+        timings["measure_sg"] = time.perf_counter() - t
 
     if with_color is None:
         with_color = samples is not None
@@ -2331,4 +2355,5 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         "conditions": conditions,
         "timings_s": timings,
         "warnings": warnings_out,
+        "sg_rows": sg_rows,
     }

@@ -34,7 +34,7 @@ from ..pipeline import (
     separate_objects,
 )
 from ..qa import EXCLUDED_TAGS
-from ..recipes import DEFINITIONS, THRESHOLD_METHODS, RecipeError, load_recipe
+from ..recipes import DEFINITIONS, SG_DEFINITION, THRESHOLD_METHODS, RecipeError, load_recipe
 from ..scale import (
     MM_PER_INCH,
     NonSquarePixelError,
@@ -72,6 +72,7 @@ __all__ = [
     "load_recipe",
     "RecipeError",
     "DEFINITIONS",
+    "SG_DEFINITION",
     "THRESHOLD_METHODS",
     "EXCLUDED_TAGS",
     "min_area_preview",

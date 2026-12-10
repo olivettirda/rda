@@ -97,6 +97,12 @@ SCREEN_NAMES = {
     "X": "무게중심 X",
     "Y": "무게중심 Y",
 }
+# 화면에 보내는 길이·폭 정의(SG 3단계, 2026-12-10). 'SG' 정의와 SG 열은 화면 단계(Phase 4 검증 뒤 따로 함)에서
+# 화면에 넣습니다. 그때까지 화면 API(/api/state 의 recipe, /result)는 지금과 같이 세 정의만 보내고, 표의 열도
+# sheet1_columns 의 기본(sg=False, SG 열 없음) 그대로입니다. SG 열은 내보낸 결과 파일에만 있습니다(engine 의 결과에
+# 'sg_rows' 가 있으면 export_results 가 넣습니다). 레시피의 기본 정의가 'SG' 이면 화면은 첫 정의(Feret)로 보입니다.
+SCREEN_DEFINITIONS = tuple(d for d in engine.DEFINITIONS if d != engine.SG_DEFINITION)
+
 # 정의 묶음 안에서 열이 맡는 자리(화면의 '길이', '폭', '장폭비' 열)
 _ROLES = {"Feret": "length", "MinFeret": "width", "AR_Feret": "ratio",
           "Major": "length", "Minor": "width", "AR": "ratio",
@@ -630,7 +636,7 @@ class Session:
     def _recipe_view(self):
         r = self.recipe
         return {"id": r.get("id"), "name": r["name"], "engine_recipe": self.engine_recipe,
-                "definition": r["definition"], "definitions": list(engine.DEFINITIONS),
+                "definition": self._screen_definition(), "definitions": list(SCREEN_DEFINITIONS),
                 "methods": list(r["segmentation"]["methods"]), "default_method": r["segmentation"]["default_method"],
                 "settings": dict(r.get("settings") or {}), "setting_keys": list(engine.SETTING_KEYS),
                 "defaults": dict(engine.RECIPE_DEFAULTS[self.engine_recipe]),
@@ -1444,10 +1450,16 @@ class Session:
 
     # -- 결과 보기 -------------------------------------------------------------
 
+    def _screen_definition(self):
+        """화면에 보내는 기본 정의: 레시피의 기본 정의. 화면에 아직 없는 정의('SG')이면 SCREEN_DEFINITIONS 의 첫 것."""
+        d = self.recipe["definition"]
+        return d if d in SCREEN_DEFINITIONS else SCREEN_DEFINITIONS[0]
+
     def _columns(self, unit):
-        """화면 표의 열 정의(세 정의 모두). 순서는 결과 파일의 시트 1 과 같습니다(레시피 기본 정의 먼저)."""
+        """화면 표의 열 정의(세 정의 모두). 순서는 결과 파일의 시트 1 과 같습니다(레시피 기본 정의 먼저).
+        SG 열은 넣지 않습니다(화면 단계 전까지. SCREEN_DEFINITIONS 참고)."""
         cols = []
-        for c in engine.sheet1_columns(unit, self.recipe["definition"]):
+        for c in engine.sheet1_columns(unit, self._screen_definition()):
             if c["id"] in ("image", "Label"):
                 continue
             ratio = c.get("ratio")
@@ -1490,7 +1502,7 @@ class Session:
             "excluded_edge": int(counts.get("excluded_edge", 0)), "excluded_small": int(counts.get("excluded_small", 0)),
             "absorbed_objects": int(counts.get("absorbed_objects", 0)),
             "released_kept": int(counts.get("released_kept", 0)),
-            "means": means, "unit": res["unit"], "definition": self.recipe["definition"],
+            "means": means, "unit": res["unit"], "definition": self._screen_definition(),
         }
 
     @staticmethod
@@ -1553,7 +1565,7 @@ class Session:
             return {
                 "image_id": img.id, "version": img.version, "status": img.status(), "analysis_id": arch["id"],
                 "analyzed_at": arch["analyzed_at"], "unit": res["unit"],
-                "definition": self.recipe["definition"], "definitions": list(engine.DEFINITIONS),
+                "definition": self._screen_definition(), "definitions": list(SCREEN_DEFINITIONS),
                 "columns": cols, "rows": rows, "auto_excluded": auto_excluded,
                 "summary": self._summary(img, cols, values), "warnings": warnings_out,
                 "threshold": {"method": auto.get("method"), "value": auto.get("threshold"),

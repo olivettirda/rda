@@ -84,6 +84,9 @@ N_SPLIT = 40
 WAIT_S = 120.0
 SOURCE = ["Label", "Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Major", "Minor", "AR", "RectL", "RectW",
           ("RectL", "RectW"), "Perim.", "Circ.", "Solidity", "Round", "X", "Y"]
+# SG 3단계(2026-12-10, 사용자 결정 질문 B): 종자 레시피를 내보낸 CSV 에는 SG 여섯 열이 맨 끝에 붙습니다.
+# 값은 analyze_image 의 'sg_rows' 에서 같은 물체 번호의 행(이 키)입니다. 화면 API 의 표에는 아직 없습니다.
+SG_SOURCE = ["SG_L", "SG_W", "SG_LWR", "SG_AS", "SG_PL", "SG_CS"]
 
 
 def load_tool():
@@ -696,7 +699,9 @@ def test_V_TQ_04_화면_서버로_내보낸_json_과_CSV_가_원본과_엔진_�
     assert im["user_excluded"] == [5, 12]
     res = analyze_image(read_image(scene["path"]), auto={"method": state["default_method"]}, mm_per_px=MM_FILE,
                         recipe=state["engine_recipe"], settings={"split": True})
+    sg = {x["label"]: x for x in res["sg_rows"]}                      # SG 3단계: 맨 끝 여섯 열
     want = [[r[s[0]] / r[s[1]] if isinstance(s, tuple) else r[s] for s in SOURCE]
+            + [sg[r["Label"]][k] for k in SG_SOURCE]
             for r in res["rows"] if r["Label"] not in (5, 12)]
     with open(os.path.join(out["folder"], "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))[1:]

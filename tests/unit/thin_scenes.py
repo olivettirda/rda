@@ -9,6 +9,8 @@
     - timings_s(실행마다 다름), conditions['versions'](판 번호를 올리면 바뀜).
     - SG 2단계에서 새로 더한 키(NEW_COUNT_KEYS, NEW_CONDITION_KEYS). 바탕 커밋에는 없는 키라서, 기존 키의 값과
       순서만 견주려고 뺍니다. 새 키의 값은 test_pipeline_thin.py 가 따로 봅니다.
+    - SG 3단계에서 analyze_image 결과에 더한 키(NEW_RESULT_KEYS: 'sg_rows'). 같은 까닭으로 뺍니다. 값은
+      tests/unit/test_export_sg.py 가 따로 봅니다.
 
 바탕 지문 만들기(한 번만. 결과는 tests/unit/data/pipeline_thin_base.json 에 고정합니다)
     <파이썬> tests/unit/thin_scenes.py <plantimg 가 든 저장소 뿌리> <나올 json>
@@ -28,6 +30,8 @@ import numpy as np
 # SG 2단계(까락·지경 제거)에서 더한 키. 바탕 커밋의 결과에는 없습니다.
 NEW_COUNT_KEYS = ("thin_removed_px", "thin_removed_pieces")
 NEW_CONDITION_KEYS = ("thin_iterations", "thin_kernel", "thin_removed_width_px", "thin_removed_width_mm")
+# SG 3단계(SG 값)에서 analyze_image 결과에 더한 키. 바탕 커밋의 결과에는 없습니다.
+NEW_RESULT_KEYS = ("sg_rows",)
 
 S600 = 25.4 / 600
 RECIPES = ("종자", "잎", "줄기 단면")
@@ -222,7 +226,7 @@ def fingerprint(res):
     else:                                                                  # separate_objects
         cond = _without(cond, NEW_CONDITION_KEYS)
     known = {"labels", "rows", "counts", "conditions", "warnings", "objects", "excluded", "timings_s"}
-    other = {k: v for k, v in res.items() if k not in known}
+    other = {k: v for k, v in res.items() if k not in known and k not in NEW_RESULT_KEYS}
     return {
         "labels": _sha(res["labels"]),
         "rows": _sha(res.get("rows")),

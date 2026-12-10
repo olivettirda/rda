@@ -59,6 +59,12 @@ SOURCE = [None, "Label", "Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Ma
           "RectL", "RectW", ("RectL", "RectW"), "Perim.", "Circ.", "Solidity", "Round", "X", "Y"]
 # 영상별 요약에서 요약하는 열(무게중심 제외, 결정 P4-3)
 SUMMARY_SOURCES = [s for s in SOURCE[2:16]]
+# SG 3단계(2026-12-10, 사용자 결정 질문 B): 종자 레시피의 결과에는 SmartGrain 논문 정의로 잰 여섯 열이 표 맨 끝
+# (무게중심Y 뒤)에 붙습니다. 위의 18열은 자리·이름·값이 그대로입니다. 값은 analyze_image 의 'sg_rows' 에서 같은 물체
+# 번호의 행을 가져옵니다(SG_SOURCE 는 그 행의 키). 영상별 요약에도 이 여섯의 평균·표준편차가 맨 끝에 붙습니다.
+SG_HEADER_MM = ["길이_SG_mm", "폭_SG_mm", "장폭비_SG", "면적_SG_mm2", "둘레_SG_mm", "원형도_SG"]
+SG_HEADER_PX = ["길이_SG_px", "폭_SG_px", "장폭비_SG", "면적_SG_px2", "둘레_SG_px", "원형도_SG"]
+SG_SOURCE = ["SG_L", "SG_W", "SG_LWR", "SG_AS", "SG_PL", "SG_CS"]
 
 
 def load_tool():
@@ -136,6 +142,7 @@ def read_sheet(path, title):
 
 
 def expected_rows(result, excluded=()):
+    sg = {x["label"]: x for x in result.get("sg_rows") or []}        # SG 3단계: 종자 레시피의 SG 값
     rows = []
     for r in result["rows"]:
         if r["Label"] in excluded:
@@ -146,6 +153,8 @@ def expected_rows(result, excluded=()):
                 vals.append(r[src[0]] / r[src[1]])
             else:
                 vals.append(r[src])
+        if sg:
+            vals += [sg[r["Label"]][k] for k in SG_SOURCE]             # SG 3단계: 맨 끝 여섯 열
         rows.append(vals)
     return rows
 
@@ -195,9 +204,9 @@ def test_시트_이름과_순서(exported, name):
 def test_열_이름(exported):
     rows = read_sheet(path_of(exported, "개체별_결과.xlsx"), "개체별 값")
     print("\n다시 읽은 열 이름: %s" % rows[0])
-    assert rows[0] == HEADER_MM
+    assert rows[0] == HEADER_MM + SG_HEADER_MM                         # SG 3단계: 맨 끝에 SG 여섯 열
     with open(path_of(exported, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
-        assert next(csv.reader(f)) == HEADER_MM
+        assert next(csv.reader(f)) == HEADER_MM + SG_HEADER_MM
 
 
 def test_행_수와_물체_번호(exported, scene):
@@ -267,7 +276,7 @@ def test_서식_판은_머리글_굵게_첫_행_고정_자동_필터(exported):
         assert not any(c.fill.fill_type for r in rows for c in r)
         assert ([[c.value for c in r] for r in rows]
                 == [list(r) for r in plain[ws.title].iter_rows(values_only=True)])
-    assert fmt["개체별 값"].auto_filter.ref == "A1:R39"
+    assert fmt["개체별 값"].auto_filter.ref == "A1:X39"           # SG 3단계: 예전 'A1:R39'(18열)에 SG 여섯 열
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +287,8 @@ def test_영상별_요약은_개수와_평균_표준편차_n_1(exported, scene):
     rows = read_sheet(path_of(exported, "개체별_결과.xlsx"), "영상별 요약")
     header = ["영상 이름", "개수"]
     for name in HEADER_MM[2:16]:
+        header += ["평균_" + name, "표준편차_" + name]
+    for name in SG_HEADER_MM:                                          # SG 3단계: 맨 끝에 SG 여섯 열의 요약
         header += ["평균_" + name, "표준편차_" + name]
     assert rows[0] == header
     assert not any("무게중심" in h for h in rows[0])
@@ -290,6 +301,13 @@ def test_영상별_요약은_개수와_평균_표준편차_n_1(exported, scene):
         mean, sd = statistics.fmean(vals), statistics.stdev(vals)
         assert got[2 + 2 * j] == pytest.approx(mean, rel=1e-15, abs=0)      # V-TQ-03: 1e-14·1e-12 에서 좁힘
         assert got[3 + 2 * j] == pytest.approx(sd, rel=1e-15, abs=0)
+    # SG 3단계: SG 여섯 열(want 행의 자리 17부터. 0부터 셈)의 평균·표준편차는 맨 끝입니다
+    n = len(SUMMARY_SOURCES)
+    for k in range(len(SG_SOURCE)):
+        vals = [r[17 + k] for r in want]
+        assert got[2 + 2 * (n + k)] == pytest.approx(statistics.fmean(vals), rel=1e-15, abs=0)
+        assert got[3 + 2 * (n + k)] == pytest.approx(statistics.stdev(vals), rel=1e-15, abs=0)
+    assert len(got) == 2 + 2 * (n + len(SG_SOURCE))
 
 
 def test_요약은_물체_1개면_표준편차를_비우고_0개면_개수_0(scene, tmp_path):
@@ -351,7 +369,7 @@ def test_분석조건_json(exported, scene):
     assert {"numpy", "opencv", "scipy", "openpyxl", "plantimg"} <= set(d["libraries"])
     assert d["python"]["version"] and d["os"]["platform"]
     assert d["output"]["files"] == exported["out"]["files"]
-    assert [c["name"] for c in d["columns"]] == HEADER_MM
+    assert [c["name"] for c in d["columns"]] == HEADER_MM + SG_HEADER_MM   # SG 3단계: 맨 끝에 SG 여섯 열
     assert d["columns"][2]["imagej"] == "Area" and d["columns"][9]["imagej"] is None
     im = d["images"][0]
     assert im["name"] == "현미 600dpi.png" and im["folder"] == scene["src"]
@@ -419,12 +437,12 @@ def test_축척_없음이면_px_열이고_주의_글은_json_에만(scene, tmp_p
     assert [w["code"] for w in res["warnings"]] == ["no_scale"]
     out = export_results([image_entry(scene["path"], res)], str(tmp_path / "결과"), now=NOW)
     xlsx = os.path.join(out["folder"], "개체별_결과.xlsx")
-    assert read_sheet(xlsx, "개체별 값")[0] == HEADER_PX
+    assert read_sheet(xlsx, "개체별 값")[0] == HEADER_PX + SG_HEADER_PX      # SG 3단계: 맨 끝에 SG 여섯 열
     summary = read_sheet(xlsx, "영상별 요약")[0]
     assert "평균_면적_px2(Area)" in summary and not any("_mm" in h for h in summary)
     with open(os.path.join(out["folder"], "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))
-    assert rows[0] == HEADER_PX
+    assert rows[0] == HEADER_PX + SG_HEADER_PX
     assert [float(v) for v in rows[1][2:]] == expected_rows(res)[0][1:]
     # 주의·경고 글(message·banner·advice)은 엑셀·CSV 어디에도 없고 json 에만 있습니다(V-07).
     texts = [w[k] for w in res["warnings"] for k in ("message", "banner", "advice") if w[k]]
@@ -446,7 +464,8 @@ def test_정의가_타원이면_타원_묶음이_먼저(scene, tmp_path):
     out = export_results([image_entry(scene["path"], scene["split"], (), scene["scale"])], str(tmp_path / "결과"),
                          definition="타원", now=NOW)
     header = read_sheet(os.path.join(out["folder"], "개체별_결과.xlsx"), "개체별 값")[0]
-    assert header == HEADER_MM[:3] + HEADER_MM[6:9] + HEADER_MM[3:6] + HEADER_MM[9:]
+    # SG 3단계: SG 여섯 열은 기본 정의와 상관없이 맨 끝입니다
+    assert header == HEADER_MM[:3] + HEADER_MM[6:9] + HEADER_MM[3:6] + HEADER_MM[9:] + SG_HEADER_MM
     with pytest.raises(ValueError):
         export_results([image_entry(scene["path"], scene["split"])], str(tmp_path / "결과"), definition="최대")
 
@@ -640,5 +659,8 @@ def test_QA_파일_이름_규칙은_Phase3_도구와_같다():
 def test_축척_없음_열_이름_함수():
     assert [c["name"] for c in sheet1_columns("px")] == HEADER_PX
     assert [c["name"] for c in sheet1_columns("mm")] == HEADER_MM
+    # SG 3단계: sg=True(종자 레시피의 결과를 내보낼 때)이면 맨 끝에 SG 여섯 열
+    assert [c["name"] for c in sheet1_columns("px", sg=True)] == HEADER_PX + SG_HEADER_PX
+    assert [c["name"] for c in sheet1_columns("mm", sg=True)] == HEADER_MM + SG_HEADER_MM
     with pytest.raises(ValueError):
         sheet1_columns("cm")

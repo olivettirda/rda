@@ -77,6 +77,11 @@ HEADER_MM = [
 ]
 SOURCE = [None, "Label", "Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Major", "Minor", "AR",
           "RectL", "RectW", ("RectL", "RectW"), "Perim.", "Circ.", "Solidity", "Round", "X", "Y"]
+# SG 3단계(2026-12-10, 사용자 결정 질문 B): 종자 레시피를 내보낸 표에는 SmartGrain 논문 정의로 잰 여섯 열이 맨 끝
+# (무게중심Y 뒤)에 붙습니다. 위 18열은 그대로입니다. 값은 analyze_image 의 'sg_rows' 에서 같은 물체 번호의 행(이 키)입니다.
+# 화면 표(HEAD_MM 등)에는 아직 SG 열이 없습니다(화면 단계에서 넣음).
+SG_HEADER_MM = ["길이_SG_mm", "폭_SG_mm", "장폭비_SG", "면적_SG_mm2", "둘레_SG_mm", "원형도_SG"]
+SG_SOURCE = ["SG_L", "SG_W", "SG_LWR", "SG_AS", "SG_PL", "SG_CS"]
 EXPORT_FILES = ["개체별_결과.xlsx", "개체별_결과_서식.xlsx", "개체별_결과.csv", "분석조건.json"]
 HEAD_MM = ["번호", "면적 mm²", "최대 지름 mm", "최소 지름 mm", "장폭비 Feret", "둘레 mm", "원형도", "충실도", "주의"]
 HEAD_PX = ["번호", "면적 px²", "최대 지름 px", "최소 지름 px", "장폭비 Feret", "둘레 px", "원형도", "충실도", "주의"]
@@ -669,7 +674,7 @@ def test_마_CSV_의_행과_값이_엔진으로_다시_잰_값과_완전히_같�
     assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
     with open(path, encoding="utf-8-sig", newline="") as f:
         table = list(csv.reader(f))
-    assert table[0] == HEADER_MM
+    assert table[0] == HEADER_MM + SG_HEADER_MM                         # SG 3단계: 맨 끝에 SG 여섯 열
     want_rows = [row for row in engine["otsu"]["rows"] if row["Label"] != 11]
     assert len(table) - 1 == len(want_rows) == 35
     assert [int(line[1]) for line in table[1:]] == [row["Label"] for row in want_rows], "뺀 11번이 빠지고 번호는 그대로"
@@ -678,6 +683,12 @@ def test_마_CSV_의_행과_값이_엔진으로_다시_잰_값과_완전히_같�
         for cell, source in zip(line[2:], SOURCE[2:]):
             want = row[source[0]] / row[source[1]] if isinstance(source, tuple) else row[source]
             assert float(cell) == want, (row["Label"], source, cell, want)
+    # SG 3단계: 맨 끝 여섯 칸은 엔진이 같은 물체 번호로 잰 SG 값 그대로입니다
+    sg = {x["label"]: x for x in engine["otsu"]["sg_rows"]}
+    for line, row in zip(table[1:], want_rows):
+        assert len(line) == len(HEADER_MM) + len(SG_HEADER_MM)
+        for cell, key in zip(line[len(HEADER_MM):], SG_SOURCE):
+            assert float(cell) == sg[row["Label"]][key], (row["Label"], key, cell)
 
 
 def test_마_원본_폴더는_바이트와_시각까지_그대로다(run):
@@ -1533,7 +1544,7 @@ def test_막힌_내보내기는_사진을_목록에서_빼면_풀린다(run, eng
     assert os.path.dirname(folder) == run["results_finish"]
     with open(os.path.join(folder, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
         table = list(csv.reader(f))
-    assert table[0] == HEADER_MM and len(table) - 1 == n
+    assert table[0] == HEADER_MM + SG_HEADER_MM and len(table) - 1 == n      # SG 3단계: 맨 끝에 SG 여섯 열
     assert set(line[0] for line in table[1:]) == {"현미 600dpi.png", "세 원 600dpi.png"}, "뺀 사진은 나가지 않습니다"
     # 막힌 내보내기와 실패한 이어 내보내기는 결과 폴더를 만들지 않았습니다: 분석 중 Ctrl+S 의 폴더와 이 폴더, 둘뿐입니다
     assert sorted(os.listdir(run["results_finish"])) == sorted(
