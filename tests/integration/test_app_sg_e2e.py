@@ -72,6 +72,13 @@ SG_NOTE_SHORT = "SG: ImageJ 정의와 값이 다른 것이 정상입니다."    
 THIN_BAD = "까락·지경 제거 세기 값이 맞지 않습니다. 0부터 15까지의 정수를 넣어 주십시오."
 EXPORT_QA = "QA 그림에 SG 길이·폭 선을 넣었습니다."
 DASH = "–"
+# 보내지 않은 설정을 기다리는 표시의 글(Phase 4 마무리 검증 R1-01·R2-02 에서 정한 글. tests/integration/test_app_e2e.py 가
+# 같은 글을 봅니다). RC2-01 에서는 글을 바꾸지 않았습니다
+MANUAL_ENTER = "Enter를 누르면 이 값으로 다시 분석합니다."
+TABLE_STALE = "다시 분석 필요 · 물체 "
+FILE_STALE_WORDS = "지금 보는 사진, 다시 분석 필요"
+FILE_DONE_WORDS = "지금 보는 사진, 분석함"
+EXPORT_UNSENT = "오류 아직 분석하지 않은 설정이 있어 내보내지 않았습니다. 분석을 누른 뒤 다시 내보내 주십시오."
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +194,12 @@ def test_SG_흐름은_90초_안에_끝난다(run):
     넘는 60초를 상한으로 두었습니다. 재수정 2차(RC-01)에서 축척을 바꾸는 단계 다섯(다시 분석이 아홉 번 더 돎)을 더하자
     혼자 30.9초, CPU 하나 + 바쁜 일 둘이면 58.5초가 되어 60초에 바짝 붙었습니다. 그래서 바쁜 때의 약 1.5배이자 혼자일 때의
     약 2.9배인 90초로 올립니다. 이 시험은 흐름이 몇 배씩 느려지는 것(멈춤, 기다림 누락)을 잡으려는 것이지 빠르기를
-    재려는 것이 아닙니다. 잰 값은 docs/PHASE4_PLAN.md 23.7·23.11 에 적었습니다."""
+    재려는 것이 아닙니다. 잰 값은 docs/PHASE4_PLAN.md 23.7·23.11 에 적었습니다.
+
+    RC2-01(2026-12-10)에서 축척 단계 셋을 더한 뒤 다시 쟀습니다. 혼자 32.6~33.4초(세 번), CPU 하나 + 바쁜 반복 둘이면
+    56.8~60.0초(일곱 번)였고, 같은 부하에서 단계를 더하기 전 흐름은 52.3·53.3초(두 번)였습니다. 90초는 가장 느린 60.0초의
+    1.5배로 같은 기준(바쁜 때의 약 1.5배) 안이어서 상한을 그대로 둡니다. 여유가 그만큼 줄었으므로 단계를 더 넣을 때는
+    다시 재야 합니다. 잰 값은 docs/PHASE4_PLAN.md 23.12 에 적었습니다."""
     step(run, "dpr2_feret")
     assert run["report"]["seconds"] < 90, run["report"]["seconds"]
 
@@ -656,8 +668,96 @@ def test_축척을_바꿔_다시_분석하는_동안_고른_수동_값은_남는
     assert s["api"]["scale"]["dpi"] == 600
 
 
+def waiting(look, unsent=None):
+    """[수동 값]만 골라 두고 값을 기다리는 표시가 맞는지 봅니다(waitingLook 이 읽은 것). 채워 둔 값은 숫자로 돌려줍니다.
+    unsent 는 내보내기를 막은 글의 기대값입니다(None 이면 보지 않음. 앞 단계에서 눌러 남은 글이 있을 수 있습니다)."""
+    assert look["method"] == "manual" and look["manualHidden"] is False, look
+    assert look["manualPending"] == MANUAL_ENTER, look
+    assert look["primary"] == ["analyze-button"], "주 버튼은 [분석]입니다"
+    assert look["tableDimmed"] is True and look["tableCount"].startswith(TABLE_STALE), look
+    assert look["fileShown"] == "stale" and look["fileWords"] == FILE_STALE_WORDS, look
+    if unsent is not None:
+        assert look["unsent"] == unsent, look
+    return float(look["manualValue"])
+
+
+def same_waiting(before, after):
+    """축척을 바꾸기 전과 뒤의 기다리는 표시가 같은지. 표 위의 글은 물체 수가 축척에 따라 달라질 수 있어(최소 면적의 px
+    문턱이 바뀜) '다시 분석 필요 · 물체 '까지만 견줍니다(waiting 이 봄)."""
+    keys = [k for k in before if k != "tableCount"]
+    assert {k: after[k] for k in keys} == {k: before[k] for k in keys}
+
+
+def test_수동_값만_골라_둔_채_축척을_바꿔도_고름이_남고_기다리는_표시가_그대로다(run):
+    """[수동 값]만 골라 두고(값은 아직 정하지 않음) dpi 를 바꿉니다. 축척 작업이 끝나도 그 고름은 아직 보내지 않은 변경이므로
+    남아야 하고, 사용자가 보는 것(단추, 수동 값 칸과 채워 둔 값, 칸 아래 글, 주 버튼 [분석], 흐린 표, 목록의 ↻)이 축척을
+    바꾸기 전과 같아야 합니다(RC2-01). 고치기 전에는 축척 작업이 끝날 때 말없이 'Otsu'로 돌아갔습니다. 같은 고름을 작업이
+    도는 동안 하면 남았으므로(scale_manual), Enter 를 누르기 앞에 골랐는지 뒤에 골랐는지에 따라 결과가 갈렸습니다.
+    그 상태에서 내보내기를 누르면 보내지 않은 설정 때문에 막힙니다(요청을 보내지 않음)."""
+    s = step(run, "scale_pick_before")
+    race = s["race"]
+    assert race["put"]["job"] is True
+    draft = waiting(race["before"], unsent=[])
+    assert waiting(race["after"], unsent=[]) == draft, "채워 둔 값도 그대로입니다(임계값은 축척과 상관없습니다)"
+    same_waiting(race["before"], race["after"])
+    assert race["bodies"] == [], "값을 정할 때까지 다시 분석하지 않습니다"
+    assert s["api"]["scale"]["dpi"] == 300
+    assert s["api"]["settings"]["method"] == "otsu", "고른 [수동 값]은 아직 서버에 보내지 않았습니다"
+    assert waiting(race["exportTried"], unsent=[EXPORT_UNSENT]) == draft
+    assert race["exports"] == 0, "막힌 내보내기는 요청을 보내지 않습니다"
+
+
+def test_수동_값만_골라_둔_채_다른_창이_넣은_축척_작업을_찾아_따라가도_고름이_남는다(run):
+    """화면이 보내지 않은 작업을 사진 정보에서 찾아 따라가는 길(refreshCurrent 의 pending_job)도 같은 규칙입니다(RC2-01).
+    흐름 도구가 화면에서 dpi 600 을 넣고, 그 작업이 끝났음을 화면이 알기 전에 다른 창이 하듯 서버에 바로 dpi 450 을 넣습니다.
+    화면은 그 작업을 실제로 물어야 하고(followed), 끝난 뒤에도 [수동 값] 고름과 기다리는 표시가 그대로여야 합니다.
+    고치기 전에는 찾은 작업을 따라가기 시작할 때의 번호를 주어, 그 앞에 고른 [수동 값]이 작업이 끝날 때 지워졌습니다."""
+    s = step(run, "scale_pick_other_window")
+    race = s["race"]
+    assert race["put"]["job"] is True
+    assert race["other"]["status"] == 200 and race["other"]["job"] is True, race["other"]
+    assert isinstance(race["injected"], bool)
+    assert race["followed"] >= 1, "화면이 다른 창의 작업을 찾아 따라가지 않았습니다(이 시험이 보려는 길이 아님)"
+    draft = waiting(race["before"])
+    assert waiting(race["after"]) == draft
+    same_waiting(race["before"], race["after"])
+    assert race["bodies"] == [], race["bodies"]
+    assert s["api"]["scale"]["dpi"] == 450, "마지막에 넣은 것은 다른 창의 값입니다"
+    assert s["api"]["settings"]["method"] == "otsu"
+
+
+def test_이미_보낸_변경은_축척_작업이_끝나면_지워져_기다리는_표시가_남지_않는다(run):
+    """세기 2 + Enter 로 분석을 보낸 바로 뒤(화면은 그 분석이 끝났는지 모름) dpi 를 바꿉니다. 보낸 설정은 서버가 이미 받았으므로
+    축척 작업이 끝나면 화면의 보낼 설정에서 지워져야 합니다(RC2-01 의 다른 쪽. '보내지 않은 변경만 남긴다'). 지워지지 않으면
+    서버가 그 값으로 다 분석했는데도 표가 '다시 분석 필요'로 흐리고 주 버튼이 [분석]이며 내보내기가 막힙니다.
+    골라 둔 [수동 값]은 다른 설정을 바꿀 때 칸에 채워 둔 값과 함께 보냅니다(Phase 4 마무리 검증 R1-01). 분석 요청은 그
+    하나뿐이어야 합니다(축척 작업 뒤에 설정을 또 보내지 않음).
+    rebased 는 보낸 분석이 축척 요청보다 먼저 서버에서 끝나, 흐름 도구가 축척 요청의 판 번호를 서버 값으로 바꿔 다시
+    보냈는지입니다(보통은 False. 어느 쪽이든 화면이 가는 길과 아래 기대값은 같습니다)."""
+    s = step(run, "scale_sent_before")
+    race = s["race"]
+    draft = waiting(race["before"])
+    assert race["sent"]["job"] is True and race["put"]["job"] is True
+    assert isinstance(race["rebased"], bool)
+    assert len(race["bodies"]) == 1, race["bodies"]
+    body = race["bodies"][0]
+    assert body.get("settings") == {"thin_iterations": 2} and body.get("method") == "manual" and body.get("value") == draft, body
+    after = race["after"]
+    assert after["tableDimmed"] is False and not after["tableCount"].startswith("다시 분석 필요"), after
+    assert after["primary"] == ["export-button"], "주 버튼은 [내보내기]로 돌아옵니다"
+    assert after["fileShown"] == "analyzed" and after["fileWords"] == FILE_DONE_WORDS, after
+    assert after["unsent"] == [], "분석을 보내면 내보내기를 막았던 글도 지웁니다"
+    assert after["method"] == "manual" and after["manualHidden"] is False and after["manualPending"] == ""
+    assert float(after["manualValue"]) == draft
+    assert race["field"] == "2"
+    api = s["api"]
+    assert api["settings"]["method"] == "manual" and api["settings"]["value"] == draft
+    assert api["settings"]["given"]["thin_iterations"] == 2 and api["thin"]["iterations"] == 2
+    assert api["scale"]["dpi"] == 300
+
+
 def test_축척을_되돌린_뒤의_SG_표는_처음과_같다(run, engine):
-    """축척 단계 넷과 [기본값 쓰기], [파일의 해상도] 뒤에는 처음(파일의 600 dpi, 기본 설정)의 SG 값과 같습니다."""
+    """축척 단계 일곱과 [기본값 쓰기], [파일의 해상도] 뒤에는 처음(파일의 600 dpi, 기본 설정)의 SG 값과 같습니다."""
     s = step(run, "scale_restored")
     assert s["api"]["settings"]["given"] == {}
     assert s["api"]["scale"]["from"] == "file" and s["api"]["scale"]["mm_per_px"] == engine["mm"]

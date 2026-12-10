@@ -179,6 +179,9 @@
     // 설정을 바꿀 때마다 1씩 올려 그 overlay 의 gen 에 적는 번호. 분석 요청을 보낸 뒤 설정이 또 바뀌었는지 보려고 씁니다
     // (SG 화면 재수정 V-FUNC-01: 분석이 끝날 때 보내지 않은 새 값까지 지우던 것)
     overlayGen: 0,
+    // 사진 번호 → 서버가 마지막으로 받은 분석 요청에 실려 있던 overlay 의 번호(startAnalysis 가 적음). 화면이 설정을 싣지
+    // 않은 작업(축척 바꾸기, 새로 고침 뒤 찾은 작업)이 끝날 때 '이미 보낸 변경'과 '아직 보내지 않은 변경'을 가릅니다(RC2-01)
+    sentGen: new Map(),
     pendingScale: new Map(),  // 사진 번호 → 다시 분석이 끝나면 쓰일 축척
     analysisJobs: new Map(),  // 사진 번호 → 따라가고 있는 분석 작업 번호
     requestWarnings: new Map(),  // 사진 번호 → 분석 요청의 답에 온 주의(남은 메모리 등)
@@ -1107,6 +1110,7 @@
     const wasCurrent = id === state.currentId;
     // 화면이 그 사진에 대해 간직하던 것(보내지 않은 설정, 알림, [다시 읽기])을 지웁니다.
     state.overlay.delete(id);
+    state.sentGen.delete(id);
     state.pendingScale.delete(id);
     state.requestWarnings.delete(id);
     state.notes = state.notes.filter((item) => item.imageId !== id);
@@ -1461,8 +1465,9 @@
       return;
     }
     if (info.pending_job && state.analysisJobs.get(id) !== info.pending_job) {
-      // 화면이 보내지 않은 작업이라 설정을 싣지 않았습니다. 지금 번호를 주어, 이 뒤에 바뀐 설정은 남깁니다(RC-01)
-      trackAnalysis(id, info.pending_job, overlayGenOf(id));
+      // 화면이 보내지 않은 작업이라 설정을 싣지 않았습니다. 마지막으로 보낸 번호를 주어, 이미 보낸 변경만 작업이 끝날 때
+      // 지우고 아직 보내지 않은 변경(작업 앞에 생겼든 도는 동안 생겼든)은 남깁니다(RC-01, RC2-01)
+      trackAnalysis(id, info.pending_job, sentGenOf(id));
     }
     if (info.analyzed) {
       await loadResult(0);
@@ -2680,9 +2685,6 @@
     setScaleError(null);
     busyBegin('scale');
     let answer = null;
-    // 이 요청을 보내는 때의 overlay 번호. 서버가 넣은 다시 분석 작업이 끝날 때, 이 뒤에 바뀐 설정(작업이 도는 동안 세기
-    // 칸에 친 값 등)은 지우지 않고 남겨 이어지는 다시 분석이 보내게 합니다(SG 화면 재수정 2차 RC-01)
-    const sentGen = overlayGenOf(id);
     try {
       answer = await request('PUT', '/api/images/' + encodeURIComponent(id) + '/scale',
         Object.assign({base_version: state.version}, body));
@@ -2702,7 +2704,11 @@
       // thin: 새 축척으로 본 까락·지경 제거의 지우는 폭(엔진 값, SG 화면 단계 B 에서 더함)
       state.pendingScale.set(id, {scale: answer.scale, warnings: answer.warnings || [], min_area: answer.min_area,
                                   thin: answer.thin || null});
-      trackAnalysis(id, answer.job_id, sentGen);
+      // 축척 요청은 설정을 싣지 않습니다. 서버가 넣은 다시 분석 작업이 끝날 때, 그 앞에 분석 요청으로 이미 보낸 변경만
+      // 지우고(마지막으로 보낸 번호와 같은 overlay), 아직 보내지 않은 변경은 남깁니다: 작업이 도는 동안 세기 칸에 친 값
+      // (SG 화면 재수정 2차 RC-01)도, 축척을 바꾸기 앞에 [수동 값]만 골라 둔 것도 같습니다(RC2-01. 예전에는 요청을 보내는
+      // 때의 overlay 번호를 주어, 앞에 고른 [수동 값]은 작업이 끝날 때 말없이 지워지고 도는 동안 고른 것만 남았습니다)
+      trackAnalysis(id, answer.job_id, sentGenOf(id));
       renderAll();
     } else {
       state.pendingScale.delete(id);
@@ -3185,11 +3191,20 @@
     overlay.gen = state.overlayGen;
   }
 
-  /** 그 사진의 보낼 설정(overlay)의 지금 번호(없으면 0). 분석 작업을 따라가기 시작할 때 trackAnalysis 에 줍니다. 작업이
-      끝났을 때 overlay 의 번호가 이와 같으면 그 작업으로 끝난 변경으로 보고 지우고, 다르면(그 뒤에 바뀜) 남깁니다. */
+  /** 그 사진의 보낼 설정(overlay)의 지금 번호(없으면 0). startAnalysis 가 분석 요청에 실은 번호로 trackAnalysis 에 줍니다.
+      작업이 끝났을 때 overlay 의 번호가 이와 같으면 그 작업으로 끝난 변경으로 보고 지우고, 다르면(그 뒤에 바뀜) 남깁니다. */
   function overlayGenOf(id) {
     const overlay = state.overlay.get(id);
     return overlay && overlay.gen ? overlay.gen : 0;
+  }
+
+  /** 그 사진에서 서버가 마지막으로 받은 분석 요청에 실려 있던 overlay 의 번호(보낸 적이 없으면 0). 화면이 설정을 싣지 않은
+      작업(축척 바꾸기, 새로 고침 뒤 찾은 작업)을 따라가기 시작할 때 trackAnalysis 에 줍니다. 번호는 바꿀 때마다 새로 매겨
+      (touchOverlay) 사진끼리도 겹치지 않으므로, overlay 의 번호가 이것과 같으면 '이미 보낸 변경', 다르면 '아직 보내지 않은
+      변경'입니다. 보낸 변경은 그 작업이 끝날 때 지우고, 보내지 않은 변경은 축척을 바꾸기 앞에 생겼든 작업이 도는 동안
+      생겼든 남깁니다(RC2-01). */
+  function sentGenOf(id) {
+    return state.sentGen.get(id) || 0;
   }
 
   /** 그 사진의 숫자 칸 변경이 0.5초를 기다리는 중인지(아직 보내지 않음). 기다리는 동안 다른 분석 작업(축척 바꾸기 등)이
@@ -3280,6 +3295,9 @@
       state.version = Math.max(state.version, answer.version);
     }
     state.requestWarnings.set(id, answer.warnings || []);
+    // 서버가 받은 요청에 실은 번호를 적어 둡니다(판 번호 충돌로 다시 보냈으면 받아들여진 둘째 요청의 번호). 받지 않은 요청의
+    // 번호는 적지 않습니다. 축척 바꾸기처럼 설정을 싣지 않은 작업이 끝날 때 이 번호의 overlay 만 지웁니다(sentGenOf, RC2-01)
+    state.sentGen.set(id, sentGen);
     trackAnalysis(id, answer.job_id, sentGen);
     renderAll();
   }
@@ -3303,11 +3321,14 @@
       번호입니다(startAnalysis 가 줌. 없으면 0). 끝났을 때 overlay 가 그 뒤에 또 바뀌었으면(분석이 도는 동안 숫자 칸에 새
       값을 쳐서 0.5초를 기다리는 중 등) 그 overlay 를 남겨, 기다리던 다시 분석이 새 값을 보내게 합니다. 예전에는 조건 없이
       지워서, 분석이 0.5초 안에 끝나면 새 값이 말없이 버려지고 설정 없는 분석이 한 번 더 나갔습니다(검증 V-FUNC-01).
-      화면이 설정을 싣지 않은 작업(축척 바꾸기, 새로 고침 뒤 찾은 작업)도 따라가기 시작할 때의 번호(overlayGenOf)를
-      받습니다. 그때 있던 변경은 예전처럼 작업이 끝나면 지우고, 그 뒤에 바뀐 값은 남깁니다. 숫자 칸 변경이 아직 0.5초를
-      기다리는 중이면(numberWaiting) 번호가 같아도 남깁니다. 예전에는 이 두 곳이 번호 없이 불러 조건 없이 지웠고, 축척을
-      바꾼 뒤 세기 칸에 친 값이 같은 꼴로 버려졌습니다(SG 화면 재수정 2차 RC-01). sentGen 이 없으면(undefined) 예전처럼
-      지웁니다. */
+      화면이 설정을 싣지 않은 작업(축척 바꾸기, 새로 고침 뒤 찾은 작업)은 그 사진에서 마지막으로 보낸 번호(sentGenOf)를
+      받습니다. 이미 보낸 변경(그 번호의 overlay)은 작업이 끝나면 지우고, 아직 보내지 않은 변경은 작업 앞에 생겼든 도는
+      동안 생겼든 남깁니다(RC2-01. 재수정 2차 RC-01 에서는 따라가기 시작할 때의 overlay 번호를 받아, 그 앞에 [수동 값]만
+      골라 둔 것은 지우고 도는 동안 고른 것은 남겨 앞뒤가 맞지 않았습니다). 숫자 칸 변경이 아직 0.5초를 기다리는 중이면
+      (numberWaiting) 번호가 같아도 남깁니다. 기다리는 변경은 늘 보낸 번호보다 새 번호라서 지금은 번호만 견주어도 결과가
+      같지만, 보내지 않은 값을 지우지 않는다는 뜻을 한 번 더 지키려고 남겨 둡니다. 예전에는 이 두 곳이 번호 없이 불러 조건
+      없이 지웠고, 축척을 바꾼 뒤 세기 칸에 친 값이 같은 꼴로 버려졌습니다(SG 화면 재수정 2차 RC-01). sentGen 이
+      없으면(undefined) 예전처럼 지웁니다. */
   async function trackAnalysis(id, jobId, sentGen) {
     state.analysisJobs.set(id, jobId);
     updateTableChrome();

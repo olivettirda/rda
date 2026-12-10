@@ -204,19 +204,49 @@ def _call_args(text, start):
     raise AssertionError("괄호가 닫히지 않았습니다")
 
 
-def test_every_tracked_analysis_gets_the_overlay_number(js):
+def _function_code(js_text, name):
+    """app.js 에서 '  function <name>(' 이나 '  async function <name>(' 로 시작하는 함수 하나(두 칸 들여 쓴 닫는 괄호까지)의
+    코드. 주석과 문자열은 뺍니다."""
+    match = re.search(r"\n  (?:async )?function %s\(" % re.escape(name), js_text)
+    assert match, name
+    end = js_text.index("\n  }\n", match.start() + 1) + len("\n  }\n")
+    return js_tokens(js_text[match.start() + 1:end])[2]
+
+
+def _track_calls(code):
+    """코드에서 trackAnalysis 를 부르는 곳마다의 인자 목록(함수 정의는 뺌)."""
+    return [_call_args(code, m.end() - 1) for m in re.finditer(r"(?<![\w.])trackAnalysis\s*\(", code)
+            if not code[max(0, m.start() - 9):m.start()].endswith("function ")]
+
+
+def test_every_tracked_analysis_gets_the_overlay_number(js, js_text):
     """분석 작업을 따라가는 곳은 모두 보낼 설정(overlay)의 번호를 줍니다(SG 화면 재수정 2차 RC-01).
 
     번호 없이 부르면 작업이 끝날 때 보낼 설정을 조건 없이 지워, 그 작업이 도는 동안 넣은 값이 말없이 버려졌습니다(축척
-    바꾸기와 새로 고침 뒤 찾은 작업). 축척 바꾸기는 흐름 시험(test_app_sg_e2e.py 의 test_축척을_…)이 실제로 보고, 새로 고침
-    뒤 찾은 작업은 흐름으로 만들기 어려워 여기서 부르는 꼴만 봅니다."""
-    code = js["code"]
-    calls = [m.end() - 1 for m in re.finditer(r"(?<![\w.])trackAnalysis\s*\(", code)
-             if not code[max(0, m.start() - 9):m.start()].endswith("function ")]
-    assert len(calls) >= 3, "startAnalysis, putScale, refreshCurrent 세 곳이 있어야 합니다"
-    for at in calls:
-        args = _call_args(code, at)
-        assert len(args) == 3, (code[at - 40:at + 80], args)
+    바꾸기와 새로 고침 뒤 찾은 작업).
+
+    RC2-01(2026-12-10)부터는 어떤 번호를 주는지도 봅니다. 분석 요청(startAnalysis)은 그 요청에 실은 번호를 주고, 서버가
+    요청을 받으면 그 번호를 사진마다 적어 둡니다(state.sentGen). 화면이 설정을 싣지 않은 작업(putScale 의 축척 바꾸기,
+    refreshCurrent 가 찾은 작업)은 그 사진에서 마지막으로 보낸 번호(sentGenOf)를 줍니다. 예전처럼 따라가기 시작할 때의
+    overlay 번호(overlayGenOf)를 주면 그 앞에 [수동 값]만 골라 둔 것이 작업이 끝날 때 지워지고, 0 을 주면 이미 보낸 변경이
+    지워지지 않습니다. 세 곳의 동작은 흐름 시험(test_app_sg_e2e.py 의 scale_pick_before·scale_pick_other_window·
+    scale_sent_before 단계)이 실제 화면에서 봅니다. 여기서는 부르는 꼴이 그 규칙에서 벗어나지 않았는지 봅니다."""
+    calls = _track_calls(js["code"])
+    assert len(calls) == 3, "startAnalysis, putScale, refreshCurrent 세 곳입니다. 늘리면 어떤 번호를 줄지 여기에 적어 주십시오"
+    for args in calls:
+        assert len(args) == 3, args
+    third = {}
+    for name in ("startAnalysis", "putScale", "refreshCurrent"):
+        found = _track_calls(_function_code(js_text, name))
+        assert len(found) == 1, (name, found)
+        third[name] = re.sub(r"\s+", "", found[0][2])
+    assert third == {"startAnalysis": "sentGen", "putScale": "sentGenOf(id)", "refreshCurrent": "sentGenOf(id)"}
+    # 요청이 받아들여진 뒤(따라가기 바로 앞)에 그 요청의 번호를 적습니다. 받지 않은 요청의 번호는 적지 않습니다
+    start = re.sub(r"\s+", " ", _function_code(js_text, "startAnalysis"))
+    assert re.search(r"state\.sentGen\.set\(id, sentGen\); trackAnalysis\(id, answer\.job_id, sentGen\);", start)
+    assert len(re.findall(r"state\.sentGen\.set\(", re.sub(r"\s+", " ", js["code"]))) == 1, "번호를 적는 곳은 startAnalysis 하나입니다"
+    # 목록에서 뺀 사진의 기록은 보낼 설정과 함께 지웁니다
+    assert re.search(r"state\.sentGen\.delete\(id\)", _function_code(js_text, "removeImage"))
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +388,38 @@ out.help.served5 = thinHelpText(5);
         assert got["help"]["mm%d" % n] == "폭 %.2f mm(%d px)보다 가는 부분을 지웁니다." % (width * mm, width)
     assert got["help"]["served4"] == "폭 0.50 mm(9 px)보다 가는 부분을 지웁니다."
     assert got["help"]["served5"] == "폭 %.2f mm(11 px)보다 가는 부분을 지웁니다." % (11 * mm)
+
+
+def test_sent_number_is_kept_per_image_and_never_matches_an_unsent_change(tmp_path, js_text):
+    """마지막으로 보낸 번호(sentGenOf)는 사진마다 따로 적히고, 번호는 바꿀 때마다 새로 매겨(touchOverlay) 사진끼리도 겹치지
+    않습니다. 그래서 보내지 않은 변경의 번호는 어느 사진의 보낸 번호와도 같을 수 없고(RC2-01: 축척 작업이 끝날 때 지우지
+    않음), 보낸 변경의 번호는 그 사진의 보낸 번호와 같습니다(지움). 보낸 뒤 또 바꾸면 달라집니다(남김)."""
+    _need_node()
+    stubs = """
+const state = {overlay: new Map(), overlayGen: 0, sentGen: new Map()};
+function change(id) {
+  const overlay = state.overlay.get(id) || {settings: {}};
+  touchOverlay(overlay);
+  state.overlay.set(id, overlay);
+}
+"""
+    body = "\n".join(js_function(js_text, n) for n in ("touchOverlay", "overlayGenOf", "sentGenOf"))
+    run = """
+out = {};
+const pair = (id) => [overlayGenOf(id), sentGenOf(id)];
+out.none = pair('p0');
+change('p1');
+state.sentGen.set('p1', overlayGenOf('p1'));      // p1: 바꾸고 보냄
+change('p2');                                     // p2: 바꾸기만 함
+out.sent = pair('p1');
+out.unsent = pair('p2');
+change('p1');                                     // p1: 보낸 뒤 또 바꿈
+out.changedAfter = pair('p1');
+state.overlay.delete('p1');
+out.cleared = pair('p1');
+"""
+    got = run_node(tmp_path, stubs + body + run, {})
+    assert got == {"none": [0, 0], "sent": [1, 1], "unsent": [2, 0], "changedAfter": [3, 1], "cleared": [0, 1]}
 
 
 def test_number_waiting_belongs_to_one_image(tmp_path, js_text):
