@@ -55,6 +55,8 @@ _ALL_SG_NAMES = set(SG_NAMES["mm"]) | set(SG_NAMES["px"])
 # SG 3단계에서 분석조건.json 에 더한 키
 NEW_JSON_IMAGE_KEYS = ("thin_removed_px", "thin_removed_pieces", "sg_measured")
 NEW_JSON_OUTPUT_KEYS = ("sg_columns",)
+# SG 재수정(2026-12-10)에서 분석조건.json 맨 위에 더한 키(SG 열 요약 계산 글. SG 열이 없으면 null)
+NEW_JSON_TOP_KEYS = ("summary_sg",)
 # 실행·PC 마다 달라 지문에 넣지 않는 것
 # (내보낸 시각은 NOW 로 고정하지만 이 PC 의 시간대가 붙으므로 PC 마다 다릅니다)
 VOLATILE_TOP_KEYS = ("python", "os", "libraries", "program", "exported_at")
@@ -244,7 +246,8 @@ def old_columns(header, rows, is_new):
 
 def strip_json(d):
     """분석조건.json 에서 새 키와 실행마다 다른 것을 뺀 사본."""
-    out = {k: v for k, v in d.items() if k not in VOLATILE_TOP_KEYS and k != "column_order"}
+    out = {k: v for k, v in d.items() if k not in VOLATILE_TOP_KEYS and k != "column_order"
+           and k not in NEW_JSON_TOP_KEYS}
     out["output"] = {k: v for k, v in d["output"].items() if k not in NEW_JSON_OUTPUT_KEYS}
     out["columns"] = [c for c in d["columns"] if c["name"] not in _ALL_SG_NAMES]
     out["summary_columns"] = [n for n in d["summary_columns"] if not _is_sg_summary(n)]

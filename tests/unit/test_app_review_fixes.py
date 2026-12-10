@@ -877,3 +877,65 @@ def test_SEC_06_끌어다_놓은_파일은_열지_않는다고_알리고_띄운�
     assert launcher.TEXT_DROPPED in out and launcher.TEXT_DROPPED_ADVICE in out
     assert out.index(launcher.TEXT_DROPPED) < out.index("PLANTIMG_URL")
     assert launcher.TEXT_STOPPED in out
+
+
+# ---------------------------------------------------------------------------
+# Q-03(SG 재수정, 2026-12-10)과 SG 화면 단계: 까락·지경 제거 두 설정은 화면 API 가 함께 받습니다
+# ---------------------------------------------------------------------------
+# Q-03 의 지적은 화면 서버가 두 키를 서로 다르게 다룬 것이었습니다(thin_iterations 는 받고, thin_kernel 은 엉뚱한 글로
+# 거절). SG 재수정은 '화면 단계 전까지' 두 키를 함께 거절하게 했고, 같은 날 SG 화면 단계 A 가 두 키를 화면 설정으로
+# 넣었습니다(값의 규칙은 tests/unit/test_app_sg_api.py). 두 갈래를 합치며(2026-12-10) 화면 단계의 규칙을 남겼으므로,
+# 거절을 보던 시험을 '두 키를 같은 규칙으로 함께 받는다'를 보는 시험으로 바꿨습니다(매개변수 여섯 개는 그대로).
+
+# 엔진 SETTING_KEYS 와 같은 일곱 이름. 이 시험 안에 따로 적었습니다.
+SCREEN_KEYS = ["split", "fill", "exclude_edges", "min_area_px", "min_area_mm2", "thin_iterations", "thin_kernel"]
+
+
+@pytest.mark.parametrize("settings", [
+    {"thin_iterations": 4},
+    {"thin_iterations": 0},
+    {"thin_kernel": "rect"},
+    {"thin_kernel": "disk"},
+    {"thin_iterations": 4, "thin_kernel": "rect"},
+    {"split": True, "thin_kernel": "disk"},
+])
+def test_Q_03_까락_지경_제거_두_키는_화면_API_가_함께_받는다(api, scene, settings):
+    state = api.get("/api/state").get_json()
+    assert state["recipe"]["setting_keys"] == SCREEN_KEYS
+    assert not hasattr(S, "SCREEN_SETTING_KEYS") and not hasattr(S, "THIN_SETTING_KEYS")   # 거절 목록은 남지 않았습니다
+    (pid,) = api.open(scene["path"])
+    api.analyze(pid, settings=settings)                 # 400 이면 여기서 실패합니다
+    got = api.result(pid)["settings"]
+    assert got["given"] == settings
+    for key, value in settings.items():
+        assert got["resolved"][key] == value
+    # 보내지 않은 쪽은 엔진 기본값입니다(세기 0, 원형)
+    if "thin_iterations" not in settings:
+        assert got["resolved"]["thin_iterations"] == 0
+    if "thin_kernel" not in settings:
+        assert got["resolved"]["thin_kernel"] == "disk"
+
+
+def test_Q_03_레시피_파일의_까락_설정은_화면_분석에도_쓰인다(tmp_path, scene):
+    """레시피의 settings 에 적은 까락·지경 제거는 엔진이 그대로 쓰고, 화면에서 보낸 설정은 그 위에 덮어씁니다."""
+    from plantimg.recipes import load_recipe
+
+    recipe = load_recipe()
+    recipe["settings"] = {"thin_iterations": 2, "thin_kernel": "rect"}
+    session = Session(recipe=recipe, results_dir=str(tmp_path / "결과 (시험)"),
+                      app_info={"program": "plantimg", "version": "시험"}, memory_probe=lambda: None)
+    client = Api(create_app(token=TOKEN, cookie=COOKIE, port=PORT, session=session, dialog_platform="linux",
+                            run_id="시험"))
+    try:
+        assert client.get("/api/state").get_json()["recipe"]["setting_keys"] == SCREEN_KEYS
+        (pid,) = client.open(scene["path"])
+        client.analyze(pid)
+        res = client.result(pid)
+        assert res["settings"]["given"] == {"thin_iterations": 2, "thin_kernel": "rect"}
+        assert res["settings"]["resolved"]["thin_iterations"] == 2
+        assert res["settings"]["resolved"]["thin_kernel"] == "rect"
+        # reset_settings 도 레시피 설정(까락 포함)에서 시작합니다
+        client.analyze(pid, reset_settings=True, settings={"split": True})
+        assert client.result(pid)["settings"]["given"] == {"thin_iterations": 2, "thin_kernel": "rect", "split": True}
+    finally:
+        client.session.close()

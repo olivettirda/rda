@@ -12,6 +12,7 @@
 
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -127,6 +128,115 @@ function startServer(python, resultsDir, extraEnv, port) {
       }
     });
   });
+}
+
+// TCP 소켓 상태(/proc/net/tcp 의 st 칸)
+const TCP_STATES = {
+  '01': 'ESTABLISHED', '02': 'SYN_SENT', '03': 'SYN_RECV', '04': 'FIN_WAIT1', '05': 'FIN_WAIT2', '06': 'TIME_WAIT',
+  '07': 'CLOSE', '08': 'CLOSE_WAIT', '09': 'LAST_ACK', '0A': 'LISTEN', '0B': 'CLOSING',
+};
+
+/** 그 포트를 쓰는 TCP 소켓(Linux 의 /proc/net/tcp·tcp6 에서 읽음. 그 밖의 운영체제와 읽지 못하면 null).
+    포트를 누가 쥐었는지 알리려는 기록입니다(같은 주소에 다시 띄우지 못했을 때, 검증 R-01).
+    돌려주는 값: [{local, remote, state, inode, pids}] — pids 는 /proc/<pid>/fd 에서 그 소켓을 찾은 프로세스 번호. */
+function portHolders(port) {
+  if (process.platform !== 'linux') {
+    return null;
+  }
+  const hexPort = ('0000' + Number(port).toString(16).toUpperCase()).slice(-4);
+  const found = [];
+  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (e) {
+      continue;
+    }
+    for (const line of text.split('\n').slice(1)) {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length < 10 || !cols[1].endsWith(':' + hexPort)) {
+        continue;
+      }
+      found.push({ local: cols[1], remote: cols[2], state: TCP_STATES[cols[3]] || cols[3], inode: cols[9], pids: [] });
+    }
+  }
+  const wanted = new Map(found.filter((s) => s.inode !== '0').map((s) => ['socket:[' + s.inode + ']', s]));
+  if (wanted.size) {
+    let pids = [];
+    try {
+      pids = fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name));
+    } catch (e) {
+      pids = [];
+    }
+    for (const pid of pids) {
+      let fds = [];
+      try {
+        fds = fs.readdirSync('/proc/' + pid + '/fd');
+      } catch (e) {
+        continue;                                    // 끝났거나 볼 수 없는 프로세스
+      }
+      for (const fd of fds) {
+        let link = '';
+        try {
+          link = fs.readlinkSync('/proc/' + pid + '/fd/' + fd);
+        } catch (e) {
+          continue;
+        }
+        const socket = wanted.get(link);
+        if (socket && socket.pids.indexOf(Number(pid)) < 0) {
+          socket.pids.push(Number(pid));
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/** 127.0.0.1:port 에 지금 붙을 수 있는지(잠깐 듣고 바로 닫아 봄) */
+function portFree(port) {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once('error', () => resolve(false));
+    probe.listen({ host: '127.0.0.1', port: port, exclusive: true }, () => probe.close(() => resolve(true)));
+  });
+}
+
+/** 꺼진 서버와 같은 주소(127.0.0.1:port)에 서버를 다시 띄웁니다(검증 R-01, 2026-12-10).
+    그 포트를 다른 프로세스가 잠깐 쥐고 있으면 프로그램(find_port)이 다음 빈 포트에 뜨거나, 옆 포트에 떠 있는 다른
+    plantimg 를 '이미 떠 있음'으로 알려 주소가 달라집니다. 그러면 이 함수가 띄운 자식 프로세스를 끄고(다른 plantimg 는
+    건드리지 않음), 그 포트가 빌 때까지 waitMs 안에서 기다렸다가 다시 띄웁니다(tries 번까지).
+    options: {want: 바라는 주소, tries(기본 5), waitMs(기본 2000), attempts: 해 본 기록을 넣을 배열(주면 실패해도 남음),
+              onStart(pid): 자식을 띄울 때마다 부름}
+    attempts 항목: {url, pid, ms: 처음 띄우기 시작한 뒤의 ms, holders: 주소가 달랐을 때 그 포트를 쥔 소켓(portHolders)}
+    돌려주는 값: startServer 의 값(주소가 want 와 같음). 끝까지 다르면 Error(해 본 횟수와 그 포트를 쥔 소켓). */
+async function startServerAt(python, resultsDir, extraEnv, port, options) {
+  const opts = Object.assign({ tries: 5, waitMs: 2000 }, options || {});
+  const attempts = opts.attempts || [];
+  const want = opts.want || ('http://127.0.0.1:' + port + '/');
+  const started = Date.now();
+  for (let k = 0; k < opts.tries; k += 1) {
+    const server = await startServer(python, resultsDir, extraEnv, port);
+    if (opts.onStart) {
+      opts.onStart(server.pid);
+    }
+    const attempt = { url: server.url, pid: server.pid, ms: Date.now() - started, holders: null };
+    attempts.push(attempt);
+    if (server.url === want) {
+      return server;
+    }
+    attempt.holders = portHolders(port);
+    await server.stop();                       // 다른 포트에 뜬 자식, 또는 '이미 떠 있음'만 알리고 끝난 자식
+    if (k + 1 < opts.tries) {
+      const until = Date.now() + opts.waitMs;
+      while (Date.now() < until && !(await portFree(port))) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  }
+  const last = attempts[attempts.length - 1];
+  throw new Error('서버를 같은 주소에 다시 띄우지 못했습니다: ' + last.url + ' (바라는 주소 ' + want + '). '
+                  + attempts.length + '번 해 봤지만 바라는 포트 ' + port + ' 를 다른 프로세스가 쓰고 있었습니다: '
+                  + JSON.stringify(last.holders));
 }
 
 function originOf(url) {
@@ -1187,7 +1297,8 @@ function auditProblems(audit) {
 }
 
 module.exports = {
-  ROOT, WAIT_MS, loadPlaywright, parseArgs, findPython, makeScenes, startServer, originOf, Watch, sel, waitIdle,
+  ROOT, WAIT_MS, loadPlaywright, parseArgs, findPython, makeScenes, startServer, startServerAt, portHolders, portFree,
+  originOf, Watch, sel, waitIdle,
   settle,
   waitTiles, openPage, pastePath, waitStatus, waitRows, objectPoint, snapshot, designAudit, auditProblems,
   waitViewerIdle, canvasInfo, leftEdge, showObject, crossSection, photoTokens, photoExtent,

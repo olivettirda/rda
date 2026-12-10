@@ -409,3 +409,163 @@ def test_DESIGN_2_4_에_계측_선_행이_있다():
     (line,) = [ln for ln in part.splitlines() if ln.startswith("| 계측 선(SG 길이·폭) |")]
     assert "흰 선 + 양쪽 검은 선" in line and "윤곽보다 가늘게" in line and "새 색을 쓰지 않는다" in line
     assert qa.MEASURE_LINE_COLOR == colors.PHOTO_OUTLINE and qa.MEASURE_HALO_COLOR == colors.PHOTO_OUTLINE_OUTER
+
+
+# ---------------------------------------------------------------------------
+# 6. 큰 사진의 긴 대각선(SG 재수정 Q-01, 2026-12-10): 선분을 토막으로 나눠 칠해도 그림은 같고, 메모리는 작다
+# ---------------------------------------------------------------------------
+
+def _old_draw_measure_lines(img, lines):
+    """바탕(SG 4단계 커밋 2bcbb8c)의 _draw_measure_lines 를 이 시험 안에 옮겨 적은 것: 선분마다 그 외접 사각형(+ 굵기)
+    하나로 _capsule_mask 를 부릅니다. 고친 코드가 이것과 픽셀까지 같은 그림을 내야 합니다."""
+    height, width = img.shape[:2]
+    plans = []
+    for _, p0, p1, white, black in lines:
+        r_white = white / 2.0
+        r_full = r_white + black
+        x0 = max(0, int(math.floor(min(p0[0], p1[0]) - r_full)))
+        y0 = max(0, int(math.floor(min(p0[1], p1[1]) - r_full)))
+        x1 = min(width, int(math.floor(max(p0[0], p1[0]) + r_full)) + 1)
+        y1 = min(height, int(math.floor(max(p0[1], p1[1]) + r_full)) + 1)
+        if x0 >= x1 or y0 >= y1:
+            continue
+        plans.append((p0, p1, r_white, r_full, x0, y0, x1, y1))
+    for p0, p1, _, r_full, x0, y0, x1, y1 in plans:
+        img[y0:y1, x0:x1][qa._capsule_mask(p0, p1, r_full, x0, y0, x1, y1)] = qa.MEASURE_HALO_COLOR
+    for p0, p1, r_white, _, x0, y0, x1, y1 in plans:
+        img[y0:y1, x0:x1][qa._capsule_mask(p0, p1, r_white, x0, y0, x1, y1)] = qa.MEASURE_LINE_COLOR
+
+
+def _random_lines(rng, h, w):
+    lines = []
+    for k in range(int(rng.integers(1, 5))):
+        kind = int(rng.integers(0, 5))
+        if kind == 0:                                   # 정수 좌표(사진 밖 포함)
+            p0 = (float(rng.integers(-5, w + 5)), float(rng.integers(-5, h + 5)))
+            p1 = (float(rng.integers(-5, w + 5)), float(rng.integers(-5, h + 5)))
+        elif kind == 1:                                 # 수평 또는 수직
+            p0 = (float(rng.uniform(-20, w + 20)), float(rng.uniform(-20, h + 20)))
+            step = float(rng.uniform(-900, 900))
+            p1 = (p0[0] + step, p0[1]) if rng.integers(2) else (p0[0], p0[1] + step)
+        elif kind == 2:                                 # 길이 0
+            p0 = (float(rng.uniform(0, w)), float(rng.uniform(0, h)))
+            p1 = p0
+        elif kind == 3:                                 # 반 픽셀 좌표(경계에 걸치는 픽셀)
+            p0 = (float(rng.integers(0, w)) + 0.5, float(rng.integers(0, h)) + 0.5)
+            p1 = (float(rng.integers(0, w)) + 0.5, float(rng.integers(0, h)) + 0.5)
+        else:
+            p0 = (float(rng.uniform(-20, w + 20)), float(rng.uniform(-20, h + 20)))
+            p1 = (float(rng.uniform(-20, w + 20)), float(rng.uniform(-20, h + 20)))
+        white = int(rng.choice([1, 3, 5, 7, 9]))
+        black = max(1, white // 2) if rng.integers(3) else int(rng.integers(1, 6))
+        lines.append((k + 1, p0, p1, white, black))
+    return lines
+
+
+@pytest.mark.parametrize("step", [None, 1, 3, 7, 64])
+def test_토막으로_칠한_계측_선은_외접_사각형_하나로_칠한_그림과_같다(monkeypatch, step):
+    """무작위 선분(길이 0, 수평·수직, 반 픽셀, 사진 밖, 여러 토막에 걸친 긴 선)을 무작위 사진에 칠해 견줍니다.
+    step 은 토막 길이(_MEASURE_LINE_STEP)를 줄여 토막 경계를 많이 만든 것입니다(None 은 그대로)."""
+    if step is not None:
+        monkeypatch.setattr(qa, "_MEASURE_LINE_STEP", step)
+    rng = np.random.default_rng(20261210 + (step or 0))
+    for _ in range(120 if step in (None, 64) else 25):
+        h, w = int(rng.integers(5, 700)), int(rng.integers(5, 700))
+        lines = _random_lines(rng, h, w)
+        want = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+        got = want.copy()
+        _old_draw_measure_lines(want, lines)
+        qa._draw_measure_lines(got, lines)
+        assert np.array_equal(got, want), (h, w, lines)
+
+
+def test_긴_선은_토막으로_나눠_칠하고_토막_창은_작다(monkeypatch):
+    """_capsule_mask 가 받는 창이 (토막 길이 + 굵기 + 여유)² 를 넘지 않습니다(선 길이와 상관없이)."""
+    seen = []
+    real = qa._capsule_mask
+
+    def spy(p0, p1, radius, x0, y0, x1, y1):
+        seen.append((x1 - x0) * (y1 - y0))
+        return real(p0, p1, radius, x0, y0, x1, y1)
+
+    monkeypatch.setattr(qa, "_capsule_mask", spy)
+    img = np.full((7016, 4960, 3), 128, np.uint8)
+    qa._draw_measure_lines(img, [(1, (200.0, 200.0), (4700.0, 6800.0), 5, 2)])
+    step = qa._MEASURE_LINE_STEP
+    n = math.ceil(math.hypot(4500, 6600) / step)
+    assert len(seen) == 2 * n                                    # 검은 띠, 흰 선 각각 n 토막
+    assert max(seen) <= (step + 2 * (2.5 + 2) + 4) ** 2
+    assert np.any(np.all(img == WHITE, axis=2))
+
+
+def test_큰_사진의_긴_대각선_하나도_메모리와_시간이_작다():
+    """A4 600 dpi(4960 × 7016) 사진을 비스듬히 가로지르는 선 하나. 바탕 코드는 이 선에 +1138 MB·6.8 초였습니다
+    (검증 Q-01 재현, 2026-12-10). 사진 배열은 재기 전에 만들고, 그리는 동안의 새 할당만 tracemalloc 으로 잽니다."""
+    import time
+    import tracemalloc
+
+    img = np.full((7016, 4960, 3), 128, np.uint8)
+    tracemalloc.start()
+    try:
+        t0 = time.perf_counter()
+        qa._draw_measure_lines(img, [(1, (200.0, 200.0), (4700.0, 6800.0), 5, 2)])
+        dt = time.perf_counter() - t0
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 32 * 1024 * 1024, peak                         # 바탕 코드는 1 GB 넘게 할당함
+    assert dt < 3.0, dt
+    # 선은 끝에서 끝까지 이어져 있습니다(한가운데와 두 끝 근처의 픽셀이 흰색)
+    for t in (0.001, 0.5, 0.999):
+        x, y = 200.0 + t * 4500.0, 200.0 + t * 6600.0
+        assert is_white(img, int(round(y)), int(round(x))), t
+
+
+# ---------------------------------------------------------------------------
+# 7. 물체마다 윤곽에 맞춘 굵기(SG 재수정 Q-02, 2026-12-10): 윤곽 흰 굵기 2~9 를 모두 그려 봅니다
+# ---------------------------------------------------------------------------
+
+def _white_runs(column):
+    """한 열(bool)에서 흰 칸이 이어진 (시작, 길이) 목록."""
+    out, y, n = [], 0, len(column)
+    while y < n:
+        if column[y]:
+            s = y
+            while y < n and column[y]:
+                y += 1
+            out.append((s, y - s))
+        else:
+            y += 1
+    return out
+
+
+@pytest.mark.parametrize("ow", list(range(2, 10)))
+def test_윤곽_흰_굵기마다_계측_선이_그보다_가늘다(ow):
+    """line_width 를 주지 않으면 계측 선 굵기는 그 물체 윤곽의 흰 굵기(k_in + k_out)로 정합니다.
+
+    사진의 긴 변을 흰 굵기 ow 가 나오는 크기(긴 변 ≥ (ow − 0.5) × 800 px)로, 물체를 지름 15 × ow + 7.5 px 원으로
+    두면 그 물체의 윤곽 흰 굵기가 정확히 ow 입니다(qa_style·_object_line 의 규칙. 이 시험 안에서 그린 그림으로도
+    셉니다). ow 가 3·7 처럼 4 로 나눈 나머지가 3 이면 ow 와 ow + 1 의 계측 굵기가 달라, 굵기를 잘못 정하면 잡힙니다."""
+    long_side = max(800, int(math.ceil((ow - 0.5) * 800)) + 1)
+    lab = np.zeros((long_side, 400), np.int32)
+    r = (15 * ow + 7.5) / 2.0
+    yy, xx = np.mgrid[0:long_side, 0:400]
+    centres = [(200, 150 + 250 * i) for i in range(3)]
+    for i, (cx, cy) in enumerate(centres):
+        lab[(yy - cy) ** 2 + (xx - cx) ** 2 <= r * r] = i + 1
+    rgb = np.full(lab.shape + (3,), 128, np.uint8)
+    info = {}
+    lines = {i + 1: [((cx - 0.6 * r, float(cy)), (cx + 0.6 * r, float(cy)))] for i, (cx, cy) in enumerate(centres)}
+    img = draw_qa(rgb, lab, numbers=False, info=info, measure_lines=lines)
+    style = qa.qa_style(lab.shape, None)
+    for k in (1, 2, 3):
+        k_in, k_out, _, _ = qa._object_line(style, int((lab == k).sum()))
+        assert k_in + k_out == ow
+    mw, mb = qa._measure_line_widths(ow)
+    assert [(k, w, b) for k, _, w, b in info["measure_lines"]] == [(k, mw, mb) for k in (1, 2, 3)]
+    # 그린 그림에서 센 굵기: 가운데 열에서 위쪽 윤곽의 흰 칸 수 = ow, 계측 선의 흰 칸 수 = mw < ow
+    for cx, cy in centres:
+        runs = _white_runs(np.all(img[:, cx] == WHITE, axis=1)[cy - 150 + 25:cy + 125])
+        top, line, bottom = runs
+        assert top[1] == ow and bottom[1] == ow, runs
+        assert line[1] == mw and mw < ow, runs

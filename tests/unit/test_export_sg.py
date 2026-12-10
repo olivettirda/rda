@@ -222,16 +222,21 @@ def test_SG_정의는_SG_값이_없는_결과에_쓰지_않는다(runs, tmp_path
         sheet1_columns("mm", "Feret", sg=1)
 
 
-def test_SG_값이_있는_결과와_없는_결과는_한_표로_내보내지_않는다(runs, tmp_path):
+def test_SG_값이_있는_결과와_없는_결과도_한_표로_내보낸다(runs, tmp_path):
+    """V-NUM-02(2026-12-10): SG 3단계는 이 경우를 ValueError 로 막았으나, 바탕 커밋 3bf6b07 처럼 받도록 되돌렸습니다.
+    SG 여섯 열은 맨 끝이고 SG 값이 없는 잎 사진의 행은 그 여섯 칸이 빈칸입니다. 자세한 시험은 test_export_sg_mixed.py."""
     seed_out, seed_res, seed_args = runs[SEED_CASES[0][0]]
     leaf_out, leaf_res, _ = runs[OTHER_CASES[0][0]]
     seed_path = os.path.join(os.path.dirname(os.path.dirname(seed_out["folder"])), "원본 사진", "현미 스캔.png")
     leaf_path = os.path.join(os.path.dirname(os.path.dirname(leaf_out["folder"])), "원본 사진", "잎.png")
     target = str(tmp_path / "결과")
     items = [E.entry(seed_path, seed_res[0], [], True), E.entry(leaf_path, leaf_res[0], [], True)]
-    with pytest.raises(ValueError, match="섞"):
-        export_results(items, target, now=E.NOW)
-    assert not os.path.exists(target)
+    got = export_results(items, target, now=E.NOW)
+    table = read_csv(got["folder"])
+    assert table[0] == OLD_MM + SG_MM
+    leaf_rows = [r for r in table[1:] if r[0] == "잎.png"]
+    assert leaf_rows and all(r[18:] == [""] * 6 and all(c != "" for c in r[:18]) for r in leaf_rows)
+    assert all(r[18] != "" for r in table[1:] if r[0] == "현미 스캔.png")
 
 
 def test_sg_rows_번호가_rows_와_다르면_막는다(runs, tmp_path):
@@ -600,3 +605,96 @@ def test_화면_API_는_SG_를_맨_뒤에_더해_보내고_내보낸_파일에�
                 assert int(line[1]) == r["label"] and all(same_bits(c, r[k]) for c, k in zip(line[18:], SG_KEYS))
         finally:
             client.session.close()
+
+
+# ---------------------------------------------------------------------------
+# SG 열 요약 계산 글(SG 재수정 V-NUM-01·SV-01, 2026-12-10)
+# 기대 문장은 검증 지적의 '넣을 문장' 그대로를 이 시험 안에 따로 적었습니다(구현의 상수를 쓰지 않음).
+# ---------------------------------------------------------------------------
+
+SG_SUMMARY_ITEM = "SG 열 요약 계산"
+SG_SUMMARY_TEXT = ("잴 수 없어 빈칸인 물체는 SG 열의 평균·표준편차에서 뺍니다. 그래서 SG 열은 개수보다 적은 물체로 "
+                   "계산될 수 있고, 값이 하나뿐이면 표준편차가 빕니다.")
+OLD_SUMMARY_TEXT = ("평균과 표준편차는 개체별 값에서 그대로 계산했습니다. 표준편차는 n−1로 나눈 값입니다(엑셀 STDEV.S와 "
+                    "같음). 물체가 1개이면 표준편차를 비웠습니다. 무게중심은 요약하지 않았습니다.")
+
+
+def common_items(folder):
+    """시트 3 의 (공통) 줄: [(항목, 값)] 순서대로."""
+    return [(r[1], r[2]) for r in sheets(folder)["분석 조건"][1:] if r[0] == "(공통)"]
+
+
+def test_빈칸이_있는_장면에서_SG_요약_글이_요약_계산_바로_뒤에_있다(runs):
+    """1 px 선(잴 수 없음)이 섞인 정조 장면: 개수는 모든 행을 세고, SG 평균은 빈칸을 뺀 값입니다. 그 사실을 적은
+    줄이 '요약 계산' 바로 뒤에 있고, 기존 '요약 계산' 글은 바뀌지 않았습니다."""
+    name = "정조+선|종자|분리 끔|mm|사각형|3 뺌"
+    out, results, args = runs[name]
+    table = read_csv(out["folder"])
+    header = table[0]
+    j = header.index("길이_SG_mm")
+    blanks = [r for r in table[1:] if r[j] == ""]
+    vals = [float(r[j]) for r in table[1:] if r[j] != ""]
+    assert len(blanks) == 1 and len(vals) == len(table) - 2          # 빈칸이 실제로 있는 장면
+    s2 = sheets(out["folder"])["영상별 요약"]
+    summary = dict(zip(s2[0], s2[1]))
+    assert summary["개수"] == len(table) - 1                         # 개수는 빈칸 행도 셉니다
+    assert summary["평균_길이_SG_mm"] == pytest.approx(statistics.fmean(vals), rel=1e-15, abs=0)
+    assert summary["평균_길이_SG_mm"] != pytest.approx(math.fsum(vals) / summary["개수"], rel=1e-9)
+    items = common_items(out["folder"])
+    names = [k for k, _ in items]
+    k = names.index("요약 계산")
+    assert items[k] == ("요약 계산", OLD_SUMMARY_TEXT)
+    assert items[k + 1] == (SG_SUMMARY_ITEM, SG_SUMMARY_TEXT)
+    assert names.count(SG_SUMMARY_ITEM) == 1
+    d = json_of(out["folder"])
+    assert d["summary"] == OLD_SUMMARY_TEXT and d["summary_sg"] == SG_SUMMARY_TEXT
+    # 열 정의 글에도 요약에서 뺀다는 것과 그 줄 이름이 있습니다(시트 3 과 json 이 같은 글)
+    defs = {c["name"]: c["formula"] for c in d["columns"]}
+    for col in SG_MM:
+        assert "요약의 SG 평균·표준편차에서 뺍니다('%s' 줄)" % SG_SUMMARY_ITEM in defs[col], col
+        assert dict(items)["열 정의: %s" % col] == defs[col]
+
+
+@pytest.mark.parametrize("name", case_ids(SEED_CASES))
+def test_종자_결과에는_언제나_SG_요약_글이_있다(runs, name):
+    out, _, _ = runs[name]
+    items = dict(common_items(out["folder"]))
+    assert items[SG_SUMMARY_ITEM] == SG_SUMMARY_TEXT and items["요약 계산"] == OLD_SUMMARY_TEXT
+    assert json_of(out["folder"])["summary_sg"] == SG_SUMMARY_TEXT
+
+
+@pytest.mark.parametrize("name", case_ids(OTHER_CASES))
+def test_잎_줄기_단면에는_SG_요약_글이_없고_요약_계산은_그대로(runs, name):
+    out, _, _ = runs[name]
+    items = common_items(out["folder"])
+    assert SG_SUMMARY_ITEM not in [k for k, _ in items]
+    assert dict(items)["요약 계산"] == OLD_SUMMARY_TEXT
+    d = json_of(out["folder"])
+    assert d["summary"] == OLD_SUMMARY_TEXT and d["summary_sg"] is None
+
+
+def test_물체가_둘이어도_SG_값이_하나뿐이면_SG_표준편차만_빈다(tmp_path):
+    """타원 하나와 1 px 선 하나(합성): 개수 2, 면적 표준편차는 있고, SG 표준편차는 비고, SG 평균은 타원 값입니다."""
+    import cv2
+    from plantimg.api import write_image
+
+    rgb = np.full((160, 240, 3), 10, np.uint8)
+    cv2.ellipse(rgb, (80, 80), (40, 20), 0, 0, 360, (220, 200, 150), -1)
+    rgb[130, 150:230] = (220, 200, 150)                     # 한 줄짜리 물체(80 px): SG 를 잴 수 없음
+    src = tmp_path / "원본 사진"
+    src.mkdir()
+    path = str(src / "타원과 선.png")
+    write_image(path, rgb)
+    res = analyze_image(rgb, auto=True, mm_per_px=E.S600, recipe="종자")
+    assert len(res["rows"]) == 2
+    good = [r for r in res["sg_rows"] if not math.isnan(r["SG_L"])]
+    assert len(good) == 1 and all(math.isnan(r["SG_L"]) for r in res["sg_rows"] if r not in good)
+    out = export_results([E.entry(path, res, [], True)], str(tmp_path / "결과"), now=E.NOW)
+    s2 = sheets(out["folder"])["영상별 요약"]
+    summary = dict(zip(s2[0], s2[1]))
+    assert summary["개수"] == 2
+    assert summary["표준편차_면적_mm2(Area)"] is not None
+    for col, key in zip(SG_MM, SG_KEYS):
+        assert summary["평균_" + col] == pytest.approx(good[0][key], rel=1e-15, abs=0), col
+        assert summary["표준편차_" + col] is None, col
+    assert dict(common_items(out["folder"]))[SG_SUMMARY_ITEM] == SG_SUMMARY_TEXT
