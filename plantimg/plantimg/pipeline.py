@@ -5,11 +5,39 @@
 
 공개 함수
 - separate_objects(mask, recipe='종자', settings=None, mm_per_px=None)
-      물체 마스크 → 최종 물체 라벨 영상(잡티 제거·붙은 물체 분리·구멍 처리·가장자리 제외·크기 거르기).
+      물체 마스크 → 최종 물체 라벨 영상(까락·지경 제거(켰을 때)·잡티 제거·붙은 물체 분리·구멍 처리·가장자리 제외·
+      크기 거르기).
 - analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe='종자', settings=None, ...)
       사진 한 장 → 분류(표본색 또는 자동 임계값) → separate_objects → 계측 → 색 범주 비율·평균 색.
 - RECIPE_DEFAULTS : 레시피별 기본 설정(SPEC 5.3 표).
 - DEFAULT_MIN_AREA_MM2, DEFAULT_MIN_AREA_PX : 최소 면적의 기본값(사용자 결정 D4. 아래 '최소 면적').
+- THIN_ORDER_DESCRIPTION : 까락·지경 제거를 켰을 때 분석 조건의 처리 순서(conditions['order']) 맨 앞에 넣는 줄.
+- SG_RECIPES : SG 값(plantimg.sg.measure_objects_sg)을 재는 엔진 레시피(종자만. 사용자 결정 2026-12-10 추천 2).
+
+SG 값(SG 3단계. 사용자 결정 2026-12-10)
+    종자 레시피(SG_RECIPES)이면 analyze_image 가 최종 라벨 영상(아래 '기본 순서' 6) 뒤의 번호)을 그대로
+    plantimg.sg.measure_objects_sg(None, mm_per_px, labels=labels) 에 넘겨 'sg_rows' 에 둡니다. 그래서 sg_rows 의
+    'label' 과 rows 의 'Label' 은 같은 물체입니다. 잴 수 없는 물체(한 줄짜리 등)도 번호와 함께 행이 있고 값만 NaN
+    입니다. rows(ImageJ 정의)는 바꾸지 않습니다. 잎·줄기 단면 레시피는 SG 값을 재지 않고 'sg_rows' 가 None 입니다.
+
+까락·지경 제거(SG 2단계. 사용자 결정 2026-12-10 '원형으로', '나머지는 추천안대로'. 근거 docs/SPEC_추가_SG방식_종자형태.md 4장)
+    설정 'thin_iterations'(세기 N, 정수 0~15)와 'thin_kernel'(요소 모양 'rect' 정사각형 | 'disk' 원형)입니다. 세 레시피
+    모두 기본값은 세기 0(끔)과 'disk' 입니다(질문 A, 추천 6·14). 공개 함수 plantimg.sg.remove_thin_parts 의 인자
+    기본값은 추가 명세 7장대로 'rect' 이고, 여기 기본값과 다릅니다.
+    - 자리(추천 1): 다른 후처리보다 먼저 합니다(아래 '기본 순서' 0). 추가 명세 4장의 순서('구멍 메우기 → 까락·지경 제거
+      → 잡티 → 가장자리 → 분리')는 아래 'segment.postprocess 와의 관계'의 I-01·G-01 문제가 생기는 순서라 쓰지 않습니다.
+    - 세기 0 이면 이 단계를 부르지 않습니다. 그래서 라벨·rows·counts 의 기존 키·조건의 기존 키가 바탕 커밋(3bf6b07)과
+      비트 단위로 같습니다(tests/unit/test_pipeline_thin.py 가 합성 장면 100 조합의 지문으로 지킵니다).
+    - 분석 조건(추천 5): conditions 에 세기, 요소 모양, 사라지는 폭(px, 축척이 있으면 mm)을 남깁니다. counts 에 지운
+      픽셀 수와 통째로 사라진 조각 수를 남깁니다.
+    - 까락으로만 이어진 두 알은 이 단계에서 갈립니다. 갈린 물체에는 '분리' 표시를 붙이지 않습니다(추천 12).
+    - 세기가 약하면 까락이 끊긴 토막이 남을 수 있습니다. 토막은 1) 잡티 제거가 최소 면적으로 지웁니다.
+    - F(c) 로 열므로 가는 부분이 구멍을 둘러싸 고리가 되면(얇은 벽의 고리, 네 변의 띠) 지워지지 않습니다. 띠에 닿은
+      낟알은 띠와 한 조각이라 그 까락도 지워지지 않습니다(종자 레시피에서는 가장자리 제외로 띠와 함께 빠짐).
+    - 원형 요소는 네 변의 띠처럼 영상 모서리를 채운 조각의 모서리를 몇 픽셀 둥글게 깎습니다(정사각형 요소는 깎지
+      않음). 띠에 낟알이 닿은 합성 장면에서 분리를 켜면 이 몇 픽셀만으로 분리 결과가 달라져, 띠에 닿은 안쪽 낟알 하나가
+      띠와 함께 빠졌습니다(세기 0 에서 물체 24개, 세기 4 원형에서 23개. 2026-12-10 확인). 띠에 아무것도 닿지 않으면
+      띠가 있든 없든 라벨이 같았습니다(tests/unit/test_pipeline_thin.py).
 
 사용자 결정(2026-12-08, docs/DECISIONS.md)
     D1 흐린 테두리의 중간색: 값을 보정하지 않습니다. 표본색 분류에서 배경과 범주 A 사이의 중간색이 제삼의
@@ -56,6 +84,11 @@
     닿지 못하는 픽셀 전부입니다. 벽은 A 하나뿐이고 다른 물체·분리선·배경은 모두 지나갈 수 있습니다
     (scipy.ndimage.binary_fill_holes(A) 에서 A 를 뺀 것과 같음). F(A) = A ∪ H(A) 는 A 의 바깥 윤곽 안 전체이고,
     경계 상자와 첫 픽셀(맨 윗줄의 가장 왼쪽)은 A 와 같습니다.
+    0) 까락·지경 제거(세기 N 이 1 이상일 때만): 입력 마스크의 8-연결 조각 c 마다 F(c)(c 혼자의 구멍을 메운 모양)를
+       요소 모양으로 열고(침식 뒤 같은 만큼 팽창), c 의 픽셀 가운데 그 안에 남은 것만 둡니다(_remove_thin_by_piece).
+       폭이 2N + 1 px 에 못 미치는 부분이 사라집니다. 구멍은 구멍으로 남습니다. F(c) 로 열기 때문에 가장자리 가까운
+       반사광 구멍의 얇은 벽이 뚫리지 않고, 네 변의 띠(G-01)도 안쪽 전체를 품은 F 로 열려 그대로 남습니다.
+       영상 밖은 배경으로 봅니다(테두리를 따라 붙은 까락도 지워짐). 아래 1)~6) 은 이 결과 마스크를 입력으로 봅니다.
     1) 잡티 제거: 입력 마스크의 8-연결 조각 c 가운데 최소 면적보다 작은 것을 먼저 뺍니다.
        구멍 메우기를 켰으면 넓이는 c 혼자를 벽으로 한 |F(c)|(구멍까지 친 넓이)이고, 껐으면 픽셀 수 |c| 입니다.
        |c| 가 문턱 이상이면 F 를 계산하지 않습니다(빠르게 하려는 것). 남을 물체 A ⊂ c 는 F(A) ⊂ F(c) 이므로
@@ -143,6 +176,7 @@ from .colors import BACKDROP_EXAMPLE_COLORS
 from .measure import measure_labels
 from .ratio import category_ratios, mean_color
 from .segment import classify_by_samples, mask_from_labels, segment_auto
+from .sg import THIN_DEFAULT_KERNEL, THIN_KERNELS, THIN_MAX_ITERATIONS, measure_objects_sg, remove_thin_parts
 from .split import split_touching_info
 
 __all__ = [
@@ -162,6 +196,7 @@ __all__ = [
     "EDGE_SPANS_LIMIT",
     "BACKDROP_EXAMPLES",
     "WARNING_MAX_SENTENCES",
+    "THIN_ORDER_DESCRIPTION",
     "resolve_settings",
     "separate_objects",
     "analyze_image",
@@ -247,6 +282,8 @@ RECIPE_DEFAULTS = {
         "exclude_edges": True,      # 가장자리 물체 제외: 켬
         "min_area_px": _DEFAULT_MIN_AREA_PX,    # 잡티 제거: 켬
         "min_area_mm2": None,
+        "thin_iterations": 0,                   # 까락·지경 제거 세기: 0(끔. 사용자 결정 2026-12-10 추천 14)
+        "thin_kernel": THIN_DEFAULT_KERNEL,     # 요소 모양: 'disk'(원형. 사용자 결정 2026-12-10 질문 A)
     },
     "잎": {
         "split": False,             # 끔
@@ -254,6 +291,8 @@ RECIPE_DEFAULTS = {
         "exclude_edges": False,     # 끔
         "min_area_px": _DEFAULT_MIN_AREA_PX,
         "min_area_mm2": None,
+        "thin_iterations": 0,
+        "thin_kernel": THIN_DEFAULT_KERNEL,
     },
     "줄기 단면": {
         "split": False,             # 끔
@@ -261,10 +300,16 @@ RECIPE_DEFAULTS = {
         "exclude_edges": False,     # 끔
         "min_area_px": _DEFAULT_MIN_AREA_PX,
         "min_area_mm2": None,
+        "thin_iterations": 0,
+        "thin_kernel": THIN_DEFAULT_KERNEL,
     },
 }
 
-SETTING_KEYS = ("split", "fill", "exclude_edges", "min_area_px", "min_area_mm2")
+SETTING_KEYS = ("split", "fill", "exclude_edges", "min_area_px", "min_area_mm2", "thin_iterations", "thin_kernel")
+
+# SG 값(SmartGrain 논문 정의)을 재는 엔진 레시피(SG 3단계, 사용자 결정 2026-12-10 추천 2: 종자 레시피에서만).
+# 잎·줄기 단면은 SG 값을 재지 않습니다(analyze_image 의 'sg_rows' 가 None, 결과표에 SG 열이 없음).
+SG_RECIPES = ("종자",)
 
 ORDER_DESCRIPTION = [
     "잡티 제거(분리 전, 떨어진 조각마다 넓이가 최소 면적보다 작으면 뺌. 구멍 메우기를 켰으면 조각 안 구멍까지 친 "
@@ -277,6 +322,14 @@ ORDER_DESCRIPTION = [
     "최소 면적(구멍 처리 뒤 최종 물체의 넓이 < 최소 면적이면 뺌)",
     "번호 다시 매기기(래스터 순서, measure.label_objects 와 같은 규칙)",
 ]
+
+# 까락·지경 제거(세기 1 이상)를 켰을 때 conditions['order'] 의 맨 앞에 넣는 줄(SG 2단계, 2026-12-10).
+# ORDER_DESCRIPTION 은 바꾸지 않습니다(세기 0 이면 conditions['order'] 가 예전과 같고, 시험이 번호로 읽습니다).
+THIN_ORDER_DESCRIPTION = (
+    "까락·지경 제거(세기 N 이 1 이상일 때만, 다른 후처리보다 먼저. 8-연결 조각마다 그 조각 혼자의 구멍을 메운 모양을 "
+    "요소 모양으로 침식한 뒤 같은 만큼 팽창하고, 조각의 픽셀 가운데 그 안에 남은 것만 둠. 폭이 2N + 1 px 에 못 미치는 "
+    "부분이 사라짐. 구멍은 구멍으로 남김. 영상 밖은 배경으로 봄)"
+)
 
 _ROW_CHUNK = 1 << 22            # 큰 영상을 줄 묶음으로 다룰 때 한 번에 다루는 픽셀 수
 _EIGHT_OFFSETS = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
@@ -304,6 +357,24 @@ def _check_bool(value, key):
     return bool(value)
 
 
+def _check_thin_iterations(value):
+    """까락·지경 제거 세기(설정 'thin_iterations')를 확인해 int 로 돌려줍니다. 0 이상 THIN_MAX_ITERATIONS(15) 이하의
+    정수만 받습니다. bool, 실수(4.0 포함), 글자, None 은 거절합니다(plantimg.recipes 도 이 함수로 확인합니다)."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Integral) \
+            or not 0 <= int(value) <= THIN_MAX_ITERATIONS:
+        raise ValueError("설정 'thin_iterations'(까락·지경 제거 세기)는 0 부터 %d 까지의 정수여야 합니다. 받은 값: %r"
+                         % (THIN_MAX_ITERATIONS, value))
+    return int(value)
+
+
+def _check_thin_kernel(value):
+    """까락·지경 제거 요소 모양(설정 'thin_kernel')을 확인해 str 로 돌려줍니다. 'rect'(정사각형)나 'disk'(원형)만 받습니다."""
+    if not isinstance(value, str) or value not in THIN_KERNELS:
+        raise ValueError("설정 'thin_kernel'(까락·지경 제거 요소 모양)은 'rect'(정사각형) 또는 'disk'(원형)이어야 합니다. "
+                         "받은 값: %r" % (value,))
+    return str(value)
+
+
 def _check_area(value, key):
     if value is None:
         return None
@@ -328,6 +399,9 @@ def resolve_settings(recipe="종자", settings=None, mm_per_px=None):
           축척이 있으면 min_area_mm2 = DEFAULT_MIN_AREA_MM2(min_area_px 는 None),
           축척이 없으면 레시피의 min_area_px(DEFAULT_MIN_AREA_PX = 50).
           두 키 가운데 하나라도 있으면(값이 None 이어도) 위의 예전 규칙을 그대로 따릅니다.
+        - thin_iterations: 까락·지경 제거 세기 N. 0 부터 THIN_MAX_ITERATIONS(15) 까지의 정수(bool·실수·글자는 거절).
+          0 이면 끕니다(세 레시피 모두 기본값 0). thin_kernel: 요소 모양 'rect'(정사각형) 또는 'disk'(원형, 기본값).
+          separate_objects 첫머리의 '0) 까락·지경 제거'를 보십시오.
     mm_per_px: 축척. 0 보다 큰 수이거나 None 이어야 합니다(아니면 ValueError).
     돌려주는 값: SETTING_KEYS 를 모두 가진 새 dict.
     """
@@ -363,6 +437,8 @@ def _resolve(recipe, settings, mm_per_px):
         cfg[key] = _check_bool(cfg[key], key)
     cfg["min_area_px"] = _check_area(cfg["min_area_px"], "min_area_px")
     cfg["min_area_mm2"] = _check_area(cfg["min_area_mm2"], "min_area_mm2")
+    cfg["thin_iterations"] = _check_thin_iterations(cfg["thin_iterations"])
+    cfg["thin_kernel"] = _check_thin_kernel(cfg["thin_kernel"])
     if cfg["min_area_mm2"] is not None and cfg["min_area_px"] is not None:
         raise ValueError("최소 면적은 min_area_px 와 min_area_mm2 가운데 하나만 주십시오.")
     if cfg["min_area_mm2"] is not None and scale is None:
@@ -473,6 +549,58 @@ def _as_mask(mask):
             raise ValueError("마스크는 bool 이나 숫자 배열이어야 합니다. 받은 자료형: %s" % (arr.dtype,))
         arr = arr != 0
     return np.ascontiguousarray(arr)
+
+
+# ---------------------------------------------------------------------------
+# 0) 까락·지경 제거(SG 2단계, 사용자 결정 2026-12-10 '추천안대로' 추천 1)
+# ---------------------------------------------------------------------------
+
+def _remove_thin_by_piece(binary, iterations, kernel):
+    """까락·지경 제거. 8-연결 조각 c 마다 c ∩ 열기(F(c)) 만 남깁니다. binary 는 바꾸지 않고 새 bool 영상을 돌려줍니다.
+
+    F(c) 는 c 혼자를 벽으로 본 자기 구멍을 메운 모양입니다(첫머리 '낱말'의 F 와 같은 정의, 4-연결 구멍).
+    열기는 plantimg.sg.remove_thin_parts(침식 뒤 같은 만큼 팽창. 요소 모양 kernel, 세기 iterations)입니다.
+    - 구멍은 구멍으로 남습니다(c 의 픽셀만 남기므로). 반사광 구멍이 가장자리 가까이 있어 벽이 얇아도, F(c) 에서는
+      벽이 얇지 않으므로 깎이지 않습니다. 얇은 벽의 고리(속 빈 줄기 단면 등)도 F(c) 가 꽉 찬 원판이라 남습니다.
+    - 영상 밖은 배경으로 봅니다. remove_thin_parts 를 그대로 부르면 OpenCV 가 침식할 때 영상 밖을 물체로 보아
+      영상 테두리를 따라 붙은 가는 띠가 남습니다(추가 명세 7장 그대로의 동작, 그 함수의 설명). 여기서는 조각의 경계
+      상자를 배경 한 줄로 덧대어 부르므로 테두리에 닿은 까락도 안쪽과 같이 지워집니다. 요소가 볼록하고 가운데에
+      대해 대칭이라(정사각형, 원판), 영상 밖 픽셀에 닿는 요소는 덧댄 한 줄에도 닿습니다. 그래서 한 줄이면 됩니다.
+    - 조각마다 경계 상자(+ 덧댄 한 줄) 안에서만 계산합니다. F(c) 와 그 열기는 상자 밖으로 나가지 않으므로 영상 전체에서
+      계산한 것과 같습니다(tests/unit/test_pipeline_thin.py 가 영상 전체로 한 계산과 견줍니다).
+    - 상자의 너비나 높이가 2N + 1 보다 작은 조각은 통째로 사라지므로 계산하지 않고 지웁니다(어느 픽셀이든 가로나
+      세로로 N 떨어진 곳에 상자 밖, 곧 배경이 있고, 두 요소 모두 그 자리를 품습니다).
+    - 서로 다른 조각은 8-이웃으로 맞닿지 않으므로 조각마다 따로 열어도 서로 영향이 없습니다. 다른 조각의 구멍 안에
+      든 조각(반사광 구멍 안의 먼지 등)도 자기 F 로 따로 판정합니다.
+
+    돌려주는 값: (새 bool 영상, {'removed_px': 지운 픽셀 수, 'removed_pieces': 통째로 사라진 조각 수})
+    """
+    size = 2 * iterations + 1
+    n_cc, cc, stats, _ = cv2.connectedComponentsWithStats(binary.view(np.uint8), connectivity=8, ltype=cv2.CV_32S)
+    width = stats[:, cv2.CC_STAT_WIDTH]
+    height = stats[:, cv2.CC_STAT_HEIGHT]
+    big = (width >= size) & (height >= size)
+    big[0] = False
+    small = ~big
+    small[0] = False
+    removed_px = int(stats[small, cv2.CC_STAT_AREA].sum())
+    removed_pieces = int(np.count_nonzero(small))
+    out = _lut_to_bool(cc, big) if removed_pieces else binary.copy()
+    for k in np.flatnonzero(big):
+        x, y, w, h = (int(v) for v in stats[k, :4])
+        is_c = cc[y:y + h, x:x + w] == k
+        # F(c): 덧댄 한 줄(배경)에서 4-연결로 닿는 'c 아닌 픽셀'을 2 로 칠하면, 나머지(c 와 자기 구멍)가 F(c) 입니다.
+        padded = np.pad(is_c, 1).view(np.uint8)
+        cv2.floodFill(padded, None, (0, 0), 2, flags=4)
+        opened = remove_thin_parts(padded != 2, iterations, kernel)[1:-1, 1:-1]
+        drop = is_c & ~opened
+        n_drop = int(np.count_nonzero(drop))
+        if n_drop:
+            out[y:y + h, x:x + w][drop] = False
+            removed_px += n_drop
+            if n_drop == int(stats[k, cv2.CC_STAT_AREA]):
+                removed_pieces += 1
+    return out, {"removed_px": removed_px, "removed_pieces": removed_pieces}
 
 
 # ---------------------------------------------------------------------------
@@ -879,13 +1007,15 @@ def _split_suspect_warning(suspects):
 # 공개 함수: 물체 마스크 → 최종 물체
 # ---------------------------------------------------------------------------
 
-def _empty_result(shape, cfg, scale, recipe, source):
+def _empty_result(shape, cfg, scale, recipe, source, thin=None):
+    thin = thin or {}
     return {
         "labels": np.zeros(shape, dtype=np.int32),
         "n_objects": 0,
         "objects": [],
         "excluded": [],
-        "counts": _counts(0, 0, 0, 0, 0, {"filled": [], "kept": []}, [], cfg),
+        "counts": _counts(0, 0, 0, 0, 0, {"filled": [], "kept": []}, [], cfg,
+                          thin_removed_px=thin.get("removed_px", 0), thin_removed_pieces=thin.get("removed_pieces", 0)),
         "conditions": _conditions(recipe, cfg, scale, source),
         "timings_s": {},
         "warnings": [],
@@ -893,13 +1023,16 @@ def _empty_result(shape, cfg, scale, recipe, source):
 
 
 def _counts(n_specks, speck_px, n_parents, n_line_pixels, n_rejected_cuts, holes, excluded, cfg,
-            absorbed_objects=0, absorbed_px=0, released_from_edge=0, released_kept=0):
+            absorbed_objects=0, absorbed_px=0, released_from_edge=0, released_kept=0,
+            thin_removed_px=0, thin_removed_pieces=0):
     """단계별 개수(separate_objects 의 'counts').
 
     holes['filled'] = [(위치, 픽셀 수, 라벨)] 은 3) 에서 채운 H 조각(픽셀 수는 그 안에서 0 이었다가 물체가 된 것),
     holes['kept'] = [(위치, 픽셀 수, _)] 는 마스크 구멍 가운데 3) 뒤에도 모두 0 인 것입니다(V-D4-01).
     예전 이름 holes_single_label(_px) 은 지우지 않고 holes_filled(_px) 와 같은 값을 넣습니다.
     'released_kept' 는 2026-12-09 에 맨 뒤에 더한 키입니다(결정 P4-11). 앞의 키와 값, 순서는 그대로입니다.
+    'thin_removed_px'·'thin_removed_pieces' 는 2026-12-10(SG 2단계)에 맨 뒤에 더한 키입니다. 0) 까락·지경 제거에서
+    지운 픽셀 수와 통째로 사라진 조각 수이고, 세기 0 이면 둘 다 0 입니다. 앞의 키와 값, 순서는 그대로입니다.
     """
     return {
         "specks_removed": int(n_specks),
@@ -919,6 +1052,8 @@ def _counts(n_specks, speck_px, n_parents, n_line_pixels, n_rejected_cuts, holes
         "absorbed_px": int(absorbed_px),
         "released_from_edge": int(released_from_edge),
         "released_kept": int(released_kept),
+        "thin_removed_px": int(thin_removed_px),
+        "thin_removed_pieces": int(thin_removed_pieces),
     }
 
 
@@ -935,6 +1070,10 @@ HOLE_RULE = (
 
 
 def _conditions(recipe, cfg, scale, source):
+    n_thin = cfg["thin_iterations"]
+    order = list(ORDER_DESCRIPTION)
+    if n_thin:
+        order.insert(0, THIN_ORDER_DESCRIPTION)
     return {
         "recipe": recipe,
         "split": cfg["split"],
@@ -943,6 +1082,12 @@ def _conditions(recipe, cfg, scale, source):
         "min_area_px": cfg["min_area_px"],
         "min_area_mm2": cfg["min_area_mm2"],
         "min_area_used": _min_area_used(cfg, scale, source),
+        # 까락·지경 제거(SG 2단계, 사용자 결정 2026-12-10 추천 5): 세기(px)와 요소 모양, 사라지는 폭(2N + 1 px 미만이
+        # 사라짐. 축척이 있으면 mm 로도). 세기 0(끔)이면 사라지는 폭은 None 입니다.
+        "thin_iterations": n_thin,
+        "thin_kernel": cfg["thin_kernel"],
+        "thin_removed_width_px": 2 * n_thin + 1 if n_thin else None,
+        "thin_removed_width_mm": (2 * n_thin + 1) * scale if n_thin and scale is not None else None,
         "mm_per_px": scale,
         "unit": "mm" if scale is not None else "px",
         "object_connectivity": 8,
@@ -951,7 +1096,7 @@ def _conditions(recipe, cfg, scale, source):
         "edge_rule": "최종 물체의 픽셀이 영상의 네 변 가운데 하나에 있으면 가장자리 물체(ImageJ Exclude on edges 와 같은 기준)",
         "split_method": "plantimg.split.split_touching_info(ImageJ Binary > Watershed 규칙, 선 되돌리기, 끊는 선 확인)"
         if cfg["split"] else None,
-        "order": list(ORDER_DESCRIPTION),
+        "order": order,
     }
 
 
@@ -961,8 +1106,8 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
     매개변수
         mask      : 2차원 배열. 0 이 아닌 곳(True)이 물체입니다. 입력은 바꾸지 않습니다.
         recipe    : RECIPE_DEFAULTS 의 이름. 기본 '종자'.
-        settings  : 레시피 값을 덮어쓸 dict(키: split, fill, exclude_edges, min_area_px, min_area_mm2).
-                    resolve_settings 를 보십시오.
+        settings  : 레시피 값을 덮어쓸 dict(키: split, fill, exclude_edges, min_area_px, min_area_mm2,
+                    thin_iterations, thin_kernel). resolve_settings 를 보십시오.
         mm_per_px : 축척. min_area_mm2 를 쓸 때와, 뺀 물체의 넓이를 mm² 로도 적을 때 씁니다.
                     라벨 영상 자체는 축척과 상관없습니다.
 
@@ -1006,7 +1151,13 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
                       'released_kept' = 그 풀어 준 물체 가운데 6) 의 번호 매기기까지 물체로 남은 수(흡수되거나
                       최소 면적으로 빠진 것은 세지 않음. 화면의 '따로 셌습니다' 알림에 씁니다. 결정 P4-11).
                       구멍 메우기나 가장자리 제외를 끄면 두 값 모두 0 입니다.
+                      'thin_removed_px'·'thin_removed_pieces' = 0) 까락·지경 제거에서 지운 픽셀 수와 통째로 사라진
+                      조각 수(세기 0 이면 0. 맨 뒤의 두 키, SG 2단계).
         'conditions': 쓴 설정 전부(분석 조건 기록용. JSON 으로 바로 쓸 수 있는 값만 듭니다).
+                      까락·지경 제거: 'thin_iterations'(세기 N), 'thin_kernel'('rect'|'disk'),
+                      'thin_removed_width_px'(2N + 1, 세기 0 이면 None), 'thin_removed_width_mm'((2N + 1) × mm_per_px,
+                      축척이 없거나 세기 0 이면 None). 세기가 1 이상이면 'order' 의 맨 앞에 THIN_ORDER_DESCRIPTION 이
+                      들어갑니다(세기 0 이면 'order' 는 ORDER_DESCRIPTION 그대로).
                       'min_area_used' = {'value', 'unit'('mm2'|'px'), 'px_equivalent'(이 영상의 px 문턱),
                       'source'('기본값(mm²)'|'기본값(px, 축척 없음)'|'사용자 설정')} 에 실제로 쓴 최소 면적을 남깁니다.
         'timings_s' : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다.
@@ -1021,6 +1172,14 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
     height, width = binary.shape
     if binary.size == 0 or not binary.any():
         return _empty_result(binary.shape, cfg, scale, recipe, source)
+
+    # 0) 까락·지경 제거(세기 1 이상일 때만). 세기 0 이면 부르지 않으므로 결과가 예전과 비트 단위로 같습니다.
+    thin = None
+    if cfg["thin_iterations"] > 0:
+        binary, thin = _remove_thin_by_piece(binary, cfg["thin_iterations"], cfg["thin_kernel"])
+        clock = _tick(timings, "thin", clock)
+        if not binary.any():
+            return _empty_result(binary.shape, cfg, scale, recipe, source, thin)
 
     # 1) 잡티 제거(분리 전 8-연결 조각). 구멍 메우기를 켰으면 |c| < 문턱인 조각만 |F(c)| 로 다시 판정합니다.
     n_cc, cc, stats, _ = cv2.connectedComponentsWithStats(
@@ -1040,7 +1199,7 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
     windows = [tuple(int(v) for v in stats[k, :4]) for k in np.flatnonzero(keep)]
     clock = _tick(timings, "specks", clock)
     if not windows:
-        out = _empty_result(binary.shape, cfg, scale, recipe, source)
+        out = _empty_result(binary.shape, cfg, scale, recipe, source, thin)
         out["counts"]["specks_removed"] = n_specks
         out["counts"]["speck_px"] = speck_px
         return out
@@ -1189,6 +1348,8 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         holes, excluded, cfg,
         absorbed_objects=absorbed_objects, absorbed_px=absorbed_px, released_from_edge=released,
         released_kept=released_kept,
+        thin_removed_px=thin["removed_px"] if thin else 0,
+        thin_removed_pieces=thin["removed_pieces"] if thin else 0,
     )
     _tick(timings, "renumber", clock)
     return {
@@ -2032,7 +2193,7 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         'conditions' : 분석 조건 기록용 dict(JSON 으로 쓸 수 있는 값). 'segmentation', 'objects'(separate_objects
                        의 조건), 'scale', 'image', 'versions', 'notes' 를 담습니다. 파일 이름·SHA-256·실행
                        시각은 이 함수가 모르므로 부르는 쪽(Phase 7)이 더합니다.
-        'timings_s'  : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다.
+        'timings_s'  : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다. SG 값을 재면 'measure_sg' 가 있습니다.
         'warnings'   : 경고 dict 의 목록(없으면 빈 목록). 화면과 QA 그림에 보여 주는 것이고 결과표(rows)에는
                        넣지 않습니다. 값은 바꾸지 않습니다. 원소 하나:
                        {'code': str, 'level': WARNING_LEVELS 가운데 하나('warning' 또는 'info'),
@@ -2066,6 +2227,12 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                        - 'split_suspect'(D2): separate_objects 의 것을 그대로 옮깁니다.
                        conditions['warnings'] 에는 [{'code', 'message'}] 만 같은 순서로 복사해 남깁니다(분석조건.json 용.
                        level 'info' 인 경고도 남깁니다. level 은 복사하지 않습니다).
+        'sg_rows'    : 종자 레시피(SG_RECIPES)이면 plantimg.sg.measure_objects_sg(None, mm_per_px, labels=labels) 의
+                       결과(SG 3단계, 2026-12-10). 'labels' 와 같은 최종 라벨로 재므로 행마다 'label' 이 rows 의
+                       'Label' 과 같은 물체이고, 번호 순서·행 수도 rows 와 같습니다. 잴 수 없는 물체도 행이 있고 값만
+                       NaN 입니다. 키: label, SG_AS, SG_PL, SG_L, SG_W, SG_LWR, SG_CS, SG_DS, SG_draw(QA 그림용 좌표).
+                       SmartGrain 논문 정의(OpenCV 윤곽, 픽셀 중심 다각형)라 ImageJ 정의의 rows 와 값이 다른 것이
+                       정상입니다. 잎·줄기 단면 레시피에서는 None 입니다. 결과표에 넣는 것은 plantimg.export 가 정합니다.
 
     결과 수치는 잰 그대로입니다. 메운 구멍의 픽셀은 색 범주가 '배경'으로 남아 비율의 분모에는 들어가고
     분자에는 들어가지 않습니다(plantimg.ratio.category_ratios).
@@ -2113,6 +2280,13 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
     t = time.perf_counter()
     rows = measure_labels(labels, mm_per_px=scale)
     timings["measure"] = time.perf_counter() - t
+
+    # SG 값(종자 레시피만). 같은 최종 라벨을 넘기므로 번호가 rows 와 같습니다. rows 는 그대로 둡니다.
+    sg_rows = None
+    if recipe in SG_RECIPES:
+        t = time.perf_counter()
+        sg_rows = measure_objects_sg(None, mm_per_px=scale, labels=labels)
+        timings["measure_sg"] = time.perf_counter() - t
 
     if with_color is None:
         with_color = samples is not None
@@ -2181,4 +2355,5 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         "conditions": conditions,
         "timings_s": timings,
         "warnings": warnings_out,
+        "sg_rows": sg_rows,
     }

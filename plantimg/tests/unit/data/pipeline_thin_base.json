@@ -1,0 +1,1009 @@
+{
+ "note": "합성 장면의 결과 지문(SHA-256). tests/unit/thin_scenes.py 로 만들었습니다. 실제 사진이 아닙니다.",
+ "commit": "3bf6b07",
+ "plantimg_version": "0.2.0",
+ "python": "3.13.18",
+ "numpy": "2.4.6",
+ "cases": {
+  "rgb|현미 스캔(phase3)|종자|분리 끔|축척 있음": {
+   "labels": "dddfad31098f235ea706246adf1b89d00d5d6d7bf19f8f56d59f4adf016abe54",
+   "rows": "80d79ff0395ac2b7eb14ed907874fa0eb272ef70b1aa5bfe3048bc432cef78b1",
+   "counts": "ac57c224aed90f73ee267423ea362970a61c682a9abbed473e75cd8ee3acfd09",
+   "conditions": "f0a678a06b2360087a277c6e374920ce0703bc797729b672fb302da9482ae55f",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "29e71aac02fed477041e0d5252c0c3b4ebd1fb68517b9eeb0631986deb0014f4",
+   "excluded": "5d858d76be1e723951c66060e0e1b24e27805d2c2487f5c90729e96c1cd6950e",
+   "other": "657f4d8eb8c3b7f749f94b275215409a984a8b2c4e990c6622d51a521808ef6d"
+  },
+  "rgb|현미 스캔(phase3)|종자|분리 끔|축척 없음": {
+   "labels": "dddfad31098f235ea706246adf1b89d00d5d6d7bf19f8f56d59f4adf016abe54",
+   "rows": "a20b57276e0a9e99d3702c5087044af76ae8e6eca97d69881226f2c37e3720da",
+   "counts": "ac57c224aed90f73ee267423ea362970a61c682a9abbed473e75cd8ee3acfd09",
+   "conditions": "219944531e3d12303adfd5e65f0f08243bb020688ab547a8dcc49f085e46f8b6",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "29e71aac02fed477041e0d5252c0c3b4ebd1fb68517b9eeb0631986deb0014f4",
+   "excluded": "390e784417873abe5a9bd2423d0149fbccebabfac356d061fa25badec010c33c",
+   "other": "f1d532d8666ffd158d5251318ecfaf8e34a6791763584a92472c7951f742bb7c"
+  },
+  "rgb|현미 스캔(phase3)|종자|분리 켬|축척 있음": {
+   "labels": "81b648758f8259baefc545e2f56f793a0940c746a818337e3006ff58dcea74ef",
+   "rows": "1d25a865aa25a285ed02d1bfe3de482462545e58df43951bbc4b123819a58586",
+   "counts": "ddf9703f7edf2e7d5eee52158ce0276cd107c21d7ce0b1510fa47587b416384e",
+   "conditions": "5d0e818652c1197b7da63df66b13e4750ce8f5986d1f625696539edf2db29f3f",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "3bed09f2ef2199806d47bd221e48e45733569bb64093cda1184e7d5483dd7989",
+   "excluded": "5d858d76be1e723951c66060e0e1b24e27805d2c2487f5c90729e96c1cd6950e",
+   "other": "657f4d8eb8c3b7f749f94b275215409a984a8b2c4e990c6622d51a521808ef6d"
+  },
+  "rgb|현미 스캔(phase3)|종자|분리 켬|축척 없음": {
+   "labels": "81b648758f8259baefc545e2f56f793a0940c746a818337e3006ff58dcea74ef",
+   "rows": "9ec7235d77ee3a8fd31ace13cf29e949a99fcdb0790778dd8e82976cd2ac95c7",
+   "counts": "ddf9703f7edf2e7d5eee52158ce0276cd107c21d7ce0b1510fa47587b416384e",
+   "conditions": "edbf10b25c0448caf66f40d832223334af103f85e91bc1744e75bfadf57281a9",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "3bed09f2ef2199806d47bd221e48e45733569bb64093cda1184e7d5483dd7989",
+   "excluded": "390e784417873abe5a9bd2423d0149fbccebabfac356d061fa25badec010c33c",
+   "other": "f1d532d8666ffd158d5251318ecfaf8e34a6791763584a92472c7951f742bb7c"
+  },
+  "rgb|현미 스캔(phase3)|잎|분리 끔|축척 있음": {
+   "labels": "ea6d6f3d67bb466dc2091aff7bbe23eb844b416fb33edab8c9d84e5f558c36b9",
+   "rows": "0268cd2dd0b740867f1756eeeaa45f0e911f67e4313d62f87178b6bc27fbdd49",
+   "counts": "e79018edcf84c02eabe3d3e3d7230f0425665f84a704c4814d22343d9f79c6c5",
+   "conditions": "5521e51243294c2416488aa89e3b754dc836db4c4e6c289925dcbc5e7a98958a",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "536e164e3671ab72bb38839f20f307122028c40979bf2f277ab5b9073bc1ea13",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "657f4d8eb8c3b7f749f94b275215409a984a8b2c4e990c6622d51a521808ef6d"
+  },
+  "rgb|현미 스캔(phase3)|잎|분리 끔|축척 없음": {
+   "labels": "ea6d6f3d67bb466dc2091aff7bbe23eb844b416fb33edab8c9d84e5f558c36b9",
+   "rows": "0634b4e938275e762846d6402e4268401374695777d5219d8c2418cb6f9d4711",
+   "counts": "e79018edcf84c02eabe3d3e3d7230f0425665f84a704c4814d22343d9f79c6c5",
+   "conditions": "62212a3dfdbe3bc66d516535af3ce3d50508bb150dcb5b67eaa0dc00e2c0b8a4",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "536e164e3671ab72bb38839f20f307122028c40979bf2f277ab5b9073bc1ea13",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "f1d532d8666ffd158d5251318ecfaf8e34a6791763584a92472c7951f742bb7c"
+  },
+  "rgb|현미 스캔(phase3)|잎|분리 켬|축척 있음": {
+   "labels": "91b641697aaeb1c29e4fc52b99bb1214ce69009d0dda083284703c4772c0ee0f",
+   "rows": "3664ca0930a828a17c1f3654e759df70159a3445ce0c7ac18b50fde8f7af998b",
+   "counts": "da89ece6831cca4d6a0ff8ed29521f98df46292c0ad3b165832b4499bfe4ad5f",
+   "conditions": "73c44d69f59e4eae19fb01f06014f53e3eb8d6e15a2328dbc7d856191ea3753b",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "4581ea8f6547230b10dfb721561b1ad2ce4364d64da7aba350ed26c743afd6ec",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "657f4d8eb8c3b7f749f94b275215409a984a8b2c4e990c6622d51a521808ef6d"
+  },
+  "rgb|현미 스캔(phase3)|잎|분리 켬|축척 없음": {
+   "labels": "91b641697aaeb1c29e4fc52b99bb1214ce69009d0dda083284703c4772c0ee0f",
+   "rows": "40d21506bb58ffd1825bc5b1b0129dacdc6f4086ec3c1eaa6ad78f6e11eb59b2",
+   "counts": "da89ece6831cca4d6a0ff8ed29521f98df46292c0ad3b165832b4499bfe4ad5f",
+   "conditions": "0f13ec6ada2ac9bf2cc4791cefecda12595780140ba916f153c83148043016a1",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "4581ea8f6547230b10dfb721561b1ad2ce4364d64da7aba350ed26c743afd6ec",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "f1d532d8666ffd158d5251318ecfaf8e34a6791763584a92472c7951f742bb7c"
+  },
+  "rgb|현미 스캔(phase3)|줄기 단면|분리 끔|축척 있음": {
+   "labels": "ea6d6f3d67bb466dc2091aff7bbe23eb844b416fb33edab8c9d84e5f558c36b9",
+   "rows": "0268cd2dd0b740867f1756eeeaa45f0e911f67e4313d62f87178b6bc27fbdd49",
+   "counts": "e79018edcf84c02eabe3d3e3d7230f0425665f84a704c4814d22343d9f79c6c5",
+   "conditions": "0f11e71a9a64260fe4b4b67830beb25b560c8422fd87370e64359dcef2c4c8c7",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "536e164e3671ab72bb38839f20f307122028c40979bf2f277ab5b9073bc1ea13",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "657f4d8eb8c3b7f749f94b275215409a984a8b2c4e990c6622d51a521808ef6d"
+  },
+  "rgb|현미 스캔(phase3)|줄기 단면|분리 끔|축척 없음": {
+   "labels": "ea6d6f3d67bb466dc2091aff7bbe23eb844b416fb33edab8c9d84e5f558c36b9",
+   "rows": "0634b4e938275e762846d6402e4268401374695777d5219d8c2418cb6f9d4711",
+   "counts": "e79018edcf84c02eabe3d3e3d7230f0425665f84a704c4814d22343d9f79c6c5",
+   "conditions": "e428d246f84aee32154134d5156b8ecdf4b5aed1b5a51f90796e08bb79e8ac6b",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "536e164e3671ab72bb38839f20f307122028c40979bf2f277ab5b9073bc1ea13",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "f1d532d8666ffd158d5251318ecfaf8e34a6791763584a92472c7951f742bb7c"
+  },
+  "rgb|현미 스캔(phase3)|줄기 단면|분리 켬|축척 있음": {
+   "labels": "91b641697aaeb1c29e4fc52b99bb1214ce69009d0dda083284703c4772c0ee0f",
+   "rows": "3664ca0930a828a17c1f3654e759df70159a3445ce0c7ac18b50fde8f7af998b",
+   "counts": "da89ece6831cca4d6a0ff8ed29521f98df46292c0ad3b165832b4499bfe4ad5f",
+   "conditions": "e23a2be7d33603a36e6fe76a1d95473e6e8a9192197be8a540cad38f6d55f9fe",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "4581ea8f6547230b10dfb721561b1ad2ce4364d64da7aba350ed26c743afd6ec",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "657f4d8eb8c3b7f749f94b275215409a984a8b2c4e990c6622d51a521808ef6d"
+  },
+  "rgb|현미 스캔(phase3)|줄기 단면|분리 켬|축척 없음": {
+   "labels": "91b641697aaeb1c29e4fc52b99bb1214ce69009d0dda083284703c4772c0ee0f",
+   "rows": "40d21506bb58ffd1825bc5b1b0129dacdc6f4086ec3c1eaa6ad78f6e11eb59b2",
+   "counts": "da89ece6831cca4d6a0ff8ed29521f98df46292c0ad3b165832b4499bfe4ad5f",
+   "conditions": "10afc34517feb0417c8f43885f4cbab8e5ec9adae3aa261dcdacbb5d33914d6e",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "4581ea8f6547230b10dfb721561b1ad2ce4364d64da7aba350ed26c743afd6ec",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "f1d532d8666ffd158d5251318ecfaf8e34a6791763584a92472c7951f742bb7c"
+  },
+  "rgb|잎(phase3)|종자|분리 끔|축척 있음": {
+   "labels": "a67bc3a67c0671ed17479d6a1b3fefce5b99ae9051d3fcf1897483ae415cff65",
+   "rows": "cac2df95a75253b8fc222f021e4ea66ddc44d002c729d0a710344887a52b2217",
+   "counts": "f2c539e6ec78239f5e106044df26e2b00b447be246446125e628278d3456a8a6",
+   "conditions": "68924a1e9fb281902e57a68c352e21b073e0da14ceafa98ac31ad8ba727f20c0",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "a5c267d79a7c7b6604e98d63aefd36ff864746fade1169c27f699c0818eca13b",
+   "excluded": "c5f00d85d59630265abb5e72b62c2e126fbdba18694fc2771e2c77f36c41b8ce",
+   "other": "208b6ff38980cd0e343cbd109023bd04eb3f681debd19b0eeab7cfd05453ee79"
+  },
+  "rgb|잎(phase3)|종자|분리 끔|축척 없음": {
+   "labels": "a67bc3a67c0671ed17479d6a1b3fefce5b99ae9051d3fcf1897483ae415cff65",
+   "rows": "9bacb42cc949f459b8e6ce801f4400542ab1da8294ba08dd5ea9982b95245810",
+   "counts": "f2c539e6ec78239f5e106044df26e2b00b447be246446125e628278d3456a8a6",
+   "conditions": "cef97907c8620b90137ee4e9e52671b7e1f81f44e2ac3a548272c1f50e452cdd",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "a5c267d79a7c7b6604e98d63aefd36ff864746fade1169c27f699c0818eca13b",
+   "excluded": "00fb5365e6011f8ba92acd26ea53de2d3110ed6fae159a39cb08537a6918789d",
+   "other": "d8a52f52b124d5ae3411236eab73604ab17c24b5e18df63e34dd6a00079da3c0"
+  },
+  "rgb|잎(phase3)|종자|분리 켬|축척 있음": {
+   "labels": "a67bc3a67c0671ed17479d6a1b3fefce5b99ae9051d3fcf1897483ae415cff65",
+   "rows": "cac2df95a75253b8fc222f021e4ea66ddc44d002c729d0a710344887a52b2217",
+   "counts": "f2c539e6ec78239f5e106044df26e2b00b447be246446125e628278d3456a8a6",
+   "conditions": "644ac30837087c41343e991ffcea5245127eb849b6d85a78edf685305012e030",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "a5c267d79a7c7b6604e98d63aefd36ff864746fade1169c27f699c0818eca13b",
+   "excluded": "c5f00d85d59630265abb5e72b62c2e126fbdba18694fc2771e2c77f36c41b8ce",
+   "other": "208b6ff38980cd0e343cbd109023bd04eb3f681debd19b0eeab7cfd05453ee79"
+  },
+  "rgb|잎(phase3)|종자|분리 켬|축척 없음": {
+   "labels": "a67bc3a67c0671ed17479d6a1b3fefce5b99ae9051d3fcf1897483ae415cff65",
+   "rows": "9bacb42cc949f459b8e6ce801f4400542ab1da8294ba08dd5ea9982b95245810",
+   "counts": "f2c539e6ec78239f5e106044df26e2b00b447be246446125e628278d3456a8a6",
+   "conditions": "55c26d0b37bc769aa634982773ecac7ed055142bcf261f86fda92cbffd53b426",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "a5c267d79a7c7b6604e98d63aefd36ff864746fade1169c27f699c0818eca13b",
+   "excluded": "00fb5365e6011f8ba92acd26ea53de2d3110ed6fae159a39cb08537a6918789d",
+   "other": "d8a52f52b124d5ae3411236eab73604ab17c24b5e18df63e34dd6a00079da3c0"
+  },
+  "rgb|잎(phase3)|잎|분리 끔|축척 있음": {
+   "labels": "ce1dd76f198e31d10628d20fed2c0ae4c23fdc0a3b953716a70899f807449b73",
+   "rows": "2f397880d67472cd461ce3097690592eef0d903b32088bdbb047aa7000e60a65",
+   "counts": "63ef03880ac908ed003500897215d69620d4c417ec071096ac6f08b5054025db",
+   "conditions": "0bc28da54d2ef95930839447843677baa2cf99a1ab752079ba2472e2520642cc",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "f705d87727387758461c7cc4d68638b58c1408c5115400d948c0fb21580fc298",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "208b6ff38980cd0e343cbd109023bd04eb3f681debd19b0eeab7cfd05453ee79"
+  },
+  "rgb|잎(phase3)|잎|분리 끔|축척 없음": {
+   "labels": "ce1dd76f198e31d10628d20fed2c0ae4c23fdc0a3b953716a70899f807449b73",
+   "rows": "ccd76e9f15ce36a9ba17e9a92ce29f051fba7be3a5b672251a2a96d7cd0e1d1b",
+   "counts": "63ef03880ac908ed003500897215d69620d4c417ec071096ac6f08b5054025db",
+   "conditions": "75fb2f36a4c5153df3fce0093880fe7635e7d44ceba45fa664286d7bd1d1d43f",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "f705d87727387758461c7cc4d68638b58c1408c5115400d948c0fb21580fc298",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "d8a52f52b124d5ae3411236eab73604ab17c24b5e18df63e34dd6a00079da3c0"
+  },
+  "rgb|잎(phase3)|잎|분리 켬|축척 있음": {
+   "labels": "ce1dd76f198e31d10628d20fed2c0ae4c23fdc0a3b953716a70899f807449b73",
+   "rows": "2f397880d67472cd461ce3097690592eef0d903b32088bdbb047aa7000e60a65",
+   "counts": "63ef03880ac908ed003500897215d69620d4c417ec071096ac6f08b5054025db",
+   "conditions": "72323788ec383b70dcbc858bae0e2e453d9afea48c86492f48f69069595548b5",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "f705d87727387758461c7cc4d68638b58c1408c5115400d948c0fb21580fc298",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "208b6ff38980cd0e343cbd109023bd04eb3f681debd19b0eeab7cfd05453ee79"
+  },
+  "rgb|잎(phase3)|잎|분리 켬|축척 없음": {
+   "labels": "ce1dd76f198e31d10628d20fed2c0ae4c23fdc0a3b953716a70899f807449b73",
+   "rows": "ccd76e9f15ce36a9ba17e9a92ce29f051fba7be3a5b672251a2a96d7cd0e1d1b",
+   "counts": "63ef03880ac908ed003500897215d69620d4c417ec071096ac6f08b5054025db",
+   "conditions": "c57aafa076974125f74d479ee9bd82a138ba551cd5d2e55f2e28697b24b4ceca",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "f705d87727387758461c7cc4d68638b58c1408c5115400d948c0fb21580fc298",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "d8a52f52b124d5ae3411236eab73604ab17c24b5e18df63e34dd6a00079da3c0"
+  },
+  "rgb|잎(phase3)|줄기 단면|분리 끔|축척 있음": {
+   "labels": "ce1dd76f198e31d10628d20fed2c0ae4c23fdc0a3b953716a70899f807449b73",
+   "rows": "2f397880d67472cd461ce3097690592eef0d903b32088bdbb047aa7000e60a65",
+   "counts": "63ef03880ac908ed003500897215d69620d4c417ec071096ac6f08b5054025db",
+   "conditions": "2e7159e424a5a606d435f557e813832606ad94da6fd4b56b76ccd7c4c3d9a794",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "f705d87727387758461c7cc4d68638b58c1408c5115400d948c0fb21580fc298",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "208b6ff38980cd0e343cbd109023bd04eb3f681debd19b0eeab7cfd05453ee79"
+  },
+  "rgb|잎(phase3)|줄기 단면|분리 끔|축척 없음": {
+   "labels": "ce1dd76f198e31d10628d20fed2c0ae4c23fdc0a3b953716a70899f807449b73",
+   "rows": "ccd76e9f15ce36a9ba17e9a92ce29f051fba7be3a5b672251a2a96d7cd0e1d1b",
+   "counts": "63ef03880ac908ed003500897215d69620d4c417ec071096ac6f08b5054025db",
+   "conditions": "2a1476ab67fc96e263320e6728b940403063c1c60899552bea476aa50fef0e13",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "f705d87727387758461c7cc4d68638b58c1408c5115400d948c0fb21580fc298",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "d8a52f52b124d5ae3411236eab73604ab17c24b5e18df63e34dd6a00079da3c0"
+  },
+  "rgb|잎(phase3)|줄기 단면|분리 켬|축척 있음": {
+   "labels": "ce1dd76f198e31d10628d20fed2c0ae4c23fdc0a3b953716a70899f807449b73",
+   "rows": "2f397880d67472cd461ce3097690592eef0d903b32088bdbb047aa7000e60a65",
+   "counts": "63ef03880ac908ed003500897215d69620d4c417ec071096ac6f08b5054025db",
+   "conditions": "e7dfbf75bb716dc1fdf6ebec95d60abe5fcb7eb35611250a1c5f827d0be20dc2",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "f705d87727387758461c7cc4d68638b58c1408c5115400d948c0fb21580fc298",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "208b6ff38980cd0e343cbd109023bd04eb3f681debd19b0eeab7cfd05453ee79"
+  },
+  "rgb|잎(phase3)|줄기 단면|분리 켬|축척 없음": {
+   "labels": "ce1dd76f198e31d10628d20fed2c0ae4c23fdc0a3b953716a70899f807449b73",
+   "rows": "ccd76e9f15ce36a9ba17e9a92ce29f051fba7be3a5b672251a2a96d7cd0e1d1b",
+   "counts": "63ef03880ac908ed003500897215d69620d4c417ec071096ac6f08b5054025db",
+   "conditions": "73095d6df3e5f0e2f21242563d63ba3c0039ac4ccaca47f35c2fbc646c60a54d",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "f705d87727387758461c7cc4d68638b58c1408c5115400d948c0fb21580fc298",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "d8a52f52b124d5ae3411236eab73604ab17c24b5e18df63e34dd6a00079da3c0"
+  },
+  "rgb|줄기 단면(phase3)|종자|분리 끔|축척 있음": {
+   "labels": "2b544fec71710fb444d03c9da0adb840d621004b9b093456c8e434f5481b87a9",
+   "rows": "c1ed2313376df3307c77ed4a895440e8b21131d522fa6145d67744ead01c22cf",
+   "counts": "9ec6503ee52bc49ddf8e122f3938ec1b5ed34dd761c37c604894b64bae4599c4",
+   "conditions": "cafc48bf0a1ce14213fdfdc7291eb68b81eb7b9fa9108709f4fa3ff6ccf75464",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "abba145719d5df470c0efb9f22e5fc3d9466873159b14d05b8dbfaa49afb82e6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6f99727137ff6c878dbb6c6325c3c7df533e6116ff48cc216f3e1eef0f1d699d"
+  },
+  "rgb|줄기 단면(phase3)|종자|분리 끔|축척 없음": {
+   "labels": "2b544fec71710fb444d03c9da0adb840d621004b9b093456c8e434f5481b87a9",
+   "rows": "0fcbb3e7021b2564266937801d60dda02762a0a9945b8f96539ffc45030f2be3",
+   "counts": "9ec6503ee52bc49ddf8e122f3938ec1b5ed34dd761c37c604894b64bae4599c4",
+   "conditions": "82cb9357d8b0b0a728d69593678f5dee9803fcb7aef8f5a4aeef5cdc5ed7de6b",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "abba145719d5df470c0efb9f22e5fc3d9466873159b14d05b8dbfaa49afb82e6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "540da06ab8af925c40aa73ab1b15f10c0e263b454a18cc86712f8c2080de683d"
+  },
+  "rgb|줄기 단면(phase3)|종자|분리 켬|축척 있음": {
+   "labels": "2b544fec71710fb444d03c9da0adb840d621004b9b093456c8e434f5481b87a9",
+   "rows": "c1ed2313376df3307c77ed4a895440e8b21131d522fa6145d67744ead01c22cf",
+   "counts": "11eb1bd536b06824385f99cfc7e2e691b6c50d8bfb040b212abc6d09aaeb6e5c",
+   "conditions": "59276ee8f0e276a507e417d9808d30304763acb5c8793cb9de12e07d2377985f",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "abba145719d5df470c0efb9f22e5fc3d9466873159b14d05b8dbfaa49afb82e6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6f99727137ff6c878dbb6c6325c3c7df533e6116ff48cc216f3e1eef0f1d699d"
+  },
+  "rgb|줄기 단면(phase3)|종자|분리 켬|축척 없음": {
+   "labels": "2b544fec71710fb444d03c9da0adb840d621004b9b093456c8e434f5481b87a9",
+   "rows": "0fcbb3e7021b2564266937801d60dda02762a0a9945b8f96539ffc45030f2be3",
+   "counts": "11eb1bd536b06824385f99cfc7e2e691b6c50d8bfb040b212abc6d09aaeb6e5c",
+   "conditions": "368690bc0ad9e7147ea6b9c20e5e65193d39e63c0d645743c2d27e5f8f6a1c18",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "abba145719d5df470c0efb9f22e5fc3d9466873159b14d05b8dbfaa49afb82e6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "540da06ab8af925c40aa73ab1b15f10c0e263b454a18cc86712f8c2080de683d"
+  },
+  "rgb|줄기 단면(phase3)|잎|분리 끔|축척 있음": {
+   "labels": "c46fcfbcfa854f8414f805e16f83a0cd8ce31947939843f25dea63f94a4aafc1",
+   "rows": "c81462d21f692b25f846681e21f6cf45ca87a5f19c1cce76a82057ec8010fef9",
+   "counts": "417e9a41e87f9d55920a66e726dca71849d95730f23d8c0274d5c36e02c48281",
+   "conditions": "c6f7864d713bf948c3815facf9199f6f45f73348d68eda10721b58bc4cbd9a07",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "5dd7059e5bf475ad65e0c6ba3296b88ca5f2af197d976044688092b52d163881",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6f99727137ff6c878dbb6c6325c3c7df533e6116ff48cc216f3e1eef0f1d699d"
+  },
+  "rgb|줄기 단면(phase3)|잎|분리 끔|축척 없음": {
+   "labels": "c46fcfbcfa854f8414f805e16f83a0cd8ce31947939843f25dea63f94a4aafc1",
+   "rows": "b951eb713ca94fa505c5051e1aa6b8cd6ae8b09155456e424386b82ee6d0b6b7",
+   "counts": "417e9a41e87f9d55920a66e726dca71849d95730f23d8c0274d5c36e02c48281",
+   "conditions": "956c894adaec09960b8726093009c2213d723e5d4027ec55d77e0e0671ca86ba",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "5dd7059e5bf475ad65e0c6ba3296b88ca5f2af197d976044688092b52d163881",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "540da06ab8af925c40aa73ab1b15f10c0e263b454a18cc86712f8c2080de683d"
+  },
+  "rgb|줄기 단면(phase3)|잎|분리 켬|축척 있음": {
+   "labels": "c46fcfbcfa854f8414f805e16f83a0cd8ce31947939843f25dea63f94a4aafc1",
+   "rows": "c81462d21f692b25f846681e21f6cf45ca87a5f19c1cce76a82057ec8010fef9",
+   "counts": "7a6c198b54473ab6fcfd69700cc9f21b328c1540d13cac746c6e15791ea68749",
+   "conditions": "1523d4b7b3008afcda5fd651583c4909dfa330567ec48d19aaccf1ffb7aaf5be",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "5dd7059e5bf475ad65e0c6ba3296b88ca5f2af197d976044688092b52d163881",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6f99727137ff6c878dbb6c6325c3c7df533e6116ff48cc216f3e1eef0f1d699d"
+  },
+  "rgb|줄기 단면(phase3)|잎|분리 켬|축척 없음": {
+   "labels": "c46fcfbcfa854f8414f805e16f83a0cd8ce31947939843f25dea63f94a4aafc1",
+   "rows": "b951eb713ca94fa505c5051e1aa6b8cd6ae8b09155456e424386b82ee6d0b6b7",
+   "counts": "7a6c198b54473ab6fcfd69700cc9f21b328c1540d13cac746c6e15791ea68749",
+   "conditions": "a3508dcd8122e2a5234d435a77a006dda2e9aebaf67c0ff3894c2e3e0c189106",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "5dd7059e5bf475ad65e0c6ba3296b88ca5f2af197d976044688092b52d163881",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "540da06ab8af925c40aa73ab1b15f10c0e263b454a18cc86712f8c2080de683d"
+  },
+  "rgb|줄기 단면(phase3)|줄기 단면|분리 끔|축척 있음": {
+   "labels": "c46fcfbcfa854f8414f805e16f83a0cd8ce31947939843f25dea63f94a4aafc1",
+   "rows": "c81462d21f692b25f846681e21f6cf45ca87a5f19c1cce76a82057ec8010fef9",
+   "counts": "417e9a41e87f9d55920a66e726dca71849d95730f23d8c0274d5c36e02c48281",
+   "conditions": "f29dc4c09785808f8abe98be865cf22b3d28415c5d3fe87916d37e653ec7c46e",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "5dd7059e5bf475ad65e0c6ba3296b88ca5f2af197d976044688092b52d163881",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6f99727137ff6c878dbb6c6325c3c7df533e6116ff48cc216f3e1eef0f1d699d"
+  },
+  "rgb|줄기 단면(phase3)|줄기 단면|분리 끔|축척 없음": {
+   "labels": "c46fcfbcfa854f8414f805e16f83a0cd8ce31947939843f25dea63f94a4aafc1",
+   "rows": "b951eb713ca94fa505c5051e1aa6b8cd6ae8b09155456e424386b82ee6d0b6b7",
+   "counts": "417e9a41e87f9d55920a66e726dca71849d95730f23d8c0274d5c36e02c48281",
+   "conditions": "e534c869cb91415f6a34a8f161f88dfd5a962c9cb66771190ce8fe755c42d3f4",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "5dd7059e5bf475ad65e0c6ba3296b88ca5f2af197d976044688092b52d163881",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "540da06ab8af925c40aa73ab1b15f10c0e263b454a18cc86712f8c2080de683d"
+  },
+  "rgb|줄기 단면(phase3)|줄기 단면|분리 켬|축척 있음": {
+   "labels": "c46fcfbcfa854f8414f805e16f83a0cd8ce31947939843f25dea63f94a4aafc1",
+   "rows": "c81462d21f692b25f846681e21f6cf45ca87a5f19c1cce76a82057ec8010fef9",
+   "counts": "7a6c198b54473ab6fcfd69700cc9f21b328c1540d13cac746c6e15791ea68749",
+   "conditions": "c0291382df7ce4ef1c6b34a9a43c7e8c966195d5c73fdcdab6f61f2d6ce557d4",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "5dd7059e5bf475ad65e0c6ba3296b88ca5f2af197d976044688092b52d163881",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6f99727137ff6c878dbb6c6325c3c7df533e6116ff48cc216f3e1eef0f1d699d"
+  },
+  "rgb|줄기 단면(phase3)|줄기 단면|분리 켬|축척 없음": {
+   "labels": "c46fcfbcfa854f8414f805e16f83a0cd8ce31947939843f25dea63f94a4aafc1",
+   "rows": "b951eb713ca94fa505c5051e1aa6b8cd6ae8b09155456e424386b82ee6d0b6b7",
+   "counts": "7a6c198b54473ab6fcfd69700cc9f21b328c1540d13cac746c6e15791ea68749",
+   "conditions": "0e2ff179c58730711c6728db3d505f8ac1b6a0b09c33fffcb2cc6d4e03066847",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "5dd7059e5bf475ad65e0c6ba3296b88ca5f2af197d976044688092b52d163881",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "540da06ab8af925c40aa73ab1b15f10c0e263b454a18cc86712f8c2080de683d"
+  },
+  "rgb|세 원(phase4)|종자|분리 끔|축척 있음": {
+   "labels": "6bc10affb22a2ad4b7b8fdfcceed9c2daeff8f2ff18572658fdf67b6f3bc68b7",
+   "rows": "0781fcda9df90547e4c4667420e22ae3c677db60f88b117f9924d1ff941ceb35",
+   "counts": "c34322bd1141bcd001967a219fdd12920c6164020cce4edf9afdc55eb1e910d3",
+   "conditions": "9919b93f114acfbda0990892015b1d293a6859cc5f9163bd4d5d185deb1d846f",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "2d1a6c95da7cfa06bc35231a35176ee401b1e4652662fae12ecab3851a0c1727",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|세 원(phase4)|종자|분리 끔|축척 없음": {
+   "labels": "6bc10affb22a2ad4b7b8fdfcceed9c2daeff8f2ff18572658fdf67b6f3bc68b7",
+   "rows": "ff6b8c12646a7128d06be522adfc718bc07651f6a7767d711b184ca48cd05f76",
+   "counts": "c34322bd1141bcd001967a219fdd12920c6164020cce4edf9afdc55eb1e910d3",
+   "conditions": "049178d6796a911a483aabb7af1649a48802a9c87b814a6353bd3c8e6af127e2",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "2d1a6c95da7cfa06bc35231a35176ee401b1e4652662fae12ecab3851a0c1727",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|세 원(phase4)|종자|분리 켬|축척 있음": {
+   "labels": "43eb650263ee448bc16b69b13ea3322db8c448fa5851a8b048ef0561702fdf6f",
+   "rows": "7145cc6ecc147833f5976c4e2ade24aeadb9cca943e3f1cebeb93d4f7636175d",
+   "counts": "338ccc5bca520e52b6dd94f6626ff083ba418ac10712e397bb7985bd608ec60e",
+   "conditions": "7d05f7cdab0adea2d688569b2e5dcfc7599eeff2745ca44da99c12d1402256c5",
+   "warnings": "3b8079665dfcba32d43d44fecec83780e9c06b4b463470dcdd3cd72b74a4cdba",
+   "objects": "9dcf4cc0ce74722d643bd82056e8d42a25b633e6a258b5327f564defd282ddb6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|세 원(phase4)|종자|분리 켬|축척 없음": {
+   "labels": "43eb650263ee448bc16b69b13ea3322db8c448fa5851a8b048ef0561702fdf6f",
+   "rows": "e357f79e86f1e9136ab8a57ddc77b0434ecef16521eab8218cddc688fa20012c",
+   "counts": "338ccc5bca520e52b6dd94f6626ff083ba418ac10712e397bb7985bd608ec60e",
+   "conditions": "215f5c6895b384417ce0b582b62090e7e44bf96d6a157e090e8cc023ed48d2b6",
+   "warnings": "e6e98781e528def67424ad266e97c84510c45408e950a2844b3dc1bc9df032a9",
+   "objects": "9dcf4cc0ce74722d643bd82056e8d42a25b633e6a258b5327f564defd282ddb6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|세 원(phase4)|잎|분리 끔|축척 있음": {
+   "labels": "6bc10affb22a2ad4b7b8fdfcceed9c2daeff8f2ff18572658fdf67b6f3bc68b7",
+   "rows": "0781fcda9df90547e4c4667420e22ae3c677db60f88b117f9924d1ff941ceb35",
+   "counts": "c34322bd1141bcd001967a219fdd12920c6164020cce4edf9afdc55eb1e910d3",
+   "conditions": "0b378d1b0a2b179532294b177a4a5f1549723b2bfceef6801c42dc25eae2511f",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "2d1a6c95da7cfa06bc35231a35176ee401b1e4652662fae12ecab3851a0c1727",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|세 원(phase4)|잎|분리 끔|축척 없음": {
+   "labels": "6bc10affb22a2ad4b7b8fdfcceed9c2daeff8f2ff18572658fdf67b6f3bc68b7",
+   "rows": "ff6b8c12646a7128d06be522adfc718bc07651f6a7767d711b184ca48cd05f76",
+   "counts": "c34322bd1141bcd001967a219fdd12920c6164020cce4edf9afdc55eb1e910d3",
+   "conditions": "49a32e7c7c2b70e3c82023b574488211d99e899fdf6690d4c3242e64ed4bfb90",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "2d1a6c95da7cfa06bc35231a35176ee401b1e4652662fae12ecab3851a0c1727",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|세 원(phase4)|잎|분리 켬|축척 있음": {
+   "labels": "43eb650263ee448bc16b69b13ea3322db8c448fa5851a8b048ef0561702fdf6f",
+   "rows": "7145cc6ecc147833f5976c4e2ade24aeadb9cca943e3f1cebeb93d4f7636175d",
+   "counts": "338ccc5bca520e52b6dd94f6626ff083ba418ac10712e397bb7985bd608ec60e",
+   "conditions": "9c25c6120ce5da558f9b8a74c3b9b8cad4319fa28fab0adaac46ec6b56a6e92c",
+   "warnings": "3b8079665dfcba32d43d44fecec83780e9c06b4b463470dcdd3cd72b74a4cdba",
+   "objects": "9dcf4cc0ce74722d643bd82056e8d42a25b633e6a258b5327f564defd282ddb6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|세 원(phase4)|잎|분리 켬|축척 없음": {
+   "labels": "43eb650263ee448bc16b69b13ea3322db8c448fa5851a8b048ef0561702fdf6f",
+   "rows": "e357f79e86f1e9136ab8a57ddc77b0434ecef16521eab8218cddc688fa20012c",
+   "counts": "338ccc5bca520e52b6dd94f6626ff083ba418ac10712e397bb7985bd608ec60e",
+   "conditions": "001603089c9b6a5577f7195eb33436ba8d0d43c88b5a89e5f80f1aae05eea9bf",
+   "warnings": "e6e98781e528def67424ad266e97c84510c45408e950a2844b3dc1bc9df032a9",
+   "objects": "9dcf4cc0ce74722d643bd82056e8d42a25b633e6a258b5327f564defd282ddb6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|세 원(phase4)|줄기 단면|분리 끔|축척 있음": {
+   "labels": "6bc10affb22a2ad4b7b8fdfcceed9c2daeff8f2ff18572658fdf67b6f3bc68b7",
+   "rows": "0781fcda9df90547e4c4667420e22ae3c677db60f88b117f9924d1ff941ceb35",
+   "counts": "c34322bd1141bcd001967a219fdd12920c6164020cce4edf9afdc55eb1e910d3",
+   "conditions": "dc1b4534a4e06c2ea505afd3df04bcf092d27d17d8807321ffe66e88e8e9223c",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "2d1a6c95da7cfa06bc35231a35176ee401b1e4652662fae12ecab3851a0c1727",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|세 원(phase4)|줄기 단면|분리 끔|축척 없음": {
+   "labels": "6bc10affb22a2ad4b7b8fdfcceed9c2daeff8f2ff18572658fdf67b6f3bc68b7",
+   "rows": "ff6b8c12646a7128d06be522adfc718bc07651f6a7767d711b184ca48cd05f76",
+   "counts": "c34322bd1141bcd001967a219fdd12920c6164020cce4edf9afdc55eb1e910d3",
+   "conditions": "2969280291f7eb8f11dc7a63cdbdcd53219fbc799b9d83211c1e80a7f8d9462a",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "2d1a6c95da7cfa06bc35231a35176ee401b1e4652662fae12ecab3851a0c1727",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|세 원(phase4)|줄기 단면|분리 켬|축척 있음": {
+   "labels": "43eb650263ee448bc16b69b13ea3322db8c448fa5851a8b048ef0561702fdf6f",
+   "rows": "7145cc6ecc147833f5976c4e2ade24aeadb9cca943e3f1cebeb93d4f7636175d",
+   "counts": "338ccc5bca520e52b6dd94f6626ff083ba418ac10712e397bb7985bd608ec60e",
+   "conditions": "2ceaabacae8ffda748cf1577f6d41b500353c6aac35ac9495adb28433971e928",
+   "warnings": "3b8079665dfcba32d43d44fecec83780e9c06b4b463470dcdd3cd72b74a4cdba",
+   "objects": "9dcf4cc0ce74722d643bd82056e8d42a25b633e6a258b5327f564defd282ddb6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|세 원(phase4)|줄기 단면|분리 켬|축척 없음": {
+   "labels": "43eb650263ee448bc16b69b13ea3322db8c448fa5851a8b048ef0561702fdf6f",
+   "rows": "e357f79e86f1e9136ab8a57ddc77b0434ecef16521eab8218cddc688fa20012c",
+   "counts": "338ccc5bca520e52b6dd94f6626ff083ba418ac10712e397bb7985bd608ec60e",
+   "conditions": "65e6955dacaef69f47767208bc6f9ea496ed31a8702567813828d437dcc7cb2a",
+   "warnings": "e6e98781e528def67424ad266e97c84510c45408e950a2844b3dc1bc9df032a9",
+   "objects": "9dcf4cc0ce74722d643bd82056e8d42a25b633e6a258b5327f564defd282ddb6",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|잡티 셋(phase4)|종자|분리 끔|축척 있음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "49ba6a480c050b1a167eb78e3ce257166bbef8cba980050fed5e3fd4ba206349",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "2f28a5ede1454a12cb57af5738753e409736c8061cd9bbd2c296d2385f894684"
+  },
+  "rgb|잡티 셋(phase4)|종자|분리 끔|축척 없음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "84a7343908fe811b5e455dd3f2c685910e4693ec94f7f128c0cd9274f2b83b08",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "ce59be2b1fda67ac480383b1d8da4e6e7d63df07dfb5494eb4bfe34be44dd915"
+  },
+  "rgb|잡티 셋(phase4)|종자|분리 켬|축척 있음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "5a1f45e5fc5729fbd591b11b17dd503d3765fcdeee25fa066ceaccdc1a0752a9",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "2f28a5ede1454a12cb57af5738753e409736c8061cd9bbd2c296d2385f894684"
+  },
+  "rgb|잡티 셋(phase4)|종자|분리 켬|축척 없음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "48993b30515653f5ba2ad4cf6e221dd1c4e26e5b032854f0c1c0964696dfcab0",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "ce59be2b1fda67ac480383b1d8da4e6e7d63df07dfb5494eb4bfe34be44dd915"
+  },
+  "rgb|잡티 셋(phase4)|잎|분리 끔|축척 있음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "ef9f6ed21bcc4be3d4d14d358eaa190a1e1430273bd8e4da2cc50967bca61106",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "2f28a5ede1454a12cb57af5738753e409736c8061cd9bbd2c296d2385f894684"
+  },
+  "rgb|잡티 셋(phase4)|잎|분리 끔|축척 없음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "f75158e313e5b72312b9191da6711f56ea865055bca80ead5f2de1160f1cea4c",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "ce59be2b1fda67ac480383b1d8da4e6e7d63df07dfb5494eb4bfe34be44dd915"
+  },
+  "rgb|잡티 셋(phase4)|잎|분리 켬|축척 있음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "727254e2d0923657a8452ff747d8cbb48694b25fa70c03f17a5f9d1cb2911341",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "2f28a5ede1454a12cb57af5738753e409736c8061cd9bbd2c296d2385f894684"
+  },
+  "rgb|잡티 셋(phase4)|잎|분리 켬|축척 없음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "34d406428dd8aa3125c18a6d2c1e63645637abf86806b1463b30a609bf2fb10b",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "ce59be2b1fda67ac480383b1d8da4e6e7d63df07dfb5494eb4bfe34be44dd915"
+  },
+  "rgb|잡티 셋(phase4)|줄기 단면|분리 끔|축척 있음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "496cfe512c8c943a96026c25e981fbcf99ff1cdb3f35ce3d06c1069b64297f7d",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "2f28a5ede1454a12cb57af5738753e409736c8061cd9bbd2c296d2385f894684"
+  },
+  "rgb|잡티 셋(phase4)|줄기 단면|분리 끔|축척 없음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "9031a2f6af890a32276527a22b5d9594b8d531790bd44ee46c61acd872d810a6",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "ce59be2b1fda67ac480383b1d8da4e6e7d63df07dfb5494eb4bfe34be44dd915"
+  },
+  "rgb|잡티 셋(phase4)|줄기 단면|분리 켬|축척 있음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "6da013912529ea7b405b330fae4c9eead64ea55df260cc66f5ea92660cf461fc",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "2f28a5ede1454a12cb57af5738753e409736c8061cd9bbd2c296d2385f894684"
+  },
+  "rgb|잡티 셋(phase4)|줄기 단면|분리 켬|축척 없음": {
+   "labels": "920fa61bfb1d87609ef97707687df7c665e6d77be1d7f41411df62d25be8bf23",
+   "rows": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "counts": "3f5f9a269bf82880fcdd958372064a8f535f2be84252f78da48e1447308da25c",
+   "conditions": "c3047ee4c3b52ed447da31da82a904dcaf2d8d6500f85f942a21f0e0d2789054",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "ce59be2b1fda67ac480383b1d8da4e6e7d63df07dfb5494eb4bfe34be44dd915"
+  },
+  "rgb|정조 장면|종자|분리 끔|축척 있음": {
+   "labels": "157c1d1ee4d0956a51f5a2d9d8665617fecb710c4babb85dc4aac5551d0995e5",
+   "rows": "d8b4e48753729829b5aac951d2d2239753dd9e544c767e119d9a882b464a403c",
+   "counts": "dd6bd75907023d4088d8b68f388c164d53bb7b322d3fb3e01dcec0fb468d78f9",
+   "conditions": "968057efa24c1f2994236ebe608ebc4e99a48575fc721441b34cbd5e558780cc",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "cfa2c38fce19562b66263aad114de3cea96db1afbc5c8acc5abc048a7002872c",
+   "excluded": "f12c42e353a9386e11440a71ebbaca66bcc8335082915e30cdd29ebcebf861c0",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|정조 장면|종자|분리 끔|축척 없음": {
+   "labels": "157c1d1ee4d0956a51f5a2d9d8665617fecb710c4babb85dc4aac5551d0995e5",
+   "rows": "bc4f9ced5104a417a1829d60b6b5048a36a6019ef2fdea99191fef3702d905c3",
+   "counts": "dd6bd75907023d4088d8b68f388c164d53bb7b322d3fb3e01dcec0fb468d78f9",
+   "conditions": "6d520b857eb4b23b69279d6602edfbfb84ef44da47f34f87129d79f3c88eb9d7",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "cfa2c38fce19562b66263aad114de3cea96db1afbc5c8acc5abc048a7002872c",
+   "excluded": "f4caf68cce810f43517e17d99b101570d37d597e67422d1092a28f5884fb930b",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|정조 장면|종자|분리 켬|축척 있음": {
+   "labels": "0e70abc271ac9a01f5d898c8bccb22b0cbe12f34cd96c8544fa5f26cd5b22b48",
+   "rows": "83bdb465ba24bc1cb6cf96775a1ba84dcd23907f59b468698a8fbc2e5c545e36",
+   "counts": "0d9f4ee4e6e94df0d061b085fca7e86cbdd95df7f393a665fab408fd7b91a83c",
+   "conditions": "04057d0d57829ef6f2b24b0534836605ec36b94f45778c035a807e634bd80b12",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "c40e20146e5ebd1459e7bcb18251f3c3020797c99a5bb7b36e3e747398ae53ff",
+   "excluded": "eb804f5f14cb486dd5f77001c8eb1fc3235f7dea5363ed9e0a1b209185ad5302",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|정조 장면|종자|분리 켬|축척 없음": {
+   "labels": "0e70abc271ac9a01f5d898c8bccb22b0cbe12f34cd96c8544fa5f26cd5b22b48",
+   "rows": "e75b20ee604b35cf6b6b4fc0687c067563137ebf69a2879c04af729ec7c61666",
+   "counts": "0d9f4ee4e6e94df0d061b085fca7e86cbdd95df7f393a665fab408fd7b91a83c",
+   "conditions": "d70d4105171c37268238f25b515f6bd530016b6e6a327094fb9cb08b611ada4f",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "c40e20146e5ebd1459e7bcb18251f3c3020797c99a5bb7b36e3e747398ae53ff",
+   "excluded": "0042f62c4e899d9eb5222579d4fc221c789a7d9c7187eaf4f17178682965ec0d",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|정조 장면|잎|분리 끔|축척 있음": {
+   "labels": "e95e11da635614ec4ac1251851e0c49e33e50e4be92d0524971874929d736a18",
+   "rows": "ba8555c77e79bc430a56a11ff6e894a1869f1979f4ff6f757b993d339b16cdd6",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "15ce705c6767e7028b529df0d2f93a15f1225006e3d64b2cf88e0814ec3c4d7c",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "0b67f400036191c15e10b63d0bf59a2c1b32951b1bd4e897f6914745b6eda9ce",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|정조 장면|잎|분리 끔|축척 없음": {
+   "labels": "e95e11da635614ec4ac1251851e0c49e33e50e4be92d0524971874929d736a18",
+   "rows": "ac5829e380cfffc1116f114b190ce654f5cfd1f569cfc38baeb25d01d91a365a",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "6ccc7c2393ad55c5f6216b39b8fff623e051e4f8bb95e6ad7a809cca362b8ad3",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "0b67f400036191c15e10b63d0bf59a2c1b32951b1bd4e897f6914745b6eda9ce",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|정조 장면|잎|분리 켬|축척 있음": {
+   "labels": "fc4be04173af9bbb3ee04bfcf0a17ee0c79b0784e11efaaa44a515198738c5f7",
+   "rows": "bc471dbb0d3cd7d6f7f744b7d90e894c9338c730201b576465119ff8b7061af5",
+   "counts": "d54d35261dd6a427fcbdf12883e88c30cb61e463848ccc5f51736da292252268",
+   "conditions": "8e3e176dc09fa4f3f6ec0f51533971d808446d0e6c40ae751537ce51d6b79b23",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "58005c1fd6d733c310633b77136563c4ea2a30f57ee3cf905b69b6e2b4709798",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|정조 장면|잎|분리 켬|축척 없음": {
+   "labels": "fc4be04173af9bbb3ee04bfcf0a17ee0c79b0784e11efaaa44a515198738c5f7",
+   "rows": "2c318e94f1c5e2aff96f50347a1314bca44ba4fb950546d4f3cf95b324149114",
+   "counts": "d54d35261dd6a427fcbdf12883e88c30cb61e463848ccc5f51736da292252268",
+   "conditions": "3fa05631d9a8989d6292835e0171c487d02ca5087f36525ccaa7b5d60a3359ad",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "58005c1fd6d733c310633b77136563c4ea2a30f57ee3cf905b69b6e2b4709798",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|정조 장면|줄기 단면|분리 끔|축척 있음": {
+   "labels": "e95e11da635614ec4ac1251851e0c49e33e50e4be92d0524971874929d736a18",
+   "rows": "ba8555c77e79bc430a56a11ff6e894a1869f1979f4ff6f757b993d339b16cdd6",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "e79804767f9999c0e2e9dc36b3162f970211724230745cc8e6a61dd3fc67c5d6",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "0b67f400036191c15e10b63d0bf59a2c1b32951b1bd4e897f6914745b6eda9ce",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|정조 장면|줄기 단면|분리 끔|축척 없음": {
+   "labels": "e95e11da635614ec4ac1251851e0c49e33e50e4be92d0524971874929d736a18",
+   "rows": "ac5829e380cfffc1116f114b190ce654f5cfd1f569cfc38baeb25d01d91a365a",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "8f9d6aa50311b2e301c62e0bd14a58678e491634351cee8f716da7d2b9857592",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "0b67f400036191c15e10b63d0bf59a2c1b32951b1bd4e897f6914745b6eda9ce",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "rgb|정조 장면|줄기 단면|분리 켬|축척 있음": {
+   "labels": "fc4be04173af9bbb3ee04bfcf0a17ee0c79b0784e11efaaa44a515198738c5f7",
+   "rows": "bc471dbb0d3cd7d6f7f744b7d90e894c9338c730201b576465119ff8b7061af5",
+   "counts": "d54d35261dd6a427fcbdf12883e88c30cb61e463848ccc5f51736da292252268",
+   "conditions": "0d336997c9c32ce051755e974bfdf9f90f618933429ee3da6d2dd2a7df4957d9",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "58005c1fd6d733c310633b77136563c4ea2a30f57ee3cf905b69b6e2b4709798",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "0fd939e967072f31d8e704008cb7567482179c698729e9391bd99339d8172d56"
+  },
+  "rgb|정조 장면|줄기 단면|분리 켬|축척 없음": {
+   "labels": "fc4be04173af9bbb3ee04bfcf0a17ee0c79b0784e11efaaa44a515198738c5f7",
+   "rows": "2c318e94f1c5e2aff96f50347a1314bca44ba4fb950546d4f3cf95b324149114",
+   "counts": "d54d35261dd6a427fcbdf12883e88c30cb61e463848ccc5f51736da292252268",
+   "conditions": "6bfd0f0830ff46600413485902740009a13987f0e5d2e72e6d00095db0e2c900",
+   "warnings": "ca5779b2ec2a45392071f0eec80117341b1998ae82f04e72c23cf014f5640ade",
+   "objects": "58005c1fd6d733c310633b77136563c4ea2a30f57ee3cf905b69b6e2b4709798",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "6662f7b9aa9173bcee4aebdbc068636eb2adf9f9650a0176212b1fadd114011b"
+  },
+  "mask|정조 장면|종자|분리 끔|축척 있음": {
+   "labels": "157c1d1ee4d0956a51f5a2d9d8665617fecb710c4babb85dc4aac5551d0995e5",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "dd6bd75907023d4088d8b68f388c164d53bb7b322d3fb3e01dcec0fb468d78f9",
+   "conditions": "af9fdf02d30c1b4be9186094265568145a21c80840e1739407dd60c8eddc7d8d",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "cfa2c38fce19562b66263aad114de3cea96db1afbc5c8acc5abc048a7002872c",
+   "excluded": "f12c42e353a9386e11440a71ebbaca66bcc8335082915e30cdd29ebcebf861c0",
+   "other": "161af7a4aa1c7bb077dbc36f1bc58c70239aa343f60b2da20e84cf9b53a64c1c"
+  },
+  "mask|정조 장면|종자|분리 끔|축척 없음": {
+   "labels": "157c1d1ee4d0956a51f5a2d9d8665617fecb710c4babb85dc4aac5551d0995e5",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "dd6bd75907023d4088d8b68f388c164d53bb7b322d3fb3e01dcec0fb468d78f9",
+   "conditions": "5f846354f75397affbe4db848ce8cff547bb1407b65245daeaf8d2f7ffef7852",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "cfa2c38fce19562b66263aad114de3cea96db1afbc5c8acc5abc048a7002872c",
+   "excluded": "f4caf68cce810f43517e17d99b101570d37d597e67422d1092a28f5884fb930b",
+   "other": "161af7a4aa1c7bb077dbc36f1bc58c70239aa343f60b2da20e84cf9b53a64c1c"
+  },
+  "mask|정조 장면|종자|분리 켬|축척 있음": {
+   "labels": "0e70abc271ac9a01f5d898c8bccb22b0cbe12f34cd96c8544fa5f26cd5b22b48",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "0d9f4ee4e6e94df0d061b085fca7e86cbdd95df7f393a665fab408fd7b91a83c",
+   "conditions": "7302ce65a109a0a4f4069d1022197db04b72faa5729c5163ad3e0444c83b3a55",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "c40e20146e5ebd1459e7bcb18251f3c3020797c99a5bb7b36e3e747398ae53ff",
+   "excluded": "eb804f5f14cb486dd5f77001c8eb1fc3235f7dea5363ed9e0a1b209185ad5302",
+   "other": "1e47b8816088976b583fc912c109a312f73dc1dc84f9a1cd8aeb74e85260d3e8"
+  },
+  "mask|정조 장면|종자|분리 켬|축척 없음": {
+   "labels": "0e70abc271ac9a01f5d898c8bccb22b0cbe12f34cd96c8544fa5f26cd5b22b48",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "0d9f4ee4e6e94df0d061b085fca7e86cbdd95df7f393a665fab408fd7b91a83c",
+   "conditions": "043a3ec12484f7460f6cc8950090d9a1a8dc6e8839e98b42d67ad5a2de100d81",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "c40e20146e5ebd1459e7bcb18251f3c3020797c99a5bb7b36e3e747398ae53ff",
+   "excluded": "0042f62c4e899d9eb5222579d4fc221c789a7d9c7187eaf4f17178682965ec0d",
+   "other": "1e47b8816088976b583fc912c109a312f73dc1dc84f9a1cd8aeb74e85260d3e8"
+  },
+  "mask|정조 장면|잎|분리 끔|축척 있음": {
+   "labels": "e95e11da635614ec4ac1251851e0c49e33e50e4be92d0524971874929d736a18",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "1bd83e4937fbb949416267417eb0cc57fec7d535c20a2d006b180dab6ce2c0e1",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "0b67f400036191c15e10b63d0bf59a2c1b32951b1bd4e897f6914745b6eda9ce",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "3f87e9c952fe03d12311dff9dce5dbc90aff95d1ac9308faa83d362c44b87d36"
+  },
+  "mask|정조 장면|잎|분리 끔|축척 없음": {
+   "labels": "e95e11da635614ec4ac1251851e0c49e33e50e4be92d0524971874929d736a18",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "8a8792b503177ed992d9aa3ec45f5710e3a9138e1759e229eee06b1e363698ea",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "0b67f400036191c15e10b63d0bf59a2c1b32951b1bd4e897f6914745b6eda9ce",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "3f87e9c952fe03d12311dff9dce5dbc90aff95d1ac9308faa83d362c44b87d36"
+  },
+  "mask|정조 장면|잎|분리 켬|축척 있음": {
+   "labels": "fc4be04173af9bbb3ee04bfcf0a17ee0c79b0784e11efaaa44a515198738c5f7",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "d54d35261dd6a427fcbdf12883e88c30cb61e463848ccc5f51736da292252268",
+   "conditions": "a801e542dbb2262ef4236851c3971430c2fe9c528ab8b89c09404a927ae974f2",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "58005c1fd6d733c310633b77136563c4ea2a30f57ee3cf905b69b6e2b4709798",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "430c629336d6d36582050613f4ea158452644bef43e67a4f95b74c3e336200bc"
+  },
+  "mask|정조 장면|잎|분리 켬|축척 없음": {
+   "labels": "fc4be04173af9bbb3ee04bfcf0a17ee0c79b0784e11efaaa44a515198738c5f7",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "d54d35261dd6a427fcbdf12883e88c30cb61e463848ccc5f51736da292252268",
+   "conditions": "8858e9cf33e72a165423f9f4b2950514bbeac690059c3acdfc1fc3427e8c8a8a",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "58005c1fd6d733c310633b77136563c4ea2a30f57ee3cf905b69b6e2b4709798",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "430c629336d6d36582050613f4ea158452644bef43e67a4f95b74c3e336200bc"
+  },
+  "mask|정조 장면|줄기 단면|분리 끔|축척 있음": {
+   "labels": "e95e11da635614ec4ac1251851e0c49e33e50e4be92d0524971874929d736a18",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "88c74bc1f8784322772ba6c0bdc296b7d5fe34f09e2dd33496f3922abc6e05d4",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "0b67f400036191c15e10b63d0bf59a2c1b32951b1bd4e897f6914745b6eda9ce",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "3f87e9c952fe03d12311dff9dce5dbc90aff95d1ac9308faa83d362c44b87d36"
+  },
+  "mask|정조 장면|줄기 단면|분리 끔|축척 없음": {
+   "labels": "e95e11da635614ec4ac1251851e0c49e33e50e4be92d0524971874929d736a18",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "465ff735c74dfc4878ff1f210024b0f26c7e185dd439dc4a040fa5c31d2fc6d4",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "0b67f400036191c15e10b63d0bf59a2c1b32951b1bd4e897f6914745b6eda9ce",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "3f87e9c952fe03d12311dff9dce5dbc90aff95d1ac9308faa83d362c44b87d36"
+  },
+  "mask|정조 장면|줄기 단면|분리 켬|축척 있음": {
+   "labels": "fc4be04173af9bbb3ee04bfcf0a17ee0c79b0784e11efaaa44a515198738c5f7",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "d54d35261dd6a427fcbdf12883e88c30cb61e463848ccc5f51736da292252268",
+   "conditions": "75b4ba2a01ecf3c685c67b94a8c174d45ecceebbcad9997212fb949831a4d066",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "58005c1fd6d733c310633b77136563c4ea2a30f57ee3cf905b69b6e2b4709798",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "430c629336d6d36582050613f4ea158452644bef43e67a4f95b74c3e336200bc"
+  },
+  "mask|정조 장면|줄기 단면|분리 켬|축척 없음": {
+   "labels": "fc4be04173af9bbb3ee04bfcf0a17ee0c79b0784e11efaaa44a515198738c5f7",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "d54d35261dd6a427fcbdf12883e88c30cb61e463848ccc5f51736da292252268",
+   "conditions": "9b7670e66e4d7d7abc430f12aee70109149426c323bf70c6de8432e77d14db1e",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "58005c1fd6d733c310633b77136563c4ea2a30f57ee3cf905b69b6e2b4709798",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "430c629336d6d36582050613f4ea158452644bef43e67a4f95b74c3e336200bc"
+  },
+  "mask|정조 장면+사방 띠|종자|분리 끔|축척 있음": {
+   "labels": "157c1d1ee4d0956a51f5a2d9d8665617fecb710c4babb85dc4aac5551d0995e5",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "25dfcee3d303bccdcee0e10c300c3e22b62faf5dcec4e12c9bf586f39bd5b8db",
+   "conditions": "af9fdf02d30c1b4be9186094265568145a21c80840e1739407dd60c8eddc7d8d",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "cfa2c38fce19562b66263aad114de3cea96db1afbc5c8acc5abc048a7002872c",
+   "excluded": "7bd6b00d7e270703c6873f357c1b96ba35979636f10b034112c8eac545e6a482",
+   "other": "161af7a4aa1c7bb077dbc36f1bc58c70239aa343f60b2da20e84cf9b53a64c1c"
+  },
+  "mask|정조 장면+사방 띠|종자|분리 끔|축척 없음": {
+   "labels": "157c1d1ee4d0956a51f5a2d9d8665617fecb710c4babb85dc4aac5551d0995e5",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "25dfcee3d303bccdcee0e10c300c3e22b62faf5dcec4e12c9bf586f39bd5b8db",
+   "conditions": "5f846354f75397affbe4db848ce8cff547bb1407b65245daeaf8d2f7ffef7852",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "cfa2c38fce19562b66263aad114de3cea96db1afbc5c8acc5abc048a7002872c",
+   "excluded": "613fb2b4f545fa3aea808e16a961a2190e3793e123d61fcc2b0875de77333fb9",
+   "other": "161af7a4aa1c7bb077dbc36f1bc58c70239aa343f60b2da20e84cf9b53a64c1c"
+  },
+  "mask|정조 장면+사방 띠|종자|분리 켬|축척 있음": {
+   "labels": "0e70abc271ac9a01f5d898c8bccb22b0cbe12f34cd96c8544fa5f26cd5b22b48",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "2306d86de7b39f70d7da6d96d32bbf2c1e0dc05d53fd7d58b4f8d2fabce9c45e",
+   "conditions": "7302ce65a109a0a4f4069d1022197db04b72faa5729c5163ad3e0444c83b3a55",
+   "warnings": "c0170bf00856c76b7e36a5a9e0d22e824fd29c8127c24c26e12a417598d68c44",
+   "objects": "4160e412439a53c6e2dffefb97b29879eba10ebe11f9e19854834b311202b82e",
+   "excluded": "736d301307d27350962896a787e84015ca5fead91fe571ad249b43761bd527d7",
+   "other": "1e47b8816088976b583fc912c109a312f73dc1dc84f9a1cd8aeb74e85260d3e8"
+  },
+  "mask|정조 장면+사방 띠|종자|분리 켬|축척 없음": {
+   "labels": "0e70abc271ac9a01f5d898c8bccb22b0cbe12f34cd96c8544fa5f26cd5b22b48",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "2306d86de7b39f70d7da6d96d32bbf2c1e0dc05d53fd7d58b4f8d2fabce9c45e",
+   "conditions": "043a3ec12484f7460f6cc8950090d9a1a8dc6e8839e98b42d67ad5a2de100d81",
+   "warnings": "c0170bf00856c76b7e36a5a9e0d22e824fd29c8127c24c26e12a417598d68c44",
+   "objects": "4160e412439a53c6e2dffefb97b29879eba10ebe11f9e19854834b311202b82e",
+   "excluded": "077412ca1724e467347a42e297de55f067573c10e9415c4666c7d89d34ad766b",
+   "other": "1e47b8816088976b583fc912c109a312f73dc1dc84f9a1cd8aeb74e85260d3e8"
+  },
+  "mask|정조 장면+사방 띠|잎|분리 끔|축척 있음": {
+   "labels": "9b7722c0a9ebfc763b0ac3954d796c34b3835386984225507e724b83f013b1e5",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "1bd83e4937fbb949416267417eb0cc57fec7d535c20a2d006b180dab6ce2c0e1",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "e35d6e153e9111dc67a54d0472cda9878e8bc6455c6c215a20587cc4c54d6d65",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "3f87e9c952fe03d12311dff9dce5dbc90aff95d1ac9308faa83d362c44b87d36"
+  },
+  "mask|정조 장면+사방 띠|잎|분리 끔|축척 없음": {
+   "labels": "9b7722c0a9ebfc763b0ac3954d796c34b3835386984225507e724b83f013b1e5",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "8a8792b503177ed992d9aa3ec45f5710e3a9138e1759e229eee06b1e363698ea",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "e35d6e153e9111dc67a54d0472cda9878e8bc6455c6c215a20587cc4c54d6d65",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "3f87e9c952fe03d12311dff9dce5dbc90aff95d1ac9308faa83d362c44b87d36"
+  },
+  "mask|정조 장면+사방 띠|잎|분리 켬|축척 있음": {
+   "labels": "012a86874dac6115d82b9434d8523eb7127a2920a7b278a90f47b425ca3a68c2",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "13a4d47bdd1da2e24247714b584a198df1460435701a9ad58739a40d740e5f83",
+   "conditions": "a801e542dbb2262ef4236851c3971430c2fe9c528ab8b89c09404a927ae974f2",
+   "warnings": "2ac23fb8f00b73b8be4db3b3672bb06a71237b29c1ca5c63b4fb1c192937ff59",
+   "objects": "ac331a60f612675c76b6107a0a020d1e1b235c33a5706f0c944ab85d56106cd8",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "76ddc8b02606485e9a75771872e1ff337defabc7e926cce2200b43e3d090edfe"
+  },
+  "mask|정조 장면+사방 띠|잎|분리 켬|축척 없음": {
+   "labels": "012a86874dac6115d82b9434d8523eb7127a2920a7b278a90f47b425ca3a68c2",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "13a4d47bdd1da2e24247714b584a198df1460435701a9ad58739a40d740e5f83",
+   "conditions": "8858e9cf33e72a165423f9f4b2950514bbeac690059c3acdfc1fc3427e8c8a8a",
+   "warnings": "2ac23fb8f00b73b8be4db3b3672bb06a71237b29c1ca5c63b4fb1c192937ff59",
+   "objects": "ac331a60f612675c76b6107a0a020d1e1b235c33a5706f0c944ab85d56106cd8",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "76ddc8b02606485e9a75771872e1ff337defabc7e926cce2200b43e3d090edfe"
+  },
+  "mask|정조 장면+사방 띠|줄기 단면|분리 끔|축척 있음": {
+   "labels": "9b7722c0a9ebfc763b0ac3954d796c34b3835386984225507e724b83f013b1e5",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "88c74bc1f8784322772ba6c0bdc296b7d5fe34f09e2dd33496f3922abc6e05d4",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "e35d6e153e9111dc67a54d0472cda9878e8bc6455c6c215a20587cc4c54d6d65",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "3f87e9c952fe03d12311dff9dce5dbc90aff95d1ac9308faa83d362c44b87d36"
+  },
+  "mask|정조 장면+사방 띠|줄기 단면|분리 끔|축척 없음": {
+   "labels": "9b7722c0a9ebfc763b0ac3954d796c34b3835386984225507e724b83f013b1e5",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "e4402783bdc2aeea0540eb8fcaeffb19c8b2cbf6aad6a720d2a4ae968277e75c",
+   "conditions": "465ff735c74dfc4878ff1f210024b0f26c7e185dd439dc4a040fa5c31d2fc6d4",
+   "warnings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "objects": "e35d6e153e9111dc67a54d0472cda9878e8bc6455c6c215a20587cc4c54d6d65",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "3f87e9c952fe03d12311dff9dce5dbc90aff95d1ac9308faa83d362c44b87d36"
+  },
+  "mask|정조 장면+사방 띠|줄기 단면|분리 켬|축척 있음": {
+   "labels": "012a86874dac6115d82b9434d8523eb7127a2920a7b278a90f47b425ca3a68c2",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "13a4d47bdd1da2e24247714b584a198df1460435701a9ad58739a40d740e5f83",
+   "conditions": "75b4ba2a01ecf3c685c67b94a8c174d45ecceebbcad9997212fb949831a4d066",
+   "warnings": "2ac23fb8f00b73b8be4db3b3672bb06a71237b29c1ca5c63b4fb1c192937ff59",
+   "objects": "ac331a60f612675c76b6107a0a020d1e1b235c33a5706f0c944ab85d56106cd8",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "76ddc8b02606485e9a75771872e1ff337defabc7e926cce2200b43e3d090edfe"
+  },
+  "mask|정조 장면+사방 띠|줄기 단면|분리 켬|축척 없음": {
+   "labels": "012a86874dac6115d82b9434d8523eb7127a2920a7b278a90f47b425ca3a68c2",
+   "rows": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+   "counts": "13a4d47bdd1da2e24247714b584a198df1460435701a9ad58739a40d740e5f83",
+   "conditions": "9b7670e66e4d7d7abc430f12aee70109149426c323bf70c6de8432e77d14db1e",
+   "warnings": "2ac23fb8f00b73b8be4db3b3672bb06a71237b29c1ca5c63b4fb1c192937ff59",
+   "objects": "ac331a60f612675c76b6107a0a020d1e1b235c33a5706f0c944ab85d56106cd8",
+   "excluded": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "other": "76ddc8b02606485e9a75771872e1ff337defabc7e926cce2200b43e3d090edfe"
+  },
+  "samples|흐린 정조 장면|종자|분리 끔|축척 있음": {
+   "labels": "196600dea51dd9b04cf86d6251fb1bbf7c78a7ed1ee1a688695b9a58e608d93c",
+   "rows": "3d0d76f7a5dc6d00eeee0203090dd911f91df6976ebf53f281c8b4d3b577caa9",
+   "counts": "0f47cdda966dfeee0fe3598a768b870151cb17c487c05966839c9f8caef6fd2a",
+   "conditions": "6e0f1e0f9674c1f6558fc5a382612a66c91225f3da6cd1dd9b9e56031cd03a7f",
+   "warnings": "762b9d7197f749f7360b7007b06beed15ae5361d99f94d3f5f8f5d98458ee6b0",
+   "objects": "18d74219b08cef2e2d4cc2c59215c6aebbadbf82a2309129c002600c5af20e18",
+   "excluded": "e8e30135fde1de56547552c988eca778b88db218d61ce500a4df797c255d00bd",
+   "other": "8fe31b74187b438154f034804f826b3d78536e23bba0273222bb2d438f33cd07"
+  },
+  "samples|흐린 정조 장면|종자|분리 끔|축척 없음": {
+   "labels": "196600dea51dd9b04cf86d6251fb1bbf7c78a7ed1ee1a688695b9a58e608d93c",
+   "rows": "0494d708a49927aedaece5d491a4d94281494a38f7573bba64e114c36179ad99",
+   "counts": "0f47cdda966dfeee0fe3598a768b870151cb17c487c05966839c9f8caef6fd2a",
+   "conditions": "772a256aca66370fc2e4f6bd8e428d33ed11fb919ce15c09732b35cd16680361",
+   "warnings": "f8728287fe76f9e3672d5910875720739c6873e95b9283132f6dfa996377df24",
+   "objects": "18d74219b08cef2e2d4cc2c59215c6aebbadbf82a2309129c002600c5af20e18",
+   "excluded": "c9d9fb5b1ef8ecb2f5f6d10545e43535eca25ee58c2c3a0b4fb59111698a69e9",
+   "other": "5830ba7d391fc0686cad5e44312aedcebc27a21a61fefde408f938ae4934f31a"
+  },
+  "samples|흐린 정조 장면|종자|분리 켬|축척 있음": {
+   "labels": "73b87a2095416237a48d57684e75b2ffefb827ce0066f2707aa7fd896ce7a003",
+   "rows": "f06cb59179500ad4bc099319b4d8057c21b87d2b848df8fe4f0cacc2638ab881",
+   "counts": "8e1d2484272092b5a513e017396e72c47ff268a17d3366a92da6404cb891e149",
+   "conditions": "fda54e817a08764d6b3c063ae003a4eee122c87e191c36dcd6e31e2201b8f647",
+   "warnings": "c634aa355cd4cebcc6c6d6a217f75869481b9ec51207c83103a837e403c6b4a3",
+   "objects": "d4f295a53fc7b5cc8e10f66ff8dc226b107a7d97ec6468c4f726e4e1231f78b4",
+   "excluded": "5db6e89dbc796bc03ff5eeb5087410e31d6aad27911910f69d986cc22daa3e00",
+   "other": "6099321805540c6c45e0d7e60a3ac694b911c83406158dfda588d777bebd4ab2"
+  },
+  "samples|흐린 정조 장면|종자|분리 켬|축척 없음": {
+   "labels": "73b87a2095416237a48d57684e75b2ffefb827ce0066f2707aa7fd896ce7a003",
+   "rows": "0b7b93ccf48f0a2d8faeab1369b77daac06bef80f18d7d76e28192dc15da0b88",
+   "counts": "8e1d2484272092b5a513e017396e72c47ff268a17d3366a92da6404cb891e149",
+   "conditions": "58c9fdb9e097bd27baef9d017eaf41fced50361cd7b0e781187c2350ddc78b89",
+   "warnings": "043614b98d0083c693557682e067edd9c64a317d1bd94a52c22b5f2f4ae6db7b",
+   "objects": "d4f295a53fc7b5cc8e10f66ff8dc226b107a7d97ec6468c4f726e4e1231f78b4",
+   "excluded": "70af17f42ad70daad7b6e1a29a1550b23b3540d978ba675e789afa6b46142f1b",
+   "other": "42e373bd769a613b04aeb9ca15110f6b5fe7428feea5afdc48f4f1c51ab11c80"
+  }
+ }
+}
