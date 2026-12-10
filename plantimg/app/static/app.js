@@ -82,13 +82,37 @@
     sgNoteMore: 'ImageJ 정의와 값이 다른 것이 정상입니다. 충실도는 SG 정의가 없어 숨겼습니다.',
     // 세기 0 의 안내. 세기 1 이상의 안내('폭 … 보다 가는 부분을 지웁니다.')는 thinHelpText 가 짓습니다.
     // '해상도가 다르면 …'·'정사각형은 …' 두 줄은 index.html 에 글이 있고 여기서는 보이고 숨기기만 합니다.
-    thinOff: '0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다.',   // 세기 0
-    thinScopeOff: '켜면 모든 값을 까락·지경을 지운 모양으로 잽니다.',               // 세기 0: 켜면 기존 열도 지운 모양으로 잼
-    thinScopeOn: '모든 값을 까락·지경을 지운 모양으로 잽니다.',                     // 세기 1 이상
+    // 세기 0 의 안내. SG 화면 재수정(UX-02, 사용자 답 '나머지는 추천안대로'에 따라 추천 A 로 정함)에서 식(2N+1)을 빼고 뜻만
+    // 적었습니다. 예전 글: '0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다.' 세기를 넣으면
+    // 아래 thinHelpText 가 지우는 폭(mm·px)을 그대로 보입니다.
+    thinOff: '0이면 끕니다. 세기를 올릴수록 더 굵은 까락·지경까지 지웁니다.',
+    // 켜면 기존 열도 지운 모양으로 잼(세기 0 / 1 이상). 재수정(UX-02)에서 조사 겹침('…을 …을 … 모양으로')을 '모양에서'로
+    thinScopeOff: '켜면 모든 값을 까락·지경을 지운 모양에서 잽니다.',
+    thinScopeOn: '모든 값을 까락·지경을 지운 모양에서 잽니다.',
+    thinRect: '정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다.',      // 세기 1 이상에서 정사각형(index.html 과 같은 글)
     thinBadMessage: '까락·지경 제거 세기 값이 맞지 않습니다.',                      // 칸 아래 오류 글(서버의 bad_thin 과 같은 글)
     // 아래는 SG 화면 단계 C(2026-12-10)에서 더한 글입니다. SG 를 보며 내보냈을 때 '마지막 내보내기' 칸에 한 줄.
     exportQaLines: 'QA 그림에 SG 길이·폭 선을 넣었습니다.',
+    // 아래는 SG 화면 재수정(2026-12-10, 검증 지적)에서 더한 글입니다.
+    // 좁은 창(760 px 미만)에서 눈에 보이는 SG 안내 줄. 헷갈림을 막는 문장을 남깁니다(UX-08). 전체 글은 풍선 글과 화면 읽기
+    // 프로그램에 그대로 있습니다. 안내 줄을 만드는 토막은 SG_NOTE_PIECES 입니다.
+    sgNoteShort: 'SG: ImageJ 정의와 값이 다른 것이 정상입니다.',
+    sgUnmeasured: 'SG로 잴 수 없음',                                        // SG 를 보는 동안 SG 값이 없는 행의 주의 칸(UX-01)
+    // SG 를 보는 동안 결과 요약 아래 한 줄(V-FUNC-02·UX-01). SG 엔진 재수정 갈래(sgwork)가 내보낸 파일에 더한
+    // 'SG 열 요약 계산' 줄과 같은 뜻입니다(두 갈래를 합치면 함께 있습니다).
+    sgMeanNote: (n) => 'SG로 잴 수 없는 물체 ' + n + '개는 SG 평균에서 뺐습니다.',
+    // 세기를 1 이상으로 올렸을 때 통째로 지워진 조각(티끌·가는 선. 낟알이 아님)의 수(UX-05)
+    thinPieces: (n) => '통째로 지워진 작은 조각 ' + n + '개(티끌·가는 선)',
+    thinRectOff: '켜면 정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다.',   // 세기 0 에서 정사각형(UX-07)
   };
+  // SG 안내 줄의 토막: [글, 좁은 창에서 눈에만 숨길지]. 이어 붙이면 sgNoteLead + ' ' + sgNoteMore 와 같습니다(시험이 봄).
+  // 좁은 창에서는 숨기지 않은 토막만 보여 TEXT.sgNoteShort 가 됩니다(SG 화면 재수정 UX-08).
+  const SG_NOTE_PIECES = [
+    ['SG: ', false],
+    ['SmartGrain 논문 정의로 잰 값입니다. ', true],
+    ['ImageJ 정의와 값이 다른 것이 정상입니다.', false],
+    [' 충실도는 SG 정의가 없어 숨겼습니다.', true],
+  ];
   // 길이·폭 정의 가운데 SmartGrain 논문 정의(SG 화면 단계 B). 종자 레시피의 결과에만 있습니다(서버가 definitions 에 넣음).
   const SG_DEFINITION = 'SG';
   // 까락·지경 제거 세기의 범위(서버가 recipe.thin_limits 로 보냅니다. 받기 전에만 이 값을 씁니다)
@@ -146,6 +170,9 @@
     history: null,
     view: {outlines: true, numbers: true, autoExcluded: false},
     overlay: new Map(),       // 사진 번호 → 아직 서버 상태가 되지 않은 설정(분석 전에 바꾼 값, 분석을 기다리는 값)
+    // 설정을 바꿀 때마다 1씩 올려 그 overlay 의 gen 에 적는 번호. 분석 요청을 보낸 뒤 설정이 또 바뀌었는지 보려고 씁니다
+    // (SG 화면 재수정 V-FUNC-01: 분석이 끝날 때 보내지 않은 새 값까지 지우던 것)
+    overlayGen: 0,
     pendingScale: new Map(),  // 사진 번호 → 다시 분석이 끝나면 쓰일 축척
     analysisJobs: new Map(),  // 사진 번호 → 따라가고 있는 분석 작업 번호
     requestWarnings: new Map(),  // 사진 번호 → 분석 요청의 답에 온 주의(남은 메모리 등)
@@ -1632,7 +1659,23 @@
     if (flags.length) {
       parts.push((row.mark ? row.mark + ' ' : '') + flags.join(', '));
     }
+    // SG 를 보는 동안 SG 값이 없는 행(1 px 굵기 선 등)은 까닭을 적습니다. 화면에만 보이고 결과표에는 넣지 않습니다
+    // (CLAUDE.md '주의·경고는 화면에'. SG 화면 재수정 UX-01). 다른 정의에서는 예전 글 그대로입니다.
+    if (state.definition === SG_DEFINITION && sgUnmeasured(row)) {
+      parts.push(TEXT.sgUnmeasured);
+    }
     return parts.join(' · ');
+  }
+
+  /** 그 행에 SG 값이 없는지(엔진이 잴 수 없어 NaN, API 의 null). SG 값이 있는 결과에서만 참이 될 수 있습니다.
+      SG 값은 물체마다 여섯이 함께 있거나 함께 없습니다(엔진 sg_rows). 길이 열로 봅니다. */
+  function sgUnmeasured(row) {
+    const result = state.result;
+    if (!result || !result.sg_measured) {
+      return false;
+    }
+    const length = result.columns.find((c) => c.group === SG_DEFINITION && c.role === 'length');
+    return Boolean(length) && !isNumber(row.values[length.key]);
   }
 
   /** 열 이름에 정의를 밝힌 글. 예: '최대 지름(Feret)' */
@@ -1844,15 +1887,23 @@
     renderDefinitionNote();
   }
 
-  /** SG 를 고른 동안 정의 단추 아래에 한 줄 안내를 둡니다(SG 화면 단계 B). 다른 정의로 돌아오면 숨깁니다.
-      글은 두 토막입니다: 앞 문장과 뒤 문장(note-more). 좁은 창에서는 뒤 토막을 눈에만 숨깁니다(app.css). */
+  /** SG 를 고른 동안 정의 단추 아래에 한 줄 안내를 둡니다(SG 화면 단계 B). 다른 정의로 돌아오면 숨기고 글도 비웁니다.
+      정의 단추 묶음의 aria-describedby 가 이 줄을 가리키므로, 숨긴 줄에 글이 남으면 Feret 을 보는 동안에도 화면 읽기
+      프로그램이 SG 안내를 읽었습니다(SG 화면 재수정 UX-06).
+      글은 토막(SG_NOTE_PIECES)으로 둡니다. 좁은 창에서는 note-more 토막을 눈에만 숨겨 'SG: ImageJ 정의와 값이 다른 것이
+      정상입니다.'만 보입니다(app.css. 예전에는 앞 문장만 보여 헷갈림을 막는 문장이 보이지 않았음, UX-08). 전체 글은
+      풍선 글과 화면 읽기 프로그램에 그대로 있습니다. */
   function renderDefinitionNote() {
     const note = $('definition-note');
     const on = Boolean(state.result) && state.definition === SG_DEFINITION;
     const full = TEXT.sgNoteLead + ' ' + TEXT.sgNoteMore;
     if (on && note.textContent !== full) {
-      clear(note).append(el('span', {text: TEXT.sgNoteLead}), ' ', el('span', {class: 'note-more', text: TEXT.sgNoteMore}));
+      clear(note).append(...SG_NOTE_PIECES.map(([text, more]) => el('span', more ? {class: 'note-more', text: text}
+                                                                                  : {text: text})));
       note.title = full;
+    } else if (!on && note.textContent !== '') {
+      clear(note);
+      note.title = '';
     }
     note.hidden = !on;
   }
@@ -1890,6 +1941,10 @@
       }
       renderSummary();
       renderSelected();
+      if (name === SG_DEFINITION) {
+        // 화면 읽기 프로그램에 SG 안내 줄을 한 번 읽어 줍니다(눈으로는 정의 단추 아래에 보임, SG 화면 재수정 UX-06)
+        announce(TEXT.sgNoteLead + ' ' + TEXT.sgNoteMore);
+      }
       return;
     }
     state.definition = name;
@@ -2905,7 +2960,14 @@
       help.textContent = text;
     }
     $('thin-resolution').hidden = !(n >= 1);
-    $('thin-rect-note').hidden = kernel !== 'rect';
+    // 세기 0(끔)이면 '켜면 …'으로 적습니다. 꺼져 있는데 '지웁니다'만 보이면 앞 줄 '0이면 끕니다.'와 맞지 않았습니다
+    // (SG 화면 재수정 UX-07). 세기 1 이상의 글은 index.html 의 글과 같습니다.
+    const rectNote = $('thin-rect-note');
+    const rectText = n >= 1 ? TEXT.thinRect : TEXT.thinRectOff;
+    if (rectNote.textContent !== rectText) {
+      rectNote.textContent = rectText;
+    }
+    rectNote.hidden = kernel !== 'rect';
     $('thin-scope').textContent = n >= 1 ? TEXT.thinScopeOn : TEXT.thinScopeOff;
     // 지금 분석에서 지운 것(결과의 thin: 엔진 counts 의 thin_removed_px·thin_removed_pieces). 지운 것이 없으면 숨깁니다.
     const done = state.result && state.result.thin ? state.result.thin : {};
@@ -2914,7 +2976,9 @@
       parts.push('까락·지경 제거로 지운 픽셀 ' + done.removed_px + '개');
     }
     if (done.removed_pieces > 0) {
-      parts.push('사라진 조각 ' + done.removed_pieces + '개');
+      // 통째로 지워진 조각에는 최소 면적보다 작은 티끌도 들어갑니다(세기 1 이상이면 '최소 면적보다 작아 지운 조각' 줄 대신
+      // 여기에 셈). 낟알이 사라진 것으로 읽히지 않게 무엇인지 적습니다(SG 화면 재수정 UX-05. 예전 글 '사라진 조각 M개').
+      parts.push(TEXT.thinPieces(done.removed_pieces));
     }
     const removed = $('thin-removed');
     removed.textContent = parts.join(' · ');
@@ -3040,6 +3104,7 @@
     if (change.settings) {
       Object.assign(overlay.settings, change.settings);
     }
+    touchOverlay(overlay);
     state.overlay.set(id, overlay);
     renderSettings();
     if (!info.analyzed && !analysisRunning()) {
@@ -3089,7 +3154,15 @@
     }
     const overlay = state.overlay.get(id) || {settings: {}};
     overlay.value = value;
+    touchOverlay(overlay);
     state.overlay.set(id, overlay);
+  }
+
+  /** 보낼 설정(overlay)이 바뀌었다고 적습니다(새 번호). 분석이 끝날 때 보낸 뒤에 바뀐 overlay 는 지우지 않습니다
+      (trackAnalysis, SG 화면 재수정 V-FUNC-01). */
+  function touchOverlay(overlay) {
+    state.overlayGen += 1;
+    overlay.gen = state.overlayGen;
   }
 
   /** 아직 보내지 않은 설정 값 하나를 버립니다(숫자 칸을 비웠을 때). 그것 말고 기다리던 변경이 없으면 보내려던
@@ -3141,10 +3214,13 @@
     clearError('export-chain');
     const url = '/api/images/' + encodeURIComponent(id) + '/analyze';
     let answer = null;
+    let sentGen = 0;          // 이 요청에 실은 overlay 의 번호(없으면 0). 분석이 끝날 때 견줍니다(V-FUNC-01)
     busyBegin('analyze-request');
     try {
       for (let attempt = 0; attempt < 2 && !answer; attempt += 1) {
         try {
+          const sending = state.overlay.get(id);
+          sentGen = sending && sending.gen ? sending.gen : 0;
           answer = await request('POST', url, analysisBody(id));
         } catch (e) {
           // 그 사이에 판 번호가 바뀌었으면(앞 분석이 막 끝남 등) 서버 상태를 받아 한 번만 다시 보냅니다.
@@ -3171,7 +3247,7 @@
       state.version = Math.max(state.version, answer.version);
     }
     state.requestWarnings.set(id, answer.warnings || []);
-    trackAnalysis(id, answer.job_id);
+    trackAnalysis(id, answer.job_id, sentGen);
     renderAll();
   }
 
@@ -3190,8 +3266,12 @@
     }
   }
 
-  /** 분석 작업을 끝까지 따라가고, 끝나면 사진 정보와 결과를 다시 받습니다. */
-  async function trackAnalysis(id, jobId) {
+  /** 분석 작업을 끝까지 따라가고, 끝나면 사진 정보와 결과를 다시 받습니다. sentGen 은 그 분석 요청에 실은 overlay 의
+      번호입니다(startAnalysis 가 줌. 없으면 0). 끝났을 때 overlay 가 그 뒤에 또 바뀌었으면(분석이 도는 동안 숫자 칸에 새
+      값을 쳐서 0.5초를 기다리는 중 등) 그 overlay 를 남겨, 기다리던 다시 분석이 새 값을 보내게 합니다. 예전에는 조건 없이
+      지워서, 분석이 0.5초 안에 끝나면 새 값이 말없이 버려지고 설정 없는 분석이 한 번 더 나갔습니다(검증 V-FUNC-01).
+      sentGen 을 주지 않는 곳(축척 바꾸기, 새로 고침 뒤 이어 따라가기)은 예전처럼 지웁니다. */
+  async function trackAnalysis(id, jobId, sentGen) {
     state.analysisJobs.set(id, jobId);
     updateTableChrome();
     updateActions();
@@ -3234,7 +3314,10 @@
       }
       return;
     }
-    state.overlay.delete(id);
+    const left = state.overlay.get(id);
+    if (!left || sentGen === undefined || (left.gen || 0) === sentGen) {
+      state.overlay.delete(id);
+    }
     clearError('analyze');
     // 이 사진을 새로 읽었으니 '다시 분석해 주십시오'라던 알림은 분석이 끝나면 지웁니다(검증 R1-04).
     state.notes = state.notes.filter((item) => !(item.source === 'load' && item.imageId === id));
@@ -3300,19 +3383,39 @@
     }
     line.append(valueItem('프로그램이 뺀 물체', String(summary.auto_excluded || 0)));
     line.append(valueItem('내가 뺀 물체', String(summary.n_user_excluded || 0)));
+    renderSgMeanNote();
+  }
+
+  /** SG 를 보는 동안, 남은 물체(내가 뺀 물체 밖) 가운데 SG 로 잴 수 없는 것이 있으면 요약 아래에 'SG로 잴 수 없는 물체
+      N개는 SG 평균에서 뺐습니다.'를 보입니다. 개수와 SG 평균의 대상 수가 다른 까닭을 알리려는 것입니다(서버의 SG 평균은
+      그 물체를 빼고 셉니다. SG 엔진 재수정 갈래가 내보낸 파일에 더한 'SG 열 요약 계산' 줄과 같은 뜻, SG 화면 재수정
+      V-FUNC-02·UX-01). */
+  function renderSgMeanNote() {
+    const note = $('summary-sg-note');
+    const result = state.result;
+    let missing = 0;
+    if (result && state.definition === SG_DEFINITION) {
+      missing = result.rows.filter((row) => !row.user_excluded && sgUnmeasured(row)).length;
+    }
+    note.textContent = missing > 0 ? TEXT.sgMeanNote(missing) : '';
+    note.hidden = missing === 0;
   }
 
   function selectedLabels() {
     return Array.from(state.selection).sort((a, b) => a - b);
   }
 
-  function valueList(columns, row) {
+  /** 고른 물체 칸의 값 목록. 값이 없으면(NaN, API 의 null) 표 칸과 같이 '–'만 보이고 단위를 붙이지 않습니다('–mm'가
+      되지 않게, SG 화면 재수정 V-FUNC-03). fullName 이면 이름에 정의를 밝힙니다('면적(SG)'. ImageJ 면적과 헷갈리지
+      않게, UX-04). */
+  function valueList(columns, row, fullName) {
     const list = el('dl', {class: 'value-list'});
     for (const column of columns) {
+      const value = row.values[column.key];
       list.append(el('div', null,
-        el('dt', {text: column.name, title: columnHelp(column)}),
-        el('dd', null, fmt(row.values[column.key], column.digits),
-          column.unit ? el('span', {class: 'value-unit', text: column.unit}) : null)));
+        el('dt', {text: fullName ? columnFullName(column) : column.name, title: columnHelp(column)}),
+        el('dd', null, fmt(value, column.digits),
+          column.unit && isNumber(value) ? el('span', {class: 'value-unit', text: column.unit}) : null)));
     }
     return list;
   }
@@ -3347,8 +3450,10 @@
     for (const name of result.definitions) {
       const columns = result.columns.filter((c) => c.group === name);
       if (columns.length) {
+        // 'SG' 소제목 아래 값은 이름에 '(SG)'를 붙입니다. 위 ImageJ 묶음에도 면적·둘레·원형도가 있어, 이름만으로는 같은
+        // 값이 둘로 보였습니다(SG 화면 재수정 UX-04). Feret·타원·사각형 묶음의 이름은 예전 그대로입니다.
         box.append(el('div', {class: 'small-head', text: name, title: name === SG_DEFINITION ? TEXT.sgTitle : null}),
-          valueList(columns, row));
+          valueList(columns, row, name === SG_DEFINITION));
       }
     }
   }

@@ -244,7 +244,8 @@
           <label class="field-label" for="thin-input"><span class="visually-hidden">까락·지경 제거 </span>세기</label>
           <input class="text-input" id="thin-input" type="text" inputmode="numeric" autocomplete="off"
                  spellcheck="false" aria-describedby="thin-error thin-help">
-          <span class="unit" id="thin-unit">px</span>
+          <!-- 단위 자리. 세기는 단위 없이 보입니다(지우는 폭은 아래 안내 줄에 mm·px 로. SG 화면 재수정 UX-02, 예전에는 'px') -->
+          <span class="unit" id="thin-unit"></span>
         </div>
         <p class="error-text" id="thin-error" role="alert" hidden></p>
         <div class="field-row">
@@ -269,6 +270,8 @@
     <section class="insp-section" id="summary-section" aria-labelledby="summary-head" hidden>
       <h2 class="section-head" id="summary-head">결과 요약</h2>
       <div class="value-row" id="summary-line"></div>
+      <!-- SG 를 보는 동안 SG 로 잴 수 없는 물체가 있으면 보입니다(SG 화면 재수정 V-FUNC-02·UX-01. 글은 app.js) -->
+      <p class="note is-centered" id="summary-sg-note" hidden></p>
     </section>
 
     <section class="insp-section" id="notice-section" aria-labelledby="notice-head" tabindex="-1" hidden>

@@ -1318,7 +1318,9 @@ body.is-resizing {
   .table-tools .segmented[data-count="4"] .seg {
     flex: 1 1 auto;
   }
-  /* SG 안내는 앞 문장만 눈에 보입니다(뒤 문장은 풍선 글과 화면 읽기 프로그램에 남음). 안내가 표 자리를 먹지 않게 합니다. */
+  /* SG 안내는 note-more 토막을 눈에만 숨겨 'SG: ImageJ 정의와 값이 다른 것이 정상입니다.'만 보입니다(숨긴 글은 풍선 글과
+     화면 읽기 프로그램에 남음). 안내가 표 자리를 먹지 않게 합니다. SG 화면 단계 B 에서는 앞 문장('SG: SmartGrain 논문
+     정의로 잰 값입니다.')만 보였는데, 헷갈림을 막는 문장이 보이지 않아 토막을 바꿨습니다(SG 화면 재수정 UX-08). */
   .table-tools .definition-note .note-more {
     position: absolute;
     width: 1px;

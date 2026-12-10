@@ -329,20 +329,21 @@ def test_SG_값이_없는_잎_레시피에는_SG_가_없다(tmp_path, scene):
 # ---------------------------------------------------------------------------
 
 def test_세기는_정수_0부터_15까지_받는다(client, scene):
+    """세기마다 지금 판 번호를 새로 읽어 보내고 그 분석이 끝나기를 기다립니다. 예전에는 같은 판 번호로 16번을 잇달아
+    보냈는데, 요청 사이에 시험 쪽이 조금만 늦어도(부하가 큰 PC) 앞 분석이 끝나 판 번호가 올라 다음 요청이 409
+    version_conflict 가 되었습니다(검증 VT-01, SG 화면 재수정). 이제 판 번호 경쟁과 상관없이 범위만 봅니다."""
     (pid,) = client.open(scene["small"])
     client.load(pid)
-    v = client.version(pid)
-    jobs = []
     for n in range(16):
-        r = client.post("/api/images/%s/analyze" % pid, {"settings": {"thin_iterations": n}, "base_version": v})
+        r = client.post("/api/images/%s/analyze" % pid, {"settings": {"thin_iterations": n},
+                                                         "base_version": client.version(pid)})
         assert r.status_code == 202, (n, r.get_json())
-        jobs.append(r.get_json()["job_id"])
-    # 기다리는 분석은 마지막 요청이 밀어냅니다(마지막 것만 계산). 마지막 것은 세기 15 입니다.
-    assert client.job(jobs[-1])["status"] == "done"
-    res = client.result(pid)
-    assert res["settings"]["given"] == {"thin_iterations": 15}
-    assert res["settings"]["resolved"]["thin_iterations"] == 15 and res["settings"]["resolved"]["thin_kernel"] == "disk"
-    assert res["thin"]["iterations"] == 15 and res["thin"]["removed_width_px"] == 31
+        assert client.job(r.get_json()["job_id"])["status"] == "done", n
+        res = client.result(pid)
+        assert res["settings"]["given"] == {"thin_iterations": n}, n
+        assert res["settings"]["resolved"]["thin_iterations"] == n and res["settings"]["resolved"]["thin_kernel"] == "disk"
+        assert res["thin"]["iterations"] == n, n
+        assert res["thin"]["removed_width_px"] == (2 * n + 1 if n else None), n
 
 
 @pytest.mark.parametrize("value", [-1, 16, 100, 4.5, 4.0, 0.0, True, False, "4", "", None, [4], {"n": 4}])

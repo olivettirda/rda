@@ -161,7 +161,7 @@ SG 화면(정의 단추 SG, SG 표, 까락·지경 제거 칸, 사진 위 SG 길
 건너뛰고, `PLANTIMG_REQUIRE_BROWSER=1` 이면 실패합니다.
 
 ```
-python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 23초(이 세션). 흐름 자체는 약 19초, 상한 30초
+python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 29초(SG 화면 재수정). 흐름 자체는 약 25초, 상한 60초
 ```
 
 - 사진은 합성입니다(`tools/phase4_scenes.py --sg <폴더>`): `SG 정조 (합성)/정조 600dpi.png`(까락·지경이 달린 낟알, 붙은 낟알,
@@ -171,23 +171,33 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 23초(이 세�
 - 보는 것: [SG] 단추(마우스·화살표·Home·End), 머리글·풍선 글·칸 = API 값 = 엔진 값, 충실도가 숨었다 돌아옴, 안내 줄, 요약,
   고른 물체의 SG 소제목, 정렬(잴 수 없는 행은 늘 끝), 사진 위 선의 캔버스 픽셀(곧은 낟알을 200 % 로 가운데에 두고 길이 선·폭 선의
   1/4 지점에서 선을 가로질러 10 픽셀: 흰 1 px, 양쪽 검정 1 px, 그 밖은 투명. 기기 픽셀 2배 창에서는 흰 2, 검정 2), 윤곽을 끄거나
-  다른 정의이거나 내가 뺀 물체이면 선 없음, 세기 4 → 다시 분석(SG 길이가 줄고 지운 픽셀 수·사라진 조각 수가 엔진 값),
-  모양 정사각형, 잘못된 세기(16, abc, 4.5)의 오류와 다시 분석하지 않음, [기본값 쓰기], SG 로 내보내기(마지막 내보내기의
+  다른 정의이거나 내가 뺀 물체이면 선 없음(윤곽을 끈 채 물체를 골라도 없음), 800 % 에서 선 끝(자르듯 그은 끝과 윤곽 사이
+  투명한 3 px), 잴 수 없는 물체를 고르면 '–'(단위 없음)과 'SG로 잴 수 없음', 요약 아래 'SG로 잴 수 없는 물체 N개는 SG 평균에서
+  뺐습니다.', 세기 4 → 다시 분석(SG 길이가 줄고 지운 픽셀 수·통째로 지워진 작은 조각 수가 엔진 값),
+  모양 정사각형, 잘못된 세기(16, abc, 4.5. 칸에 한 번에 넣음)의 오류와 다시 분석하지 않음, [기본값 쓰기], 세기 0 에서 정사각형
+  ('켜면 …' 안내), 앞 분석이 끝나는 때와 겹친 입력(세기 4 + Enter 뒤 7, 최소 면적 0.03 + Enter 뒤 0.02: 작업을 묻는 응답을
+  잡아 두었다 풀어 시간에 기대지 않음. 마지막 값으로 다시 분석), SG 로 내보내기(마지막 내보내기의
   'QA 그림에 SG 길이·폭 선을 넣었습니다.', 분석조건.json 의 기본 정의 SG, QA 그림의 곧은 낟알 위 흰 선) → Feret 으로
   내보내기(CSV 는 바이트까지 같고 분석조건.json 은 기본 정의·내보낸 시각·폴더 이름만 다름, QA 그림에 선 없음),
   세기를 고치자마자 Ctrl+S(다시 분석한 뒤 누를 때 보던 SG 로 내보냄), 축척 없는 사진의 px 표, 1100 × 720 창의 쪽 넘침,
+  480 px 창에서 눈에 보이는 SG 안내 줄('SG: ImageJ 정의와 값이 다른 것이 정상입니다.'),
   DESIGN 8장의 잴 수 있는 것, 콘솔 오류·실패한 요청·서버 밖으로 나간 요청 0, 원본 폴더가 그대로인지.
 - `PLANTIMG_E2E_KEEP=<폴더>` 를 주면 보고 JSON(`sg_report.json`)과 단계별 캡처가 남습니다.
-- 단계는 31개이고 보고 JSON 의 `steps` 에 이 순서로 적힙니다(단계마다 캡처 한 장): 열기(`opened`), 분석(`analyzed`),
-  마우스로 [SG](`sg_mouse`), 사진 위 선(`lines_on`, 윤곽 끔·켬 `lines_outlines_off`·`lines_outlines_on`, Feret 으로 `lines_feret`,
-  물체 빼기·되살리기 `lines_excluded`·`lines_restored`), 키보드(`key_home`·`key_end`·`key_left`·`key_right`),
-  정렬(`sort_length_asc`·`sort_length_desc`·`sort_area_asc`), 고른 물체(`selected`), 세기 4(`thin4`)·정사각형(`thin4_rect`),
-  잘못된 세기(`bad_16`·`bad_abc`·`bad_half`, 칸을 떠날 때 `bad_left`), 기본값 쓰기(`reset`), 내보내기(`export_sg`·`export_feret`,
-  세기를 고치자마자 Ctrl+S `export_deferred`), 축척 없는 사진(`noscale_sg`), 1100 × 720 창(`small_window`),
-  기기 픽셀 2배 창(`dpr2_lines`·`dpr2_feret`). SG 화면 단계 C 보고에는 '단계 32개'라고 적었으나 보고 JSON 을 다시 세면 31개입니다
-  (`docs/DECISIONS.md` 2026-12-10 'SG 화면 정리' 절 D-5).
+- 단계는 38개이고 보고 JSON 의 `steps` 에 이 순서로 적힙니다(단계마다 캡처 한 장): 열기(`opened`), 분석(`analyzed`),
+  마우스로 [SG](`sg_mouse`), 사진 위 선(`lines_on`, 윤곽 끔·끈 채 고름·켬 `lines_outlines_off`·`lines_outlines_off_selected`·
+  `lines_outlines_on`, Feret 으로 `lines_feret`, 물체 빼기·되살리기 `lines_excluded`·`lines_restored`, 800 % 선 끝 `line_end`),
+  키보드(`key_home`·`key_end`·`key_left`·`key_right`), 정렬(`sort_length_asc`·`sort_length_desc`·`sort_area_asc`),
+  고른 물체(`selected`, 잴 수 없는 물체 `selected_unmeasured`), 세기 4(`thin4`)·정사각형(`thin4_rect`),
+  잘못된 세기(`bad_16`·`bad_abc`·`bad_half`, 칸을 떠날 때 `bad_left`), 기본값 쓰기(`reset`), 세기 0 정사각형(`rect0`),
+  겹친 입력(`race_thin`·`race_min_area`), 내보내기(`export_sg`·`export_feret`, 세기를 고치자마자 Ctrl+S `export_deferred`),
+  축척 없는 사진(`noscale_sg`), 1100 × 720 창(`small_window`), 480 px 창(`narrow_note`), 기기 픽셀 2배 창(`dpr2_lines`·`dpr2_feret`).
+  SG 화면 단계 D 까지는 31개였고(C 단계 보고의 '32개'는 D-5 에서 바로잡음), SG 화면 재수정에서 7개를 더했습니다
+  (`docs/DECISIONS.md` 2026-12-10 'SG 화면 재수정' 절).
 - SG 화면 단계 D(2026-12-10)에서 Python 3.13 으로 다시 돌린 결과: 28 passed, 25.96초. 흐름 자체(보고 JSON 의 `seconds`)는
   20.909초로 상한 30초 안입니다. 위 '약 23초'·'약 19초'는 단계 C 에서 잰 값이고, 시간은 그때그때 조금씩 다릅니다.
+- SG 화면 재수정(2026-12-10)에서 Python 3.13 으로 이 파일만 돌린 결과: 36 passed, 28.78초. 흐름 자체 24.8초입니다.
+  시간 상한은 30초에서 60초로 올렸습니다(CPU 하나에 다른 일 둘을 함께 돌리면 단계 C 의 흐름도 32.8초가 걸려 30초를 넘었음.
+  잰 값은 `docs/PHASE4_PLAN.md` 23.7).
 - 같은 화면을 브라우저 없이(또는 node 함수 하나씩) 보는 단위 시험은 `tests/unit/test_app_sg_api.py`(43개),
-  `tests/unit/test_app_sg_ui.py`(11개), `tests/unit/test_app_sg_lines.py`(14개)입니다. 무엇을 보는지와 화면 규칙 전체는
+  `tests/unit/test_app_sg_ui.py`(11개), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.

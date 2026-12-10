@@ -11,10 +11,14 @@
      scenes  tools/phase4_scenes.py --sg 가 출력한 경로 모음(sg: 600 dpi, sg_noscale: 해상도 정보 없음). 합성 사진입니다
      shots   (선택) 단계마다 캡처를 둘 폴더
    하는 일(한 서버, 밝은 화면, 1440 × 900)
-     열기 → 분석 → [SG](마우스) → 사진 위 선의 픽셀(가로 길이 선·세로 폭 선, 화면 배율 200 %) → 윤곽 끄기 → 내가 뺀 물체
-     → 키보드로 정의 옮기기 → SG 표 정렬 → 고른 물체 → 까락·지경 제거 세기 4 → 정사각형 → 잘못된 세기 → [기본값 쓰기]
-     → SG 로 내보내기 → Feret 으로 내보내기 → 세기를 고치자마자 Ctrl+S(이어 내보내기) → 축척 없는 사진 → 낮은 창(1100 × 720)의 쪽 넘침
+     열기 → 분석 → [SG](마우스) → 사진 위 선의 픽셀(가로 길이 선·세로 폭 선, 화면 배율 200 %) → 윤곽 끄기(물체를 골라도 선 없음)
+     → 내가 뺀 물체 → 800 % 에서 선 끝의 픽셀 → 키보드로 정의 옮기기 → SG 표 정렬 → 고른 물체(잴 수 있는 것·잴 수 없는 것)
+     → 까락·지경 제거 세기 4 → 정사각형 → 잘못된 세기 → [기본값 쓰기] → 세기 0 에서 정사각형
+     → 앞 분석이 끝나는 때와 겹친 입력(세기, 최소 면적) → SG 로 내보내기 → Feret 으로 내보내기
+     → 세기를 고치자마자 Ctrl+S(이어 내보내기) → 축척 없는 사진 → 낮은 창(1100 × 720)의 쪽 넘침 → 좁은 창(480 px)의 SG 안내 줄
      → 화면 배율 200 %(기기 픽셀 2배)에서 선의 픽셀
+   칸에 값을 넣을 때는 page.fill 로 한 번에 넣습니다(SG 화면 재수정 VT-06: 한 글자씩 치면 '16' 의 '1' 처럼 중간 값이
+   글자 사이의 시간에 따라 분석될 수 있었습니다).
    보고(JSON)
      steps   {단계 이름: 그때 화면에서 읽은 것}. snap 은 tools/phase4_lib.js 의 snapshot, sg 는 SG 칸·까락·지경 칸·
              마지막 내보내기 칸, api 는 그때 서버의 결과(GET /api/images/<id>/result), viewer 는 사진 보기의 상태와 그리기 수.
@@ -50,12 +54,39 @@ async function sgView(page) {
     const txt = (id) => (shown(byId(id)) ? byId(id).innerText.replace(/\s+/g, ' ').trim() : '');
     const heads = Array.from(byId('selected-box').querySelectorAll('.small-head'));
     const sgHead = heads.find((n) => n.textContent === 'SG');
+    const note = byId('definition-note');
+    // 눈에 보이는 안내 줄 글: 눈에만 숨긴 토막(clip-path)을 뺀 글(좁은 창, SG 화면 재수정 UX-08)
+    const visible = (node) => {
+      let out = '';
+      for (const c of node.childNodes) {
+        if (c.nodeType === 3) {
+          out += c.textContent;
+        } else if (c.nodeType === 1) {
+          const cs = getComputedStyle(c);
+          if (cs.display !== 'none' && (!cs.clipPath || cs.clipPath === 'none')) {
+            out += visible(c);
+          }
+        }
+      }
+      return out;
+    };
+    const selectedNote = byId('selected-box').querySelector('p.note');
     return {
       defs: Array.from(document.querySelectorAll('[id="definition-control"] .seg')).map((b) => ({
         value: b.dataset.value, text: b.textContent, title: b.title, checked: b.getAttribute('aria-checked'),
         tab: b.tabIndex })),
       defNote: txt('definition-note'),
-      defNoteTitle: byId('definition-note').title,
+      defNoteTitle: note.title,
+      // 숨긴 뒤에도 남은 글이 있는지(정의 단추의 aria-describedby 가 가리킵니다. SG 화면 재수정 UX-06)
+      defNoteRaw: note.textContent,
+      defNoteVisible: shown(note) ? visible(note).replace(/\s+/g, ' ').trim() : '',
+      // 안내 줄이 차지한 줄 수(높이 ÷ 줄 높이)
+      defNoteLines: shown(note) ? Math.round(note.getBoundingClientRect().height
+        / parseFloat(getComputedStyle(note).lineHeight)) : 0,
+      live: byId('live-status').textContent,
+      summaryNote: txt('summary-sg-note'),
+      selectedNote: selectedNote && shown(selectedNote) ? selectedNote.innerText.replace(/\s+/g, ' ').trim() : '',
+      tableHeight: Math.round(byId('table-scroll').getBoundingClientRect().height),
       headIds: Array.from(document.querySelectorAll('[id="object-table-head"] th')).map((th) => th.dataset.sort || ''),
       ariaSort: Array.from(document.querySelectorAll('[id="object-table-head"] th'))
         .map((th) => th.getAttribute('aria-sort') || ''),
@@ -193,14 +224,121 @@ async function version(page) {
   return page.evaluate(() => Number(document.body.dataset.version || 0));
 }
 
+/** 칸에 글을 한 번에 넣습니다(입력 사건 하나). 한 글자씩 치면 글자 사이의 시간에 따라 중간 값('16' 의 '1')이
+    분석될 수 있어, 시험이 키 속도에 기대게 됩니다(SG 화면 재수정 VT-06). 포커스는 그 칸에 남습니다. */
+async function fillField(page, id, text) {
+  await page.fill(sel(id), text);
+}
+
 async function typeThin(page, text) {
-  await page.click(sel('thin-input'), { clickCount: 3 });
-  await page.keyboard.press('Control+A');
-  if (text === '') {
-    await page.keyboard.press('Backspace');
-  } else {
-    await page.keyboard.type(text);
+  await fillField(page, 'thin-input', text);
+}
+
+/** 800 % 에서 길이 선 왼쪽 끝 둘레의 픽셀 한 줄(선의 가운데 줄)을 읽습니다(SG 화면 재수정 VT-05).
+    선 끝은 자르듯(butt) 긋습니다. 그래서 물체 경계의 윤곽 흰 선과 선 끝 사이에 투명한 픽셀이 남습니다. 둥근 끝이면
+    검은 띠 굵기의 절반만큼 선이 경계 쪽으로 늘어 그 틈이 줄어듭니다. 왼쪽 끝이 화면 안에 오도록 사진 보기의
+    화살표 키(한 번에 64 px)로 옮깁니다. 돌려주는 값: {zoom, dpr, edge: 경계의 기기 픽셀 x, end: 선 끝(맞추기 전)의
+    기기 픽셀 x, start: 첫 픽셀의 x, list: [[r, g, b, a] …]} */
+async function lineEnd(page, obj) {
+  const left = obj.L[0][0] <= obj.L[1][0] ? obj.L[0] : obj.L[1];
+  const y = left[1] + 0.5;
+  await lib.showObject(page, obj.label, 8);
+  const screenX = () => page.evaluate(([ix, iy]) => window.PlantimgApp.getViewer().imageToScreen(ix, iy)[0], [left[0], y]);
+  let sx = await screenX();
+  if (sx < 128) {
+    await page.focus(sel('photo-view'));
+    for (let i = 0; i < Math.ceil((128 - sx) / 64); i += 1) {
+      await page.keyboard.press('ArrowLeft');
+    }
+    await lib.waitViewerIdle(page);
+    sx = await screenX();
   }
+  if (sx < 16) {
+    throw new Error('길이 선 왼쪽 끝을 화면 안에 두지 못했습니다: ' + sx);
+  }
+  await lib.waitViewerIdle(page);
+  return page.evaluate(([x, iy, half]) => {
+    const viewer = window.PlantimgApp.getViewer();
+    const st = viewer.getState();
+    const dpr = st.devicePixelRatio;
+    const edge = viewer.imageToScreen(x, iy)[0] * dpr;
+    const end = viewer.imageToScreen(x + 0.5, iy)[0] * dpr;
+    const row = Math.floor(viewer.imageToScreen(x, iy)[1] * dpr);
+    const canvas = document.getElementById('photo-view').querySelector('canvas[data-layer="overlay"]');
+    const start = Math.round(edge) - half;
+    const copy = document.createElement('canvas');
+    copy.width = 4 * half;
+    copy.height = 1;
+    const ctx = copy.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(canvas, start, row, 4 * half, 1, 0, 0, 4 * half, 1);
+    const data = ctx.getImageData(0, 0, 4 * half, 1).data;
+    const list = [];
+    for (let i = 0; i < 4 * half; i += 1) {
+      list.push([data[4 * i], data[4 * i + 1], data[4 * i + 2], data[4 * i + 3]]);
+    }
+    return { zoom: st.zoom, dpr: dpr, edge: edge, end: end, row: row, start: start, list: list };
+  }, [left[0], y, 4]);
+}
+
+/** 앞 분석이 끝나는 때와 새 값을 치는 때가 겹쳐도 마지막에 친 값으로 다시 분석하는지 봅니다(SG 화면 재수정 V-FUNC-01).
+    첫 값 + Enter 로 분석을 보낸 뒤, 화면이 그 작업이 끝났음을 알기 전에(작업을 묻는 응답을 잡아 둡니다) 둘째 값을 넣습니다
+    (Enter 없음, 0.5초 기다림). 그다음 잡아 둔 응답을 풀어 앞 분석이 끝났다고 알리고, 이어지는 분석이 끝나기를 기다립니다.
+    고치기 전에는 앞 분석이 끝날 때 둘째 값까지 '보낸 값'으로 여겨 지워, 둘째 요청에 설정이 없었습니다.
+    돌려주는 값: {bodies: 분석 요청의 본문들, versions: 두 요청의 응답 판 번호} */
+async function raceStep(page, watch, config, field, first, second) {
+  const bodies = [];
+  const isAnalyze = (request) => request.method() === 'POST' && /\/api\/images\/[^/]+\/analyze$/.test(new URL(request.url()).pathname);
+  const onRequest = (request) => {
+    if (isAnalyze(request)) {
+      bodies.push(request.postDataJSON());
+    }
+  };
+  let release = null;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const hold = async (route) => {
+    await gate;
+    await route.continue();
+  };
+  const versions = [];
+  page.on('request', onRequest);
+  await page.route('**/api/jobs/**', hold);
+  try {
+    const firstPost = page.waitForResponse((r) => isAnalyze(r.request()), { timeout: lib.WAIT_MS });
+    await fillField(page, field, first);
+    await page.keyboard.press('Enter');
+    const answer = await (await firstPost).json();
+    versions.push(answer.version);
+    // 서버에서 그 작업이 끝날 때까지 기다립니다(화면은 작업을 묻는 응답이 잡혀 있어 아직 모릅니다). page.request 는
+    // 이 창의 쿠키를 함께 쓰고 page.route 에 걸리지 않습니다.
+    const jobUrl = new URL('/api/jobs/' + encodeURIComponent(answer.job_id), config.url).toString();
+    for (let i = 0; ; i += 1) {
+      const view = await (await page.request.get(jobUrl)).json();
+      if (view.status === 'done') {
+        break;
+      }
+      if (i > 300 || view.status === 'error' || view.status === 'superseded') {
+        throw new Error('앞 분석이 끝나지 않았습니다: ' + JSON.stringify(view).slice(0, 200));
+      }
+      await page.waitForTimeout(50);
+    }
+    const secondPost = page.waitForResponse((r) => isAnalyze(r.request()) && bodies.length >= 2, { timeout: lib.WAIT_MS });
+    await fillField(page, field, second);
+    release();
+    const again = await (await secondPost).json();
+    versions.push(again.version);
+  } finally {
+    release();
+    await page.unroute('**/api/jobs/**', hold);
+    page.off('request', onRequest);
+  }
+  await page.waitForFunction((v) => Number(document.body.dataset.version || 0) >= v
+    && document.body.dataset.status === 'analyzed' && document.body.dataset.analyzing !== 'true', versions[1],
+  { timeout: lib.WAIT_MS });
+  await lib.settle(page, watch);
+  // 칸을 떠나면 보인 값(서버가 쓴 값)으로 되돌립니다. 그 값이 둘째 값이어야 합니다
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await lib.settle(page, watch);
+  return { bodies: bodies, versions: versions };
 }
 
 /** 내보내기를 누르고 '내보냈습니다' 알림과 마지막 내보내기 칸이 바뀔 때까지 기다립니다. */
@@ -278,6 +416,10 @@ async function flowSg(page, watch, report, config) {
   // 윤곽을 끄면 선도 꺼집니다
   await page.click(sel('show-outlines-button'));
   await flow.record('lines_outlines_off', { cross: await lineCross(page, obj) });
+  // 윤곽을 끈 채 물체를 골라도(고른 물체의 윤곽만 그려짐) 선은 그리지 않습니다(SG 화면 재수정 VT-03)
+  await page.click(sel('object-row-' + obj.label));
+  await flow.record('lines_outlines_off_selected', { cross: await lineCross(page, obj) });
+  await page.keyboard.press('Escape');
   await page.click(sel('show-outlines-button'));
   await flow.record('lines_outlines_on', { cross: await lineCross(page, obj) });
   // 다른 정의(Feret)에서는 선이 없습니다
@@ -297,6 +439,9 @@ async function flowSg(page, watch, report, config) {
   await page.waitForFunction((old) => Number(document.body.dataset.version || 0) > old, before, { timeout: lib.WAIT_MS });
   await flow.record('lines_restored', { cross: await lineCross(page, obj) });
   await page.keyboard.press('Escape');
+  // 800 % 에서 선 끝: 자르듯(butt) 그은 끝과 윤곽 흰 선 사이의 투명한 틈(SG 화면 재수정 VT-05)
+  const end = await lineEnd(page, obj);
+  await flow.record('line_end', { end: end });
   await page.evaluate(() => window.PlantimgApp.getViewer().fit({ animate: false }));
 
   // 5) 키보드로 정의 옮기기(화살표·Home·End). SG 에서 Home → Feret(충실도 다시 보임), End → SG, ← → 사각형, → → SG
@@ -321,6 +466,12 @@ async function flowSg(page, watch, report, config) {
   // 7) 고른 물체: 표에서 행 하나를 누르면 고른 물체 칸에 'SG' 소제목과 여섯 값
   await page.click(sel('object-row-' + obj.label));
   await flow.record('selected');
+  // 잴 수 없는 물체(1 px 선, 번호 21)를 고르면 SG 값은 '–'(단위 없이)이고 주의에 'SG로 잴 수 없음'(SG 화면 재수정
+  // V-FUNC-03, UX-01). 그다음 앞 물체를 다시 고릅니다(다음 단계는 예전과 같은 상태에서 갑니다)
+  await page.click(sel('object-row-21'));
+  await flow.record('selected_unmeasured');
+  await page.click(sel('object-row-' + obj.label));
+  await lib.settle(page, watch);
 
   // 8) 까락·지경 제거 세기 4(0.5초 뒤 다시 분석). SG 길이가 줄고 지운 픽셀 수가 보입니다
   before = await version(page);
@@ -349,6 +500,27 @@ async function flowSg(page, watch, report, config) {
   await page.click(sel('settings-reset-button'));
   await waitAnalyzedAfter(page, watch, before);
   await flow.record('reset', null, { api: true });
+
+  // 11b) 세기 0 에서 정사각형: 지우지 않으므로 정사각형 안내는 '켜면 …'(SG 화면 재수정 UX-07). 원형으로 되돌립니다
+  before = await version(page);
+  await page.click(seg('thin-kernel-control', 'rect'));
+  await waitAnalyzedAfter(page, watch, before);
+  await flow.record('rect0', null, { api: true });
+  before = await version(page);
+  await page.click(seg('thin-kernel-control', 'disk'));
+  await waitAnalyzedAfter(page, watch, before);
+
+  // 11c) 앞 분석이 끝나는 때와 겹친 입력(SG 화면 재수정 V-FUNC-01): 세기 4 + Enter, 곧 7(Enter 없음).
+  //      최소 면적 0.03 + Enter, 곧 0.02. 마지막에 넣은 값으로 분석해야 합니다. 끝나면 [기본값 쓰기]
+  for (const [name, field, first, second] of [['race_thin', 'thin-input', '4', '7'],
+                                              ['race_min_area', 'min-area-input', '0.03', '0.02']]) {
+    const race = await raceStep(page, watch, config, field, first, second);
+    await flow.record(name, { race: race, field: await page.evaluate((id) => document.getElementById(id).value, field) },
+                      { api: true });
+    before = await version(page);
+    await page.click(sel('settings-reset-button'));
+    await waitAnalyzedAfter(page, watch, before);
+  }
 
   // 12) SG 를 보며 내보내기, 그다음 Feret 으로 내보내기(같은 분석)
   await page.click(seg('definition-control', 'SG'));
@@ -399,6 +571,11 @@ async function flowSg(page, watch, report, config) {
   await flow.record('small_window', { page: await page.evaluate(() => [document.scrollingElement.scrollWidth,
     document.scrollingElement.scrollHeight, window.innerWidth, window.innerHeight]),
   thinBottom: await page.evaluate(() => Math.round(document.getElementById('thin-box').getBoundingClientRect().bottom)) });
+  // 14b) 좁은 창(480 px): SG 안내 줄은 둘째 문장(값이 다른 것이 정상)이 눈에 보입니다(SG 화면 재수정 UX-08).
+  //      표의 높이는 예전(첫 문장만 보이던 때)과 같아야 합니다(줄 수가 늘지 않음)
+  await page.setViewportSize({ width: 480, height: 900 });
+  await lib.settle(page, watch);
+  await flow.record('narrow_note');
   await page.setViewportSize({ width: 1440, height: 900 });
   await lib.settle(page, watch);
 }

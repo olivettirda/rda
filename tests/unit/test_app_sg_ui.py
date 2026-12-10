@@ -41,12 +41,16 @@ THIN_IDS = ["thin-box", "thin-head", "thin-input", "thin-unit", "thin-error", "t
 SG_NOTE = ("SG: SmartGrain 논문 정의로 잰 값입니다. ImageJ 정의와 값이 다른 것이 정상입니다. "
            "충실도는 SG 정의가 없어 숨겼습니다.")
 SG_TITLE = "SmartGrain 논문 정의(Tanabata 등 2012)"
-THIN_OFF = "0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다."
+# 세기 0 의 안내, '잽니다' 앞의 조사, 단위 칸(빈칸)은 SG 화면 재수정에서 바꿨습니다(UX-02, 사용자 답 '나머지는 추천안대로').
+THIN_OFF = "0이면 끕니다. 세기를 올릴수록 더 굵은 까락·지경까지 지웁니다."
 THIN_RES = "해상도가 다르면 같은 세기라도 지우는 폭이 다릅니다."
 THIN_RECT = "정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다."
-THIN_SCOPE_OFF = "켜면 모든 값을 까락·지경을 지운 모양으로 잽니다."
-THIN_SCOPE_ON = "모든 값을 까락·지경을 지운 모양으로 잽니다."
+THIN_RECT_OFF = "켜면 정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다."
+THIN_SCOPE_OFF = "켜면 모든 값을 까락·지경을 지운 모양에서 잽니다."
+THIN_SCOPE_ON = "모든 값을 까락·지경을 지운 모양에서 잽니다."
 THIN_BAD = "까락·지경 제거 세기 값이 맞지 않습니다."
+SG_NOTE_SHORT = "SG: ImageJ 정의와 값이 다른 것이 정상입니다."
+SG_UNMEASURED = "SG로 잴 수 없음"
 
 
 @pytest.fixture(scope="module")
@@ -113,7 +117,8 @@ def test_thin_input_label_and_error(page):
     assert field["attrs"].get("type") == "text" and field["attrs"].get("inputmode") == "numeric"
     assert field["attrs"].get("autocomplete") == "off" and field["attrs"].get("spellcheck") == "false"
     assert field["attrs"].get("aria-describedby") == "thin-error thin-help"
-    assert inner_text(page, by["thin-unit"]) == "px"
+    # 단위 칸은 비워 둡니다. 세기는 반복 횟수이지 px 가 아닙니다(SG 화면 재수정 UX-02). 자리는 남겨 칸 폭이 그대로입니다
+    assert by["thin-unit"]["tag"] == "span" and inner_text(page, by["thin-unit"]) == ""
     error = by["thin-error"]
     assert error["attrs"].get("role") == "alert" and "hidden" in error["attrs"] and has_class(error, "error-text")
 
@@ -134,21 +139,31 @@ def test_thin_fixed_texts(page, js):
     by = by_id(page)
     assert inner_text(page, by["thin-resolution"]) == THIN_RES and "hidden" in by["thin-resolution"]["attrs"]
     assert inner_text(page, by["thin-rect-note"]) == THIN_RECT and "hidden" in by["thin-rect-note"]["attrs"]
-    for text in (THIN_OFF, THIN_SCOPE_OFF, THIN_SCOPE_ON, THIN_BAD):
+    for text in (THIN_OFF, THIN_SCOPE_OFF, THIN_SCOPE_ON, THIN_BAD, THIN_RECT, THIN_RECT_OFF, SG_UNMEASURED):
         assert text in js["strings"], text
-    for part in ("폭 ", "보다 가는 부분을 지웁니다.", "까락·지경 제거로 지운 픽셀 ", "사라진 조각 ", "까지의 정수를 넣어 주십시오."):
+    for part in ("폭 ", "보다 가는 부분을 지웁니다.", "까락·지경 제거로 지운 픽셀 ", "통째로 지워진 작은 조각 ",
+                 "개(티끌·가는 선)", "까지의 정수를 넣어 주십시오.", "SG로 잴 수 없는 물체 ", "개는 SG 평균에서 뺐습니다."):
         assert part in js["strings"], part
+    # 예전 글이 남아 있지 않습니다(SG 화면 재수정 UX-02, UX-05)
+    for old in ("2N+1 px", "지운 모양으로 잽니다.", "사라진 조각 "):
+        assert not any(old in text for text in js["strings"]), old
 
 
 def test_thin_wiring(js_text):
-    # 입력 0.5초 뒤 다시 분석(changeSetting wait), Enter 는 바로, 칸을 떠나면 보인 값으로 되돌림, 모양은 radiogroup
-    assert "on('thin-input', 'input', onThinInput);" in js_text
-    assert "onEnter('thin-input', () => flushDebounce('settings'));" in js_text
-    assert "on('thin-input', 'blur', renderSettings);" in js_text
-    assert "wireSegmented($('thin-kernel-control'), onThinKernel);" in js_text
-    assert "changeSetting({settings: {thin_iterations: parsed.value}}, {wait: true});" in js_text
-    assert "changeSetting({settings: {thin_kernel: value}});" in js_text
-    assert "dropPendingSetting('thin_iterations');" in js_text
+    """입력 0.5초 뒤 다시 분석(changeSetting wait), Enter 는 바로, 칸을 떠나면 보인 값으로 되돌림, 모양은 radiogroup.
+
+    동작은 흐름 시험(tests/integration/test_app_sg_e2e.py: 세기 4·정사각형·잘못된 세기·경쟁 입력)이 실제 화면에서 봅니다.
+    여기서는 어떤 처리기에 이어져 있는지만 봅니다. 같은 뜻으로 고쳐 쓰면(처리기를 화살표 함수로 감싸기, 공백·줄바꿈)
+    깨지지 않게 글자 그대로가 아니라 정규식으로 봅니다(SG 화면 재수정 VT-04)."""
+    code = re.sub(r"\s+", " ", js_text)
+    handler = r"(?:%s|\(\w*\) => %s\(\w*\))"
+    assert re.search(r"on\('thin-input', 'input', %s\)" % (handler % ("onThinInput", "onThinInput")), code)
+    assert re.search(r"onEnter\('thin-input', \(\) => \{? ?flushDebounce\('settings'\);? ?\}?\)", code)
+    assert re.search(r"on\('thin-input', 'blur', %s\)" % (handler % ("renderSettings", "renderSettings")), code)
+    assert re.search(r"wireSegmented\(\$\('thin-kernel-control'\), %s\)" % (handler % ("onThinKernel", "onThinKernel")), code)
+    assert re.search(r"changeSetting\(\{ ?settings: \{ ?thin_iterations: [\w.]+ ?\} ?\}, \{ ?wait: true ?\}\)", code)
+    assert re.search(r"changeSetting\(\{ ?settings: \{ ?thin_kernel: \w+ ?\} ?\}\)", code)
+    assert re.search(r"dropPendingSetting\('thin_iterations'\)", code)
 
 
 # ---------------------------------------------------------------------------
@@ -172,10 +187,14 @@ def test_sg_texts_in_script(js, js_text):
     lead = re.search(r"sgNoteLead: '([^']*)'", js_text).group(1)
     more = re.search(r"sgNoteMore: '([^']*)'", js_text).group(1)
     assert lead + " " + more == SG_NOTE
-    assert "note.title = full;" in js_text
-    # 표 머리글 풍선 글: '<열 이름(SG)> · SmartGrain 논문 정의 · ImageJ에 없는 값 · 결과표 열 <열 이름>'
-    assert "title = columnFullName(c) + ' · ' + columnHelp(c) + ' · 결과표 열 ' + c.file_name;" in js_text
-    assert "column.source === 'sg' ? TEXT.sgSource + ' · ' + TEXT.notInImageJ : imagejText(column)" in js_text
+    # 안내 줄을 그리는 토막(SG_NOTE_PIECES): 이어 붙이면 명세의 글이고, 눈에만 숨기는 토막(true)을 빼면 좁은 창에서
+    # 보이는 글('SG: ImageJ 정의와 값이 다른 것이 정상입니다.')입니다(SG 화면 재수정 UX-08). 풍선 글·화면 읽기는 전체 글.
+    pieces = re.findall(r"\['([^']*)', (true|false)\]", re.search(r"const SG_NOTE_PIECES = \[(.*?)\];", js_text, re.S).group(1))
+    assert "".join(text for text, _ in pieces) == SG_NOTE
+    assert "".join(text for text, more in pieces if more == "false") == SG_NOTE_SHORT
+    assert re.search(r"sgNoteShort: '%s'" % re.escape(SG_NOTE_SHORT), js_text)
+    # 풍선 글(title)과 표 머리글 풍선 글은 흐름 시험이 실제 화면에서 글자 그대로 봅니다(test_app_sg_e2e.py 의
+    # test_SG_를_마우스로…, test_SG_머리글_풀이는…). 여기서 코드의 글을 다시 보지 않습니다(SG 화면 재수정 VT-04).
 
 
 def test_export_locks_and_state_keys(js_text):
@@ -183,10 +202,12 @@ def test_export_locks_and_state_keys(js_text):
     assert "'thin-input'" in ids and "'min-area-input'" in ids and "'settings-reset-button'" in ids
     groups = re.search(r"const EXPORT_LOCK_GROUPS = \[([^\]]+)\];", js_text).group(1)
     assert re.findall(r"'([a-z-]+)'", groups) == ["method-control", "thin-kernel-control"]
-    # PlantimgApp.getState 에 더한 열쇠(흐름 시험이 읽습니다)
-    assert "columns: state.result ? tableColumns().map((spec) => spec.id) : []," in js_text
-    assert "definitions: Array.from($('definition-control').querySelectorAll('.seg'))" in js_text
-    assert "thin: thinState()," in js_text
+    # PlantimgApp.getState 에 더한 열쇠(흐름·캡처 도구가 읽습니다). 열쇠가 있는지만 봅니다(값을 만드는 식은 고쳐 쓸 수 있게.
+    # SG 화면 재수정 VT-04)
+    start = js_text.index("getState: function () {")
+    body = js_text[start:js_text.index("\n    },", start)]
+    for key in ("columns", "definitions", "thin", "definition"):
+        assert re.search(r"\n\s+%s: " % key, body), key
 
 
 # ---------------------------------------------------------------------------

@@ -13,7 +13,7 @@ node 나 Playwright(와 그 Chromium)가 없으면 이 파일의 시험은 건�
 기대값의 출처
     - SG 값·선: 같은 사진을 plantimg.api.analyze_image 로 이 파일 안에서 다시 잰 값(sg_rows 의 SG_* 와 SG_draw). 완전 일치
     - 표의 칸: 그 값을 아래 SG_DIGITS 자릿수로 줄인 글(test_app_e2e.shown, JS toFixed 와 같은 규칙). 잴 수 없는 값은 '–'
-    - 화면 글: 사용자 결정 2026-12-10 과 SG 화면 단계 B·C 에서 정한 글(아래 상수. 구현의 상수를 쓰지 않습니다)
+    - 화면 글: 사용자 결정 2026-12-10 과 SG 화면 단계 B·C·재수정에서 정한 글(아래 상수. 구현의 상수를 쓰지 않습니다)
     - 사진 위 선의 굵기: docs/DESIGN.md 2.4 '계측 선'(윤곽 흰 선 2 px 이면 흰 1 px + 양쪽 검정 1 px. 화면 CSS px 기준).
       색은 화면이 tokens.css 에서 푼 값(--photo-outline, --photo-outline-outer)을 흐름 도구가 읽어 와 견줍니다
     - 결과 폴더: SG 로 내보낸 CSV 는 Feret 으로 내보낸 CSV 와 바이트까지 같고(SG 화면 단계 A), 분석조건.json 의 기본 정의와
@@ -54,11 +54,18 @@ HEAD_SG_PX = ["번호", "면적 px²", "길이 px", "폭 px", "장폭비 SG", "�
 SG_TITLE = "SmartGrain 논문 정의(Tanabata 등 2012)"
 SG_NOTE = ("SG: SmartGrain 논문 정의로 잰 값입니다. ImageJ 정의와 값이 다른 것이 정상입니다. "
            "충실도는 SG 정의가 없어 숨겼습니다.")
-THIN_OFF = "0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다."
+# 세기 0 의 안내와 '잽니다' 앞의 조사, 단위 칸(빈칸)은 SG 화면 재수정에서 바꿨습니다(UX-02, 사용자 답 '나머지는 추천안대로').
+# 예전 글: '0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다.', '…지운 모양으로 잽니다.', 단위 'px'
+THIN_OFF = "0이면 끕니다. 세기를 올릴수록 더 굵은 까락·지경까지 지웁니다."
 THIN_RES = "해상도가 다르면 같은 세기라도 지우는 폭이 다릅니다."
 THIN_RECT = "정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다."
-SCOPE_OFF = "켜면 모든 값을 까락·지경을 지운 모양으로 잽니다."
-SCOPE_ON = "모든 값을 까락·지경을 지운 모양으로 잽니다."
+THIN_RECT_OFF = "켜면 정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다."   # 세기 0(UX-07)
+SCOPE_OFF = "켜면 모든 값을 까락·지경을 지운 모양에서 잽니다."
+SCOPE_ON = "모든 값을 까락·지경을 지운 모양에서 잽니다."
+THIN_UNIT = ""
+SG_UNMEASURED = "SG로 잴 수 없음"                                          # 주의 칸·고른 물체 칸(UX-01)
+SG_MEAN_NOTE = "SG로 잴 수 없는 물체 1개는 SG 평균에서 뺐습니다."           # 요약 아래(V-FUNC-02)
+SG_NOTE_SHORT = "SG: ImageJ 정의와 값이 다른 것이 정상입니다."             # 좁은 창에서 눈에 보이는 안내 줄(UX-08)
 THIN_BAD = "까락·지경 제거 세기 값이 맞지 않습니다. 0부터 15까지의 정수를 넣어 주십시오."
 EXPORT_QA = "QA 그림에 SG 길이·폭 선을 넣었습니다."
 DASH = "–"
@@ -168,12 +175,16 @@ def test_SG_흐름이_끝까지_갔다(run):
     assert run["node_exit"] == 0, run["node_stderr"]
 
 
-def test_SG_흐름은_30초_안에_끝난다(run):
-    """흐름 도구가 잰 시간(브라우저를 띄운 때부터 둘째 창을 닫을 때까지)입니다. 2026-12-10 이 PC(Linux, 4 CPU, 다른 일과
-    함께 돎)에서 19.0초였습니다(pytest 로 이 파일만 돌리면 약 23초). 다른 시험과 함께 도는 느린 PC 를 생각해 잰 값의
-    약 1.6배인 30초까지 봅니다(기존 흐름 test_app_e2e.py 의 시간 상한과 같은 셈법)."""
+def test_SG_흐름은_60초_안에_끝난다(run):
+    """흐름 도구가 잰 시간(브라우저를 띄운 때부터 둘째 창을 닫을 때까지)입니다.
+
+    SG 화면 단계 C 에서는 19.0초를 재고 약 1.6배인 30초를 상한으로 두었습니다. 검증(VT-02)에서 CPU 하나에 다른 일 둘을
+    함께 돌리자 32.8초가 걸려 30초를 넘었습니다(재수정에서 다시 재어 같은 실패를 봄). 재수정에서 단계를 더해(경쟁 입력 둘,
+    800 % 선 끝, 세기 0 정사각형 등) 흐름이 길어졌으므로, 바쁜 PC 에서 잰 값(아래)의 약 1.3배이자 혼자 돌 때의 두 배가
+    넘는 60초를 상한으로 둡니다. 이 시험은 흐름이 몇 배씩 느려지는 것(멈춤, 기다림 누락)을 잡으려는 것이지 빠르기를
+    재려는 것이 아닙니다. 잰 값은 docs/PHASE4_PLAN.md 23.7 에 적었습니다."""
     step(run, "dpr2_feret")
-    assert run["report"]["seconds"] < 30, run["report"]["seconds"]
+    assert run["report"]["seconds"] < 60, run["report"]["seconds"]
 
 
 def test_콘솔_오류와_실패한_요청과_외부_요청이_없다(run):
@@ -202,7 +213,7 @@ def test_원본_폴더는_바이트와_시각까지_그대로다(run):
 
 def test_연_사진의_까락_지경_제거_칸은_세기_0_원형이다(run):
     thin = step(run, "opened")["sg"]["thin"]
-    assert thin == {"shown": True, "value": "0", "unit": "px", "invalid": "false", "error": "", "help": THIN_OFF,
+    assert thin == {"shown": True, "value": "0", "unit": THIN_UNIT, "invalid": "false", "error": "", "help": THIN_OFF,
                     "resolution": "", "rect": "", "scope": SCOPE_OFF, "removed": "", "kernel": "disk"}
 
 
@@ -260,11 +271,19 @@ def test_SG_를_마우스로_고르면_머리글_칸_안내_줄_요약이_SG_이
     assert s["sg"]["headIds"] == ["label", "SG_AS", "role:length", "role:width", "role:ratio", "SG_PL", "SG_CS", "note"]
     assert s["sg"]["defNote"] == SG_NOTE and s["sg"]["defNoteTitle"] == SG_NOTE
     assert value_cells(s) == want_sg_cells(engine["base"], s["snap"]["order"])
-    assert [line[-1] for line in s["snap"]["cells"]] == [""] * 21
+    # 주의 칸: SG 로 잴 수 없는 물체(1 px 선, 번호 21)에만 'SG로 잴 수 없음'(SG 화면 재수정 UX-01. 예전에는 모두 빈칸)
     sg = sg_by_label(engine["base"])
+    unmeasured = [label for label, r in sg.items() if not math.isfinite(r["SG_L"])]
+    assert unmeasured == [21]
+    assert [line[-1] for line in s["snap"]["cells"]] == [
+        SG_UNMEASURED if int(label) in unmeasured else "" for label in s["snap"]["order"]]
     mean = {k: float(np.mean([r[k] for r in sg.values() if math.isfinite(r[k])])) for k in ("SG_L", "SG_W")}
     assert s["snap"]["summary"] == "개수 21 평균 길이(SG) %s mm 평균 폭(SG) %s mm 프로그램이 뺀 물체 1 내가 뺀 물체 0" % (
         shown(mean["SG_L"], 3), shown(mean["SG_W"], 3))
+    # 평균에서 뺀 물체 수를 요약 바로 아래에 적습니다(SG 화면 재수정 V-FUNC-02). 화면 읽기 프로그램에는 안내 줄 전체를
+    # 알립니다(UX-06)
+    assert s["sg"]["summaryNote"] == SG_MEAN_NOTE
+    assert s["sg"]["live"] == SG_NOTE
     # 사진 위 선: 잴 수 있는 물체 20개 × 선 둘(길이·폭). 잴 수 없는 1 px 선에는 그리지 않습니다
     assert s["viewer"]["measureLines"] is True
     assert s["viewer"]["drawn"] == 2 * len(lines_of(engine["base"])) == 40
@@ -304,6 +323,11 @@ def test_키보드로_정의를_옮기면_충실도가_숨었다_돌아오고_�
         assert s["snap"]["head"] == head, name
         assert s["viewer"]["measureLines"] is lines, name
         assert s["sg"]["defNote"] == (SG_NOTE if definition == "SG" else ""), name
+        # 다른 정의에서는 안내 줄의 글까지 비웁니다. 정의 단추의 aria-describedby 가 숨은 SG 글을 읽지 않게 합니다(UX-06)
+        assert s["sg"]["defNoteRaw"] == (SG_NOTE if definition == "SG" else ""), name
+        assert s["sg"]["summaryNote"] == (SG_MEAN_NOTE if definition == "SG" else ""), name
+    # Feret 에서 SG 로 돌아오면 안내 줄 전체를 알립니다(UX-06)
+    assert step(run, "key_end")["sg"]["live"] == SG_NOTE
 
 
 def test_SG_표의_정렬은_엔진_값_순서이고_잴_수_없는_행은_늘_끝이다(run, engine):
@@ -328,10 +352,24 @@ def test_고른_물체_칸에_SG_소제목과_여섯_값이_있다(run, engine):
     assert s["sg"]["selectedHeads"] == [["Feret", ""], ["타원", ""], ["사각형", ""], ["SG", SG_TITLE]]
     r = sg_by_label(engine["base"])[label]
     title = "SmartGrain 논문 정의 · ImageJ에 없는 값"
+    # 이름에 '(SG)'를 붙입니다. 바로 위 Feret 묶음의 '면적·둘레·원형도'와 같은 이름이 둘 보이지 않게(SG 화면 재수정 UX-04)
     assert s["sg"]["selectedSg"] == [
-        ["길이", title, shown(r["SG_L"], 3) + "mm"], ["폭", title, shown(r["SG_W"], 3) + "mm"],
-        ["장폭비", title, shown(r["SG_LWR"], 3)], ["면적", title, shown(r["SG_AS"], 3) + "mm²"],
-        ["둘레", title, shown(r["SG_PL"], 3) + "mm"], ["원형도", title, shown(r["SG_CS"], 3)]]
+        ["길이(SG)", title, shown(r["SG_L"], 3) + "mm"], ["폭(SG)", title, shown(r["SG_W"], 3) + "mm"],
+        ["장폭비(SG)", title, shown(r["SG_LWR"], 3)], ["면적(SG)", title, shown(r["SG_AS"], 3) + "mm²"],
+        ["둘레(SG)", title, shown(r["SG_PL"], 3) + "mm"], ["원형도(SG)", title, shown(r["SG_CS"], 3)]]
+    assert s["sg"]["selectedNote"] == ""
+
+
+def test_잴_수_없는_물체를_고르면_SG_값은_단위_없는_줄표이고_주의가_보인다(run, engine):
+    """1 px 선(번호 21)은 SG 로 잴 수 없습니다. 값 칸은 '–' 이고 단위를 붙이지 않습니다('–mm' 가 아님, SG 화면 재수정
+    V-FUNC-03). 고른 물체 칸 아래 주의에 'SG로 잴 수 없음'(UX-01)."""
+    s = step(run, "selected_unmeasured")
+    assert s["snap"]["selectedRows"] == [21]
+    assert not math.isfinite(sg_by_label(engine["base"])[21]["SG_L"])
+    title = "SmartGrain 논문 정의 · ImageJ에 없는 값"
+    assert s["sg"]["selectedSg"] == [[name, title, DASH] for name in
+                                     ("길이(SG)", "폭(SG)", "장폭비(SG)", "면적(SG)", "둘레(SG)", "원형도(SG)")]
+    assert s["sg"]["selectedNote"] == SG_UNMEASURED
 
 
 # ---------------------------------------------------------------------------
@@ -407,6 +445,45 @@ def test_윤곽을_끄거나_다른_정의이거나_내가_뺀_물체이면_선�
     assert step(run, "lines_outlines_off")["viewer"]["outlines"] == "false"
 
 
+def test_윤곽을_끈_채_물체를_골라도_선이_없다(run):
+    """윤곽을 끄면 고른 물체의 윤곽만 그려집니다. 그때도 선은 그리지 않습니다(SG 화면 재수정 VT-03. 예전에는 이것을
+    viewer.js 의 글로만 보아, 같은 뜻으로 고쳐 쓰면 깨지고 그리기가 틀려도 몰랐습니다)."""
+    s = step(run, "lines_outlines_off_selected")
+    label = run["report"]["lineObject"]["label"]
+    assert s["snap"]["selectedRows"] == [label]
+    assert s["viewer"]["outlines"] == "false" and s["viewer"]["objectsDrawn"] == 1, "고른 물체 하나만 그려야 뜻이 있습니다"
+    assert s["viewer"]["measureLines"] is False and s["viewer"]["drawn"] == 0
+    for which in ("length", "width"):
+        assert all(p[3] == 0 for p in s["cross"][which]["list"]), which
+
+
+def test_800_퍼센트에서_선_끝은_자르듯_긋고_윤곽과_선_끝_사이가_투명하다(run):
+    """길이 선 왼쪽 끝을 800 %(기기 픽셀 1배)에서 선의 가운데 줄을 따라 읽습니다(SG 화면 재수정 VT-05).
+
+    DESIGN.md 2.4 와 viewer.js 의 약속: 선 끝은 윤곽 픽셀 가운데(물체 경계에서 사진 픽셀 반 개 안쪽 = 화면 4 px)이고
+    자르듯(butt) 긋습니다. 흰 선이 1 기기 픽셀(홀수)이므로 끝점은 기기 픽셀 가운데로 맞춥니다(Math.round(v - 0.5) + 0.5).
+    그래서 윤곽의 안쪽 흰 선(경계 안쪽 1 px) 다음부터 선 끝이 걸친 픽셀 앞까지는 투명하고(800 % 에서 3 px), 선 끝이 걸친
+    픽셀은 반쯤 칠해지고, 그다음은 흰 선입니다. 둥근 끝(round)이면 검은 띠가 굵기의 절반(1.5 px)만큼 경계 쪽으로 늘어
+    투명한 틈이 2 px 로 줄어듭니다."""
+    tokens = run["report"]["tokens"]
+    end = step(run, "line_end")["end"]
+    assert end["zoom"] == 8 and end["dpr"] == 1
+    edge = end["edge"]
+    assert abs(edge - round(edge)) < 1e-6, "보기 자리는 기기 픽셀에 맞춰져 있어야 합니다"
+    edge = int(round(edge))
+    assert abs(end["end"] - (edge + 4)) < 1e-6, "선 끝은 경계에서 사진 픽셀 반 개(800 % 에서 4 px) 안쪽입니다"
+    placed = math.floor(end["end"] - 0.5 + 0.5) + 0.5            # JS Math.round(v - 0.5) + 0.5 (v - 0.5 의 반올림)
+    first = int(math.floor(placed))                               # 선 끝이 걸친 픽셀
+    pixel = {end["start"] + i: tuple(p) for i, p in enumerate(end["list"])}
+    white = tuple(tokens["--photo-outline"]) + (255,)
+    assert pixel[edge] == white, "윤곽의 안쪽 흰 선(경계 안쪽 1 px)"
+    gap = [x for x in range(edge + 1, first)]
+    assert len(gap) == 3, gap
+    assert [pixel[x][3] for x in gap] == [0, 0, 0], [pixel[x] for x in range(edge - 2, first + 3)]
+    assert 0 < pixel[first][3] < 255, "선 끝이 걸친 픽셀은 반쯤 칠해집니다"
+    assert pixel[first + 1] == white and pixel[first + 2] == white, "그다음은 선의 흰 줄입니다"
+
+
 def test_기기_픽셀_2배에서는_흰_2_기기픽셀_양쪽_검정_2_기기픽셀이다(run):
     """둘째 창(deviceScaleFactor 2)은 같은 서버의 지금 사진(축척 없는 사진)을 되살린 화면입니다. 같은 곧은 낟알을 봅니다."""
     tokens = run["report"]["tokens"]
@@ -435,15 +512,16 @@ def thin_help(result):
 
 
 def thin_removed(result):
-    return "까락·지경 제거로 지운 픽셀 %d개 · 사라진 조각 %d개" % (result["counts"]["thin_removed_px"],
-                                                     result["counts"]["thin_removed_pieces"])
+    # '사라진 조각'이 무엇인지 알 수 없다는 검증(UX-05)에 따라 '통째로 지워진 작은 조각 …개(티끌·가는 선)'으로 바꿨습니다
+    return "까락·지경 제거로 지운 픽셀 %d개 · 통째로 지워진 작은 조각 %d개(티끌·가는 선)" % (
+        result["counts"]["thin_removed_px"], result["counts"]["thin_removed_pieces"])
 
 
 def test_세기_4로_다시_분석하면_SG_길이가_줄고_지운_픽셀_수가_보인다(run, engine):
     s = step(run, "thin4")
     result = engine["thin4"]
     objects = result["conditions"]["objects"]
-    assert s["sg"]["thin"] == {"shown": True, "value": "4", "unit": "px", "invalid": "false", "error": "",
+    assert s["sg"]["thin"] == {"shown": True, "value": "4", "unit": THIN_UNIT, "invalid": "false", "error": "",
                                "help": thin_help(result), "resolution": THIN_RES, "rect": "", "scope": SCOPE_ON,
                                "removed": thin_removed(result), "kernel": "disk"}
     assert s["api"]["thin"] == {"iterations": 4, "kernel": "disk", "removed_width_px": objects["thin_removed_width_px"],
@@ -469,7 +547,7 @@ def test_세기_4로_다시_분석하면_SG_길이가_줄고_지운_픽셀_수�
 def test_모양을_정사각형으로_바꾸면_바로_다시_분석하고_안내가_하나_늘어난다(run, engine):
     s = step(run, "thin4_rect")
     result = engine["thin4_rect"]
-    assert s["sg"]["thin"] == {"shown": True, "value": "4", "unit": "px", "invalid": "false", "error": "",
+    assert s["sg"]["thin"] == {"shown": True, "value": "4", "unit": THIN_UNIT, "invalid": "false", "error": "",
                                "help": thin_help(result), "resolution": THIN_RES, "rect": THIN_RECT, "scope": SCOPE_ON,
                                "removed": thin_removed(result), "kernel": "rect"}
     assert s["api"]["thin"]["kernel"] == "rect"
@@ -478,6 +556,8 @@ def test_모양을_정사각형으로_바꾸면_바로_다시_분석하고_안�
 
 
 def test_잘못된_세기는_칸_아래_오류이고_다시_분석하지_않고_떠나면_보인_값으로_돌아간다(run):
+    """값은 page.fill 로 한 번에 넣습니다(SG 화면 재수정 VT-06). 예전에는 한 글자씩 쳐서, '16' 의 '1' 을 친 뒤 0.5초가
+    지나면 세기 1 로 분석되어 이 시험이 키 속도에 기댔습니다."""
     for name, text in (("bad_16", "16"), ("bad_abc", "abc"), ("bad_half", "4.5")):
         s = step(run, name)
         thin = s["sg"]["thin"]
@@ -497,6 +577,36 @@ def test_기본값_쓰기는_세기_0_원형으로_되돌리고_다시_분석한
     assert value_cells(s) == want_sg_cells(engine["base"], s["snap"]["order"])
 
 
+def test_세기_0_에서_정사각형을_고르면_켜면_이라고_안내하고_값은_그대로다(run, engine):
+    """세기 0 은 지우지 않으므로 정사각형 안내를 '켜면 …'으로 적습니다(SG 화면 재수정 UX-07). 값은 세기 0 원형과 같습니다."""
+    s = step(run, "rect0")
+    assert s["sg"]["thin"] == {"shown": True, "value": "0", "unit": THIN_UNIT, "invalid": "false", "error": "",
+                               "help": THIN_OFF, "resolution": "", "rect": THIN_RECT_OFF, "scope": SCOPE_OFF,
+                               "removed": "", "kernel": "rect"}
+    assert s["api"]["thin"] == {"iterations": 0, "kernel": "rect", "removed_width_px": None, "removed_width_mm": None,
+                                "removed_px": 0, "removed_pieces": 0}
+    assert value_cells(s) == want_sg_cells(engine["base"], s["snap"]["order"])
+
+
+@pytest.mark.parametrize("name, key, first, second", [("race_thin", "thin_iterations", 4, 7),
+                                                      ("race_min_area", "min_area_mm2", 0.03, 0.02)])
+def test_앞_분석이_끝날_때_넣은_값도_버리지_않고_다시_분석한다(run, name, key, first, second):
+    """첫 값 + Enter 로 분석을 보낸 뒤, 화면이 그 작업이 끝났음을 알기 전에 둘째 값을 넣습니다(Enter 없음, 0.5초 기다림).
+    흐름 도구는 작업을 묻는 응답을 잡아 두었다가 둘째 값을 넣은 뒤 풉니다(시간에 기대지 않음). 둘째 요청에 둘째 값이 실리고
+    서버의 결과도 둘째 값이어야 합니다(SG 화면 재수정 V-FUNC-01. 예전에는 앞 분석이 끝날 때 둘째 값까지 지워, 둘째 요청에
+    설정이 없고 결과는 첫 값이었습니다)."""
+    s = step(run, name)
+    bodies = s["race"]["bodies"]
+    assert len(bodies) == 2, bodies
+    assert bodies[0]["settings"] == {key: first}
+    assert bodies[1].get("settings") == {key: second}, bodies
+    assert bodies[1]["base_version"] > bodies[0]["base_version"]
+    assert s["api"]["settings"]["given"][key] == second
+    assert s["field"] == str(second)
+    if key == "thin_iterations":
+        assert s["api"]["thin"]["iterations"] == second
+
+
 # ---------------------------------------------------------------------------
 # 내보내기: SG 를 보며 → 기본 정의 SG·QA 그림에 선, Feret 을 보며 → 지금과 같음
 # ---------------------------------------------------------------------------
@@ -514,13 +624,18 @@ def test_SG_를_보며_내보내면_마지막_내보내기에_QA_선_줄이_보�
     s = step(run, "export_sg")
     last = s["state"]["last_export"]
     assert last["definition"] == "SG" and last["qa_lines"] is True
-    assert last["files"] == ["개체별_결과.xlsx", "개체별_결과_서식.xlsx", "개체별_결과.csv", "QA/정조 600dpi_QA.jpg", "분석조건.json"]
+    # 파일 목록 전체를 글자 그대로 보지 않습니다(SG 화면 재수정 VT-04: 다른 단계에서 파일이 늘면 SG 와 상관없이 깨짐).
+    # SG 에 걸린 것(결과표 CSV, 이 사진의 QA 그림)이 있고, 칸의 파일 수가 목록의 수와 같은지만 봅니다
+    for wanted in ("개체별_결과.csv", "QA/정조 600dpi_QA.jpg", "분석조건.json"):
+        assert wanted in last["files"], (wanted, last["files"])
     assert s["sg"]["exportQa"] == EXPORT_QA and s["sg"]["exportQaHidden"] is False
     f = step(run, "export_feret")
     assert f["state"]["last_export"]["definition"] == "Feret" and f["state"]["last_export"]["qa_lines"] is False
     assert f["sg"]["exportQaHidden"] is True
+    assert f["state"]["last_export"]["files"] == last["files"], "정의만 다르고 같은 파일을 냅니다"
     for name in ("export_sg", "export_feret"):
-        assert step(run, name)["snap"]["exportCount"] == "사진 1장 · 물체 21개 · 파일 5개", name
+        count = step(run, name)["snap"]["exportCount"]
+        assert count == "사진 1장 · 물체 21개 · 파일 %d개" % len(last["files"]), (name, count)
 
 
 def test_SG_로_내보낸_CSV_는_Feret_으로_내보낸_것과_바이트까지_같고_조건은_기본_정의만_다르다(run):
@@ -591,7 +706,28 @@ def test_축척_없는_사진의_SG_표는_px_이고_면적은_소수_1자리다
     mean = {k: float(np.mean([r[k] for r in sg.values() if math.isfinite(r[k])])) for k in ("SG_L", "SG_W")}
     assert s["snap"]["summary"] == "개수 21 평균 길이(SG) %s px 평균 폭(SG) %s px 프로그램이 뺀 물체 1 내가 뺀 물체 0" % (
         shown(mean["SG_L"], 3), shown(mean["SG_W"], 3))
+    assert s["sg"]["summaryNote"] == SG_MEAN_NOTE
     assert s["sg"]["thin"]["help"] == THIN_OFF and s["sg"]["thin"]["value"] == "0"
+
+
+def test_SG_로_잴_수_없는_물체가_없으면_요약_아래_글도_없다(run):
+    """세기 7 이면 1 px 선(번호 21)이 통째로 지워져 SG 로 잴 수 없는 물체가 없습니다. 그때는 요약 아래 글을 숨깁니다."""
+    s = step(run, "race_thin")
+    rows = s["api"]["rows"]
+    assert all(r["values"]["SG_L"] is not None for r in rows if not r["user_excluded"])
+    assert s["sg"]["summaryNote"] == ""
+    assert all(line[-1] != SG_UNMEASURED for line in s["snap"]["cells"])
+
+
+def test_좁은_창에서는_SG_안내_줄의_뜻있는_문장이_보이고_전체_글은_풍선과_화면_읽기로_남는다(run):
+    """480 px 창에서는 안내 줄의 일부만 눈에 보입니다. 보이는 글은 'SG: ImageJ 정의와 값이 다른 것이 정상입니다.'
+    (값이 다른 까닭을 알리는 문장)이고, 나머지는 눈에만 숨깁니다(풍선 글과 화면 읽기 프로그램은 전체 글을 읽음).
+    SG 화면 재수정 UX-08: 예전에는 'SG: SmartGrain 논문 정의로 잰 값입니다.'만 보였습니다."""
+    s = step(run, "narrow_note")
+    assert s["snap"]["definition"] == "SG"
+    assert s["sg"]["defNoteVisible"] == SG_NOTE_SHORT
+    assert s["sg"]["defNoteRaw"] == SG_NOTE and s["sg"]["defNoteTitle"] == SG_NOTE
+    assert 1 <= s["sg"]["defNoteLines"] <= 2, s["sg"]["defNoteLines"]
 
 
 @pytest.mark.parametrize("name", ["sg_mouse", "thin4_rect", "export_sg"])
