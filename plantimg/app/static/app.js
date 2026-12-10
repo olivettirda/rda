@@ -73,7 +73,24 @@
     sourceKept: '원본 파일은 그대로입니다.',                                 // 목록에서 뺀 뒤의 알림(U-09)
     reopenRestores: '다시 열면 분석과 뺀 물체가 돌아옵니다.',                   // 분석한 사진을 뺐을 때 덧붙임(U-09)
     restored: '분석과 뺀 물체를 되살렸습니다.',                               // 뺐던 사진을 다시 열었을 때(U-09)
+    // 아래는 SG 화면 단계 B(2026-12-10, 사용자 결정 '헷갈리지 않게')에서 더한 글입니다.
+    sgTitle: 'SmartGrain 논문 정의(Tanabata 등 2012)',                      // [SG] 단추와 고른 물체의 'SG' 소제목 풍선 글
+    sgSource: 'SmartGrain 논문 정의',                                       // SG 열의 머리글·값 풍선 글
+    // SG 를 고른 동안 정의 단추 아래 한 줄. 창이 760 px 보다 좁으면 앞 문장(sgNoteLead)만 눈에 보이고 뒤 문장은
+    // 화면 읽기 프로그램과 풍선 글로만 남습니다(app.css. 좁은 창에서 안내가 표 자리를 먹지 않게).
+    sgNoteLead: 'SG: SmartGrain 논문 정의로 잰 값입니다.',
+    sgNoteMore: 'ImageJ 정의와 값이 다른 것이 정상입니다. 충실도는 SG 정의가 없어 숨겼습니다.',
+    // 세기 0 의 안내. 세기 1 이상의 안내('폭 … 보다 가는 부분을 지웁니다.')는 thinHelpText 가 짓습니다.
+    // '해상도가 다르면 …'·'정사각형은 …' 두 줄은 index.html 에 글이 있고 여기서는 보이고 숨기기만 합니다.
+    thinOff: '0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다.',   // 세기 0
+    thinScopeOff: '켜면 모든 값을 까락·지경을 지운 모양으로 잽니다.',               // 세기 0: 켜면 기존 열도 지운 모양으로 잼
+    thinScopeOn: '모든 값을 까락·지경을 지운 모양으로 잽니다.',                     // 세기 1 이상
+    thinBadMessage: '까락·지경 제거 세기 값이 맞지 않습니다.',                      // 칸 아래 오류 글(서버의 bad_thin 과 같은 글)
   };
+  // 길이·폭 정의 가운데 SmartGrain 논문 정의(SG 화면 단계 B). 종자 레시피의 결과에만 있습니다(서버가 definitions 에 넣음).
+  const SG_DEFINITION = 'SG';
+  // 까락·지경 제거 세기의 범위(서버가 recipe.thin_limits 로 보냅니다. 받기 전에만 이 값을 씁니다)
+  const THIN_LIMITS_DEFAULT = {min: 0, max: 15, kernels: ['disk', 'rect'], default_kernel: 'disk'};
   const RESTART_KEY = 'plantimg.restarted';   // 다시 뜬 프로그램에 붙어 화면을 새로 열 때 남기는 표시(sessionStorage)
 
   // 물체 표시(flags)의 뜻(계획 2.4: 분리로 생김, 테두리에 닿음, 분리 의심)
@@ -1536,28 +1553,58 @@
     return state.result.columns.find((c) => c.group === state.definition && c.role === role) || null;
   }
 
-  function tableColumns() {
+  /** 정의 밖 열(면적·둘레·원형도·충실도) 자리에 보일 열. 고른 정의가 그 자리를 맡는 열(columns[].replaces)을 가지면
+      그 열입니다(SG: 면적 SG_AS, 둘레 SG_PL, 원형도 SG_CS). 그런 정의에서 맡는 열이 없는 자리(SG 의 충실도)는 숨깁니다
+      (null). 한 표 안에서 정의를 섞지 않습니다(계획 8장, SG 화면 단계 B). 그 밖의 정의(Feret·타원·사각형)는 예전과 같이
+      ImageJ 열 그대로입니다. */
+  function outsideColumn(key, definition) {
+    const columns = state.result.columns;
+    const own = columns.find((c) => c.group === definition && c.replaces === key);
+    if (own) {
+      return own;
+    }
+    const replacing = columns.some((c) => c.group === definition && c.replaces);
+    return replacing ? null : columnByKey(key);
+  }
+
+  /** 표의 열 목록. 정의 밖 열의 id 는 그 열의 key 입니다(ImageJ 열은 예전과 같은 'Area' 등, SG 가 맡은 자리는 'SG_AS' 등).
+      그래서 정렬 열쇠(state.sort.key)가 언제나 보이는 열의 값을 가리킵니다. */
+  function tableColumns(definition) {
+    const chosen = definition === undefined ? state.definition : definition;
     const out = [{id: 'label'}];
     for (const key of TABLE_BEFORE_GROUP) {
-      const column = columnByKey(key);
+      const column = outsideColumn(key, chosen);
       if (column) {
-        out.push({id: key, column: column});
+        out.push({id: column.key, column: column});
       }
     }
     for (const role of ROLES) {
-      const column = roleColumn(role);
+      const column = state.result.columns.find((c) => c.group === chosen && c.role === role) || null;
       if (column) {
         out.push({id: 'role:' + role, role: role, column: column});
       }
     }
     for (const key of TABLE_AFTER_GROUP) {
-      const column = columnByKey(key);
+      const column = outsideColumn(key, chosen);
       if (column) {
-        out.push({id: key, column: column});
+        out.push({id: column.key, column: column});
       }
     }
     out.push({id: 'note'});
     return out;
+  }
+
+  /** 정의를 바꿀 때 정렬 열쇠를 옮깁니다: 면적으로 정렬하던 표는 SG 를 고르면 SG 면적으로, 돌아오면 다시 면적으로
+      정렬합니다(columns[].replaces 로 짝지음). 짝이 없는 열(SG 를 고를 때의 충실도)은 renderTable 이 정렬을 풉니다. */
+  function carriedSortKey(key, definition) {
+    if (!key || key.startsWith('role:') || key === 'label' || key === 'note') {
+      return key;
+    }
+    const columns = state.result.columns;
+    const now = columns.find((c) => c.key === key) || null;
+    const base = now && now.replaces ? now.replaces : key;       // ImageJ 쪽 열쇠로 되돌린 뒤
+    const spec = tableColumns(definition).find((s) => s.column && (s.id === base || s.column.replaces === base));
+    return spec ? spec.id : key;
   }
 
   /** '주의' 칸의 글: 뺀 물체는 '뺌', 표시(mark)와 그 뜻(계획 2.4) */
@@ -1583,6 +1630,11 @@
     return column.imagej ? 'ImageJ 이름 ' + column.imagej : TEXT.notInImageJ;
   }
 
+  /** 열의 풀이(풍선 글). SG 열(columns[].source 'sg')은 'SmartGrain 논문 정의 · ImageJ에 없는 값'입니다(SG 화면 단계 B). */
+  function columnHelp(column) {
+    return column.source === 'sg' ? TEXT.sgSource + ' · ' + TEXT.notInImageJ : imagejText(column);
+  }
+
   function headerCell(spec) {
     let name = '';
     let unit = '';
@@ -1599,9 +1651,10 @@
     } else {
       const c = spec.column;
       name = c.name;
-      // 단위는 머리글에만 적습니다. 장폭비는 단위가 없으므로 그 자리에 정의 이름을 적습니다.
-      unit = spec.role === 'ratio' ? c.group : (c.unit || '');
-      title = columnFullName(c) + ' · ' + imagejText(c) + ' · 결과표 열 ' + c.file_name;
+      // 단위는 머리글에만 적습니다. 장폭비는 단위가 없으므로 그 자리에 정의 이름을 적습니다. 정의에 딸린 열 가운데
+      // 단위가 없는 다른 열(SG 를 고른 표의 원형도)도 같이 정의 이름을 적습니다(ImageJ 원형도와 헷갈리지 않게, SG 화면 단계 B).
+      unit = spec.role === 'ratio' || (c.group && !c.unit) ? c.group : (c.unit || '');
+      title = columnFullName(c) + ' · ' + columnHelp(c) + ' · 결과표 열 ' + c.file_name;
       cls = spec.role ? 'col-wide' : '';
     }
     return el('th', {scope: 'col', class: cls, 'aria-sort': 'none', dataset: {sort: spec.id}},
@@ -1765,16 +1818,62 @@
     if (have.join('|') !== names.join('|')) {
       clear(group);
       for (const name of names) {
+        // [SG] 는 SG 값이 있는 결과(종자 레시피)에만 있습니다(서버의 definitions). 풍선 글로 출처를 밝힙니다.
         group.append(el('button', {type: 'button', class: 'seg', role: 'radio', 'aria-checked': 'false',
-                                   tabindex: '-1', dataset: {value: name}, text: name}));
+                                   tabindex: '-1', dataset: {value: name}, text: name,
+                                   title: name === SG_DEFINITION ? TEXT.sgTitle : null}));
       }
+      group.dataset.count = String(names.length);      // 단추가 넷이면 묶음을 넓힙니다(app.css)
     }
     setSegmented(group, state.definition);
+    renderDefinitionNote();
   }
 
-  /** 길이·폭 정의를 바꿉니다. 머리글 셋과 행마다 칸 셋만 고칩니다. 한 표 안에서 정의를 섞지 않습니다. */
+  /** SG 를 고른 동안 정의 단추 아래에 한 줄 안내를 둡니다(SG 화면 단계 B). 다른 정의로 돌아오면 숨깁니다.
+      글은 두 토막입니다: 앞 문장과 뒤 문장(note-more). 좁은 창에서는 뒤 토막을 눈에만 숨깁니다(app.css). */
+  function renderDefinitionNote() {
+    const note = $('definition-note');
+    const on = Boolean(state.result) && state.definition === SG_DEFINITION;
+    const full = TEXT.sgNoteLead + ' ' + TEXT.sgNoteMore;
+    if (on && note.textContent !== full) {
+      clear(note).append(el('span', {text: TEXT.sgNoteLead}), ' ', el('span', {class: 'note-more', text: TEXT.sgNoteMore}));
+      note.title = full;
+    }
+    note.hidden = !on;
+  }
+
+  /** 정의 밖 열(번호·역할 열·주의 칸이 아닌 열)의 id 목록. 정의를 바꿔 이것이 달라지면 표를 다시 만듭니다. */
+  function outsideIds(definition) {
+    return tableColumns(definition).filter((spec) => spec.column && !spec.role).map((spec) => spec.id).join('|');
+  }
+
+  /** 길이·폭 정의를 바꿉니다. Feret·타원·사각형 사이에서는 머리글 셋과 행마다 칸 셋만 고칩니다. SG 를 고르거나 SG 에서
+      돌아올 때는 정의 밖 열도 바뀌므로(면적·둘레·원형도가 SG 값, 충실도 숨김) 표를 다시 만듭니다. 그때도 고른 물체,
+      정렬(맡는 열로 옮김), 굴린 자리, 키보드 커서는 그대로 둡니다. 한 표 안에서 정의를 섞지 않습니다. */
   function setDefinition(name) {
     if (!name || name === state.definition) {
+      return;
+    }
+    const before = state.definition;
+    if (state.result && outsideIds(before) !== outsideIds(name)) {
+      state.sort = {key: carriedSortKey(state.sort.key, name), dir: state.sort.dir};
+      state.definition = name;
+      const scroll = $('table-scroll');
+      const top = scroll.scrollTop;
+      const left = scroll.scrollLeft;
+      const hovered = state.hover !== null && state.rowEls.has(state.hover)
+        && state.rowEls.get(state.hover).tr.classList.contains('is-hover');
+      renderTable();
+      scroll.scrollTop = top;
+      scroll.scrollLeft = left;
+      if (hovered && state.rowEls.has(state.hover)) {
+        state.rowEls.get(state.hover).tr.classList.add('is-hover');
+      }
+      if (state.cursor !== null) {
+        revealRow(state.cursor);
+      }
+      renderSummary();
+      renderSelected();
       return;
     }
     state.definition = name;
@@ -2154,6 +2253,7 @@
     for (const item of $('definition-control').querySelectorAll('.seg')) {
       item.disabled = !result;
     }
+    renderDefinitionNote();
     updateTableTools();
   }
 
@@ -2423,12 +2523,17 @@
   // 내보내는 동안 잠그는 칸(축척·분리 설정). 표의 빼기·되살리기와 도구 막대의 버튼은 따로 잠급니다.
   const EXPORT_LOCK_IDS = ['dpi-input', 'scale-ruler-button', 'scale-file-button', 'scale-none-button',
                            'scale-folder-button', 'scale-exif-button', 'manual-input', 'split-toggle', 'fill-toggle',
-                           'edges-toggle', 'min-area-input', 'settings-reset-button'];
+                           'edges-toggle', 'min-area-input', 'thin-input', 'settings-reset-button'];
+  // 위 칸 말고 함께 잠그는 구획 버튼 묶음(임계값 방법, 까락·지경 제거 모양)
+  const EXPORT_LOCK_GROUPS = ['method-control', 'thin-kernel-control'];
 
   /** 내보내는 동안 축척·분리 설정 칸을 잠그고, 끝나면 풉니다(다른 까닭으로 잠긴 칸은 그 까닭대로 둡니다). */
   function renderLocks() {
     const exporting = isBusy('export');
-    const nodes = EXPORT_LOCK_IDS.map($).concat(Array.from($('method-control').querySelectorAll('.seg')));
+    const nodes = EXPORT_LOCK_IDS.map($);
+    for (const group of EXPORT_LOCK_GROUPS) {
+      nodes.push(...Array.from($(group).querySelectorAll('.seg')));
+    }
     for (const node of nodes) {
       if (exporting) {
         if (!node.disabled) {
@@ -2511,7 +2616,9 @@
     state.version = Math.max(state.version, answer.version);
     state.history = answer.history || state.history;
     if (answer.job_id) {
-      state.pendingScale.set(id, {scale: answer.scale, warnings: answer.warnings || [], min_area: answer.min_area});
+      // thin: 새 축척으로 본 까락·지경 제거의 지우는 폭(엔진 값, SG 화면 단계 B 에서 더함)
+      state.pendingScale.set(id, {scale: answer.scale, warnings: answer.warnings || [], min_area: answer.min_area,
+                                  thin: answer.thin || null});
       trackAnalysis(id, answer.job_id);
       renderAll();
     } else {
@@ -2692,6 +2799,131 @@
     return minArea && minArea.unit === 'mm2' ? 'min_area_mm2' : 'min_area_px';
   }
 
+  // -- 까락·지경 제거(SG 화면 단계 B, 사용자 결정 2026-12-10 '원형으로', 추천 5) ------------------------------
+  // 세기 N(정수, 0이면 끔)과 요소 모양(원형 'disk' · 정사각형 'rect'). 엔진은 폭이 2N + 1 px 보다 가는 부분을 지웁니다.
+
+  function thinLimits() {
+    return (state.recipe && state.recipe.thin_limits) || THIN_LIMITS_DEFAULT;
+  }
+
+  /** 까락·지경 제거 칸을 보일지: 종자 레시피(recipe.sg)이고 서버 설정에 그 열쇠가 있을 때입니다. 이름이 종자의
+      까락·지경이라 잎·줄기 단면 레시피에는 보이지 않습니다(헷갈리지 않게). */
+  function thinShown() {
+    const recipe = state.recipe || {};
+    return Boolean(recipe.sg) && (recipe.setting_keys || []).indexOf('thin_iterations') >= 0;
+  }
+
+  /** 세기 칸의 글 → {value} | {empty: true} | {error: true}. 0부터 max 까지의 정수만 받습니다(서버·엔진과 같은 규칙).
+      parseInt 로 읽지 않습니다: '4.5'·'4a'·'1e1'·'-1'·'+4' 는 모두 틀린 값입니다. 화면은 숫자 4 를 보내므로 서버는
+      JSON 정수로 받습니다. */
+  function parseThin(text) {
+    const trimmed = String(text).trim();
+    if (trimmed === '') {
+      return {empty: true};
+    }
+    const limits = thinLimits();
+    if (!/^[0-9]+$/.test(trimmed)) {
+      return {error: true};
+    }
+    const value = Number(trimmed);
+    return value >= limits.min && value <= limits.max ? {value: value} : {error: true};
+  }
+
+  /** 세기 N 일 때 지우는 폭 {px, mm}. 서버가 보낸 엔진 값(사진 정보·축척 답의 thin)이 같은 세기의 것이면 그 값을
+      쓰고, 아직 서버에 보내지 않은 세기(분석 전에 고친 값, 0.5초를 기다리는 값)이면 엔진과 같은 식으로 셉니다:
+      2N + 1 px, 축척이 있으면 (2N + 1) × mm/px(plantimg/pipeline.py 의 _conditions). 같은 축척이면 두 값은 같습니다. */
+  function thinWidth(n) {
+    if (!(n >= 1)) {
+      return null;
+    }
+    const pending = pendingScaleOf(state.info);
+    const served = pending ? pending.thin : (state.info ? state.info.thin : null);
+    if (served && served.iterations === n && isNumber(served.removed_width_px)) {
+      return {px: served.removed_width_px, mm: isNumber(served.removed_width_mm) ? served.removed_width_mm : null};
+    }
+    const scale = shownScale();
+    return {px: 2 * n + 1, mm: scale && isNumber(scale.mm_per_px) ? (2 * n + 1) * scale.mm_per_px : null};
+  }
+
+  /** 세기 안내의 첫 줄. 0 이면 끈다는 글, 1 이상이면 지우는 폭(축척이 있으면 mm 와 px, 없으면 px) */
+  function thinHelpText(n) {
+    const width = thinWidth(n);
+    if (!width) {
+      return TEXT.thinOff;
+    }
+    const text = isNumber(width.mm) ? width.mm.toFixed(2) + ' mm(' + width.px + ' px)' : width.px + ' px';
+    return '폭 ' + text + '보다 가는 부분을 지웁니다.';
+  }
+
+  /** 세기 칸 아래의 오류 글을 보이거나 지웁니다(칸에는 aria-invalid). */
+  function setThinError(on) {
+    const error = $('thin-error');
+    const text = on ? TEXT.thinBadMessage + ' ' + thinLimits().min + '부터 ' + thinLimits().max
+      + '까지의 정수를 넣어 주십시오.' : '';
+    if (error.textContent !== text) {
+      error.textContent = text;
+    }
+    error.hidden = !on;
+    $('thin-input').setAttribute('aria-invalid', on ? 'true' : 'false');
+  }
+
+  function renderThin(shown) {
+    const box = $('thin-box');
+    box.hidden = !thinShown();
+    if (box.hidden) {
+      return;
+    }
+    const limits = thinLimits();
+    const n = isNumber(shown.resolved.thin_iterations) ? shown.resolved.thin_iterations : limits.min;
+    const kernel = shown.resolved.thin_kernel || limits.default_kernel;
+    const input = $('thin-input');
+    if (document.activeElement !== input) {
+      input.value = String(n);
+      setThinError(false);
+    }
+    setSegmented($('thin-kernel-control'), kernel);
+    const help = $('thin-help');
+    const text = thinHelpText(n);
+    if (help.textContent !== text) {
+      help.textContent = text;
+    }
+    $('thin-resolution').hidden = !(n >= 1);
+    $('thin-rect-note').hidden = kernel !== 'rect';
+    $('thin-scope').textContent = n >= 1 ? TEXT.thinScopeOn : TEXT.thinScopeOff;
+    // 지금 분석에서 지운 것(결과의 thin: 엔진 counts 의 thin_removed_px·thin_removed_pieces). 지운 것이 없으면 숨깁니다.
+    const done = state.result && state.result.thin ? state.result.thin : {};
+    const parts = [];
+    if (done.removed_px > 0) {
+      parts.push('까락·지경 제거로 지운 픽셀 ' + done.removed_px + '개');
+    }
+    if (done.removed_pieces > 0) {
+      parts.push('사라진 조각 ' + done.removed_pieces + '개');
+    }
+    const removed = $('thin-removed');
+    removed.textContent = parts.join(' · ');
+    removed.hidden = parts.length === 0;
+  }
+
+  /** 세기 칸에 글을 쓸 때: 맞는 값이면 0.5초 뒤 다시 분석하고(분석 전 사진은 기억만), 틀린 값이면 칸 아래에 알리고
+      보내지 않습니다(기다리던 세기 변경도 버립니다). 빈칸은 최소 면적 칸처럼 값을 넣을 때까지 기다립니다. */
+  function onThinInput(e) {
+    const parsed = parseThin(e.currentTarget.value);
+    setThinError(Boolean(parsed.error));
+    if (parsed.value === undefined) {
+      dropPendingSetting('thin_iterations');
+      renderSettings();
+      return;
+    }
+    changeSetting({settings: {thin_iterations: parsed.value}}, {wait: true});
+  }
+
+  /** 모양 고르기: 토글처럼 바로 다시 분석합니다. 세기 0(끔)이어도 그렇게 합니다. 결과 값은 같지만 분석 조건에 모양이
+      남으므로(내보낸 '분석 조건'의 '까락·지경 제거 요소 모양'), 화면에 보인 모양과 기록이 어긋나지 않게 합니다.
+      라벨이 같으므로 뺀 물체는 그대로 남습니다(계획 4장). */
+  function onThinKernel(value) {
+    changeSetting({settings: {thin_kernel: value}});
+  }
+
   function renderSettings() {
     const info = state.info;
     if (!info || !info.settings) {
@@ -2762,6 +2994,7 @@
     const removed = $('min-area-removed');
     removed.textContent = counts.specks_removed > 0 ? '최소 면적보다 작아 지운 조각 ' + counts.specks_removed + '개' : '';
     removed.hidden = removed.textContent === '';
+    renderThin(shown);
     if (isBusy('export')) {
       renderLocks();
     }
@@ -3060,14 +3293,15 @@
     const list = el('dl', {class: 'value-list'});
     for (const column of columns) {
       list.append(el('div', null,
-        el('dt', {text: column.name, title: imagejText(column)}),
+        el('dt', {text: column.name, title: columnHelp(column)}),
         el('dd', null, fmt(row.values[column.key], column.digits),
           column.unit ? el('span', {class: 'value-unit', text: column.unit}) : null)));
     }
     return list;
   }
 
-  /** 고른 물체: 하나면 세 정의의 값을 작은 머리글로 나눠 보이고, 여럿이면 개수만 보입니다. */
+  /** 고른 물체: 하나면 정의마다(Feret·타원·사각형, 종자 결과이면 SG 도) 값을 작은 머리글로 나눠 보이고, 여럿이면
+      개수만 보입니다. 'SG' 소제목 아래에는 SG 여섯 값(길이·폭·장폭비·면적·둘레·원형도)이 있습니다(SG 화면 단계 B). */
   function renderSelected() {
     const box = clear($('selected-box'));
     const result = state.result;
@@ -3096,7 +3330,8 @@
     for (const name of result.definitions) {
       const columns = result.columns.filter((c) => c.group === name);
       if (columns.length) {
-        box.append(el('div', {class: 'small-head', text: name}), valueList(columns, row));
+        box.append(el('div', {class: 'small-head', text: name, title: name === SG_DEFINITION ? TEXT.sgTitle : null}),
+          valueList(columns, row));
       }
     }
   }
@@ -3847,6 +4082,11 @@
     });
     onEnter('min-area-input', () => flushDebounce('settings'));
     on('min-area-input', 'blur', renderSettings);
+    // 까락·지경 제거(SG 화면 단계 B): 세기 칸은 최소 면적 칸과 같은 방식, 모양은 토글처럼 바로 다시 분석합니다.
+    on('thin-input', 'input', onThinInput);
+    onEnter('thin-input', () => flushDebounce('settings'));
+    on('thin-input', 'blur', renderSettings);         // 칸을 떠나면 보인 값으로 되돌리고 오류 글을 지웁니다
+    wireSegmented($('thin-kernel-control'), onThinKernel);
     on('settings-reset-button', 'click', () => changeSetting({reset: true}));
 
     // 마지막 내보내기
@@ -3863,6 +4103,16 @@
   // ---------------------------------------------------------------------------
   // 시작
   // ---------------------------------------------------------------------------
+
+  /** getState 의 thin: 까락·지경 제거 칸에 보이는 설정(사진 정보가 없으면 null) */
+  function thinState() {
+    if (!state.info || !state.info.settings) {
+      return null;
+    }
+    const resolved = shownSettings().resolved;
+    return {shown: !$('thin-box').hidden, iterations: resolved.thin_iterations, kernel: resolved.thin_kernel,
+            error: !$('thin-error').hidden};
+  }
 
   /** 시험과 점검에 쓰는 창구입니다. 화면 상태를 읽기만 합니다. */
   window.PlantimgApp = {
@@ -3882,6 +4132,11 @@
         offline: state.offline,
         hasViewer: Boolean(viewer),
         exportAfter: Boolean(state.exportAfter),     // 분석이 끝나면 이어서 내보내기로 해 두었는지(검증 R2-01)
+        // SG 화면 단계 B: 표의 열(id 순서. 정의 밖 열은 열 key, 역할 열은 'role:length' 등), 고를 수 있는 정의,
+        // 까락·지경 제거 칸에 보이는 설정(세기·모양, 보이는지, 칸 아래 오류 글이 있는지)
+        columns: state.result ? tableColumns().map((spec) => spec.id) : [],
+        definitions: Array.from($('definition-control').querySelectorAll('.seg')).map((item) => item.dataset.value),
+        thin: thinState(),
       };
     },
     /** viewer.js 가 만든 사진 보기(없으면 null). 시험에서 좌표를 물을 때 씁니다. */
