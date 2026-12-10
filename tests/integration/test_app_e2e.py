@@ -84,7 +84,9 @@ SOURCE = [None, "Label", "Area", "Feret", "MinFeret", ("Feret", "MinFeret"), "Ma
           "RectL", "RectW", ("RectL", "RectW"), "Perim.", "Circ.", "Solidity", "Round", "X", "Y"]
 # SG 3단계(2026-12-10, 사용자 결정 질문 B): 종자 레시피를 내보낸 표에는 SmartGrain 논문 정의로 잰 여섯 열이 맨 끝
 # (무게중심Y 뒤)에 붙습니다. 위 18열은 그대로입니다. 값은 analyze_image 의 'sg_rows' 에서 같은 물체 번호의 행(이 키)입니다.
-# 화면 표(HEAD_MM 등)에는 아직 SG 열이 없습니다(화면 단계에서 넣음).
+# 화면에도 SG 화면 단계(2026-12-10)부터 SG 값이 있습니다: 화면 API 의 결과(columns)는 앞 16열 뒤에 SG 여섯 열을 보내고,
+# 화면 표는 정의 [SG]를 고르면 SG 표가 됩니다(그 흐름은 tests/integration/test_app_sg_e2e.py). 아래 HEAD_MM·HEAD_PX 는
+# Feret 을 볼 때의 머리글이라 SG 열이 없습니다. (SG 3단계에 적은 '화면 표에는 아직 SG 열이 없습니다'를 고쳤습니다.)
 SG_HEADER_MM = ["길이_SG_mm", "폭_SG_mm", "장폭비_SG", "면적_SG_mm2", "둘레_SG_mm", "원형도_SG"]
 SG_SOURCE = ["SG_L", "SG_W", "SG_LWR", "SG_AS", "SG_PL", "SG_CS"]
 EXPORT_FILES = ["개체별_결과.xlsx", "개체별_결과_서식.xlsx", "개체별_결과.csv", "분석조건.json"]

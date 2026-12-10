@@ -212,3 +212,22 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 29초(SG 화�
 - 같은 화면을 브라우저 없이(또는 node 함수 하나씩) 보는 단위 시험은 `tests/unit/test_app_sg_api.py`(43개),
   `tests/unit/test_app_sg_ui.py`(11개), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
+
+## 레시피 설정 흐름 시험(`test_app_recipe_reset_e2e.py`, 합치기 검증 재수정 SEAM-U1)
+
+- 레시피 파일에 settings 가 적혀 있을 때의 [기본값 쓰기]를 봅니다. 지금 앱이 부르는 기본 레시피(`seed_shape.json`)는 settings 가
+  비어 있어 위 두 흐름으로는 이 길을 볼 수 없습니다. 그래서 기본 레시피의 settings 만 바꾼 사본(분리 켬, 가장자리 제외 끔,
+  세기 3, 정사각형. 구멍 메우기는 일부러 적지 않음)을 임시 폴더에 쓰고, 그 레시피로 서버를 띄웁니다.
+- 서버는 `tests/integration/recipe_server.py <레시피.json> <결과 폴더>`로 띄웁니다. 앱의 시작 코드(`plantimg.app.__main__`)는
+  그대로이고 Session 의 레시피만 그 파일입니다. 앱에는 아직 레시피 파일을 고르는 인자가 없어 둔 시험용 띄우개입니다.
+- 화면은 `tools/phase4_recipe_e2e.js`(Playwright 의 Chromium)가 움직이고 본 것을 JSON 으로 적습니다. 단계는 여섯입니다:
+  열기(`opened`), 분석 전에 세기 칸과 토글을 고침(`typed_before_analysis`), 분석 전 [기본값 쓰기](`reset_before_analysis`),
+  [분석](`analyzed_after_reset`), 세기 5 로 다시 분석(`thin_changed`), 분석한 사진에서 [기본값 쓰기](`reset_after_analysis`).
+- 확인하는 것: 분석 전 [기본값 쓰기] 뒤 화면이 '엔진 기본값 위에 레시피 파일의 값을 덮은 것'(서버가 쓸 값)을 보이는지,
+  그대로 [분석]하면 화면에 보였던 값으로 재는지(설정 기록, 행 수, 지운 픽셀 수·조각 수를 `analyze_image`로 다시 잰 값과 견줌),
+  분석한 사진에서 세기를 바꾸면 레시피 파일의 값 위에 덮이는지, 분석한 사진의 [기본값 쓰기]가 레시피 파일의 값으로 다시
+  분석하는지, 최소 면적 칸이 틀린 값을 보이지 않는지, 콘솔 오류·실패한 요청·서버 밖으로 나간 요청 0, 원본 폴더가 그대로인지.
+- 사진은 `tools/phase4_scenes.py --sg`의 합성 정조 장면입니다(실제 사진이 아닙니다). `PLANTIMG_E2E_KEEP=<폴더>`를 주면 보고
+  JSON(`recipe_report.json`)이 남습니다. node·Playwright 가 없을 때 건너뛰는 규칙은 위 흐름 시험과 같습니다.
+- 2026-12-10 에 Python 3.13 으로 이 파일만 돌린 결과: 11 passed, 약 10초(흐름 자체 5.1초). 고치기 전 화면(0b9b0fd 의 `app.js`)에
+  같은 시험을 넣으면 2 failed, 9 passed 입니다.

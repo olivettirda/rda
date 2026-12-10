@@ -85,6 +85,8 @@
     // 세기 0 의 안내. SG 화면 재수정(UX-02, 사용자 답 '나머지는 추천안대로'에 따라 추천 A 로 정함)에서 식(2N+1)을 빼고 뜻만
     // 적었습니다. 예전 글: '0이면 끕니다. 세기 N을 넣으면 폭이 2N+1 px보다 가는 부분(까락·지경)을 지웁니다.' 세기를 넣으면
     // 아래 thinHelpText 가 지우는 폭(mm·px)을 그대로 보입니다.
+    // (바로잡음, 합치기 검증 재수정 R-03: UX-02 는 사용자가 보고 답하신 것이 아니라 작업자가 검증의 추천 A 를 골라 정한
+    // 것입니다. 사용자 확인 전입니다. docs/DECISIONS.md '합치기 검증 재수정')
     thinOff: '0이면 끕니다. 세기를 올릴수록 더 굵은 까락·지경까지 지웁니다.',
     // 켜면 기존 열도 지운 모양으로 잼(세기 0 / 1 이상). 재수정(UX-02)에서 조사 겹침('…을 …을 … 모양으로')을 '모양에서'로
     thinScopeOff: '켜면 모든 값을 까락·지경을 지운 모양에서 잽니다.',
@@ -99,7 +101,8 @@
     sgNoteShort: 'SG: ImageJ 정의와 값이 다른 것이 정상입니다.',
     sgUnmeasured: 'SG로 잴 수 없음',                                        // SG 를 보는 동안 SG 값이 없는 행의 주의 칸(UX-01)
     // SG 를 보는 동안 결과 요약 아래 한 줄(V-FUNC-02·UX-01). SG 엔진 재수정 갈래(sgwork)가 내보낸 파일에 더한
-    // 'SG 열 요약 계산' 줄과 같은 뜻입니다(두 갈래를 합치면 함께 있습니다).
+    // 'SG 열 요약 계산' 줄과 같은 뜻입니다(두 갈래를 합치면 함께 있습니다. 2026-12-10 에 합쳤고, sgwork 는 그 갈래를
+    // 만든 임시 작업 폴더의 이름입니다).
     sgMeanNote: (n) => 'SG로 잴 수 없는 물체 ' + n + '개는 SG 평균에서 뺐습니다.',
     // 세기를 1 이상으로 올렸을 때 통째로 지워진 조각(티끌·가는 선. 낟알이 아님)의 수(UX-05)
     thinPieces: (n) => '통째로 지워진 작은 조각 ' + n + '개(티끌·가는 선)',
@@ -2851,13 +2854,19 @@
   // 물체 분리 설정(계획 4·5장). 분석한 사진은 바꾸면 바로 다시 분석하고, 분석 전에는 기억만 해 둡니다.
   // ---------------------------------------------------------------------------
 
-  /** 화면에 보일 설정: 서버의 지금 값 위에 아직 서버 상태가 되지 않은 값(overlay)을 덮습니다. */
+  /** 화면에 보일 설정: 서버의 지금 값 위에 아직 서버 상태가 되지 않은 값(overlay)을 덮습니다.
+      [기본값 쓰기]를 누른 뒤(overlay.reset)의 바탕은 서버가 reset_settings 에서 시작하는 값과 같아야 합니다. 서버는
+      레시피 파일의 settings 에서 시작하고(session.py 의 _parse_settings), 거기에 없는 키는 엔진 기본값이므로, 엔진
+      기본값(recipe.defaults) 위에 레시피 파일의 값(recipe.settings)을 덮습니다. 예전에는 엔진 기본값만 보여, 레시피
+      파일에 설정이 적혀 있으면 분석 전 사진에서 [기본값 쓰기] 뒤의 토글과 까락·지경 제거 칸이 서버가 쓸 값과 달랐습니다
+      (합치기 검증 재수정 SEAM-U1, 2026-12-10. 지금 기본 레시피는 settings 가 비어 있어 보이는 값이 그대로입니다). */
   function shownSettings() {
     const info = state.info;
     const overlay = state.overlay.get(info.id) || null;
     const recipe = state.recipe || {};
     const base = overlay && overlay.reset
-      ? {method: recipe.default_method, value: null, resolved: recipe.defaults || {}}
+      ? {method: recipe.default_method, value: null,
+         resolved: Object.assign({}, recipe.defaults || {}, recipe.settings || {})}
       : info.settings;
     return {
       overlay: overlay,
