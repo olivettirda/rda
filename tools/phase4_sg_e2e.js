@@ -18,7 +18,9 @@
      → 세기를 고치자마자 Ctrl+S(이어 내보내기)
      → 축척(dpi)을 바꿔 다시 분석하는 때와 겹친 설정 변경(세기, 최소 면적, 바로 앞에 친 세기, 수동 값)
      → [수동 값]만 골라 둔 채 축척을 바꿈(고름이 남고 기다리는 표시가 그대로) → 다른 창이 축척을 바꿔 넣은 작업을 화면이
-       찾아 따라감(고름이 남음) → 설정을 보낸 바로 뒤 축척을 바꿈(보낸 변경은 작업이 끝나면 지워짐. 끝나면 축척을 되돌림)
+       찾아 따라감(고름이 남음) → 설정을 보낸 바로 뒤 축척을 바꿈(보낸 변경은 작업이 끝나면 지워짐)
+     → 축척 요청의 답이 늦게 오는 동안 모양 단추를 누름(서버가 받은 변경이 '보내지 않은 설정'으로 남지 않음)
+     → 모양 단추를 누른 바로 뒤 다른 창이 축척을 바꿔 넣은 작업이 화면이 알기 전에 끝남(같음. 끝나면 축척을 되돌림)
      → 축척 없는 사진 → 낮은 창(1100 × 720)의 쪽 넘침 → 좁은 창(480 px)의 SG 안내 줄
      → 화면 배율 200 %(기기 픽셀 2배)에서 선의 픽셀
    칸에 값을 넣을 때는 page.fill 로 한 번에 넣습니다(SG 화면 재수정 VT-06: 한 글자씩 치면 '16' 의 '1' 처럼 중간 값이
@@ -759,6 +761,159 @@ async function scaleAfterSentStep(page, watch, config, value, dpi) {
   return out;
 }
 
+/** 축척 요청의 답이 늦게 오는 동안 바로 보내는 설정(까락·지경 제거 모양 단추)을 눌러도, 서버가 이미 받아 분석까지 끝낸
+    그 변경이 화면에 '보내지 않은 설정'으로 남지 않는지 봅니다(마지막 검증 FUNC2-01).
+    하는 일: 작업을 묻는 응답을 잡아 둔 채 dpi 를 바꿉니다. 서버가 받은 축척 요청의 답(작업 1)은 화면에 주지 않고 잡아
+    둡니다. 그사이 모양 단추를 누릅니다(분석 요청 → 작업 2. 서버에서는 작업 2 가 작업 1 을 밀어냅니다). 화면이 그 답을 받아
+    작업 2 를 묻기 시작하면 잡아 둔 축척 답을 줍니다. 서버에서 작업 2 가 끝난 뒤에 작업을 묻는 응답을 풉니다.
+    고치기 전에는 늦게 온 축척 답으로 화면이 옛 작업 1 을 따라가기 시작했고(작업 2 를 따라가던 쪽은 자리를 잃어, 끝난 것을
+    알아도 아무 일도 하지 않음), 작업 1 이 밀렸다는 것을 알았을 때는 작업 2 가 벌써 끝나 따라갈 작업이 없어, 아무도 보낸
+    설정을 지우지 않았습니다(표가 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막힘). 응답을 주는 순서를 이 도구가
+    정하므로 시간에 기대지 않습니다. 화면 읽기용 알림 칸은 이 단계의 알림만 보려고 시작할 때 비웁니다(화면은 이 칸에
+    쓰기만 합니다).
+    돌려주는 값: {put: 축척 답, sent: 분석 요청의 답, bodies: 분석 요청의 본문들, scaleJobAsked: 화면이 작업 1 을 물은 횟수,
+    sentJobAsked: 작업 2 를 물은 횟수, after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
+async function scalePutLateStep(page, watch, config, dpi, kernel) {
+  const seen = watchRequests(page);
+  const out = { bodies: seen.bodies };
+  let releaseJobs = null;
+  const jobsGate = new Promise((resolve) => { releaseJobs = resolve; });
+  const holdJobs = async (route) => {
+    await jobsGate;
+    await route.continue();
+  };
+  let releasePut = null;
+  const putGate = new Promise((resolve) => { releasePut = resolve; });
+  let putReached = null;
+  const reached = new Promise((resolve) => { putReached = resolve; });
+  let putAnswer = null;
+  const scaleUrl = /\/api\/images\/[^/]+\/scale$/;
+  const holdPut = async (route) => {
+    if (route.request().method() !== 'PUT') {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    putAnswer = { status: response.status(), body: await response.json() };
+    putReached();
+    await putGate;
+    await route.fulfill({ response: response });
+  };
+  await page.route('**/api/jobs/**', holdJobs);
+  await page.route(scaleUrl, holdPut);
+  try {
+    await page.evaluate(() => { document.getElementById('live-status').textContent = ''; });
+    await fillField(page, 'dpi-input', dpi);
+    await page.keyboard.press('Enter');
+    await reached;
+    out.put = { status: putAnswer.status, version: putAnswer.body.version, job: Boolean(putAnswer.body.job_id) };
+    if (!putAnswer.body.job_id) {
+      throw new Error('축척을 바꿨는데 다시 분석 작업이 없습니다: ' + JSON.stringify(putAnswer).slice(0, 200));
+    }
+    const post = page.waitForResponse((r) => isAnalyzePost(r.request()), { timeout: lib.WAIT_MS });
+    await page.click(seg('thin-kernel-control', kernel));
+    const sent = await (await post).json();
+    out.sent = { version: sent.version, job: Boolean(sent.job_id) };
+    // 화면이 분석 요청의 답을 받아 작업 2 를 묻기 시작한 뒤에 축척 답을 줍니다(늦게 온 답이 되게)
+    for (let i = 0; seen.counts.jobs.indexOf(sent.job_id) < 0; i += 1) {
+      if (i > 400) {
+        throw new Error('화면이 보낸 분석 작업을 묻지 않았습니다');
+      }
+      await page.waitForTimeout(25);
+    }
+    releasePut();
+    // 화면이 축척 답을 다 받아들일 때까지(busy 의 'scale' 이 풀리는 때와 그 답의 작업을 따라갈지 정하는 때가 같은 차례입니다)
+    await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('scale') < 0, null,
+      { timeout: lib.WAIT_MS });
+    await waitServerJob(page, config, sent.job_id);
+    const target = await serverVersion(page, config);
+    releaseJobs();
+    await waitVersion(page, watch, target);
+    out.scaleJobAsked = seen.counts.jobs.filter((id) => id === putAnswer.body.job_id).length;
+    out.sentJobAsked = seen.counts.jobs.filter((id) => id === sent.job_id).length;
+    out.after = await waitingLook(page);
+    out.kernel = await page.evaluate(() => {
+      const on = document.querySelector('#thin-kernel-control .seg[aria-checked="true"]');
+      return on ? on.dataset.value : null;
+    });
+    out.live = await page.evaluate(() => document.getElementById('live-status').textContent);
+    out.rows = await page.evaluate(() => document.querySelectorAll('[id="object-table-body"] tr').length);
+  } finally {
+    releasePut();
+    releaseJobs();
+    await page.unroute('**/api/jobs/**', holdJobs);
+    await page.unroute(scaleUrl, holdPut);
+    seen.stop();
+  }
+  return out;
+}
+
+/** 설정을 보낸 바로 뒤 다른 창이 넣은 분석이 그 작업을 밀어내고, 이 화면이 알기 전에 끝나도, 보낸 변경이 '보내지 않은
+    설정'으로 남지 않는지 봅니다(마지막 검증 FUNC2-01 의 둘째 길: 밀려난 작업을 따라가던 쪽의 정리).
+    하는 일: 작업을 묻는 응답을 잡아 둔 채 모양 단추를 누릅니다(분석 요청 → 작업 1. 화면은 작업 1 을 따라감). 곧바로 다른
+    창이 하듯 서버에 바로 dpi 를 넣습니다(작업 2. 작업 1 을 밀어내고 그 설정을 이어받음. 화면은 모름). 서버에서 작업 2 가
+    끝난 뒤에 잡아 둔 응답을 풉니다. 화면은 작업 1 이 밀렸음을 알고 사진 정보를 다시 받지만, 따라갈(기다리는) 작업이 없습니다.
+    고치기 전에는 이때 아무것도 하지 않아, 서버가 이미 받아 분석까지 끝낸 변경이 '보내지 않은 설정'으로 남았습니다.
+    작업 1 이 다른 창의 요청보다 먼저 끝나 버리면(밀리지 않음) 화면이 가는 길이 달라지므로, 그때만 화면이 받는 작업 1 의
+    상태를 'superseded' 로 바꿔 줍니다(바꿨는지는 injected 에 적음). 서버의 끝 상태는 두 순서에서 같고(모양도 축척도 씀)
+    화면이 가는 길도 같아(밀려남 → 사진 정보에 기다리는 작업 없음) 시간에 기대지 않습니다.
+    돌려주는 값: {sent: 분석 요청의 답, other: 다른 창의 PUT 답, sentEnd: 서버에서 작업 1 의 끝 상태, injected,
+    otherJobAsked: 화면이 작업 2 를 물은 횟수, bodies: 분석 요청의 본문들, after: waitingLook, kernel: 골라진 모양} */
+async function otherWindowDoneStep(page, watch, config, kernel, otherDpi) {
+  const seen = watchRequests(page);
+  const out = { bodies: seen.bodies, injected: false };
+  let release = null;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let sentJob = null;
+  const hold = async (route) => {
+    await gate;
+    const name = decodeURIComponent(new URL(route.request().url()).pathname.replace(/^.*\//, ''));
+    if (name !== sentJob) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const json = await response.json();
+    if (json.status === 'done') {
+      json.status = 'superseded';
+      delete json.result;
+      out.injected = true;
+    }
+    await route.fulfill({ response: response, json: json });
+  };
+  await page.route('**/api/jobs/**', hold);
+  try {
+    const post = page.waitForResponse((r) => isAnalyzePost(r.request()), { timeout: lib.WAIT_MS });
+    await page.click(seg('thin-kernel-control', kernel));
+    const sent = await (await post).json();
+    sentJob = sent.job_id;
+    out.sent = { version: sent.version, job: Boolean(sent.job_id) };
+    const other = await putScaleOutside(page, otherDpi);
+    const otherJob = other.body.job_id || null;
+    out.other = { status: other.status, version: other.body.version, job: Boolean(otherJob) };
+    if (!otherJob) {
+      throw new Error('다른 창의 축척 바꾸기에 다시 분석 작업이 없습니다: ' + JSON.stringify(other).slice(0, 200));
+    }
+    await waitServerJob(page, config, otherJob);
+    const sentUrl = new URL('/api/jobs/' + encodeURIComponent(sentJob), config.url).toString();
+    out.sentEnd = (await (await page.request.get(sentUrl)).json()).status;
+    const target = await serverVersion(page, config);
+    release();
+    await waitVersion(page, watch, target);
+    out.otherJobAsked = seen.counts.jobs.filter((id) => id === otherJob).length;
+    out.after = await waitingLook(page);
+    out.kernel = await page.evaluate(() => {
+      const on = document.querySelector('#thin-kernel-control .seg[aria-checked="true"]');
+      return on ? on.dataset.value : null;
+    });
+  } finally {
+    release();
+    await page.unroute('**/api/jobs/**', hold);
+    seen.stop();
+  }
+  return out;
+}
+
 /** 내보내기를 누르고 '내보냈습니다' 알림과 마지막 내보내기 칸이 바뀔 때까지 기다립니다. */
 async function exportNow(page, watch, before) {
   await page.click(sel('export-button'));
@@ -991,6 +1146,13 @@ async function flowSg(page, watch, report, config) {
   await flow.record('scale_pick_other_window', { race: await otherWindowScaleStep(page, watch, config, '600', 450) },
                     { api: true });
   await flow.record('scale_sent_before', { race: await scaleAfterSentStep(page, watch, config, '2', '300') }, { api: true });
+  // 12e) 축척 요청(dpi 600)의 답이 늦게 오는 동안 모양 단추 [정사각형]을 누릅니다(마지막 검증 FUNC2-01). 서버가 받아
+  //      분석까지 끝낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다. 앞 단계의 설정(수동 값, 세기 2)은 그대로 둡니다
+  await flow.record('scale_put_late', { race: await scalePutLateStep(page, watch, config, '600', 'rect') }, { api: true });
+  // 12f) 모양 단추 [원형]을 누른 바로 뒤, 다른 창이 dpi 450 을 넣은 작업이 이 화면이 알기 전에 끝납니다(FUNC2-01 의
+  //      둘째 길). 밀려난 작업을 따라가던 쪽이 정리해, 보낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다
+  await flow.record('sent_other_window_done', { race: await otherWindowDoneStep(page, watch, config, 'disk', 450) },
+                    { api: true });
   before = await version(page);
   await page.click(sel('settings-reset-button'));
   await waitAnalyzedAfter(page, watch, before);

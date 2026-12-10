@@ -1438,11 +1438,13 @@
     return true;
   }
 
-  /** 지금 사진의 정보(와 분석했으면 결과)를 다시 받아 화면을 그립니다. */
+  /** 지금 사진의 정보(와 분석했으면 결과)를 다시 받아 화면을 그립니다. 돌려주는 값: 방금 받은 사진 정보를 화면이
+      받아들였으면 true, 받지 못했거나(연결 끊김 등) 버렸으면(더 새 요청이 있음, 다른 사진을 고름, 오래된 답) false.
+      밀려난 작업을 따라가던 쪽(trackAnalysis)이 '따라갈 작업이 없다'를 방금 받은 정보로만 판단하려고 봅니다(FUNC2-01). */
   async function refreshCurrent() {
     const id = state.currentId;
     if (!id) {
-      return;
+      return false;
     }
     const seq = ++state.seq.info;
     let info = null;
@@ -1450,19 +1452,19 @@
       info = await request('GET', '/api/images/' + encodeURIComponent(id));
     } catch (e) {
       reportError('load', e, {imageId: id});
-      return;
+      return false;
     }
     if (seq !== state.seq.info || id !== state.currentId) {
-      return;
+      return false;
     }
     if (!adoptInfo(info)) {
-      return;
+      return false;
     }
     if (!info.loaded && !state.loadingId) {
       // 서버가 이 사진을 메모리에 두고 있지 않습니다(다른 창에서 다른 사진을 골랐을 때 등). 다시 읽습니다.
       state.info = null;
       await selectImage(id);
-      return;
+      return false;
     }
     if (info.pending_job && state.analysisJobs.get(id) !== info.pending_job) {
       // 화면이 보내지 않은 작업이라 설정을 싣지 않았습니다. 마지막으로 보낸 번호를 주어, 이미 보낸 변경만 작업이 끝날 때
@@ -1475,6 +1477,7 @@
       dropResult();
     }
     renderAll();
+    return true;
   }
 
   /** 결과와 윤곽을 받습니다. 둘의 판 번호가 다르면(그 사이에 바뀜) 한 번 더 받습니다. */
@@ -2684,6 +2687,7 @@
     }
     setScaleError(null);
     busyBegin('scale');
+    const jobBefore = state.analysisJobs.get(id);     // 요청을 보낼 때 따라가던 분석 작업(없으면 undefined. FUNC2-01)
     let answer = null;
     try {
       answer = await request('PUT', '/api/images/' + encodeURIComponent(id) + '/scale',
@@ -2708,7 +2712,14 @@
       // 지우고(마지막으로 보낸 번호와 같은 overlay), 아직 보내지 않은 변경은 남깁니다: 작업이 도는 동안 세기 칸에 친 값
       // (SG 화면 재수정 2차 RC-01)도, 축척을 바꾸기 앞에 [수동 값]만 골라 둔 것도 같습니다(RC2-01. 예전에는 요청을 보내는
       // 때의 overlay 번호를 주어, 앞에 고른 [수동 값]은 작업이 끝날 때 말없이 지워지고 도는 동안 고른 것만 남았습니다)
-      trackAnalysis(id, answer.job_id, sentGenOf(id));
+      // 이 응답을 기다리는 동안 다른 작업을 따라가기 시작했으면(축척 요청 뒤에 누른 모양 단추·토글의 분석 요청이 먼저
+      // 답을 받음. 서버에서는 그 작업이 축척 작업을 밀어냄) 그 작업을 그대로 따라갑니다. 늦게 온 이 응답으로 옛 축척
+      // 작업을 따라가면, 새 작업이 끝난 것을 받아 줄 곳이 없어 서버가 이미 쓴 변경이 '보내지 않은 설정'으로 남았습니다
+      // (마지막 검증 FUNC2-01). 따라가던 작업이 그대로이거나 없을 때만 축척 작업을 따라갑니다
+      const jobNow = state.analysisJobs.get(id);
+      if (!jobNow || jobNow === jobBefore) {
+        trackAnalysis(id, answer.job_id, sentGenOf(id));
+      }
       renderAll();
     } else {
       state.pendingScale.delete(id);
@@ -3317,6 +3328,42 @@
     }
   }
 
+  /** 밀려난(superseded) 작업을 따라가던 쪽이 사진 정보를 다시 받은 뒤에 봅니다: 서버에 그 사진의 기다리는 분석이 없고
+      (pending_job 없음. 밀어낸 작업이 벌써 끝남) 화면도 그 사진의 다른 작업을 따라가고 있지 않은지(마지막 검증 FUNC2-01). */
+  function nothingToFollow(id) {
+    const info = state.info;
+    return id === state.currentId && Boolean(info) && info.id === id && !info.pending_job
+      && !state.analysisJobs.has(id);
+  }
+
+  /** 밀려난 작업을 따라가다 보니 밀어낸 작업이 벌써 끝나 있을 때의 정리입니다(다른 창이 넣은 분석이 이 화면이 알기 전에
+      끝난 경우 등). 끝난 작업을 따라가던 쪽이 하는 정리(trackAnalysis 의 뒤쪽) 가운데, 밀어낸 작업이 어떻게 끝났는지
+      몰라도 맞는 것만 합니다. 예전에는 아무것도 하지 않아, 서버가 이미 받아 분석까지 끝낸 변경이 화면에 '보내지 않은
+      설정'으로 남았습니다(표가 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막힘. 마지막 검증 FUNC2-01).
+      - 서버가 이미 받은 변경(번호가 sentGenOf 와 같은 overlay)은 지웁니다. 화면은 방금 받은 서버의 설정을 보입니다.
+        아직 보내지 않은 변경(번호가 다르거나 숫자 칸이 0.5초를 기다리는 중)은 남깁니다(RC2-01 과 같은 규칙). 한 번도
+        분석하지 못한 사진이면 남깁니다(고른 설정을 다음 [분석]에 실어야 합니다. 오류로 끝난 작업의 정리와 같습니다).
+      - 축척을 바꾸는 중이라는 표시와 분석 요청의 답에 온 주의는 거둡니다(그 요청의 일은 끝났습니다).
+      - 분석이 끝나면 이어서 내보내기로 해 두었으면 이어서 내보냅니다. 보내지 않은 설정이 남았으면 startExport 가 막고
+        알립니다.
+      밀어낸 작업의 알림·오류 글은 그 작업을 따라가던 쪽(다른 창 등)이 보입니다. 여기서는 그 작업의 결과를 몰라 보이지
+      않습니다. */
+  async function settleSuperseded(id) {
+    state.pendingScale.delete(id);
+    state.requestWarnings.delete(id);
+    const left = state.overlay.get(id);
+    if (left && state.info.analyzed && (left.gen || 0) === sentGenOf(id) && !numberWaiting(id)) {
+      state.overlay.delete(id);
+    }
+    await refreshList();
+    renderAll();
+    const after = state.exportAfter;
+    if (after && after.id === id && !state.analysisJobs.has(id) && !isBusy('analyze-request')) {
+      state.exportAfter = null;
+      startExport(after.imageIds || undefined, after.definition || undefined);
+    }
+  }
+
   /** 분석 작업을 끝까지 따라가고, 끝나면 사진 정보와 결과를 다시 받습니다. sentGen 은 그 분석 요청에 실은 overlay 의
       번호입니다(startAnalysis 가 줌. 없으면 0). 끝났을 때 overlay 가 그 뒤에 또 바뀌었으면(분석이 도는 동안 숫자 칸에 새
       값을 쳐서 0.5초를 기다리는 중 등) 그 overlay 를 남겨, 기다리던 다시 분석이 새 값을 보내게 합니다. 예전에는 조건 없이
@@ -3352,8 +3399,10 @@
     state.analysisJobs.delete(id);
     if (job.status === 'superseded') {
       // 더 새 분석이 이 작업을 밀어냈습니다. 사진 정보의 pending_job 으로 그 작업을 찾아 따라갑니다.
-      if (id === state.currentId) {
-        await refreshCurrent();
+      // 밀어낸 작업이 벌써 끝나 따라갈 작업이 없으면(방금 받은 사진 정보에 pending_job 이 없고 화면도 다른 작업을
+      // 따라가고 있지 않음) 여기서 정리합니다. 하지 않으면 서버가 이미 받은 변경이 '보내지 않은 설정'으로 남습니다(FUNC2-01)
+      if (id === state.currentId && await refreshCurrent() && nothingToFollow(id)) {
+        await settleSuperseded(id);
       }
       return;
     }
