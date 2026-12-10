@@ -2038,11 +2038,43 @@ def _capsule_mask(p0, p1, radius, x0, y0, x1, y1):
     return xx * xx + yy * yy <= radius * radius + 1e-9
 
 
+# 계측 선을 칠할 때 선분을 이 길이(px) 이하의 토막으로 나눠, 토막마다 그 둘레의 작은 창에서만 거리를 계산합니다.
+# 선분 전체의 외접 사각형으로 계산하면 사진을 비스듬히 가로지르는 긴 선 하나에 메모리와 시간이 사진 넓이만큼
+# 듭니다(4960×7016 에서 선 하나에 +1138 MB·6.8 초. SG 재수정 Q-01, 2026-12-10). 토막으로 나누면 창 하나가
+# (토막 길이 + 선 굵기 + 여유)² 픽셀을 넘지 않아 메모리가 선 길이·굵기에만 비례합니다.
+_MEASURE_LINE_STEP = 256
+
+
+def _paint_capsule(img, p0, p1, radius, color, x0, y0, x1, y1):
+    """창 [y0, y1) × [x0, x1) 안에서 선분 p0-p1 까지 거리가 radius 이하인 픽셀(_capsule_mask)을 color 로 칠합니다.
+
+    선분을 _MEASURE_LINE_STEP px 이하의 토막으로 나누고, 토막마다 '토막의 외접 사각형 + radius + 1 px 여유'를 큰 창
+    안으로 자른 작은 창에서 _capsule_mask 를 부릅니다. 거리는 언제나 토막이 아니라 선분 전체(p0, p1)까지로 재므로
+    픽셀마다 같은 식·같은 부동소수 계산이고, 칠하는 픽셀은 큰 창 하나로 계산할 때와 같습니다(창이 겹친 곳은 같은
+    색을 두 번 칠할 뿐입니다). 선분 위의 가장 가까운 점은 어느 한 토막 위에 있으므로 칠할 픽셀은 모두 어느 한 작은
+    창 안에 있습니다.
+    """
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    n = max(1, int(math.ceil(math.hypot(dx, dy) / _MEASURE_LINE_STEP)))
+    for i in range(n):
+        ta, tb = i / n, (i + 1) / n
+        ax, ay = p0[0] + ta * dx, p0[1] + ta * dy
+        bx, by = (p1[0], p1[1]) if i == n - 1 else (p0[0] + tb * dx, p0[1] + tb * dy)
+        wx0 = max(x0, int(math.floor(min(ax, bx) - radius)) - 1)
+        wy0 = max(y0, int(math.floor(min(ay, by) - radius)) - 1)
+        wx1 = min(x1, int(math.floor(max(ax, bx) + radius)) + 2)
+        wy1 = min(y1, int(math.floor(max(ay, by) + radius)) + 2)
+        if wx0 >= wx1 or wy0 >= wy1:
+            continue
+        img[wy0:wy1, wx0:wx1][_capsule_mask(p0, p1, radius, wx0, wy0, wx1, wy1)] = color
+
+
 def _draw_measure_lines(img, lines):
     """계측 선을 그립니다. lines = [(번호, p0, p1, 흰 선, 검은 선)].
 
     모든 선의 검은 띠를 먼저 칠하고 그다음 흰 선을 칠합니다. 그래서 길이 선과 폭 선이 만나는 곳에서 검은 띠가 다른
-    선의 흰 선을 끊지 않습니다(윤곽과 같은 방식). 선분마다 그 둘레의 작은 창에서만 계산합니다(큰 영상 메모리용).
+    선의 흰 선을 끊지 않습니다(윤곽과 같은 방식). 선분마다 그 둘레의 작은 창에서만, 그것도 토막으로 나눠 계산합니다
+    (_paint_capsule. 큰 영상에서 긴 대각선이어도 메모리가 선 길이·굵기에만 비례).
     """
     height, width = img.shape[:2]
     plans = []
@@ -2057,9 +2089,9 @@ def _draw_measure_lines(img, lines):
             continue
         plans.append((p0, p1, r_white, r_full, x0, y0, x1, y1))
     for p0, p1, _, r_full, x0, y0, x1, y1 in plans:
-        img[y0:y1, x0:x1][_capsule_mask(p0, p1, r_full, x0, y0, x1, y1)] = MEASURE_HALO_COLOR
+        _paint_capsule(img, p0, p1, r_full, MEASURE_HALO_COLOR, x0, y0, x1, y1)
     for p0, p1, r_white, _, x0, y0, x1, y1 in plans:
-        img[y0:y1, x0:x1][_capsule_mask(p0, p1, r_white, x0, y0, x1, y1)] = MEASURE_LINE_COLOR
+        _paint_capsule(img, p0, p1, r_white, MEASURE_LINE_COLOR, x0, y0, x1, y1)
 
 
 # ---------------------------------------------------------------------------

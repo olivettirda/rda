@@ -102,6 +102,12 @@ SCREEN_NAMES = {
 # sheet1_columns 의 기본(sg=False, SG 열 없음) 그대로입니다. SG 열은 내보낸 결과 파일에만 있습니다(engine 의 결과에
 # 'sg_rows' 가 있으면 export_results 가 넣습니다). 레시피의 기본 정의가 'SG' 이면 화면은 첫 정의(Feret)로 보입니다.
 SCREEN_DEFINITIONS = tuple(d for d in engine.DEFINITIONS if d != engine.SG_DEFINITION)
+# 화면 API 가 받는 설정 이름(SG 재수정 Q-03, 2026-12-10). 까락·지경 제거 두 설정(thin_iterations, thin_kernel)은
+# 화면 단계에서 화면에 넣을지 정합니다. 그때까지 화면 API 는 SG 2단계 앞(바탕 3bf6b07)과 같이 두 키를 함께
+# '모르는 설정 이름'(bad_settings, 400)으로 거절하고, /api/state 의 setting_keys 에도 넣지 않습니다. 레시피 파일에
+# 적은 까락·지경 제거 설정은 그대로 분석에 쓰입니다(엔진이 레시피 설정에서 읽음).
+THIN_SETTING_KEYS = ("thin_iterations", "thin_kernel")
+SCREEN_SETTING_KEYS = tuple(k for k in engine.SETTING_KEYS if k not in THIN_SETTING_KEYS)
 
 # 정의 묶음 안에서 열이 맡는 자리(화면의 '길이', '폭', '장폭비' 열)
 _ROLES = {"Feret": "length", "MinFeret": "width", "AR_Feret": "ratio",
@@ -638,7 +644,7 @@ class Session:
         return {"id": r.get("id"), "name": r["name"], "engine_recipe": self.engine_recipe,
                 "definition": self._screen_definition(), "definitions": list(SCREEN_DEFINITIONS),
                 "methods": list(r["segmentation"]["methods"]), "default_method": r["segmentation"]["default_method"],
-                "settings": dict(r.get("settings") or {}), "setting_keys": list(engine.SETTING_KEYS),
+                "settings": dict(r.get("settings") or {}), "setting_keys": list(SCREEN_SETTING_KEYS),
                 "defaults": dict(engine.RECIPE_DEFAULTS[self.engine_recipe]),
                 "default_min_area_mm2": engine.DEFAULT_MIN_AREA_MM2}
 
@@ -1121,7 +1127,7 @@ class Session:
             given.pop("min_area_px", None)
             given.pop("min_area_mm2", None)
         for key, value in raw.items():
-            if key not in engine.SETTING_KEYS:
+            if key not in SCREEN_SETTING_KEYS:          # 까락·지경 제거 두 키도 여기서 함께 거절(Q-03)
                 raise _err("bad_settings", detail="모르는 설정 이름: %r" % (key,))
             if key in ("split", "fill", "exclude_edges"):
                 if not isinstance(value, bool):
@@ -1156,8 +1162,9 @@ class Session:
     def request_analysis(self, image_id, body):
         """POST /api/images/<id>/analyze. body: {'method', 'value'(수동만), 'settings', 'base_version'}.
 
-        method 는 레시피의 segmentation.methods('otsu', 'triangle', 'manual'), settings 는 엔진 SETTING_KEYS 의
+        method 는 레시피의 segmentation.methods('otsu', 'triangle', 'manual'), settings 는 SCREEN_SETTING_KEYS 의
         일부(split, fill, exclude_edges: bool, min_area_px·min_area_mm2: 0 이상의 수 또는 null. 엔진 규칙 그대로).
+        까락·지경 제거(thin_iterations, thin_kernel)는 화면 단계 전까지 '모르는 설정 이름'으로 거절합니다(Q-03).
         method·settings 를 빼면 지금 값(기다리는 분석이 있으면 그 요청의 값)을 씁니다. settings 는 보낸 키만 지금 값
         위에 덮어쓰고, 빠진 키는 지금 값 그대로입니다. 최소 면적은 두 키 가운데 하나를 보내면 그 값만 씁니다
         (다른 단위의 지금 값은 지움). 값(null 포함)의 뜻은 엔진 resolve_settings 규칙 그대로입니다.

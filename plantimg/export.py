@@ -83,6 +83,8 @@ __all__ = [
     "SG_COLUMN_IDS",
     "COLUMN_ORDER_NOTE",
     "COLUMN_ORDER_NOTE_NO_SG",
+    "SG_SUMMARY_ROW",
+    "SG_SUMMARY_NOTE",
 ]
 
 XLSX_FILE = "개체별_결과.xlsx"
@@ -99,6 +101,11 @@ XLSX_DIGITS_NOTE = ("엑셀 파일의 실수는 유효숫자 16자리로 저장�
                     "완전한 값은 %s에 있습니다." % CSV_FILE)
 SUMMARY_NOTE = ("평균과 표준편차는 개체별 값에서 그대로 계산했습니다. 표준편차는 n−1로 나눈 값입니다(엑셀 STDEV.S와 같음). "
                 "물체가 1개이면 표준편차를 비웠습니다. 무게중심은 요약하지 않았습니다.")
+# SG 열이 있는 표에서만 '요약 계산' 줄 바로 뒤에 두는 줄(SG 재수정 V-NUM-01·SV-01, 2026-12-10). 잎·줄기 단면의
+# '요약 계산' 줄(SUMMARY_NOTE)은 바꾸지 않습니다. 계산은 그대로이고(_mean_sd 가 빈칸을 건너뜀), 설명만 더한 것입니다.
+SG_SUMMARY_ROW = "SG 열 요약 계산"
+SG_SUMMARY_NOTE = ("잴 수 없어 빈칸인 물체는 SG 열의 평균·표준편차에서 뺍니다. 그래서 SG 열은 개수보다 적은 물체로 "
+                   "계산될 수 있고, 값이 하나뿐이면 표준편차가 빕니다.")
 EXCLUDED_NOTE = "내가 뺀 물체와 프로그램이 뺀 물체(테두리·작음)는 개체별 값에 넣지 않았습니다."
 # 열 순서 설명. SG 열이 있는 표(종자 레시피)는 COLUMN_ORDER_NOTE, 없는 표(잎·줄기 단면)는 예전 글 그대로인
 # COLUMN_ORDER_NOTE_NO_SG 를 씁니다(SG 3단계, 2026-12-10).
@@ -184,8 +191,9 @@ SG_COLUMN_IDS = tuple(s["id"] for s in COLUMN_SPECS if s.get("source") == "sg")
 # SG 열 정의 글의 공통 뒷부분(사용자 결정 2026-12-10: 'SmartGrain 논문 정의로 잰 값', 'ImageJ 정의 열과 값이 다른 것이 정상')
 SG_FORMULA_COMMON = ("SmartGrain 논문 정의(Tanabata 등 2012)로 잰 값입니다. 윤곽은 OpenCV 윤곽(픽셀 중심을 이은 "
                      "다각형)입니다. 그래서 픽셀 모서리를 따라 재는 ImageJ 정의 열과 값이 다른 것이 정상입니다. 기본 정의 "
-                     "선택과 상관없이 표 맨 끝 여섯 열에 둡니다. 잴 수 없는 물체(한 줄짜리 등)는 빈칸입니다. "
-                     "정의: docs/SPEC_추가_SG방식_종자형태.md 3장.")
+                     "선택과 상관없이 표 맨 끝 여섯 열에 둡니다. 잴 수 없는 물체(한 줄짜리 등)는 빈칸이고, 영상별 요약의 "
+                     "SG 평균·표준편차에서 뺍니다('%s' 줄). "
+                     "정의: docs/SPEC_추가_SG방식_종자형태.md 3장." % SG_SUMMARY_ROW)
 SG_FORMULAS = {
     "SG_L": "SG_L: 윤곽점 두 개 사이 거리의 최댓값(길이 선분).",
     "SG_W": "SG_W: 길이 선분에 수직인 직선으로 윤곽 다각형을 자른 단면(가장 바깥 두 교점 사이) 가운데 가장 긴 것.",
@@ -901,6 +909,10 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
         (common, "개체별 값 행 수", n_rows),
         (common, "뺀 물체", EXCLUDED_NOTE),
         (common, "요약 계산", SUMMARY_NOTE),
+    ]
+    if sg:
+        rows.append((common, SG_SUMMARY_ROW, SG_SUMMARY_NOTE))
+    rows += [
         (common, "엑셀 자릿수", XLSX_DIGITS_NOTE),
     ]
     for d in column_definitions(unit, definition, sg):
@@ -1355,7 +1367,8 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
 
     SG 3단계(2026-12-10)에 더한 키: images[].settings 의 'thin_iterations', 'thin_kernel', 'thin_removed_width_px',
     'thin_removed_width_mm', images[] 의 'thin_removed_px', 'thin_removed_pieces', 'sg_measured', output 의
-    'sg_columns'. 기존 키는 그대로입니다(형식 이름 'plantimg.export/1' 그대로)."""
+    'sg_columns', 맨 위의 'summary_sg'(SG 열 요약 계산 글. SG 열이 없으면 None, SG 재수정).
+    기존 키는 그대로입니다(형식 이름 'plantimg.export/1' 그대로)."""
     images = []
     for it, qa_name in zip(items, qa_names):
         res = it["result"]
@@ -1417,6 +1430,7 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
         "summary_columns": summary_columns(unit, definition, sg),
         "column_order": COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG,
         "summary": SUMMARY_NOTE,
+        "summary_sg": SG_SUMMARY_NOTE if sg else None,
         "excluded_note": EXCLUDED_NOTE,
         "xlsx_digits": XLSX_DIGITS_NOTE,
         "images": images,

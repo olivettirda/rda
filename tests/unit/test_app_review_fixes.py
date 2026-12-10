@@ -877,3 +877,60 @@ def test_SEC_06_끌어다_놓은_파일은_열지_않는다고_알리고_띄운�
     assert launcher.TEXT_DROPPED in out and launcher.TEXT_DROPPED_ADVICE in out
     assert out.index(launcher.TEXT_DROPPED) < out.index("PLANTIMG_URL")
     assert launcher.TEXT_STOPPED in out
+
+
+# ---------------------------------------------------------------------------
+# Q-03(SG 재수정, 2026-12-10): 까락·지경 제거 두 설정은 화면 단계 전까지 화면 API 가 함께 거절합니다
+# ---------------------------------------------------------------------------
+
+# 바탕(SG 2단계 앞, 3bf6b07)의 SETTING_KEYS 와 같은 다섯 이름. 이 시험 안에 따로 적었습니다.
+SCREEN_KEYS = ["split", "fill", "exclude_edges", "min_area_px", "min_area_mm2"]
+
+
+@pytest.mark.parametrize("settings", [
+    {"thin_iterations": 4},
+    {"thin_iterations": 0},
+    {"thin_kernel": "rect"},
+    {"thin_kernel": "disk"},
+    {"thin_iterations": 4, "thin_kernel": "rect"},
+    {"split": True, "thin_kernel": "disk"},
+])
+def test_Q_03_까락_지경_제거_두_키는_화면_API_가_함께_거절한다(api, scene, settings):
+    state = api.get("/api/state").get_json()
+    assert state["recipe"]["setting_keys"] == SCREEN_KEYS
+    assert S.SCREEN_SETTING_KEYS == tuple(SCREEN_KEYS) and S.THIN_SETTING_KEYS == ("thin_iterations", "thin_kernel")
+    (pid,) = api.open(scene["path"])
+    v = api.version(pid)
+    resp = api.post("/api/images/%s/analyze" % pid, {"settings": settings, "base_version": v})
+    err = assert_error(resp, 400, "bad_settings")["error"]
+    thin = [k for k in settings if k.startswith("thin_")]
+    assert err["detail"] == "모르는 설정 이름: %r" % (thin[0],)
+    assert api.version(pid) == v and api.info(pid)["status"] != "analyzing"     # 상태를 바꾸지 않았습니다
+    # 같은 사진에 화면이 보내는 키는 그대로 받습니다
+    out = api.analyze(pid, settings={"split": True})
+    assert out["n_rows"] == N_SPLIT
+
+
+def test_Q_03_레시피_파일의_까락_설정은_화면_분석에도_쓰인다(tmp_path, scene):
+    """화면 API 로는 바꿀 수 없어도, 레시피의 settings 에 적은 까락·지경 제거는 엔진이 그대로 씁니다."""
+    from plantimg.recipes import load_recipe
+
+    recipe = load_recipe()
+    recipe["settings"] = {"thin_iterations": 2, "thin_kernel": "rect"}
+    session = Session(recipe=recipe, results_dir=str(tmp_path / "결과 (시험)"),
+                      app_info={"program": "plantimg", "version": "시험"}, memory_probe=lambda: None)
+    client = Api(create_app(token=TOKEN, cookie=COOKIE, port=PORT, session=session, dialog_platform="linux",
+                            run_id="시험"))
+    try:
+        assert client.get("/api/state").get_json()["recipe"]["setting_keys"] == SCREEN_KEYS
+        (pid,) = client.open(scene["path"])
+        client.analyze(pid)
+        res = client.result(pid)
+        assert res["settings"]["given"] == {"thin_iterations": 2, "thin_kernel": "rect"}
+        assert res["settings"]["resolved"]["thin_iterations"] == 2
+        assert res["settings"]["resolved"]["thin_kernel"] == "rect"
+        # reset_settings 도 레시피 설정(까락 포함)에서 시작합니다
+        client.analyze(pid, reset_settings=True, settings={"split": True})
+        assert client.result(pid)["settings"]["given"] == {"thin_iterations": 2, "thin_kernel": "rect", "split": True}
+    finally:
+        client.session.close()
