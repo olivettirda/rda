@@ -172,7 +172,7 @@ SG 화면(정의 단추 SG, SG 표, 까락·지경 제거 칸, 사진 위 SG 길
 건너뛰고, `PLANTIMG_REQUIRE_BROWSER=1` 이면 실패합니다.
 
 ```
-python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(마지막 검증 재수정. RC2-01 때는 약 36초). 흐름 자체는 약 35초(그때 약 33초), 상한 90초
+python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확인 RCK-01. 마지막 검증 재수정 때도 약 38초, RC2-01 때는 약 36초). 흐름 자체는 약 35초(RC2-01 때 약 33초), 상한 90초
 ```
 
 - 사진은 합성입니다(`tools/phase4_scenes.py --sg <폴더>`): `SG 정조 (합성)/정조 600dpi.png`(까락·지경이 달린 낟알, 붙은 낟알,
@@ -193,6 +193,8 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(마지�
   넣은 축척 작업을 화면이 찾아 따라감(고름이 남음), 설정을 보낸 바로 뒤 축척을 바꿈(보낸 변경은 지워져 기다리는 표시가 없음),
   축척 요청의 답이 그 뒤에 누른 모양 단추의 분석 요청보다 늦게 옴(화면이 옛 축척 작업을 묻지 않고 기다리는 표시가 없음),
   보낸 작업을 다른 창의 분석이 밀어내고 화면이 알기 전에 끝남(기다리는 표시가 없음),
+  모양 단추의 분석 요청과 축척 요청이 함께 가는 중에 화면이 축척 답을 먼저 받음(같은 축척 작업을 둘이 따라가고 옛 번호를 받은
+  쪽이 먼저 끝남을 받아도 기다리는 표시가 없음),
   축척을 파일 값으로 되돌린 뒤의 SG 표(처음과 같음), 세기 칸의 오른쪽 끝이 최소 면적 칸과 맞음(mm²·px 둘 다), SG 로 내보내기(마지막 내보내기의
   'QA 그림에 SG 길이·폭 선을 넣었습니다.', 분석조건.json 의 기본 정의 SG, QA 그림의 곧은 낟알 위 흰 선) → Feret 으로
   내보내기(CSV 는 바이트까지 같고 분석조건.json 은 기본 정의·내보낸 시각·폴더 이름만 다름, QA 그림에 선 없음),
@@ -200,7 +202,7 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(마지�
   480 px 창에서 눈에 보이는 SG 안내 줄('SG: ImageJ 정의와 값이 다른 것이 정상입니다.'),
   DESIGN 8장의 잴 수 있는 것, 콘솔 오류·실패한 요청·서버 밖으로 나간 요청 0, 원본 폴더가 그대로인지.
 - `PLANTIMG_E2E_KEEP=<폴더>` 를 주면 보고 JSON(`sg_report.json`)과 단계별 캡처가 남습니다.
-- 단계는 48개이고 보고 JSON 의 `steps` 에 이 순서로 적힙니다(단계마다 캡처 한 장): 열기(`opened`), 분석(`analyzed`),
+- 단계는 49개이고 보고 JSON 의 `steps` 에 이 순서로 적힙니다(단계마다 캡처 한 장): 열기(`opened`), 분석(`analyzed`),
   마우스로 [SG](`sg_mouse`), 사진 위 선(`lines_on`, 윤곽 끔·끈 채 고름·켬 `lines_outlines_off`·`lines_outlines_off_selected`·
   `lines_outlines_on`, Feret 으로 `lines_feret`, 물체 빼기·되살리기 `lines_excluded`·`lines_restored`, 800 % 선 끝 `line_end`),
   키보드(`key_home`·`key_end`·`key_left`·`key_right`), 정렬(`sort_length_asc`·`sort_length_desc`·`sort_area_asc`),
@@ -208,10 +210,11 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(마지�
   잘못된 세기(`bad_16`·`bad_abc`·`bad_half`, 칸을 떠날 때 `bad_left`), 기본값 쓰기(`reset`), 세기 0 정사각형(`rect0`),
   겹친 입력(`race_thin`·`race_min_area`), 내보내기(`export_sg`·`export_feret`, 세기를 고치자마자 Ctrl+S `export_deferred`),
   축척을 바꿔 다시 분석하는 동안 넣은 값(`scale_race_thin`·`scale_race_min_area`), 축척을 바꾸기 바로 앞에 넣은 값(`scale_wait_thin`),
-  그동안 고른 수동 값(`scale_manual`), [수동 값]만 골라 둔 채 축척을 바꿈(`scale_pick_before`), 그 채로 다른 창이 넣은 축척 작업을 찾아 따라감(`scale_pick_other_window`), 설정을 보낸 바로 뒤 축척을 바꿈(`scale_sent_before`), 축척 요청의 답이 늦게 옴(`scale_put_late`), 보낸 작업을 다른 창의 분석이 밀어내고 먼저 끝남(`sent_other_window_done`), 축척을 파일 값으로 되돌림(`scale_restored`), 축척 없는 사진(`noscale_sg`), 1100 × 720 창(`small_window`), 480 px 창(`narrow_note`), 기기 픽셀 2배 창(`dpr2_lines`·`dpr2_feret`).
+  그동안 고른 수동 값(`scale_manual`), [수동 값]만 골라 둔 채 축척을 바꿈(`scale_pick_before`), 그 채로 다른 창이 넣은 축척 작업을 찾아 따라감(`scale_pick_other_window`), 설정을 보낸 바로 뒤 축척을 바꿈(`scale_sent_before`), 축척 요청의 답이 늦게 옴(`scale_put_late`), 보낸 작업을 다른 창의 분석이 밀어내고 먼저 끝남(`sent_other_window_done`), 분석 요청의 답보다 축척 답을 먼저 받음(`scale_answer_first`), 축척을 파일 값으로 되돌림(`scale_restored`), 축척 없는 사진(`noscale_sg`), 1100 × 720 창(`small_window`), 480 px 창(`narrow_note`), 기기 픽셀 2배 창(`dpr2_lines`·`dpr2_feret`).
   SG 화면 단계 D 까지는 31개였고(C 단계 보고의 '32개'는 D-5 에서 바로잡음), SG 화면 재수정에서 7개를,
   SG 화면 재수정 2차에서 5개를, RC2-01 에서 3개를 더했습니다(`docs/DECISIONS.md` 2026-12-10 'SG 화면 재수정'·'SG 화면 재수정 2차'·'RC2-01' 절).
   마지막 검증 재수정(FUNC2-01)에서 2개를 더해 48개입니다(`docs/DECISIONS.md` '마지막 검증 재수정' 소절).
+  재확인 RCK-01 에서 1개를 더해 지금은 49개입니다(`docs/DECISIONS.md` 'RCK-01' 소절).
 - SG 화면 단계 D(2026-12-10)에서 Python 3.13 으로 다시 돌린 결과: 28 passed, 25.96초. 흐름 자체(보고 JSON 의 `seconds`)는
   20.909초로 상한 30초 안입니다. 위 '약 23초'·'약 19초'는 단계 C 에서 잰 값이고, 시간은 그때그때 조금씩 다릅니다.
   (→ 마지막 검증 재수정 REC-05: '약 23초'·'약 19초'는 단계 C 때 위 명령 줄에 적혀 있던 값입니다. 명령 줄은 그 뒤로 고쳐 써서
@@ -238,8 +241,20 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(마지�
   화면이 옛 축척 작업을 물은 횟수이고 0 이어야 합니다). `sent_other_window_done` 은 작업을 묻는 요청을 붙잡고 서버에 바로
   축척을 넣어 보낸 작업을 밀어낸 뒤, 그 작업이 끝나고서야 요청을 풉니다. 보낸 작업이 밀려나기 전에 끝나 버렸으면 화면이 받는
   상태만 '밀려남'으로 바꿉니다(보고의 `injected`. 이번에 돌린 실행에서는 늘 거짓이었습니다).
+- 재확인 RCK-01(2026-12-10)에서 Python 3.13 으로 이 파일만 돌린 결과: 49 passed, 38.1~38.5초(세 번). 흐름 자체 34.7~35.0초입니다.
+  단계를 하나 더해 CPU 하나에 바쁜 반복 둘을 함께 돌리면 흐름이 60.5~63.8초(세 번. 이 파일 70.5~74.4초)가 걸립니다. 상한 90초는
+  가장 느린 값의 약 1.41배이고 그대로 두었습니다(`docs/PHASE4_PLAN.md` 23.14. 단계를 더 넣을 때는 다시 재야 합니다).
+  새 단계 `scale_answer_first` 도 요청을 붙잡아 순서가 시간에 기대지 않게 합니다. 분석 요청의 답과 축척 요청의 답을 붙잡았다가
+  축척 답을 먼저 풀고, 화면이 축척 작업을 묻기 시작하면 분석 답을 풀고, 화면이 같은 축척 작업을 한 번 더 물으면 서버에서 그
+  작업이 끝난 뒤 먼저 온 물음부터 풉니다. 보려는 순서가 실제로 만들어졌는지는 보고의 `order` 로 시험이 봅니다(`sentJob`·`scaleJob`
+  은 서버가 만든 작업 번호이고 축척 작업이 더 커야 합니다. `heldAsks` 는 풀 때 줄에 서 있던 물음 수이고 2 여야 합니다).
+  시간에 따라 달라지는 것 셋은 화면이 가는 길이 같아지게 맞추고 보고에 적습니다. 사진 정보를 다시 받을 때 축척 작업이 벌써
+  끝났으면 그 작업 번호를 넣어 줍니다(`pendingInjected`. 혼자 돌린 실행에서는 참, 바쁜 반복과 함께 돌린 실행에서는 거짓이었습니다).
+  분석 작업이 축척 요청보다 먼저 끝나 축척 요청이 409 가 되면 판 번호를 서버 값으로 바꿔 한 번 더 보내고(`rebased`), 화면이 받는
+  분석 작업의 상태를 '밀려남'으로 바꿉니다(`sentEndInjected`. 이번에 돌린 실행에서는 둘 다 늘 거짓이었고, 그 순서를 일부러 만든
+  사본에서 둘 다 참이 되는 것을 보았습니다).
 - 같은 화면을 브라우저 없이(또는 node 함수 하나씩) 보는 단위 시험은 `tests/unit/test_app_sg_api.py`(43개),
-  `tests/unit/test_app_sg_ui.py`(18개. 마지막 검증 재수정에서 3개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
+  `tests/unit/test_app_sg_ui.py`(20개. 마지막 검증 재수정에서 3개, 재확인 RCK-01 에서 2개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
 
 ## 레시피 설정 흐름 시험(`test_app_recipe_reset_e2e.py`, 합치기 검증 재수정 SEAM-U1)

@@ -3375,7 +3375,17 @@
       (numberWaiting) 번호가 같아도 남깁니다. 기다리는 변경은 늘 보낸 번호보다 새 번호라서 지금은 번호만 견주어도 결과가
       같지만, 보내지 않은 값을 지우지 않는다는 뜻을 한 번 더 지키려고 남겨 둡니다. 예전에는 이 두 곳이 번호 없이 불러 조건
       없이 지웠고, 축척을 바꾼 뒤 세기 칸에 친 값이 같은 꼴로 버려졌습니다(SG 화면 재수정 2차 RC-01). sentGen 이
-      없으면(undefined) 예전처럼 지웁니다. */
+      없으면(undefined) 예전처럼 지웁니다.
+      작업이 끝났을 때는 받은 번호(sentGen)뿐 아니라 그때의 마지막으로 보낸 번호(sentGenOf)와 같은 overlay 도 지웁니다
+      (재확인 RCK-01). 분석 요청과 축척 요청이 함께 가는 중에 서버는 분석 요청을 먼저 받고 화면은 축척 답을 먼저 받으면,
+      축척 작업을 따라가기 시작할 때의 번호는 아직 옛 값입니다(분석 요청의 답이 와야 state.sentGen 이 바뀜). 그 뒤 분석
+      작업이 밀린 것을 보고 refreshCurrent 가 같은 축척 작업을 새 번호로 한 번 더 따라가는데, 옛 번호를 받은 쪽이 먼저
+      '끝남'을 받으면 예전에는 overlay 를 남겼고 늦은 쪽은 자리를 잃어 말없이 돌아가, 서버가 이미 받아 분석까지 끝낸
+      변경이 '보내지 않은 설정'으로 남았습니다. 끝난 때의 번호로도 견주면 누가 먼저 받든 결과가 같습니다. 밀려난 작업의
+      정리(settleSuperseded)와 같은 규칙입니다. 보내지 않은 변경의 번호는 어느 보낸 번호와도 같지 않으므로 여전히 남습니다.
+      화면이 '끝남'을 받아 쓰는 작업은 그 번호를 실은 분석 요청의 작업이거나 그보다 뒤에 서버가 만든 작업입니다(그 요청이
+      받아들여지려면 판 번호가 맞아야 하므로 그 앞에 끝난 작업의 사진 정보는 화면이 이미 알고, 더 옛 정보는 adoptInfo 가
+      버립니다). docs/PHASE4_PLAN.md 23.14 */
   async function trackAnalysis(id, jobId, sentGen) {
     state.analysisJobs.set(id, jobId);
     updateTableChrome();
@@ -3421,8 +3431,12 @@
       }
       return;
     }
+    // 지울지는 따라가기 시작할 때 받은 번호뿐 아니라 끝난 지금의 '마지막으로 보낸 번호'(sentGenOf)로도 견줍니다(RCK-01).
+    // 같은 작업을 둘이 따라가다 옛 번호를 받은 쪽이 먼저 '끝남'을 받아도, 그사이 서버가 받은 변경은 여기서 지웁니다
+    // (늦은 쪽은 위의 '다른 작업을 따라가는 중' 줄에서 말없이 돌아가므로 여기가 아니면 지울 곳이 없습니다)
     const left = state.overlay.get(id);
-    if (!left || ((sentGen === undefined || (left.gen || 0) === sentGen) && !numberWaiting(id))) {
+    if (!left || ((sentGen === undefined || (left.gen || 0) === sentGen || (left.gen || 0) === sentGenOf(id))
+                  && !numberWaiting(id))) {
       state.overlay.delete(id);
     }
     clearError('analyze');
