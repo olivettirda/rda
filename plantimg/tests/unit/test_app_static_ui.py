@@ -654,10 +654,11 @@ def test_three_column_layout_and_narrow_fold(rules):
     # DESIGN 5장: 사이드바 240 px, 인스펙터 320 px. 창이 1100 px 보다 좁으면 인스펙터를 접습니다(1100 은 접지 않음).
     wide = [d for media, sel, d in rules if media == "" and sel == ".layout"]
     assert len(wide) == 1 and wide[0].get("grid-template-columns") == "240px minmax(0, 1fr) 320px"
-    # 좁은 창 규칙은 둘입니다: 인스펙터 접힘(1100 px 미만)과 도구 막대 줄임(760 px 미만, 검증 U-13). 넓은 쪽부터 봅니다.
+    # 좁은 창 규칙은 셋입니다: 인스펙터 접힘(1100 px 미만), 도구 막대 줄임(760 px 미만, 검증 U-13),
+    # 도구 막대 사이 좁힘(480 px 미만, 검증 V2-05). 넓은 쪽부터 봅니다.
     narrow_media = sorted({media for media, sel, d in rules if "max-width" in media},
                           key=lambda media: -float(re.search(r"max-width:\s*([\d.]+)px", media).group(1)))
-    assert len(narrow_media) == 2, narrow_media
+    assert len(narrow_media) == 3, narrow_media
     limit = float(re.search(r"max-width:\s*([\d.]+)px", narrow_media[0]).group(1))
     assert 1099 <= limit < 1100, "1100 px 에서는 접지 않고 1099 px 에서는 접습니다: %s" % narrow_media[0]
     slim_limit = float(re.search(r"max-width:\s*([\d.]+)px", narrow_media[1]).group(1))
@@ -673,6 +674,16 @@ def test_three_column_layout_and_narrow_fold(rules):
     assert narrow[".narrow-only"]["display"] == "inline-flex"
     plain = {sel: d for media, sel, d in rules if media == ""}
     assert plain[".narrow-only"]["display"] == "none"
+    # 480 px 미만: 글자는 그대로 두고 도구 막대의 사이만 4의 배수로 좁힙니다('설정 · 주의 N'이 붙어도 380 px 까지 넘치지 않게)
+    tiny_limit = float(re.search(r"max-width:\s*([\d.]+)px", narrow_media[2]).group(1))
+    assert 479 <= tiny_limit < 480, narrow_media[2]
+    tiny = {sel: d for media, sel, d in rules if media == narrow_media[2]}
+    # 축척 글 칸은 안쪽 여백·글 사이도 4 px 로 줄이고, 넘친 글은 칸 안에서 자릅니다(재확인 RC2-01: 380 px 에서 '축척'이
+    # 되돌리기 버튼 밑으로 들어가던 것)
+    assert tiny == {".toolbar": {"gap": "4px", "padding": "0 8px"}, ".toolbar-gap": {"width": "4px"},
+                    ".scale-chip": {"gap": "4px", "margin-left": "0", "padding": "0 4px", "overflow": "hidden"}}, tiny
+    assert plain[".toolbar"]["gap"] == "8px" and plain[".toolbar"]["padding"] == "0 16px"
+    assert plain[".toolbar-gap"]["width"] == "8px" and plain[".scale-chip"]["margin-left"] == "8px"
 
 
 def test_table_rules(rules):
@@ -1021,8 +1032,9 @@ def test_icon_set_matches_css(css_text):
     assert icon_files() == used, "쓰지 않는 아이콘 파일이나 없는 아이콘이 있습니다."
     assert len(used) >= 3
     assert sorted(os.listdir(ICONS_DIR)) == icon_files(), "icons 폴더에는 SVG 만 둡니다."
-    # 파일 목록의 상태 기호(계획 2.1): ✓ 분석함, ↻ 다시 분석 필요, X 읽지 못함
-    for name in ("check.svg", "refresh.svg", "close.svg", "undo.svg", "redo.svg"):
+    # 파일 목록의 상태 기호(계획 2.1): ✓ 분석함, ↻ 다시 분석 필요, 원 안 느낌표 읽지 못함(검증 V2-04 로 X 에서 바꿈).
+    # close.svg(X)는 [목록에서 빼기] 버튼에 씁니다.
+    for name in ("check.svg", "refresh.svg", "alert.svg", "close.svg", "undo.svg", "redo.svg"):
         assert name in used, name
 
 

@@ -64,6 +64,15 @@
     exportAfterAnalysis: '고친 값으로 먼저 다시 분석합니다. 끝나면 이어서 내보냅니다.',   // 숫자를 고친 직후의 내보내기(R1-02)
     exportChainMessage: '다시 분석하지 못해 내보내지 않았습니다.',                // 그 다시 분석이 실패함(R1-02)
     exportChainAdvice: '오류를 확인한 뒤 다시 내보내 주십시오.',
+    // 아래는 마무리 수정(R2·D·U)에서 더한 글입니다.
+    exportAfterRunning: '분석이 끝나면 이어서 내보냅니다.',                     // 분석이 도는 동안 누른 내보내기(R2-01)
+    noObjectsFound: '물체를 찾지 못했습니다.',                               // 0개 안내의 첫 문장(D-10)
+    lowerMinArea: '최소 면적을 낮춰 보십시오.',                              // 찾은 조각이 모두 최소 면적보다 작음(D-10)
+    lowerMinAreaOrValue: '최소 면적이나 임계값을 낮춰 보십시오.',               // 같은 경우, 수동 임계값(D-10)
+    removeFromList: '목록에서 빼기',                                       // 파일 목록의 X 버튼(U-09)
+    sourceKept: '원본 파일은 그대로입니다.',                                 // 목록에서 뺀 뒤의 알림(U-09)
+    reopenRestores: '다시 열면 분석과 뺀 물체가 돌아옵니다.',                   // 분석한 사진을 뺐을 때 덧붙임(U-09)
+    restored: '분석과 뺀 물체를 되살렸습니다.',                               // 뺐던 사진을 다시 열었을 때(U-09)
   };
   const RESTART_KEY = 'plantimg.restarted';   // 다시 뜬 프로그램에 붙어 화면을 새로 열 때 남기는 표시(sessionStorage)
 
@@ -81,7 +90,8 @@
   const STATUS_ICON = {
     analyzed: 'icon-check',
     stale: 'icon-refresh',
-    failed: 'icon-close',
+    // 읽지 못함은 원 안 느낌표입니다. 같은 줄의 [목록에서 빼기] 버튼이 X 라 상태 기호까지 X 이면 둘이 헷갈립니다(검증 V2-04).
+    failed: 'icon-alert',
   };
   // 개체별 표에 보이는 열(계획 2.1: 번호, 면적, 길이, 폭, 장폭비, 둘레, 원형도, 충실도, 주의).
   // 길이·폭·장폭비는 고른 정의의 열(columns[].group·role)입니다. 나머지 열은 '고른 물체' 칸에서 봅니다.
@@ -134,6 +144,7 @@
     restarted: false,       // 다시 뜬 프로그램에 붙어 새로 연 화면(목록이 비었다고 한 번 알립니다, 검증 U-11)
     manualDraft: null,      // 수동 임계값 칸에 미리 채운 값(아직 서버에 보내지 않음, 검증 U-04)
     exportAfter: null,      // {id, imageIds}: 그 사진의 다시 분석이 끝나면 이어서 내보냅니다(검증 R1-02)
+    unsentShown: '',        // 파일 목록을 마지막으로 그릴 때 '보내지 않은 설정'이 있던 사진 번호(검증 R2-02)
   };
 
   let viewer = null;
@@ -538,6 +549,16 @@
     }, TOAST_MS);
   }
 
+  /** 잠깐 알림을 바로 거둡니다. 지금 보이는 글이 texts 가운데 하나일 때만 거둡니다(다른 알림은 3초를 채웁니다). */
+  function hideToast(texts) {
+    const box = $('toast-box');
+    if (box.hidden || texts.indexOf(box.textContent) < 0) {
+      return;
+    }
+    clearTimeout(toastTimer);
+    box.hidden = true;
+  }
+
   /** 작업을 끝까지 따라갑니다(0.3초마다 물음). 돌려주는 값: 끝난 작업의 상태(done·error·superseded). */
   async function followJob(jobId, key) {
     const busyKey = 'job:' + jobId;
@@ -579,7 +600,10 @@
   // ---------------------------------------------------------------------------
 
   /** 오류를 '주의·알림' 칸에 빨강 글로 보입니다. 같은 source 의 앞 오류는 바꿉니다.
-      error: {message, advice, names, detail}(서버의 글 그대로), extra: {items: [글], actions: [{label, name, run}]} */
+      error: {message, advice, names, detail}(서버의 글 그대로),
+      extra: {items: [글], actions: [{label, name, run}], imageId: 그 오류가 딸린 사진 번호}.
+      imageId 를 적어 둔 오류는 그 사진을 목록에서 빼면 함께 지웁니다(검증 V2-02). 이름이 아니라 번호로 가르므로
+      다른 폴더의 같은 이름 사진의 오류는 남습니다. */
   function setError(source, error, extra) {
     clearError(source, true);
     state.errors.push({
@@ -589,6 +613,7 @@
       names: (error.names || []).slice(),
       items: (extra && extra.items) || [],
       actions: (extra && extra.actions) || [],
+      imageId: (extra && extra.imageId) || null,
     });
     renderNotices();
     openInspectorForNotice();
@@ -743,9 +768,11 @@
 
   function renderNotices() {
     const list = clear($('notice-list'));
+    let errors = 0;
     for (const item of state.errors) {
       if (item.source !== 'scale') {
         list.append(errorNode(item));
+        errors += 1;
       }
     }
     for (const w of currentWarnings()) {
@@ -757,6 +784,51 @@
       }
     }
     $('notice-section').hidden = list.childElementCount === 0;
+    renderNoticeCounter(errors, list.childElementCount - errors);
+  }
+
+  /** 도구 막대의 '주의 N'(검증 D-03). '주의·알림' 칸에 지금 보이는 항목 수를 글자로만 알립니다. 0이면 숨깁니다.
+      오류는 '오류 N'으로 따로 세어 앞에 적습니다(두 수를 더하면 그 칸의 항목 수입니다). 오류는 저절로 사라지지
+      않으므로, 오류만 보이게 하면 지난 오류 하나가 지금 사진의 주의를 가립니다. 그래서 함께 적습니다.
+      축척이 없다는 주의는 그 칸이 아니라 축척 칸과 도구 막대의 축척 글('주의 축척 없음 · px 단위')에 있으므로
+      여기에 세지 않습니다(같은 주의를 두 번 세지 않습니다).
+      창이 1100 px 보다 좁으면 이 글은 숨고(app.css), 같은 글이 [설정] 버튼에 '설정 · 주의 N'으로 붙습니다.
+      그 버튼에는 한 가지만 보입니다: 오류와 주의가 함께 있으면 '설정 · 오류 N'입니다(app.css 가 주의 쪽을 숨깁니다).
+      버튼이 길어지는 만큼 자리가 모자라면 레시피 이름이 먼저 줄어듭니다(app.css). */
+  function renderNoticeCounter(errors, cautions) {
+    const total = errors + cautions;
+    $('notice-error-count').textContent = String(errors);
+    $('notice-caution-count').textContent = String(cautions);
+    $('notice-counter-error').hidden = errors === 0;
+    $('notice-counter-caution').hidden = cautions === 0;
+    $('notice-counter-dot').hidden = errors === 0 || cautions === 0;
+    const counter = $('notice-counter');
+    if (total === 0) {
+      keepFocus(counter, ['scale-chip']);      // 초점을 가진 채 숨겨지면 옆의 축척 글로 돌려줍니다
+    }
+    counter.hidden = total === 0;
+    $('toggle-error-part').textContent = errors > 0 ? ' · 오류 ' + errors : '';
+    $('toggle-caution-part').textContent = cautions > 0 ? ' · 주의 ' + cautions : '';
+    $('toggle-error-part').hidden = errors === 0;
+    $('toggle-caution-part').hidden = cautions === 0;
+    $('inspector-toggle').classList.toggle('has-both', errors > 0 && cautions > 0);
+    document.body.classList.toggle('has-notices', total > 0);
+    document.body.dataset.notices = String(total);
+  }
+
+  /** '주의·알림' 칸으로 갑니다: 좁은 창이면 인스펙터를 열고, 그 칸이 보이게 굴린 뒤 초점을 옮깁니다(키보드로 눌러도
+      같습니다). 그 칸이 비어 숨겨져 있으면 아무것도 하지 않습니다. 넓은 창에서는 도구 막대의 '주의 N'이, 좁은 창에서는
+      [설정] 버튼('설정 · 주의 N')이 이 함수를 부릅니다. */
+  function showNotices() {
+    const section = $('notice-section');
+    if (section.hidden) {
+      return;
+    }
+    if (isNarrow()) {
+      setInspectorOpen(true);
+    }
+    section.scrollIntoView({block: 'start'});
+    section.focus({preventScroll: true});
   }
 
   // ---------------------------------------------------------------------------
@@ -811,8 +883,36 @@
     return state.images.find((img) => img.id === id) || null;
   }
 
+  /** 목록에 보일 상태. 서버 상태(img.status)는 그대로 두고 표시만 바꿉니다: 분석한 사진에 아직 보내지 않은 설정이
+      있으면 표의 '다시 분석 필요'와 같게 ↻ 로 보입니다(검증 R2-02). */
+  function shownStatus(img, unsentIds) {
+    return unsentIds.has(img.id) ? 'stale' : img.status;
+  }
+
+  /** 보내지 않은 설정이 남은 사진 번호를 이어 적은 글(목록을 다시 그려야 하는지 견줄 때 씁니다). */
+  function unsentKey() {
+    return unsentImages().map((img) => img.id).join(',');
+  }
+
+  /** Tab 으로 갈 [목록에서 빼기] 버튼은 하나만 둡니다: 목록에서 가리키는 사진, 없으면 지금 보는 사진, 그것도 없으면
+      첫 사진의 버튼입니다. 사진마다 Tab 자리가 생겨 표와 [내보내기]까지 가는 길이 길어지지 않게 합니다. */
+  function removeTabTarget() {
+    if (state.fileCursor && imageBrief(state.fileCursor)) {
+      return state.fileCursor;
+    }
+    if (state.currentId && imageBrief(state.currentId)) {
+      return state.currentId;
+    }
+    return state.images.length ? state.images[0].id : null;
+  }
+
   function renderFileList() {
-    const list = clear($('file-list'));
+    const list = $('file-list');
+    // 초점을 가진 [목록에서 빼기] 버튼은 목록을 다시 그리면 사라집니다. 같은 사진의 새 버튼으로 초점을 돌려줍니다.
+    const active = document.activeElement;
+    const focusedRemove = active && active.classList.contains('file-remove') && list.contains(active)
+      ? active.dataset.imageId : null;
+    clear(list);
     const groups = new Map();
     for (const img of state.images) {
       if (!groups.has(img.folder)) {
@@ -820,32 +920,45 @@
       }
       groups.get(img.folder).push(img);
     }
+    const unsentIds = new Set(unsentImages().map((img) => img.id));
+    state.unsentShown = Array.from(unsentIds).join(',');
+    const tabTarget = removeTabTarget();
     for (const [folder, images] of groups) {
       const group = el('div', {class: 'file-group', role: 'group', 'aria-label': baseName(folder)},
         el('div', {class: 'file-group-name', text: baseName(folder), title: folder}));
       for (const img of images) {
         const current = img.id === state.currentId;
+        const status = shownStatus(img, unsentIds);
         const words = [];
         if (current) {
           words.push('지금 보는 사진');
         }
-        if (STATUS_TEXT[img.status]) {
-          words.push(STATUS_TEXT[img.status]);
+        if (STATUS_TEXT[status]) {
+          words.push(STATUS_TEXT[status]);
         }
-        group.append(el('div', {
+        // data-status 는 서버 상태 그대로, data-shown-status 는 목록에 보이는 상태입니다(보내지 않은 설정이 있으면 stale).
+        const item = el('div', {
           class: 'file-item' + (img.id === state.fileCursor ? ' is-active' : ''),
           role: 'option',
           id: 'file-item-' + img.id,
           'aria-selected': current ? 'true' : 'false',
           title: words.length ? img.name + ' · ' + words.join(' · ') : img.name,
-          dataset: {imageId: img.id, status: img.status},
+          dataset: {imageId: img.id, status: img.status, shownStatus: status},
         },
         el('span', {class: 'file-dot', 'aria-hidden': 'true'}),
         el('span', {class: 'file-name', text: img.name}),
-        STATUS_ICON[img.status]
-          ? el('span', {class: 'file-mark icon ' + STATUS_ICON[img.status], 'aria-hidden': 'true'})
+        el('span', {class: 'file-gap', 'aria-hidden': 'true'}),
+        STATUS_ICON[status]
+          ? el('span', {class: 'file-mark icon ' + STATUS_ICON[status], 'aria-hidden': 'true'})
           : el('span', {class: 'file-mark', 'aria-hidden': 'true'}),
-        words.length ? el('span', {class: 'visually-hidden', text: words.join(', ')}) : null));
+        words.length ? el('span', {class: 'visually-hidden', text: words.join(', ')}) : null);
+        // [목록에서 빼기](검증 U-09)는 항목(role="option")의 옆에 둡니다. 항목 안에 두면 항목 이름에 버튼 이름이 섞여 읽힙니다.
+        const remove = el('button', {
+          type: 'button', class: 'file-remove', title: TEXT.removeFromList,
+          'aria-label': img.name + ' ' + TEXT.removeFromList, tabindex: img.id === tabTarget ? '0' : '-1',
+          dataset: {imageId: img.id},
+        }, el('span', {class: 'icon icon-close', 'aria-hidden': 'true'}));
+        group.append(el('div', {class: 'file-row', role: 'none'}, item, remove));
       }
       list.append(group);
     }
@@ -854,6 +967,12 @@
     } else {
       list.removeAttribute('aria-activedescendant');
     }
+    if (focusedRemove) {
+      const again = list.querySelector('.file-remove[data-image-id="' + focusedRemove + '"]');
+      if (again) {
+        again.focus();
+      }
+    }
   }
 
   function setFileCursor(id) {
@@ -861,6 +980,10 @@
     const list = $('file-list');
     for (const item of list.querySelectorAll('.file-item')) {
       item.classList.toggle('is-active', item.dataset.imageId === id);
+    }
+    const tabTarget = removeTabTarget();
+    for (const button of list.querySelectorAll('.file-remove')) {
+      button.tabIndex = button.dataset.imageId === tabTarget ? 0 : -1;
     }
     const node = id ? $('file-item-' + id) : null;
     if (node) {
@@ -872,6 +995,9 @@
   }
 
   function onFileListKey(e) {
+    if (e.target !== e.currentTarget) {
+      return;              // [목록에서 빼기] 버튼에서 누른 키는 그 버튼의 것입니다(Enter·Space 로 누름)
+    }
     const ids = state.images.map((img) => img.id);
     if (!ids.length) {
       return;
@@ -897,6 +1023,91 @@
     }
     e.preventDefault();
     setFileCursor(ids[next]);
+  }
+
+  /** [목록에서 빼기](검증 U-09): 사진을 목록에서만 뺍니다. 원본 파일은 건드리지 않습니다. 서버가 그 사진의 분석과
+      뺀 물체, 되돌리기 기록을 간직하므로 같은 경로를 다시 열면 돌아옵니다. 그래서 확인 창을 띄우지 않습니다(계획 4장).
+      그 사진을 읽거나 분석하는 중이면 서버가 받지 않고(409) 그 글을 보입니다. 지금 보는 사진을 빼면 다음 사진으로
+      옮기고, 남은 사진이 없으면 빈 화면이 됩니다. */
+  async function removeImage(id) {
+    const brief = imageBrief(id);
+    if (!brief || isBusy('remove') || exportLocked()) {
+      return;
+    }
+    clearError('remove');
+    if (id === state.currentId) {
+      cancelDebounce('settings');      // 기다리던 숫자 변경으로 다시 분석이 시작되어 빼기와 엇갈리지 않게 합니다
+    }
+    busyBegin('remove');
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/remove');
+    } catch (e) {
+      reportError('remove', e);
+    } finally {
+      busyEnd('remove');
+    }
+    if (!answer) {
+      return;
+    }
+    const wasCurrent = id === state.currentId;
+    // 화면이 그 사진에 대해 간직하던 것(보내지 않은 설정, 알림, [다시 읽기])을 지웁니다.
+    state.overlay.delete(id);
+    state.pendingScale.delete(id);
+    state.requestWarnings.delete(id);
+    state.notes = state.notes.filter((item) => item.imageId !== id);
+    dropRereadAction(id);
+    // 내보내지 못한 까닭으로 이 사진을 든 오류 글(축척이 섞임 등)은 이제 맞지 않으므로 지웁니다. 그 사진에 딸린
+    // 오류 글(읽지 못함, 분석·타일·편집 오류, 이어 내보내기를 그만둔 글)도 지웁니다. 읽기에 실패한 사진은 지금 보는
+    // 사진이 아니어서(currentId 가 비어 있음) 아래의 wasCurrent 갈래로는 지워지지 않습니다(검증 V2-02).
+    state.errors = state.errors.filter((item) => item.imageId !== id
+      && (item.source !== 'export' || item.names.indexOf(brief.name) < 0));
+    dropExportAfter(id, false);
+    if (state.tilesFailed === id) {
+      state.tilesFailed = null;
+    }
+    state.images = answer.images || state.images.filter((img) => img.id !== id);
+    if (state.fileCursor === id) {
+      state.fileCursor = answer.next_id && imageBrief(answer.next_id) ? answer.next_id : null;
+    }
+    if (!unsentImages().length) {
+      clearError('export-unsent', true);
+    }
+    if (wasCurrent) {
+      state.seq.load += 1;             // 이 사진을 읽던 일이 있었다면 그 답은 버립니다
+      leaveRuler();
+      state.currentId = null;
+      state.loadingId = null;
+      state.info = null;
+      state.version = 0;
+      state.history = null;
+      state.scaleError = null;
+      dropResult();
+      viewerCall('setImage', null);
+      clearError('load', true);
+      clearError('analyze', true);
+      clearError('tiles', true);
+    }
+    renderAll();
+    const hadAnalysis = brief.status === 'analyzed' || brief.status === 'stale';
+    const text = '사진 1장을 목록에서 뺐습니다. ' + TEXT.sourceKept + (hadAnalysis ? ' ' + TEXT.reopenRestores : '');
+    const moveOn = wasCurrent && answer.next_id && imageBrief(answer.next_id);
+    toast(text);
+    if (!moveOn) {
+      announce(text);
+    }
+    // 누른 버튼은 목록과 함께 사라졌습니다. 초점은 사진이 남았으면 목록으로, 없으면 경로 입력칸으로 옮깁니다.
+    if (!document.activeElement || document.activeElement === document.body) {
+      if (state.images.length) {
+        $('file-list').focus();
+      } else {
+        focusPathInput();
+      }
+    }
+    if (moveOn) {
+      await selectImage(answer.next_id);
+      announce(text);          // 다음 사진을 읽는 동안의 진행 글에 묻히지 않게, 다 읽은 뒤에 화면 낭독기에 알립니다
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -993,6 +1204,7 @@
     const focusScale = Boolean(options && options.fromKeyboard);
     if (answer.added && answer.added.length) {
       await selectImage(answer.added[0].id, {focusScale: focusScale});
+      tellRestored(answer.restored || []);
     } else {
       // 이미 열린 사진의 경로를 다시 넣었으면 그 사진으로 옮겨 가 파일을 새로 읽습니다(검증 U-02).
       // 연 뒤에 파일이 바뀌었으면 서버가 '새로 읽었습니다'를 알리고, 같으면 분석이 그대로 남습니다.
@@ -1013,6 +1225,20 @@
       focusPathInput();
     }
     return true;
+  }
+
+  /** 목록에서 뺐던 사진을 다시 열었을 때(검증 U-09): 서버가 되살린 분석과 뺀 물체가 그대로 있는 사진 수를 알립니다.
+      분석하지 않고도 결과가 보이는 까닭을 한 번 말해 줍니다. 먼저 고른 사진을 다 읽은 뒤에 부릅니다(읽는 동안의
+      진행 글에 묻히지 않게). 그사이 파일이 바뀐 사진은 서버가 새로 읽어 분석이 없으므로 세지 않습니다. 그때는
+      서버의 '새로 읽었습니다' 글이 보입니다. */
+  function tellRestored(ids) {
+    const back = ids.map(imageBrief).filter((img) => img && (img.status === 'analyzed' || img.status === 'stale'));
+    if (!back.length) {
+      return;
+    }
+    const text = '목록에서 뺐던 사진 ' + back.length + '장을 다시 열었습니다. ' + TEXT.restored;
+    toast(text);
+    announce(text);
   }
 
   /** 경로 입력칸의 줄 수에 맞춰 높이를 늘립니다(네 줄까지). */
@@ -1101,7 +1327,7 @@
       }
       state.loadingId = null;
       state.currentId = null;
-      reportError('load', e);
+      reportError('load', e, {imageId: id});
       renderAll();
       return;
     }
@@ -1111,7 +1337,7 @@
     state.loadingId = null;
     if (job.status === 'error') {
       state.currentId = null;
-      setError('load', job.error);
+      setError('load', job.error, {imageId: id});
       await refreshList();
       renderAll();
       return;
@@ -1165,7 +1391,7 @@
     try {
       info = await request('GET', '/api/images/' + encodeURIComponent(id));
     } catch (e) {
-      reportError('load', e);
+      reportError('load', e, {imageId: id});
       return;
     }
     if (seq !== state.seq.info || id !== state.currentId) {
@@ -1208,7 +1434,7 @@
         dropResult();
         return;
       }
-      reportError('analyze', e);
+      reportError('analyze', e, {imageId: id});
       return;
     }
     if (seq !== state.seq.result || id !== state.currentId) {
@@ -1851,6 +2077,9 @@
     if (!unsentImages().length) {
       clearError('export-unsent');
     }
+    if (unsentKey() !== state.unsentShown) {
+      renderFileList();       // 파일 목록의 ↻('다시 분석 필요')도 함께 맞춥니다(검증 R2-02)
+    }
     updateTableChrome();
     updateActions();
   }
@@ -1886,10 +2115,20 @@
     $('table-count').textContent = parts.join(' · ');
   }
 
-  /** 물체가 0개일 때의 글. 수동 임계값으로 분석했으면 방법이 아니라 값을 낮추라고 권합니다(검증 U-04). */
+  /** 물체가 0개일 때의 글. 수동 임계값으로 분석했으면 방법이 아니라 값을 낮추라고 권합니다(검증 U-04).
+      찾은 조각이 모두 최소 면적보다 작아 지워졌으면(counts.specks_removed) 그 수를 적고 최소 면적을 낮추라고
+      권합니다(검증 D-10). 수동 임계값이면 임계값이 높아 낟알이 조각난 것일 수도 있으므로 두 가지를 함께 권합니다.
+      프로그램이 뺀 물체(테두리에 닿음 등)가 있으면 0개인 까닭이 최소 면적만은 아니므로 앞의 글을 그대로 씁니다. */
   function noObjectsText() {
-    const settings = state.result && state.result.settings;
-    return settings && settings.method === 'manual' ? TEXT.noObjectsManual : TEXT.noObjects;
+    const result = state.result;
+    const manual = Boolean(result && result.settings && result.settings.method === 'manual');
+    const counts = (result && result.counts) || {};
+    const summary = (result && result.summary) || {};
+    if (counts.specks_removed > 0 && !(summary.auto_excluded > 0)) {
+      return TEXT.noObjectsFound + ' 최소 면적보다 작아 지운 조각이 ' + counts.specks_removed + '개 있습니다. '
+        + (manual ? TEXT.lowerMinAreaOrValue : TEXT.lowerMinArea);
+    }
+    return manual ? TEXT.noObjectsManual : TEXT.noObjects;
   }
 
   /** 표 자리의 글(계획 2.2), 흐리게 두기, 정의 고르기 */
@@ -2666,7 +2905,7 @@
           if (id === state.currentId && state.info && state.info.analyzed) {
             state.overlay.delete(id);       // 받아들여지지 않은 값은 화면에서도 되돌립니다
           }
-          reportError('analyze', e);
+          reportError('analyze', e, {imageId: id});
           dropExportAfter(id, !(e instanceof NetworkError));
           if (e instanceof ApiError && e.code === 'version_conflict') {
             await refreshCurrent();
@@ -2686,15 +2925,18 @@
     renderAll();
   }
 
-  /** 그 사진의 다시 분석 뒤에 이어서 하려던 내보내기를 그만둡니다(검증 R1-02). failed 이면 내보내지 않았다고
+  /** 그 사진의 분석 뒤에 이어서 하려던 내보내기를 그만둡니다(검증 R1-02·R2-01). failed 이면 내보내지 않았다고
       알립니다(분석의 오류 글은 따로 보입니다). */
   function dropExportAfter(id, failed) {
     if (!state.exportAfter || state.exportAfter.id !== id) {
       return;
     }
     state.exportAfter = null;
+    // '…끝나면 이어서 내보냅니다.'라던 잠깐 알림이 아직 보이면 바로 거둡니다. 내보내지 않는다는 글과 반대되는 글이
+    // 함께 보이지 않게 합니다(검증 R2-03). 다른 알림은 건드리지 않습니다.
+    hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning]);
     if (failed) {
-      setError('export-chain', {message: TEXT.exportChainMessage, advice: TEXT.exportChainAdvice});
+      setError('export-chain', {message: TEXT.exportChainMessage, advice: TEXT.exportChainAdvice}, {imageId: id});
     }
   }
 
@@ -2710,7 +2952,7 @@
       if (state.analysisJobs.get(id) === jobId) {
         state.analysisJobs.delete(id);
         state.pendingScale.delete(id);
-        reportError('analyze', e);
+        reportError('analyze', e, {imageId: id});
         dropExportAfter(id, true);
         renderAll();
       }
@@ -2734,7 +2976,7 @@
       if (brief && brief.status !== 'new' && brief.status !== 'ready') {
         state.overlay.delete(id);
       }
-      setError('analyze', job.error || {}, {actions: rereadActions(job.error || {})});
+      setError('analyze', job.error || {}, {actions: rereadActions(job.error || {}), imageId: id});
       dropExportAfter(id, true);
       await refreshList();
       if (id === state.currentId) {
@@ -2903,7 +3145,7 @@
       if (e instanceof ApiError && e.code === 'version_conflict') {
         await adoptConflict(e);
       }
-      reportError('edit', e);
+      reportError('edit', e, {imageId: id});
       return null;
     } finally {
       busyEnd('edit');
@@ -3078,7 +3320,16 @@
 
   /** POST /api/export 를 보내고 끝까지 따라갑니다. imageIds 를 주면 그 사진만 내보냅니다. */
   async function startExport(imageIds) {
-    if (isBusy('export') || analysisRunning() || isBusy('analyze-request')) {
+    if (isBusy('export')) {
+      return;
+    }
+    if (analysisRunning() || isBusy('analyze-request')) {
+      // 지금 보는 사진의 분석이 돌고 있습니다. 누른 것을 말없이 버리지 않고, 분석이 끝나면 이어서 내보냅니다
+      // (검증 R2-01). 처음 하는 분석일 수도 있으므로 '고친 값으로'라고 하지 않고 일어날 일만 한 문장으로 알립니다.
+      // 분석이 실패하면 dropExportAfter 가 내보내지 않았다고 알립니다. 여러 번 눌러도 내보내기는 한 번입니다.
+      state.exportAfter = {id: state.currentId, imageIds: imageIds || null};
+      toast(TEXT.exportAfterRunning);
+      announce(TEXT.exportAfterRunning);
       return;
     }
     if (timers.has('settings')) {
@@ -3225,8 +3476,9 @@
       }
       const brief = imageBrief(id);
       const name = brief ? brief.name : '';
-      reportError('tiles', e, {actions: [{label: TEXT.reread, name: name, aria: (name ? name + ' ' : '') + TEXT.reread,
-                                         run: () => selectImage(id)}]});
+      reportError('tiles', e, {imageId: id,
+                               actions: [{label: TEXT.reread, name: name, aria: (name ? name + ' ' : '') + TEXT.reread,
+                                          run: () => selectImage(id)}]});
       return;
     }
     // 이제는 받을 수 있습니다(잠깐의 장애였습니다). 표시를 지우고 사진을 다시 그립니다.
@@ -3400,8 +3652,10 @@
     if (ctrl && !e.shiftKey && !e.altKey && (key === 's' || e.code === 'KeyS')) {
       // Ctrl+S: 내보내기(검증 U-12). 표에서 [내보내기]까지 Tab 을 여러 번 누르지 않아도 됩니다. 글자 입력칸에서도
       // 받습니다(브라우저의 '쪽 저장' 창이 뜨지 않게 합니다).
+      // 지금 사진을 분석하는 동안에는 [내보내기] 버튼이 잠겨 있지만 Ctrl+S 는 받습니다. startExport 가 분석이 끝난
+      // 뒤로 내보내기를 미루고 그렇게 알립니다(검증 R2-01).
       e.preventDefault();
-      if (!$('export-button').disabled) {
+      if (!$('export-button').disabled || (!isBusy('export') && (analysisRunning() || isBusy('analyze-request')))) {
         startExport();
       }
       return;
@@ -3459,6 +3713,11 @@
 
     // 사진 목록
     on('file-list', 'click', (e) => {
+      const remove = e.target.closest('.file-remove');
+      if (remove) {
+        removeImage(remove.dataset.imageId);
+        return;
+      }
       const item = e.target.closest('.file-item');
       if (item) {
         selectImage(item.dataset.imageId);
@@ -3479,7 +3738,16 @@
     on('export-button', 'click', () => startExport());
     on('undo-button', 'click', undo);
     on('redo-button', 'click', redo);
-    on('inspector-toggle', 'click', () => setInspectorOpen(!document.body.classList.contains('inspector-open')));
+    on('inspector-toggle', 'click', () => {
+      const open = !document.body.classList.contains('inspector-open');
+      if (open && !$('notice-section').hidden) {
+        // '설정 · 주의 N'으로 알린 것이 바로 보이게 그 칸에서 엽니다(검증 D-03). 인스펙터를 여는 일은 showNotices 가 합니다.
+        showNotices();
+      } else {
+        setInspectorOpen(open);
+      }
+    });
+    on('notice-counter', 'click', showNotices);
     on('scale-chip', 'click', () => {
       setInspectorOpen(isNarrow());
       $('scale-section').scrollIntoView({block: 'start'});
@@ -3613,6 +3881,7 @@
         busy: Array.from(state.busy),
         offline: state.offline,
         hasViewer: Boolean(viewer),
+        exportAfter: Boolean(state.exportAfter),     // 분석이 끝나면 이어서 내보내기로 해 두었는지(검증 R2-01)
       };
     },
     /** viewer.js 가 만든 사진 보기(없으면 null). 시험에서 좌표를 물을 때 씁니다. */
