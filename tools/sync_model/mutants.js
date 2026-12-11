@@ -100,7 +100,9 @@ const TWO = [
     edits: ONE.find((m) => m.name === 'dropOnHeld').edits },
   { name: 'm3-noHint-ok', expect: [], scenario: 'm3-noHint-ok', ok: true, why: '답의 판 번호를 쓰지 않음(409 뒤 다시 보내기로 풀려 끝 상태는 같음)',
     edits: [{ find: '    return Math.max(im.snap.version, im.hint || 0);', replace: '    return im.snap.version;' }] },
-  { name: 'm4-doneClearsAll', expect: ['I5x'], slow: true, scenario: 'm4-doneClearsAll', why: '끝남이 오류 글을 늘 지움',
+  // m4: 화면 둘 탐색기에는 '오류 글이 사용자 동작 없이 지워짐'(I5k) 검사가 없어 잡히지 않습니다(설계 모형도 PLAN 18.7 에서 어김 0).
+  // 같은 글자 바꿈은 화면 하나 변종 doneClearsAll 이 k3 에서 I2 로 잡습니다(늘 도는 시험). miss: 잡히지 않는 것이 알려진 변종
+  { name: 'm4-doneClearsAll', expect: [], miss: true, slow: true, scenario: 'm4-doneClearsAll', why: '끝남이 오류 글을 늘 지움',
     edits: ONE.find((m) => m.name === 'doneClearsAll').edits },
   { name: 'm5-noReload', expect: ['I3L'], scenario: 'm5-noReload', why: '읽혀 있지 않은 줄 알아도 다시 읽지 않음',
     edits: ONE.find((m) => m.name === 'noReload').edits },

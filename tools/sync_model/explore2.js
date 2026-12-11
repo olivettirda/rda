@@ -38,7 +38,7 @@ function initial(sc) {
     a.analyzed = false; a.aScale = null; a.aid = null; a.aidSerial = 1;
   }
   const W = { S: S, C: {}, net: [], B: clone(sc.budget), G: { tok: 0, latest: {}, gone: {}, over: {}, undone: {}, errShown: {}, clicks: {}, outs: {},
-    saw: {}, fails: [], gen: {}, netLost: {}, viewRev: {}, errText: {}, doneNoted: {} } };
+    saw: {}, fails: [], gen: {}, netLost: {}, viewRev: {}, errText: {}, doneNoted: {}, watch: {}, errView: {} } };
   for (const who of sc.clients) {
     W.C[who] = Client.create(who);
     W.G.saw[who] = {}; W.G.gen[who] = 0; W.G.viewRev[who] = { A: 0, B: 0 }; W.G.errText[who] = { A: null, B: null };
@@ -46,7 +46,14 @@ function initial(sc) {
     W.G.clicks[who] = 0; W.G.outs[who] = 0;
     // 처음: 사진 A 를 골라 읽고 사진 상태를 받은 뒤
     const q = [];
-    const push = (cs) => { for (const c of cs) { if (c.c === 'http') { q.push(c); } else if (c.c === 'view') { W.G.viewRev[who][c.id] = c.snap.sync.rev; } } };
+    const push = (cs) => {
+      for (const c of cs) {
+        if (c.c === 'http') { q.push(c); } else if (c.c === 'view') {
+          W.G.viewRev[who][c.id] = c.snap.sync.rev;
+          if (c.id === W.C[who].current && !W.G.watch[who]) { W.G.watch[who] = { id: c.id, rev: c.snap.sync.rev }; }
+        }
+      }
+    };
     push(Client.step(W.C[who], { t: 'select', id: 'A', draft: DRAFT, list: listOf(S) }));
     let guard = 0;
     while (q.length && guard < 20) {
@@ -143,6 +150,8 @@ function ovTokens(C, id) { const im = C.images[id]; return im ? Object.keys(im.o
 function clientStep(W, who, ev, viol, userRemoved) {
   const C = W.C[who];
   const before = { A: ovTokens(C, 'A'), B: ovTokens(C, 'B') };
+  // 이 걸음 앞에 사용자가 보고 있던 사진(고른 뒤 그 사진 상태가 한 번 보인 때부터 다른 사진을 고르거나 뺄 때까지)과 그때의 rev
+  const watch0 = W.G.watch[who] || null;
   const cmds = Client.step(C, Object.assign({ list: listOf(W.S) }, ev));
   const errFor = {};
   for (const cmd of cmds) {
@@ -156,6 +165,7 @@ function clientStep(W, who, ev, viol, userRemoved) {
     else if (cmd.c === 'view') {
       if (cmd.snap.sync.rev < W.G.viewRev[who][cmd.id]) { viol('I3v 옛 사진 상태가 화면에 다시 보임(' + who + ')'); }
       W.G.viewRev[who][cmd.id] = cmd.snap.sync.rev;
+      if (cmd.id === C.current && !(W.G.watch[who] && W.G.watch[who].id === cmd.id)) { W.G.watch[who] = { id: cmd.id, rev: cmd.snap.sync.rev }; }
     }
     else if (cmd.c === 'note' && cmd.what === 'done') {
       const k = who + ':' + cmd.job;
@@ -169,7 +179,12 @@ function clientStep(W, who, ev, viol, userRemoved) {
       if (cmd.source === 'analyze-request' && cmd.status !== 0) { W.G.errText[who][cmd.id] = 'request'; }
       if (cmd.id) { errFor[cmd.id] = true; }
       // again: 위 글이 지워져 밑에 남아 있던 같은 글을 다시 띄움(새 글이 아니므로 I5w 의 두 번 셈에 넣지 않음)
-      if (cmd.source === 'analyze' && cmd.job && !cmd.again) { W.G.errShown[who + ':' + cmd.job] = (W.G.errShown[who + ':' + cmd.job] || 0) + 1; }
+      if (cmd.source === 'analyze' && cmd.job && !cmd.again) {
+        W.G.errShown[who + ':' + cmd.job] = (W.G.errShown[who + ':' + cmd.job] || 0) + 1;
+        // D7: 그 작업이 오류로 끝나기 전부터 사용자가 이 사진을 줄곧 보고 있었으면, 화면이 그 작업의 기다림을 못 봤어도 알려도 됨(I5x 아님)
+        const f = W.G.fails.find((x) => x.job === cmd.job);
+        if (f && watch0 && watch0.id === f.image && f.rev > watch0.rev) { W.G.errView[who + ':' + cmd.job] = true; }
+      }
       if (cmd.source === 'export-unsent') { W.G.outs[who] += 1; }
     } else if (cmd.c === 'export') {
       W.G.outs[who] += 1;
@@ -197,6 +212,7 @@ function clientStep(W, who, ev, viol, userRemoved) {
     // I5c: 화면의 오류 글 자리(명령으로 띄우고 지운 것)와 규칙이 아는 오류 글이 같아야 합니다
     if (Boolean(W.G.errText[who][id]) !== Client.hasError(C, id)) { viol('I5c 화면의 오류 글과 규칙이 아는 오류 글이 다름(' + who + ')'); }
   }
+  if (W.G.watch[who] && W.G.watch[who].id !== C.current) { delete W.G.watch[who]; }
   canonAsks(W);
   return cmds;
 }
@@ -265,7 +281,7 @@ function checkQuiet(W, id, sc, viol) {
       const n = W.G.errShown[who + ':' + f.job] || 0;
       const expected = f.by.indexOf(C.me) >= 0 || Boolean(W.G.saw[who][id + ':' + f.since]);
       if (expected && n === 0) { viol('I5 내 요청이 실렸거나 내 화면이 지켜보던 작업이 오류로 끝났는데 오류 글이 보이지 않음(' + who + ')'); }
-      if (!expected && n > 0) { viol('I5x 내 요청도 없고 본 적도 없는 작업의 오류 글이 보임(' + who + ')'); }
+      if (!expected && n > 0 && !W.G.errView[who + ':' + f.job]) { viol('I5x 내 요청도 없고 본 적도 없는 작업의 오류 글이 보임(' + who + ')'); }
       if (n > 1) { viol('I5w 같은 작업의 오류 글을 두 번 씀(' + who + ')'); }
     }
     if (C.exportAfter && C.exportAfter.id === id) { viol('I6 조용한데 이어서 내보내기가 남음(' + who + ')'); }
@@ -343,6 +359,8 @@ function events(W, sc) {
         X.G.viewRev[who] = { A: 0, B: 0 }; X.G.errText[who] = { A: null, B: null };
         for (const k of Object.keys(X.G.doneNoted)) { if (k.split(':')[0] === who) { delete X.G.doneNoted[k]; } }
         for (const k of Object.keys(X.G.errShown)) { if (k.split(':')[0] === who) { delete X.G.errShown[k]; } }
+        for (const k of Object.keys(X.G.errView)) { if (k.split(':')[0] === who) { delete X.G.errView[k]; } }
+        delete X.G.watch[who];
         clientStep(X, who, { t: 'select', id: X.S.images.A.removed ? 'B' : 'A', resume: true }, viol);
         return true; } });
     }
@@ -395,7 +413,8 @@ function events(W, sc) {
         X.B.err -= 1;
         const pend = X.S.images[X.S.jobs[X.S.queue[0]].image].pending;
         const done = Server.finishJob(X.S, 'error');
-        X.G.fails.push({ job: done.id, image: done.image, since: pend.since, by: pend.by.slice() });
+        const sf = (X.S.images[done.image].fails || []).find((x) => x.job_id === done.id);
+        X.G.fails.push({ job: done.id, image: done.image, since: pend.since, by: pend.by.slice(), rev: sf ? sf.rev : X.S.images[done.image].rev });
         return true; } });
     }
   }
@@ -508,7 +527,8 @@ const SC = {
   'z11-2w-steal': { clients: ['w1', 'w2'], tick: true, loaded: true, budget: { err: 1, w1: { acts: 2, toggle: 1, number: 1 }, w2: { acts: 2, switch: 2 } } },
   'z12-2w-steal-both': { clients: ['w1', 'w2'], tick: true, loaded: true, budget: { w1: { acts: 2, toggle: 1, switch: 1 }, w2: { acts: 2, toggle: 1, switch: 1 } } },
   // 변종용 한도(mutants.js TWO 가 글자를 바꾼 규칙 사본으로 돌림. m3 은 바꿔도 어김 0 이어야 하는 '괜찮은 변종')
-  'm1-noRelevance': { clients: ['w1', 'w2'], startAnalyzed: false, tick: true, budget: { err: 1, w1: { acts: 2, toggle: 1, analyze: 1 }, w2: { acts: 1, analyze: 1 } } },
+  // m1: w2 가 다른 사진으로 옮길 수 있음(D7: 줄곧 보고 있는 사진의 남의 작업 오류는 알려도 되므로, 보지 않는 창이 있어야 I5x 가 변종을 잡음)
+  'm1-noRelevance': { clients: ['w1', 'w2'], startAnalyzed: false, tick: true, budget: { err: 1, w1: { acts: 2, toggle: 1, analyze: 1 }, w2: { acts: 2, analyze: 1, switch: 1 } } },
   'm2-dropOnHeld': { clients: ['w1'], tick: true, budget: { err: 2, w1: { acts: 3, toggle: 2, number: 1 } } },
   'm3-noHint-ok': { clients: ['w1'], tick: true, budget: { w1: { acts: 3, toggle: 1, undo: 1, redo: 1, number: 1 } } },
   'm4-doneClearsAll': { clients: ['w1', 'w2'], tick: true, budget: { err: 1, w1: { acts: 1, toggle: 1 }, w2: { acts: 1, toggle: 1 } } },

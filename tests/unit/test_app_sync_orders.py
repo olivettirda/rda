@@ -13,13 +13,15 @@ tools/sync_model/ 의 탐색기(explore.js 화면 하나, explore2.js 화면 둘
 - 이름 붙은 순서(늘 돎): replay.js 의 15개는 새 규칙에서 어김 0, 옛 규칙 모형에서는 PLAN 16장의 표대로 어김. D 항목 13개는 새 규칙에서
   어김 0. 걸음 도구(probes/) 넷의 결과가 새 규칙·1판 규칙에서 표와 같다.
 - 깊은 묶음(PLANTIMG_SYNC_DEEP=1 일 때만): 빠른 묶음에 없는 화면 하나 시나리오 전부(240초), 화면 둘 x·y·z(110초), 화면 둘 변종
-  m1~m5(110초). 한도에서 멈춘 것도 통과로 치되 이름과 상태 수를 경고로 알립니다.
+  m1~m5(110초). 시나리오마다 상태 150만 한도. 한도에서 멈춘 것도 통과로 치되 이름과 상태 수를 경고로 알립니다.
+  PLANTIMG_SYNC_DEEP_LOG=파일 을 주면 시나리오마다의 결과를 JSON 줄로 씁니다.
 
 상태 수 하한은 이 파일을 쓸 때 시나리오마다 혼자 끝까지 돌려 잰 수의 90 % 입니다(끝까지 돈 탐색의 상태 수는 정해진 값이므로,
 검사·사건이 헐거워져 탐색이 줄면 실패하게).
 node 가 없으면 건너뜁니다. 환경 변수 PLANTIMG_REQUIRE_BROWSER=1 을 주면 건너뛰지 않고 실패합니다.
 """
 
+import concurrent.futures
 import json
 import os
 import re
@@ -47,6 +49,8 @@ MUTANT_LIMIT_S = 120.0
 MUTANT_S = 20
 DEEP_ONE_S = 240
 DEEP_TWO_S = 110
+# 깊은 묶음의 상태 수 한도. 상태 하나가 펼치기 전까지 4KB 남짓을 차지해(45초에 33만 상태·1.35GB) node 둘을 함께 띄워도 메모리가 남게
+DEEP_MAX_STATES = 1500000
 
 # 처음 잰 상태 수(혼자 끝까지 돌림)의 90 %. 괄호 안이 잰 수
 QUICK_MIN = {
@@ -139,36 +143,30 @@ def _node(args, timeout, env=None):
     return res.stdout
 
 
-def _shards(items, weights, n):
-    """무거운 것부터 가장 가벼운 묶음에 넣어 n 묶음으로 나눔"""
-    bins = [[0, []] for _ in range(n)]
-    for item in sorted(items, key=lambda it: -weights.get(it, 1)):
-        b = min(bins, key=lambda x: x[0])
-        b[0] += weights.get(item, 1)
-        b[1].append(item)
-    return [b[1] for b in bins if b[1]]
-
-
-def _run_suite(names, jobs, limit_s, weights):
-    """suite.js 를 jobs 개 함께 띄워 names 를 나눠 돌림. 돌려주는 값: (시나리오 이름 → 한 줄, 걸린 초)"""
+def _run_suite(names, jobs, limit_s, weights, extra=()):
+    """시나리오마다 suite.js 를 새 node 로 띄워(끝나면 메모리를 돌려받게) 많아야 jobs 개를 함께 돌림. 무거운 것부터 띄웁니다.
+    돌려주는 값: (시나리오 이름 → 한 줄, 걸린 초)"""
     t0 = time.monotonic()
-    procs = []
-    for shard in _shards(names, weights, jobs):
-        procs.append(subprocess.Popen([NODE, "suite.js", ",".join(shard)], cwd=TOOLS, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, text=True, encoding="utf-8"))
+
+    def one(item):
+        left = max(30.0, limit_s + 60.0 - (time.monotonic() - t0))
+        try:
+            res = subprocess.run([NODE, "suite.js", item] + list(extra), cwd=TOOLS, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=left)
+        except subprocess.TimeoutExpired:
+            return item, None, "시간 안에 끝나지 않음"
+        if res.returncode != 0:
+            return item, None, "실패(%s): %s" % (res.returncode, res.stderr[-2000:])
+        return item, _lines(res.stdout), ""
+
     out = {}
     errors = []
-    for p in procs:
-        try:
-            so, se = p.communicate(timeout=max(30.0, limit_s + 60.0 - (time.monotonic() - t0)))
-        except subprocess.TimeoutExpired:
-            p.kill()
-            so, se = p.communicate()
-            errors.append("시간 안에 끝나지 않음: " + se[-500:])
-        if p.returncode not in (0, None):
-            errors.append("실패(%s): %s" % (p.returncode, se[-2000:]))
-        for r in _lines(so):
-            out[("two:" if r["two"] else "") + r["name"]] = r
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for item, rows, err in pool.map(one, sorted(names, key=lambda it: -weights.get(it, 1))):
+            if err:
+                errors.append("%s: %s" % (item, err))
+            for r in rows or []:
+                out[("two:" if r["two"] else "") + r["name"]] = r
     assert not errors, "\n".join(errors)
     return out, time.monotonic() - t0
 
@@ -382,7 +380,8 @@ def test_깊은_묶음():
     weights = {it: (DEEP_ONE_S if not it.startswith("two:") else DEEP_TWO_S) for it in items}
     jobs = _jobs(2)
     total_s = sum(weights.values()) / jobs + 600
-    got, took = _run_suite(items, jobs, total_s, weights)
+    got, took = _run_suite(items, jobs, total_s, weights, ("--max", str(DEEP_MAX_STATES)))
+    log = os.environ.get("PLANTIMG_SYNC_DEEP_LOG")
     bad = []
     capped = []
     for it in items:
@@ -395,14 +394,18 @@ def test_깊은_묶음():
             bad.append("%s: 어김 %s" % (key, r["violations"]))
         if not r["finished"]:
             capped.append("%s(상태 %d, %d초)" % (key, r["states"], r["secs"]))
-    # 화면 둘 변종 m1~m5: m3 은 바꿔도 어김 0, 나머지는 어김 ≥ 1
+    # 화면 둘 변종 m1~m5: m3 은 바꿔도 어김 0, 나머지는 어김 ≥ 1. m4 는 화면 둘 탐색기로 잡히지 않는 것이 알려진 변종(miss. 설계 모형도
+    # PLAN 18.7 에서 어김 0)이라 알리기만 합니다. 같은 글자 바꿈은 화면 하나 변종 doneClearsAll 이 늘 도는 시험에서 잡습니다.
     mut = _lines(_node(["mutants.js", ",".join(TWO_MUTANTS), "--secs", str(DEEP_TWO_S), "--json"], DEEP_TWO_S * len(TWO_MUTANTS) + 300))
-    probe = "const M = require('./mutants.js'); console.log(JSON.stringify(M.TWO.map((m) => ({ name: m.name, ok: Boolean(m.ok), expect: m.expect }))))"
+    probe = ("const M = require('./mutants.js'); console.log(JSON.stringify(M.TWO.map((m) => ({ name: m.name, ok: Boolean(m.ok),"
+             " miss: Boolean(m.miss), expect: m.expect }))))")
     meta = {m["name"]: m for m in json.loads(_node(["-e", probe], 60))}
     for r in mut:
         m = meta[r["mutant"]]
         total = sum(r["violations"].values())
-        if m["ok"]:
+        if m["miss"]:
+            capped.append("%s(잡히지 않는 것이 알려진 변종: 어김 %d, 상태 %d)" % (m["name"], total, r["states"]))
+        elif m["ok"]:
             if total:
                 bad.append("%s: 괜찮은 변종인데 어김 %s" % (m["name"], r["violations"]))
             if r["stopped"]:
@@ -411,6 +414,10 @@ def test_깊은_묶음():
             bad.append("%s: 어김 0" % m["name"])
         elif not set(r["codes"]) <= set(m["expect"]):
             bad.append("%s: 걸린 검사 %s 가 적어 둔 것 %s 밖임" % (m["name"], r["codes"], m["expect"]))
+    if log:
+        with open(log, "w", encoding="utf-8") as f:
+            for r in list(got.values()) + mut:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
     print("깊은 묶음: 시나리오 %d개, %.0f초, 한도에서 멈춤 %d개" % (len(items), took, len(capped)))
     for c in capped:
         print("  한도에서 멈춤: " + c)
