@@ -667,3 +667,57 @@ def test_D5_열기_번호를_싣지_않았거나_꼴이_맞지_않으면_지금�
         rig.scale(pid, opened=bad, method="dpi", dpi=300 + i)
         rig.finish()
         assert rig.info(pid)["scale"]["dpi"] == 300 + i
+
+
+# ---------------------------------------------------------------------------
+# 단계 8 의 전체 확인에서 찾은 흔들림: 작업 번호를 적기 전에 일꾼이 분석 작업을 집는 차례
+# ---------------------------------------------------------------------------
+class EagerQueue(JobQueue):
+    """진짜 JobQueue 그대로이고, submit 이 돌려주기 전에 일꾼이 작업을 집게 합니다(그 작업이 끝나거나 EAGER_S 초가 지날
+    때까지 submit 이 기다림). 작업을 넣은 스레드가 돌려받은 작업 번호를 적기 전에 일꾼이 작업을 시작하는 차례입니다."""
+
+    EAGER_S = 0.5
+
+    def submit(self, kind, work, image_id=None, steps=3):
+        left = threading.Event()
+
+        def eager(report):
+            try:
+                return work(report)
+            finally:
+                left.set()
+
+        job_id = super().submit(kind, eager, image_id=image_id, steps=steps)
+        left.wait(self.EAGER_S)
+        return job_id
+
+
+def test_작업_번호를_적기_전에_일꾼이_분석을_집어도_분석은_끝나고_pending_이_남지_않는다(tmp_path):
+    """전체 확인(3.13 문서 시험 19파일)에서 test_app_finish_fixes 의 U09 가 한 번 분석 작업 'error' 로 깨졌습니다(다시 돌린
+    69번은 통과). 일꾼이 작업 번호(holder['id'])를 적기 전에 작업을 집으면 'internal'(KeyError: 'id')로 끝나고 pending 이
+    그 작업 번호를 쥔 채 남았습니다(p16 의 probe 로 같은 꼴을 확인). 이 차례를 EagerQueue 로 늘 만들어 봅니다.
+    기대값의 출처: 같은 차례가 아닐 때의 동작(작업이 done, pending 이 비고 fails 가 없음)."""
+    folder = os.path.join(str(tmp_path), "사진 (합성)")
+    os.makedirs(folder)
+    path = os.path.join(folder, "가.png")
+    make_scene(path, 1)
+    q = EagerQueue()
+    sess = S.Session(results_dir=os.path.join(str(tmp_path), "결과"), jobs=q,
+                     app_info={"program": "plantimg", "version": "시험"}, memory_probe=lambda: None)
+    try:
+        pid = sess.open_paths(paths=[path])["added"][0]["id"]
+        assert q.wait(sess.request_load(pid)["job_id"], timeout=WAIT_S)["status"] == "done"
+        for body in ({}, {"client": "w1", "seq": 1}):
+            body["base_version"] = sess.info(pid)["version"]
+            out = sess.request_analysis(pid, body)
+            view = q.wait(out["job_id"], timeout=WAIT_S)
+            assert view["status"] == "done", view
+            info = sess.info(pid)
+            assert info["sync"]["pending"] is None and info["sync"]["fails"] == [], info["sync"]
+            assert info["sync"]["done"]["job_id"] == out["job_id"]
+        out = sess.set_scale(pid, {"base_version": sess.info(pid)["version"], "method": "dpi", "dpi": 300})
+        view = q.wait(out["job_id"], timeout=WAIT_S)                   # 축척 작업도 같은 길(_submit_analysis)
+        assert view["status"] == "done", view
+        assert sess.info(pid)["sync"]["pending"] is None and sess.info(pid)["scale"]["dpi"] == 300
+    finally:
+        sess.close()

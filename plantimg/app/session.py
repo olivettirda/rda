@@ -1415,8 +1415,11 @@ class Session:
         (없으면 sync.applied)의 사본, 'since' = 앞 것의 since(없으면 이번에 매겨진 rev: 이 사진이 바빠지기 시작한 때),
         'by' = 앞 것의 by + client(이 요청을 넣은 화면), 'warnings' = 이 요청을 받을 때의 메모리 주의(_memory_warnings)."""
         prev = img.pending
+        # 작업 번호는 submit 이 돌려준 뒤에야 압니다. 일꾼이 그 전에 작업을 집을 수 있으므로 번호는 holder 에 두고
+        # _analysis_work 가 잠금을 쥔 뒤에 읽습니다(이 함수는 잠금 안에서 불리므로 그때는 늘 적혀 있음. 단계 8 에서 찾은
+        # 드문 KeyError: 'id' 'internal' 오류와 남는 pending 을 막음)
         holder = {}
-        job_id = self.jobs.submit("analyze", lambda report: self._analysis_work(img.id, holder["id"], report),
+        job_id = self.jobs.submit("analyze", lambda report: self._analysis_work(img.id, holder, report),
                                   image_id=img.id, steps=3)
         holder["id"] = job_id
         by = list(prev["by"]) if prev is not None else []
@@ -1446,8 +1449,10 @@ class Session:
             return self._cache["labels"]
         return unpack_labels(img.archives[aid]["packed"])
 
-    def _analysis_work(self, image_id, job_id, report):
+    def _analysis_work(self, image_id, holder, report):
+        """분석 작업의 몸통(일꾼 스레드). holder['id'] 는 _submit_analysis 가 잠금 안에서 적으므로 잠금을 쥔 뒤에 읽습니다."""
         with self.lock:
+            job_id = holder["id"]
             img = self._img_job(image_id)
             self._still_mine(img, job_id)
         try:
