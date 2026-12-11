@@ -1,0 +1,447 @@
+'use strict';
+/* 서버 규칙의 모형(순수 함수). plantimg/app/session.py 와 jobs.py 의 규칙 가운데 순서 판정에 드는 것만 옮겼습니다.
+   엔진·픽셀·뺀 물체 번호처럼 순서와 무관한 것은 뺐습니다(되돌리기 기록의 100단계·보관본 10개 한도는 넣었습니다).
+   옮긴 곳은 함수마다 session.py 의 함수 이름으로 적었습니다. 설계 단계의 서버 모형에서 옮겼습니다(docs/PHASE4_PLAN.md 24장).
+   이 모형이 진짜 Session 과 같은지는 차등 시험이 봅니다: tools/sync_model/diff_trace.py 가 진짜 Session 에 아무 순서를 넣어
+   걸음마다의 관찰값을 적고, tools/sync_model/diff_check.js 가 같은 순서를 이 모형에 넣어 견줍니다
+   (tests/unit/test_app_sync_server_model.py).
+
+   모형의 값
+     설정 {method, value, given: {k, t}}. method 가 'M' 으로 시작하면(또는 'manual') 수동 값입니다(value 가 있어야 함).
+     축척은 글자 하나(token): 'none', 'dpi:300.0', 시나리오의 's0'·'s1' 같은 이름. 뒤에 '@f' 가 붙으면 같은 폴더에서 가져온
+     축척입니다(apply_scale_to_folder. 진짜 축척 dict 의 'applied_from'). 계측 값이 같은지는 '@' 앞만 견줍니다(_same_scale),
+     사진 정보의 scale_changed 는 글자 전체를 견줍니다(진짜 서버는 dict 전체를 견줌: pend['scale'] != img.scale).
+
+   opts
+     sync        (기본 참) 서버가 보태는 sync(rev, opened, pending 의 acks·since·by·scale_changed·warnings, applied, seen,
+                 fails, done)를 함께 계산합니다. 거짓이면 01b85bf 의 서버 그대로입니다(보탠 값이 답에 없음).
+     trackLoaded 서버가 메모리에 둔 사진(current_id)을 따라갑니다(사진 정보의 loaded). 거짓이면 loaded 는 늘 참.
+     failsKeep   sync.fails 의 수(기본 8, SYNC_FAILS_KEEP). namesKeep 화면 이름 수(기본 16, SYNC_NAMES_KEEP).
+
+   보탠 것(진짜 서버와 같은 규칙. PHASE4_PLAN 24장, 사용자 결정 D5·D8)
+     rev      사진마다의 번호. 판 번호(version)·기다리는 요청(pending)이 바뀔 때, 목록에서 빼거나 다시 열 때 오릅니다(bump).
+              진짜 서버의 rev 는 실행 전체에 하나라 값은 다르고, 차등 시험은 '어느 걸음에서 올랐는지'만 견줍니다.
+     S.clock  목록 전체의 번호(GET /api/state 의 rev). 사진의 rev 가 오르거나 사진을 열고 뺄 때 오릅니다.
+     opened   열기 번호(D5). 사진을 처음 열 때와 뺀 사진을 다시 열 때 서버 전체에서 하나씩 커지는 수(S.openClock).
+              분석·축척 요청 본문의 opened 가 정수이고 지금 것과 다르면 판 번호보다 먼저 409 stale_request.
+     seen / pending.acks / pending.since / pending.by / applied / fails / done — PHASE4_PLAN 24장 그대로.
+     names    화면 이름을 쓴 차례(namesKeep 개를 넘으면 가장 오래 쓰지 않은 이름을 seen·applied·pending 의 acks·by 에서 지움).
+     load(S, id, body, how)   사진 읽기·다시 읽기. how.broken 이면 읽기 실패(D8: 진짜 서버의 JobError → img.error, 판 번호 +1,
+                              메모리의 사진을 버림), 파일이 바뀌었으면(img.fileChanged) 앞 분석·기록을 지우고 축척을 처음 값으로.
+     applyFolder(S, id, body) 같은 폴더에 축척 적용(D8. apply_scale_to_folder): 대상마다 계측 값이 다르면 기록에 넣고 축척을
+                              '@f' 로 바꾸며 판 번호 +1. 이 사진이나 대상이 바쁘면 409 busy(그 사진의 state).
+     사진의 목록 상태(list_status): 분석했으면 분석한 축척과 지금 축척의 계측 값이 같을 때 'analyzed', 다르면 'stale',
+                              분석 전이면 읽기 오류가 있을 때 'failed', 아니면 'ready'(읽은 적 없으면 'new').
+   답의 꼴: 모형의 답은 status 를 HTTP 상태로 씁니다(사진 정보의 목록 상태는 list_status). 실제 화면 규칙(sync.js)은 HTTP 상태를
+   res.http 로 받으므로 탐색기·배선 시험이 옮겨 넣습니다. 오류 답은 {status, error: {code}, state?}. */
+
+const FAILS_KEEP = 8;
+const NAMES_KEEP = 16;
+const HISTORY_LIMIT = 100;                                         // session.HISTORY_LIMIT
+const ARCHIVE_LIMIT = 10;                                          // session.ARCHIVE_LIMIT
+const NAME_MAX = 64;
+const DEFAULT_SETTINGS = { method: 'otsu', value: null, given: { k: 'k0', t: 't0' } };
+
+function clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
+
+function newServer(opts) {
+  return { opts: Object.assign({ sync: true }, opts || {}), images: {}, jobs: {}, queue: [], nextJob: 1, clock: 0,
+    openClock: 0, current: null };
+}
+
+/* 사진 하나(ImageState.__init__). analyzed 면 처음 축척으로 분석한 사진으로 시작합니다. folder 는 같은 폴더에 축척 적용의 대상을
+   고를 때 씁니다(기본: 모두 같은 폴더) */
+function addImage(S, id, analyzed, folder) {
+  S.openClock += 1;
+  S.images[id] = {
+    id: id, folder: folder === undefined ? 'f' : folder, version: 1, settings: clone(DEFAULT_SETTINGS), scale: 's0',
+    scale0: 's0', analyzed: Boolean(analyzed), aScale: analyzed ? 's0' : null, aid: analyzed ? 1 : null,
+    aidSerial: analyzed ? 1 : 0, read: true, error: null,
+    pending: null, undo: [], redo: [], removed: false, fileChanged: false,
+    rev: 1, opened: S.openClock, fails: [], done: null, applied: {}, seen: {}, names: [],
+  };
+  S.clock += 1;
+}
+
+function isManual(method) { return typeof method === 'string' && (method[0] === 'M' || method === 'manual'); }
+function scaleBase(tok) { return String(tok).split('@')[0]; }
+function sameScale(a, b) { return scaleBase(a) === scaleBase(b); }                     // _same_scale
+function validName(v) { return typeof v === 'string' && v.length > 0 && v.length <= NAME_MAX; }   // _sync_name
+function validCount(v) { return typeof v === 'number' && Number.isInteger(v) && v >= 0; }        // _sync_count
+
+/* ImageState.status */
+function listStatus(img) {
+  if (img.analyzed) { return sameScale(img.aScale, img.scale) ? 'analyzed' : 'stale'; }
+  if (img.error) { return 'failed'; }
+  return img.read ? 'ready' : 'new';
+}
+
+function err(status, code, extra) { return Object.assign({ status: status, error: { code: code } }, extra || {}); }
+
+/* rev 를 올립니다(진짜 서버는 ImageState.version·pending 의 property 가 대입마다 올림). 목록 전체의 번호도 오릅니다 */
+function bump(S, img) { img.rev += 1; S.clock += 1; }
+
+/* ImageState.snapshot 에 해당: 되돌리기 기록 한 칸(aid 는 분석 결과 보관본 번호) */
+function stateOf(img) {
+  return { scale: img.scale, settings: clone(img.settings), analyzed: img.analyzed, aScale: img.aScale, aid: img.aid };
+}
+function restore(img, st) {
+  img.scale = st.scale; img.settings = clone(st.settings); img.analyzed = st.analyzed; img.aScale = st.aScale; img.aid = st.aid;
+}
+
+/* _push: 새 동작을 기록합니다(상태를 바꾼 뒤에 부름). 다시 하기 기록을 비우고, 100단계·보관본 10개를 넘으면 오래된 것부터
+   지웁니다. 모형의 기록 칸은 '그 동작 앞의 상태'라 칸 k 의 뒤 상태는 칸 k+1 의 앞 상태(마지막 칸은 지금 상태)이므로,
+   보관본을 쓰는 곳(_referenced)은 기록 칸들과 지금 상태의 aid 입니다 */
+function push(img, before) {
+  img.undo.push(before);
+  img.redo = [];
+  while (img.undo.length > HISTORY_LIMIT) { img.undo.shift(); }
+  const refs = () => new Set(img.undo.map((e) => e.aid).concat([img.aid]).filter((a) => a !== null)).size;
+  while (refs() > ARCHIVE_LIMIT && img.undo.length) { img.undo.shift(); }
+}
+
+/* _info 가운데 순서 판정에 쓰는 값. sync 는 _sync_view */
+function info(S, id) {
+  const img = S.images[id];
+  if (!img || img.removed) { return err(404, 'not_found_image'); }
+  const pend = img.pending;
+  const out = {
+    status: 200, id: img.id, version: img.version, busy: pend !== null, pending_job: pend ? pend.job_id : null,
+    settings: clone(img.settings), scale: img.scale, analyzed: img.analyzed,
+    loaded: S.opts.trackLoaded ? S.current === img.id : true, list_status: listStatus(img),
+    error: img.error ? clone(img.error) : null,
+  };
+  if (S.opts.sync) {
+    out.sync = {
+      rev: img.rev, opened: img.opened, applied: clone(img.applied), seen: clone(img.seen),
+      pending: pend ? { job_id: pend.job_id, kind: pend.kind, settings: clone(pend.settings), scale: pend.scale,
+        scale_changed: pend.scale !== img.scale, warnings: [], acks: clone(pend.acks), since: pend.since,
+        by: clone(pend.by) } : null,
+      fails: clone(img.fails),
+      done: img.done ? clone(img.done) : null,
+    };
+  }
+  return out;
+}
+
+/* _check_version: 정수가 아니면 400 no_version, 다르면 409 와 최신 상태 */
+function checkVersion(S, img, base) {
+  if (typeof base !== 'number' || !Number.isInteger(base)) { return err(400, 'no_version'); }
+  if (base !== img.version) { return err(409, 'version_conflict', { state: info(S, img.id) }); }
+  return null;
+}
+
+/* _check_opened(D5): 본문의 opened 가 0 이상의 정수인데 지금 열기 번호와 다르면 409 stale_request */
+function checkOpened(S, img, body) {
+  if (S.opts.sync && validCount(body.opened) && body.opened !== img.opened) {
+    return err(409, 'stale_request', { state: info(S, img.id) });
+  }
+  return null;
+}
+
+/* ImageState.sync_touch: 화면 이름을 방금 쓴 것으로 적고, 넘치면 가장 오래 쓰지 않은 이름을 지움 */
+function touch(S, img, client) {
+  const at = img.names.indexOf(client);
+  if (at >= 0) { img.names.splice(at, 1); }
+  img.names.push(client);
+  while (img.names.length > (S.opts.namesKeep || NAMES_KEEP)) {
+    const old = img.names.shift();
+    delete img.seen[old];
+    delete img.applied[old];
+    if (img.pending) {
+      delete img.pending.acks[old];
+      const i = img.pending.by.indexOf(old);
+      if (i >= 0) { img.pending.by.splice(i, 1); }
+    }
+  }
+}
+
+/* _submit_analysis: 새 작업을 줄에 넣고 pending 을 그 작업으로 바꿉니다(옛 작업은 줄에 남아 있다가 돌 때 밀림).
+   새 요청은 앞 요청이 쥔 것(acks·since·by)을 이어받습니다 */
+function submit(S, img, kind, scale, settings, client) {
+  const id = 'j' + S.nextJob;
+  S.nextJob += 1;
+  S.jobs[id] = { id: id, image: img.id, kind: 'analyze', status: 'queued', tokens: [] };
+  S.queue.push(id);
+  const prev = img.pending;
+  const by = prev ? clone(prev.by) : [];
+  if (client && by.indexOf(client) < 0) { by.push(client); }
+  img.pending = { job_id: id, kind: kind, scale: scale, settings: clone(settings), acks: clone(prev ? prev.acks : img.applied),
+    since: prev ? prev.since : 0, by: by };
+  bump(S, img);
+  if (!prev) { img.pending.since = img.rev; }                      // 이 사진이 바빠지기 시작한 rev
+  if (S.opts.sync && client) { touch(S, img, client); }
+  return id;
+}
+
+/* request_analysis, _parse_threshold, _parse_settings */
+function analyze(S, id, body) {
+  const img = S.images[id];
+  if (!img || img.removed) { return err(404, 'not_found_image'); }
+  const gone = checkOpened(S, img, body);
+  if (gone) { return gone; }
+  const bad = checkVersion(S, img, body.base_version);
+  if (bad) { return bad; }
+  // client·seq 는 둘 다 맞을 때만 씁니다(꼴이 맞지 않으면 없는 것으로 봄)
+  const sync = S.opts.sync && validName(body.client) && validCount(body.seq);
+  if (sync && body.seq < (img.seen[body.client] || 0)) {
+    return err(409, 'stale_request', { state: info(S, img.id) });
+  }
+  const pend = img.pending;
+  const current = pend ? pend.settings : img.settings;
+  const method = body.method !== undefined ? body.method : current.method;
+  let value = body.value !== undefined ? body.value : (method === current.method ? current.value : null);
+  if (isManual(method)) {
+    if (value === null || value === undefined) { return err(400, 'bad_manual_value'); }
+  } else {
+    value = null;
+  }
+  const given = Object.assign({}, body.reset_settings ? DEFAULT_SETTINGS.given : current.given, body.settings || {});
+  if (body.settings && body.settings.bad) { return err(400, 'bad_settings'); }            // _validate_settings
+  const scale = pend ? pend.scale : img.scale;
+  const kind = sameScale(scale, img.scale) ? 'analysis' : 'scale';
+  const jobId = submit(S, img, kind, scale, { method: method, value: value, given: given }, sync ? body.client : null);
+  if (sync) {
+    img.seen[body.client] = Math.max(img.seen[body.client] || 0, body.seq);
+    img.pending.acks[body.client] = Math.max(img.pending.acks[body.client] || 0, body.seq);
+  }
+  return { status: 202, job_id: jobId, image_id: img.id, version: img.version };
+}
+
+/* set_scale: 분석한 사진(또는 기다리는 요청이 있으면)은 작업으로, 분석 전 사진은 바로 바꿈(기록 한 단계) */
+function setScale(S, id, body) {
+  const img = S.images[id];
+  if (!img || img.removed) { return err(404, 'not_found_image'); }
+  const gone = checkOpened(S, img, body);
+  if (gone) { return gone; }
+  const bad = checkVersion(S, img, body.base_version);
+  if (bad) { return bad; }
+  const next = body.scale;
+  const pend = img.pending;
+  const settings = clone(pend ? pend.settings : img.settings);
+  const client = S.opts.sync && validName(body.client) ? body.client : null;
+  let jobId = null;
+  if (img.analyzed || pend) {
+    if (!sameScale(next, img.scale)) {
+      jobId = submit(S, img, 'scale', next, settings, client);
+    } else if (pend) {
+      jobId = submit(S, img, 'analysis', next, settings, client);
+    }
+  } else if (!sameScale(next, img.scale)) {
+    const before = stateOf(img);
+    img.scale = next;
+    push(img, before);
+    img.version += 1;
+    bump(S, img);
+  }
+  return { status: 200, image_id: img.id, version: img.version, scale: next, job_id: jobId };
+}
+
+/* apply_scale_to_folder(D8): 이 사진의 축척을 같은 폴더의 다른 열린 사진에 적용 */
+function applyFolder(S, id, body) {
+  const src = S.images[id];
+  if (!src || src.removed) { return err(404, 'not_found_image'); }
+  const bad = checkVersion(S, src, (body || {}).base_version);
+  if (bad) { return bad; }
+  const targets = Object.keys(S.images).map((k) => S.images[k])
+    .filter((t) => t.id !== src.id && !t.removed && t.folder === src.folder);
+  for (const t of [src].concat(targets)) {                        // _check_idle
+    if (t.pending) { return err(409, 'busy', { state: info(S, t.id) }); }
+  }
+  let applied = 0;
+  let needs = 0;
+  const next = scaleBase(src.scale) + '@f';
+  for (const t of targets) {
+    if (sameScale(next, t.scale)) { continue; }
+    const before = stateOf(t);
+    t.scale = next;
+    push(t, before);
+    t.version += 1;
+    bump(S, t);
+    if (listStatus(t) === 'stale') { needs += 1; }
+    applied += 1;
+  }
+  return { status: 200, applied: applied, needs_reanalysis: needs };
+}
+
+/* 작업 줄의 맨 앞 작업이 끝납니다(jobs.py 는 한 번에 하나, 들어온 차례대로). _analysis_work, _still_mine, _analysis_steps 의 끝.
+   outcome: 'done' | 'error'. 밀린 작업은 outcome 과 상관없이 'superseded' 입니다. 오류의 이름(code)은 how.code 입니다(기본
+   'source_changed': 원본 파일이 바뀜. 진짜 서버의 그 오류에는 image_ids 가 붙음. 'unreadable' 등 다른 이름에는 없음).
+   끝나면 사진을 읽은 것으로 봅니다(메모리에 없는 사진은 분석 작업이 파일에서 읽고 읽기 오류를 지움) */
+function finishJob(S, outcome, how) {
+  const id = S.queue.shift();
+  const job = S.jobs[id];
+  const img = S.images[job.image];
+  if (!img.pending || img.pending.job_id !== id) {                 // _still_mine
+    job.status = 'superseded';
+    return job;
+  }
+  const pend = img.pending;
+  if (outcome === 'error') {
+    img.pending = null;                                            // 판 번호는 그대로
+    job.status = 'error';
+    const code = (how && how.code) || 'source_changed';
+    job.error = code === 'source_changed' ? { code: code, image_ids: [img.id] } : { code: code };
+    bump(S, img);
+    if (S.opts.sync) {                                             // _sync_failed
+      const lost = {};
+      for (const c of Object.keys(pend.acks)) { if (pend.acks[c] > (img.applied[c] || 0)) { lost[c] = pend.acks[c]; } }
+      img.fails.push({ job_id: id, rev: img.rev, error: clone(job.error), lost: lost, by: clone(pend.by), since: pend.since,
+        analyzed: img.analyzed });
+      while (img.fails.length > (S.opts.failsKeep || FAILS_KEEP)) { img.fails.shift(); }
+    }
+    return job;
+  }
+  const before = stateOf(img);
+  img.aidSerial += 1;
+  img.aid = img.aidSerial;
+  img.analyzed = true;
+  img.scale = pend.scale;
+  img.aScale = pend.scale;
+  img.settings = clone(pend.settings);
+  img.error = null;
+  img.read = true;
+  push(img, before);
+  img.applied = clone(pend.acks);                                  // 끝난 요청이 쥔 것이 적용됨
+  img.pending = null;
+  img.version += 1;
+  job.status = 'done';
+  bump(S, img);
+  if (S.opts.sync) { img.done = { job_id: id, rev: img.rev, since: pend.since, by: clone(pend.by), n_rows: 0, notice: '' }; }
+  return job;
+}
+
+/* GET /api/jobs/<id> */
+function jobView(S, id) {
+  const job = S.jobs[id];
+  if (!job) { return err(404, 'unknown_job'); }
+  const out = { status: 200, id: job.id, image_id: job.image, state: job.status };
+  if (job.status === 'error') { out.error = clone(job.error); }
+  return out;
+}
+
+function activeFor(S, id) { return S.queue.some((j) => S.jobs[j].image === id); }     // JobQueue.active_for
+
+/* remove_image: 기다리는 분석이 있으면 409 busy, 그 사진의 작업이 줄에 있으면 409 busy_load. 빼기도 rev 를 올립니다 */
+function removeImage(S, id) {
+  const img = S.images[id];
+  if (!img || img.removed) { return err(404, 'not_found_image'); }
+  if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
+  if (activeFor(S, id)) { return err(409, 'busy_load'); }
+  img.removed = true;
+  bump(S, img);
+  S.clock += 1;                                                    // list_rev
+  if (S.current === id) { S.current = null; }
+  return { status: 200, removed: { id: id } };
+}
+
+/* open_paths 의 되살리기: 간직해 둔 상태를 그 번호 그대로 되살리고, 새 열기 번호를 매깁니다(D5) */
+function openImage(S, id) {
+  const img = S.images[id];
+  if (!img) { return err(404, 'not_found'); }
+  if (img.removed) {
+    img.removed = false;
+    S.openClock += 1;
+    img.opened = S.openClock;
+    bump(S, img);
+    S.clock += 1;                                                  // list_rev
+  }
+  return { status: 200, added: [{ id: id }] };
+}
+
+/* request_load, _load_work: 사진을 읽어 '지금 메모리에 둔 사진'으로 만듭니다. 진짜로는 작업이지만 모형에서는 서버가 요청을
+   받는 때 한 번에 끝납니다. reload 면 지금 보는 사진이어도 파일을 다시 읽고, 기다리는 분석이 있으면 409 busy 입니다.
+   how.broken 이면 읽기가 실패합니다(D8): 메모리의 사진을 버리고 img.error 를 적고 판 번호를 올림(작업 상태 'error').
+   읽기가 성공하면 파일이 바뀌었으면(img.fileChanged) 앞 분석·기록을 지우고 축척을 처음 값으로 되돌리며, 파일이 바뀌었거나
+   앞 읽기가 실패했었으면 판 번호를 올립니다(_load_work 의 changed) */
+function load(S, id, body, how) {
+  const img = S.images[id];
+  if (!img || img.removed) { return err(404, 'not_found_image'); }
+  const reload = Boolean(body && body.reload);
+  if (reload && img.pending) { return err(409, 'busy', { state: info(S, id) }); }
+  if (S.current === id && !reload) { return { status: 200, notice: '', state: 'done' }; }
+  if (S.opts.trackLoaded) { S.current = null; }                    // 앞 사진의 원본·피라미드를 먼저 버림
+  if (how && how.broken) {
+    img.error = { code: 'unreadable' };
+    img.version += 1;
+    bump(S, img);
+    return { status: 200, state: 'error', error: { code: 'unreadable' } };
+  }
+  let notice = '';
+  const changed = img.fileChanged || img.error !== null || !img.read;
+  if (img.fileChanged) {
+    img.analyzed = false; img.aScale = null; img.aid = null; img.undo = []; img.redo = [];
+    img.scale = img.scale0;                                        // _reset_changed: 축척도 파일의 처음 값으로
+    notice = 'changed';
+  }
+  img.fileChanged = false;
+  img.error = null;
+  img.read = true;
+  if (changed) {
+    img.version += 1;
+    bump(S, img);
+  }
+  if (S.opts.trackLoaded) { S.current = id; }
+  return { status: 200, notice: notice, state: 'done' };
+}
+
+/* 목록 전체의 번호(GET /api/state 의 rev) */
+function listRev(S) { return S.clock; }
+
+/* undo·redo: 판 번호 확인, 기다리는 분석이 있으면 409 busy, 앞(뒤) 상태로 되돌리고 판 번호를 올림 */
+function undo(S, id, base) {
+  const img = S.images[id];
+  if (!img || img.removed) { return err(404, 'not_found_image'); }
+  const bad = checkVersion(S, img, base);
+  if (bad) { return bad; }
+  if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
+  if (!img.undo.length) { return err(409, 'nothing_to_undo'); }
+  const snap = img.undo.pop();
+  img.redo.push(stateOf(img));
+  restore(img, snap);
+  img.version += 1;
+  bump(S, img);
+  return { status: 200, image_id: id, version: img.version };
+}
+
+function redo(S, id, base) {
+  const img = S.images[id];
+  if (!img || img.removed) { return err(404, 'not_found_image'); }
+  const bad = checkVersion(S, img, base);
+  if (bad) { return bad; }
+  if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
+  if (!img.redo.length) { return err(409, 'nothing_to_redo'); }
+  const snap = img.redo.pop();
+  img.undo.push(stateOf(img));
+  restore(img, snap);
+  img.version += 1;
+  bump(S, img);
+  return { status: 200, image_id: id, version: img.version };
+}
+
+/* edit: 물체 빼기·되살리기. 분석한 사진이고 기다리는 분석이 없을 때만. 모형은 뺀 물체를 따로 들지 않으므로 바뀐 것이 있는
+   편집만 넣습니다(진짜 서버는 바뀐 것이 없으면 판 번호를 올리지 않음). 기록에 한 칸 넣고(설정·축척은 그대로라 되돌려도
+   같음) 다시 하기 기록을 비우며 판 번호가 오릅니다 */
+function edit(S, id, base) {
+  const img = S.images[id];
+  if (!img || img.removed) { return err(404, 'not_found_image'); }
+  const bad = checkVersion(S, img, base);
+  if (bad) { return bad; }
+  if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
+  if (!img.analyzed) { return err(409, 'not_analyzed'); }
+  push(img, stateOf(img));
+  img.version += 1;
+  bump(S, img);
+  return { status: 200, image_id: id, version: img.version };
+}
+
+/* 목록의 사진 줄마다의 rev */
+function revs(S) {
+  const out = {};
+  for (const id of Object.keys(S.images)) { if (!S.images[id].removed) { out[id] = S.images[id].rev; } }
+  return out;
+}
+
+module.exports = { newServer, addImage, info, analyze, setScale, applyFolder, finishJob, jobView, removeImage, openImage,
+  undo, redo, edit, load, listRev, revs, isManual, sameScale, scaleBase, listStatus, clone, DEFAULT_SETTINGS,
+  FAILS_KEEP, NAMES_KEEP };
