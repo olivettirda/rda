@@ -947,14 +947,21 @@ def test_script_uses_every_api_route(js):
                   "/scale/apply-folder", "/analyze", "/result", "/outlines", "/edit", "/undo", "/redo", "/api/export",
                   "/api/reveal", "/api/jobs/"):
         assert piece in text, piece
+    # 요청 본문의 열쇠와 오류 번호는 화면이 부르는 스크립트 전체(app.js 와 규칙 sync.js)에서 찾습니다. 순서와 무관한
+    # 구조(PHASE4_PLAN 24장)부터 분석·축척 요청의 본문은 규칙이 만듭니다. 그때 보탠 열쇠(client·seq·opened)와 오류 번호
+    # stale_request 도 봅니다
+    sync_strings, _, sync_code = js_tokens(read_text(os.path.join(STATIC_DIR, "sync.js")))
+    code = js["code"] + "\n" + sync_code
+    strings = js["strings"] + sync_strings
     for word in ("base_version", "reset_settings", "image_ids", "export_id", "real_length_mm", "labels", "action",
-                 "kind", "text", "paths", "method"):
-        assert re.search(r"\b%s\b" % word, js["code"]), "요청 본문의 열쇠가 없습니다: %s" % word
+                 "kind", "text", "paths", "method", "client", "seq", "opened"):
+        assert re.search(r"\b%s\b" % word, code), "요청 본문의 열쇠가 없습니다: %s" % word
     for name in ("files", "folder", "exclude", "include", "dpi", "points", "none", "PUT", "POST", "GET"):
         assert name in js["strings"], name
     # 작업 상태 셋(계획 5장, jobs.py), 오류 번호
-    for name in ("done", "error", "superseded", "version_conflict", "no_dialog", "same_name", "not_analyzed"):
-        assert name in js["strings"], name
+    for name in ("done", "error", "superseded", "version_conflict", "no_dialog", "same_name", "not_analyzed",
+                 "stale_request"):
+        assert name in strings, name
 
 
 def test_script_timing_constants(js_text):

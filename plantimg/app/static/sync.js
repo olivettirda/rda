@@ -568,7 +568,9 @@
       if (!viewReady(st) || st.scaleBusy) { return; }
       st.scaleBusy = true;
       st.mut[id] = (st.mut[id] || 0) + 1;
-      const b = { base_version: version(st, id), scale: ev.scale, client: st.me };
+      // 축척 본문(method·dpi·points 등)은 맨 위에 펼쳐 싣습니다(서버의 build_scale). 낱말 하나(모형의 축척 표)는 scale 에 둡니다
+      const given = typeof ev.scale === 'object' && ev.scale !== null ? ev.scale : { scale: ev.scale };
+      const b = Object.assign({}, given, { base_version: version(st, id), client: st.me });
       const sy = st.images[id].snap.sync;
       if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }   // D5
       out.push({ c: 'http', kind: 'scale', id: id, body: b, ctx: {} });

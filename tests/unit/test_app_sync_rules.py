@@ -996,3 +996,245 @@ out.brokenLoad = { cmds: kinds(c), current: a.st.current, ready: S.viewReady(a.s
     assert got["deferred"] == {"errs": [], "ov": {"t": "T3", "k": "K2"}}
     assert got["releaseReverts"] == {"errs": [["analyze-request", 400]], "ov": {"settings": {"t": "T3"}, "method": "manual"}}
     assert got["brokenLoad"] == {"cmds": [], "current": None, "ready": False}
+
+
+# 다 처리하되 0.5초 타이머는 일으키지 않음(기다리는 숫자가 남는지 보려고). 명령 poll 로 묻기 시작한 작업을 차례대로 적습니다.
+SETTLE = r"""
+function settleNoTimer(W) {
+  for (let guard = 0; guard < 200; guard += 1) {
+    const m = W.net.find((x) => x.phase === 'req' || x.phase === 'ans');
+    if (m) { if (m.phase === 'req') { D.srv(W, { who: m.who, kind: m.kind, id: m.id }); } else { D.rcv(W, { who: m.who, kind: m.kind, id: m.id }); } continue; }
+    if (W.S.queue.length) { D.job(W, 'done'); continue; }
+    const p = W.net.find((x) => x.phase === 'poll' && W.S.jobs[x.job].status !== 'queued');
+    if (p) { D.end(W, p.who, p.job); continue; }
+    break;
+  }
+}
+function trackPolls(W) {
+  const seen = [];
+  const push = W.net.push.bind(W.net);
+  W.net.push = (...xs) => { for (const x of xs) { if (x.phase === 'poll') { seen.push(x.who + ':' + x.job); } } return push(...xs); };
+  return seen;
+}
+"""
+
+
+def test_세_길_모두_실어_보낸_변경만_지우고_싣지_않은_변경은_남기며_빼면_지운다(tmp_path):
+    """옛 시험 test_every_tracked_analysis_gets_the_overlay_number(test_app_sg_ui.py)는 분석 작업을 따라가는 세 곳(분석 요청,
+    축척 작업, 사진 정보에서 찾은 작업)이 저마다 맞는 번호(sentGen·sentGenOf)를 주는지 글자로 봤습니다. 새 구조에는 그 번호가
+    없고, 세 길 모두 묻는 작업은 사진 상태의 기다리는 작업 하나이며 끝난 뒤 받은 사진 상태의 applied 로만 판정합니다(R4·R7).
+    그래서 같은 뜻을 끝 상태로 봅니다. 세 길마다 K1 을 실어 보내고, 작업이 도는 동안 싣지 않은 변경을 합니다.
+      none     싣지 않은 변경이 없음 → 보낼 설정 없음
+      picked   [수동 값]만 고름(값을 기다림. 보내지 않음) → 그것만 남음
+      waiting  숫자 칸에 쳐서 0.5초를 기다리는 중 → 그 숫자와 기다림이 남음
+    세 길: analyze(분석 요청의 답으로 작업을 앎), scale(K1 을 실은 분석 작업을 축척 작업이 밀어내고 이어 실음),
+    info(분석 요청 뒤의 사진 상태 물음을 잃어 작업을 몰랐다가 연결이 돌아와 받은 사진 상태에서 찾음).
+    끝으로 남은 변경이 있는 사진을 목록에서 빼면 그 사진의 변경이 지워집니다(R14)."""
+    got = run_js(tmp_path, DRIVE + SETTLE + r"""
+function unsentChange(W, kind) {
+  if (kind === 'picked') { D.user(W, 'w1', { t: 'change', change: { method: 'manual' }, draft: null }, '[수동 값]만'); }
+  if (kind === 'waiting') { D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T7' } }, wait: true }, '숫자'); }
+}
+function run(path, kind) {
+  const W = D.world(); D.open(W, 'w1', 'A');
+  const polls = trackPolls(W);
+  D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+  if (path === 'analyze') {
+    D.both(W, { who: 'w1', kind: 'analyze' });
+    D.both(W, { who: 'w1', kind: 'info' });
+  } else if (path === 'scale') {
+    D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi');
+    D.both(W, { who: 'w1', kind: 'analyze' });
+    D.both(W, { who: 'w1', kind: 'scale' });
+    D.both(W, { who: 'w1', kind: 'info' });
+    D.both(W, { who: 'w1', kind: 'info' });
+  } else {
+    D.both(W, { who: 'w1', kind: 'analyze' });
+    D.srv(W, { who: 'w1', kind: 'info' });
+    D.lose(W, { who: 'w1', kind: 'info' });
+    const before = W.clients.w1.images.A.poll;
+    D.online(W, 'w1');
+    D.both(W, { who: 'w1', kind: 'info' });
+    if (before !== null || W.clients.w1.images.A.poll === null) { throw new Error('사진 정보에서 찾은 길이 아닙니다'); }
+  }
+  const running = S.running(W.clients.w1, 'A');
+  unsentChange(W, kind);
+  settleNoTimer(W);
+  return { W: W, polls: polls, running: running };
+}
+for (const path of ['analyze', 'scale', 'info']) {
+  for (const kind of ['none', 'picked', 'waiting']) {
+    const r = run(path, kind);
+    out[path + ':' + kind] = Object.assign(look(r.W, 'w1', 'A'), { polls: r.polls, runningWhileChanged: r.running });
+  }
+}
+// 남은 변경이 있는 사진을 뺌
+const r = run('analyze', 'picked');
+D.user(r.W, 'w1', { t: 'remove', id: 'A' }, '목록에서 빼기');
+D.both(r.W, { who: 'w1', kind: 'remove' });
+out.removed = { ov: S.overlayOf(r.W.clients.w1, 'A'), unsent: S.unsent(r.W.clients.w1, null) };
+""")
+    idle = {"ov": None, "running": False, "poll": None, "wait": None, "chain": False, "exports": 0, "current": "A",
+            "runningWhileChanged": True}
+    left = {"none": {}, "picked": {"ov": {"method": "manual"}}, "waiting": {"ov": {"t": "T7"}, "wait": "A"}}
+    polls = {"analyze": ["w1:j1"], "scale": ["w1:j2"], "info": ["w1:j1"]}
+    for path in ("analyze", "scale", "info"):
+        for kind in ("none", "picked", "waiting"):
+            assert got[path + ":" + kind] == dict(idle, polls=polls[path], **left[kind]), (path, kind)
+    assert got["removed"] == {"ov": None, "unsent": []}
+
+
+def test_축척_답과_분석_답의_차례가_바뀌어도_묻는_작업은_사진_상태의_기다리는_작업_하나다(tmp_path):
+    """옛 시험 test_late_scale_answer_does_not_take_over_a_newer_job(FUNC2-01)은 putScale 의 jobBefore/jobNow 를 떼어 돌렸습니다.
+    축척 요청의 답을 기다리는 동안 누른 분석 요청을 서버가 뒤에 받아 축척 작업(j1)을 밀어내면(j2), 늦게 온 축척 답의 작업
+    번호로 묻기 시작하면 안 됩니다. 새 규칙은 답에 든 작업 번호로 묻지 않고, 답마다 사진 상태를 받아 그 기다리는 작업 하나만
+    묻습니다(R7). 축척 답이 늦게 오든(analyze 먼저) 먼저 오든(scale 먼저) 묻기 시작한 작업은 j2 하나이고 끝 상태가 같습니다."""
+    got = run_js(tmp_path, DRIVE + SETTLE + r"""
+function run(first) {
+  const W = D.world(); D.open(W, 'w1', 'A');
+  const polls = trackPolls(W);
+  D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi');
+  D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+  D.srv(W, { who: 'w1', kind: 'scale' });
+  D.srv(W, { who: 'w1', kind: 'analyze' });
+  const pending = W.S.images.A.pending.job_id;
+  const after = [];
+  for (const kind of first === 'analyze' ? ['analyze', 'scale'] : ['scale', 'analyze']) {
+    D.rcv(W, { who: 'w1', kind: kind });
+    D.both(W, { who: 'w1', kind: 'info' });
+    after.push(W.clients.w1.images.A.poll);
+  }
+  D.drain(W);
+  return { pending: pending, polls: polls, after: after, end: look(W, 'w1', 'A'), shown: S.shown(W.clients.w1, 'A') };
+}
+out.late = run('analyze');
+out.early = run('scale');
+""")
+    idle = {"ov": None, "running": False, "poll": None, "wait": None, "chain": False, "exports": 0, "current": "A"}
+    for name in ("late", "early"):
+        assert got[name]["pending"] == "j2", name
+        assert got[name]["polls"] == ["w1:j2"], name
+        assert got[name]["after"] == ["j2", "j2"], name
+        assert got[name]["end"] == idle, name
+    assert got["late"]["shown"] == got["early"]["shown"]
+
+
+def test_오류_알림_명령에는_늘_사진_번호가_있다(tmp_path):
+    """오류 글은 그 사진 번호와 함께 적혀야 그 사진을 빼면 함께 지워집니다(검증 V2-02). 옛 시험(test_app_finish_fixes.py
+    test_V2_02)은 startAnalysis·trackAnalysis 안의 reportError 글자를 봤습니다. 새 구조에서 분석·축척·빼기·편집·이어 내보내기의
+    오류 글은 규칙의 명령 note 로 나오므로, 그 명령마다 사진 번호(id)가 있는지 봅니다. 보내지 않은 설정 때문에 막힌 내보내기
+    (export-unsent)는 사진 여럿의 글이라 번호 목록(ids)을 싣습니다."""
+    got = run_js(tmp_path, DRIVE + r"""
+const notes = [];
+function keep(W) { for (const n of W.notes) { if (n.what === 'error') { notes.push(n); } } }
+let W = D.world(); D.open(W, 'w1', 'A');
+// 작업 오류 + 이어 내보내기를 그만둠
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.both(W, { who: 'w1', kind: 'analyze' }); D.both(W, { who: 'w1', kind: 'info' });
+D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, '내보내기');
+D.job(W, 'error'); D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' });
+keep(W);
+// 분석 요청 거절(400)과 끊김(0)
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { bad: 1 } } }, '받지 않는 값');
+D.both(W, { who: 'w1', kind: 'analyze' });
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K2' } } }, 'K2');
+D.lose(W, { who: 'w1', kind: 'analyze' });
+keep(W);
+// 빼기 거절(기다리는 분석이 있음)
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.both(W, { who: 'w1', kind: 'analyze' });
+D.user(W, 'w1', { t: 'remove', id: 'A' }, '목록에서 빼기');
+D.both(W, { who: 'w1', kind: 'remove' });
+keep(W);
+// 다른 창이 판 번호를 올린 뒤의 축척·편집(409 version_conflict)
+W = D.world(); D.open(W, 'w1', 'A'); D.open(W, 'w2', 'A');
+D.user(W, 'w2', { t: 'edit', body: { exclude: [1] } }, 'w2 편집'); D.drain(W);
+D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi'); D.both(W, { who: 'w1', kind: 'scale' });
+D.user(W, 'w2', { t: 'edit', body: { exclude: [3] } }, 'w2 편집'); D.both(W, { who: 'w2', kind: 'edit' });
+D.user(W, 'w1', { t: 'edit', body: { exclude: [2] } }, 'w1 편집'); D.both(W, { who: 'w1', kind: 'edit' });
+keep(W);
+out.notes = notes.map((n) => ({ source: n.source, id: n.id === undefined ? null : n.id, ids: n.ids || null }));
+""")
+    sources = {n["source"] for n in got["notes"]}
+    assert sources >= {"analyze", "export-chain", "analyze-request", "remove", "scale", "edit"}, sources
+    for note in got["notes"]:
+        assert note["id"] == "A", note
+
+
+def test_이어_내보내기는_도는_중을_먼저_보고_두_갈래_모두_누를_때의_payload_로_낸다(tmp_path):
+    """옛 시험 test_R2_01·test_R2_03(test_app_finish_fixes.py)과 SG 정의 시험(test_app_sg_lines.py)이 startExport·dropExportAfter
+    안의 글자 차례로 보던 뜻을 규칙에서 봅니다.
+      both     분석이 도는 중이면서 숫자 칸도 기다리는 중: 도는 중을 먼저 보고 걸어 둠(알림 export-after-running), 기다리는 숫자는
+               지금 보내지 않음(검증 R2-01)
+      running  도는 중 → 끝나면 누를 때의 payload 로 내보냄
+      waiting  숫자 기다림 → 그 숫자를 보내고, 그 분석이 끝나면 누를 때의 payload 로 내보냄
+      dropped  걸어 둔 사진의 분석이 오류로 끝남 → 그 걸음이 끝났을 때 걸어 둔 것이 비고 알림(export-chain)이 그 사진 번호와
+               함께 나옴(검증 R2-03. 실행기는 그 알림으로 잠깐 알림을 거둠)"""
+    got = run_js(tmp_path, DRIVE + r"""
+const P1 = { imageIds: null, definition: 'sg' };
+const P2 = { imageIds: null, definition: 'feret' };
+// both
+let W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.both(W, { who: 'w1', kind: 'analyze' }); D.both(W, { who: 'w1', kind: 'info' });
+D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T2' } }, wait: true }, '숫자');
+const sentBefore = W.net.filter((m) => m.kind === 'analyze').length;
+D.user(W, 'w1', { t: 'export', payload: P1, ids: null }, '내보내기');
+out.both = { toast: W.notes.filter((n) => n.what === 'toast').map((n) => n.source), wait: S.waitOf(W.clients.w1),
+  sent: W.net.filter((m) => m.kind === 'analyze').length - sentBefore, after: Boolean(S.exportAfterOf(W.clients.w1)) };
+// 규칙이 낸 내보내기 명령의 payload 를 적어 둡니다
+let payloads = [];
+const realStep = D.Client.step;
+D.Client.step = (st, ev) => { const c = realStep(st, ev); for (const x of c) { if (x.c === 'export') { payloads.push(x.payload); } } return c; };
+// running: 끝나면 내보냄
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.both(W, { who: 'w1', kind: 'analyze' }); D.both(W, { who: 'w1', kind: 'info' });
+payloads = [];
+D.user(W, 'w1', { t: 'export', payload: P1, ids: null }, '내보내기');
+D.drain(W);
+out.running = payloads;
+// waiting: 숫자를 보내고 그 분석이 끝나면 내보냄. 그사이 정의를 바꿔 다시 눌러도 처음 누른 것 하나
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T2' } }, wait: true }, '숫자');
+payloads = [];
+D.user(W, 'w1', { t: 'export', payload: P1, ids: null }, '내보내기');
+const toast = W.notes.filter((n) => n.what === 'toast').map((n) => n.source);
+const sent = W.net.filter((m) => m.kind === 'analyze').map((m) => m.body.settings);
+D.drain(W);
+out.waiting = { toast: toast, sent: sent, payloads: payloads, after: S.exportAfterOf(W.clients.w1) };
+// dropped
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.both(W, { who: 'w1', kind: 'analyze' }); D.both(W, { who: 'w1', kind: 'info' });
+D.user(W, 'w1', { t: 'export', payload: P1, ids: null }, '내보내기');
+D.job(W, 'error'); D.end(W, 'w1', 'j1');
+const before = W.notes.length;
+D.both(W, { who: 'w1', kind: 'info' });
+out.dropped = { notes: W.notes.slice(before).filter((n) => n.what === 'error').map((n) => [n.source, n.id]),
+  after: S.exportAfterOf(W.clients.w1), exports: W.notes.filter((n) => n.c === 'export').length };
+""", extra_env={"RULES_PATH": os.path.join(ROOT, "tools", "sync_model", "rules.js")})
+    assert got["both"] == {"toast": ["export-after-running"], "wait": "A", "sent": 0, "after": True}
+    assert got["running"] == [{"imageIds": None, "definition": "sg"}]
+    assert got["waiting"] == {"toast": ["export-after-analysis"], "sent": [{"t": "T2"}],
+                              "payloads": [{"imageIds": None, "definition": "sg"}], "after": None}
+    assert got["dropped"] == {"notes": [["analyze", "A"], ["export-chain", "A"]], "after": None, "exports": 0}
+
+
+def test_축척_요청의_본문은_서버가_읽는_꼴로_맨_위에_싣는다(tmp_path):
+    """진짜 서버의 PUT /scale 은 method·dpi·points·real_length_mm·from 을 본문 맨 위에서 읽습니다(session.build_scale). 규칙은
+    화면이 준 축척 본문을 그대로 펼치고 base_version·client·opened 를 보탭니다. 서버 모형의 축척 표(낱말 하나)는 scale 에 둡니다."""
+    got = run_js(tmp_path, r"""
+let a = open({ rev: 2, opened: 3 });
+out.dpi = only(step(a.st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale').body;
+a = open({ rev: 2, opened: 3 });
+out.points = only(step(a.st, { t: 'scale', scale: { method: 'points', points: [[0, 0], [3, 4]], real_length_mm: 5 } }), 'http', 'scale').body;
+a = open({ rev: 2, opened: 3 });
+out.token = only(step(a.st, { t: 'scale', scale: 's9' }), 'http', 'scale').body;
+""")
+    assert got["dpi"] == {"method": "dpi", "dpi": 300, "base_version": 1, "client": "w1", "opened": 3}
+    assert got["points"] == {"method": "points", "points": [[0, 0], [3, 4]], "real_length_mm": 5, "base_version": 1,
+                             "client": "w1", "opened": 3}
+    assert got["token"] == {"scale": "s9", "base_version": 1, "client": "w1", "opened": 3}

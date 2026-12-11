@@ -183,27 +183,6 @@ def test_thin_wiring(js_text):
     assert re.search(r"dropPendingSetting\('thin_iterations'\)", code)
 
 
-def _call_args(text, start):
-    """text[start] 가 '(' 일 때 짝 괄호까지의 인자를 맨 위 쉼표로 나눕니다(글 안의 쉼표는 이 파일의 대상 호출에 없음)."""
-    depth, args, piece = 0, [], ""
-    for ch in text[start:]:
-        if ch in "([{":
-            depth += 1
-            if depth == 1:
-                continue
-        elif ch in ")]}":
-            depth -= 1
-            if depth == 0:
-                args.append(piece.strip())
-                return [a for a in args if a]
-        elif ch == "," and depth == 1:
-            args.append(piece.strip())
-            piece = ""
-            continue
-        piece += ch
-    raise AssertionError("괄호가 닫히지 않았습니다")
-
-
 def _function_code(js_text, name):
     """app.js 에서 '  function <name>(' 이나 '  async function <name>(' 로 시작하는 함수 하나(두 칸 들여 쓴 닫는 괄호까지)의
     코드. 주석과 문자열은 뺍니다."""
@@ -213,51 +192,29 @@ def _function_code(js_text, name):
     return js_tokens(js_text[match.start() + 1:end])[2]
 
 
-def _track_calls(code):
-    """코드에서 trackAnalysis 를 부르는 곳마다의 인자 목록(함수 정의는 뺌)."""
-    return [_call_args(code, m.end() - 1) for m in re.finditer(r"(?<![\w.])trackAnalysis\s*\(", code)
-            if not code[max(0, m.start() - 9):m.start()].endswith("function ")]
-
-
-def test_every_tracked_analysis_gets_the_overlay_number(js, js_text):
-    """분석 작업을 따라가는 곳은 모두 보낼 설정(overlay)의 번호를 줍니다(SG 화면 재수정 2차 RC-01).
-
-    번호 없이 부르면 작업이 끝날 때 보낼 설정을 조건 없이 지워, 그 작업이 도는 동안 넣은 값이 말없이 버려졌습니다(축척
-    바꾸기와 새로 고침 뒤 찾은 작업).
-
-    RC2-01(2026-12-10)부터는 어떤 번호를 주는지도 봅니다. 분석 요청(startAnalysis)은 그 요청에 실은 번호를 주고, 서버가
-    요청을 받으면 그 번호를 사진마다 적어 둡니다(state.sentGen). 화면이 설정을 싣지 않은 작업(putScale 의 축척 바꾸기,
-    refreshCurrent 가 찾은 작업)은 그 사진에서 마지막으로 보낸 번호(sentGenOf)를 줍니다. 예전처럼 따라가기 시작할 때의
-    overlay 번호(overlayGenOf)를 주면 그 앞에 [수동 값]만 골라 둔 것이 작업이 끝날 때 지워지고, 0 을 주면 이미 보낸 변경이
-    지워지지 않습니다. 세 곳의 동작은 흐름 시험(test_app_sg_e2e.py 의 scale_pick_before·scale_pick_other_window·
-    scale_sent_before 단계)이 실제 화면에서 봅니다. 여기서는 부르는 꼴이 그 규칙에서 벗어나지 않았는지 봅니다.
-
-    재확인 RCK-01(2026-12-10)부터는 작업이 끝났을 때 견주는 꼴도 봅니다. 받은 번호뿐 아니라 끝난 때의 마지막으로 보낸 번호
-    (sentGenOf)와 같은 overlay 도 지우고, 숫자 칸이 기다리는 중이면 남깁니다. 부르는 세 곳의 꼴은 그대로입니다(따라가기
-    시작할 때의 번호도 여전히 줍니다). 끝난 때의 overlay 번호(overlayGenOf)로 견주면 보내지 않은 변경까지 지우므로
-    trackAnalysis 안에서는 그 함수를 쓰지 않습니다. 동작은 test_finished_job_clears_what_the_server_had_taken_by_the_time_it_ended
-    와 흐름 시험의 scale_answer_first 단계가 봅니다."""
-    calls = _track_calls(js["code"])
-    assert len(calls) == 3, "startAnalysis, putScale, refreshCurrent 세 곳입니다. 늘리면 어떤 번호를 줄지 여기에 적어 주십시오"
-    for args in calls:
-        assert len(args) == 3, args
-    third = {}
-    for name in ("startAnalysis", "putScale", "refreshCurrent"):
-        found = _track_calls(_function_code(js_text, name))
-        assert len(found) == 1, (name, found)
-        third[name] = re.sub(r"\s+", "", found[0][2])
-    assert third == {"startAnalysis": "sentGen", "putScale": "sentGenOf(id)", "refreshCurrent": "sentGenOf(id)"}
-    # 작업이 끝났을 때: 받은 번호와도, 끝난 때의 마지막으로 보낸 번호와도 견줍니다. 숫자 칸이 기다리는 중이면 남깁니다(RCK-01)
-    track = re.sub(r"\s+", "", _function_code(js_text, "trackAnalysis"))
-    assert ("if(!left||((sentGen===undefined||(left.gen||0)===sentGen||(left.gen||0)===sentGenOf(id))"
-            "&&!numberWaiting(id))){state.overlay.delete(id);}") in track
-    assert "overlayGenOf" not in track, "끝난 때의 overlay 번호로 견주면 보내지 않은 변경까지 지웁니다"
-    # 요청이 받아들여진 뒤(따라가기 바로 앞)에 그 요청의 번호를 적습니다. 받지 않은 요청의 번호는 적지 않습니다
-    start = re.sub(r"\s+", " ", _function_code(js_text, "startAnalysis"))
-    assert re.search(r"state\.sentGen\.set\(id, sentGen\); trackAnalysis\(id, answer\.job_id, sentGen\);", start)
-    assert len(re.findall(r"state\.sentGen\.set\(", re.sub(r"\s+", " ", js["code"]))) == 1, "번호를 적는 곳은 startAnalysis 하나입니다"
-    # 목록에서 뺀 사진의 기록은 보낼 설정과 함께 지웁니다
-    assert re.search(r"state\.sentGen\.delete\(id\)", _function_code(js_text, "removeImage"))
+def test_old_tracking_machinery_does_not_come_back(js, js_text):
+    """옛 시험 test_every_tracked_analysis_gets_the_overlay_number 는 분석 작업을 따라가는 세 곳(startAnalysis·putScale·
+    refreshCurrent)이 trackAnalysis 에 주는 셋째 인자(보낸 번호)와 state.sentGen 을 적는 곳을 글자로 봤습니다(SG 화면 재수정
+    2차 RC-01, RC2-01, RCK-01). 순서와 무관한 구조(PHASE4_PLAN 24장)에서 그 장치는 없어지고, '실어 보낸 변경은 적용되면 지우고
+    싣지 않은 변경은 남긴다'는 뜻은 규칙(sync.js)이 사진 상태의 applied 로 판정합니다. 그 뜻은 세 길(분석 요청·축척 작업·사진
+    정보에서 찾은 작업) 모두에서 test_app_sync_rules.py 의 test_세_길_모두_실어_보낸_변경만_지우고_싣지_않은_변경은_남기며_빼면_지운다
+    가 끝 상태로 봅니다. 여기서는 옛 장치가 app.js 에 되살아나지 않았는지와, 분석 작업을 묻는 곳이 규칙의 명령 poll 의 실행기
+    하나인지 봅니다(같은 작업을 둘이 따라가던 옛 순서가 생길 수 없게)."""
+    code = js["code"]
+    for word in ("state.overlay", "state.overlayGen", "state.sentGen", "state.pendingScale", "state.requestWarnings",
+                 "state.analysisJobs", "trackAnalysis", "touchOverlay", "overlayGenOf", "sentGenOf", "analysisBody",
+                 "settleSuperseded", "nothingToFollow", "adoptManualDraft"):
+        assert not re.search(r"(?<![\w.])%s(?![\w])" % re.escape(word), code), word
+    # 분석 작업을 묻는 곳은 명령 poll 의 실행기(followAnalysis) 하나이고, 묻기가 끝나면 규칙에 jobEnd 를 넣습니다.
+    # 다른 곳의 followJob 은 그 요청이 방금 받은 작업(읽기·내보내기의 answer.job_id)만 묻습니다
+    firsts = sorted(m.group(1) for m in re.finditer(r"(?<!function )followJob\(\s*([\w.]+)", code))
+    assert firsts == ["answer.job_id", "answer.job_id", "cmd.job"], firsts
+    follow = re.sub(r"\s+", " ", js_any_function(js_text, "followAnalysis"))
+    assert "followJob(cmd.job, 'analyze:' + cmd.job)" in follow
+    assert "runSync({t: 'jobEnd', id: cmd.id, job: cmd.job})" in follow
+    # 분석 요청과 축척 요청의 본문은 규칙이 만들고(cmd.body) 실행기는 그대로 싣습니다
+    assert "'/analyze', cmd.body)" in re.sub(r"\s+", " ", js_any_function(js_text, "sendAnalysis"))
+    assert "'/scale', cmd.body)" in re.sub(r"\s+", " ", js_any_function(js_text, "sendScale"))
 
 
 # ---------------------------------------------------------------------------
@@ -453,466 +410,140 @@ def run_node_async(tmp_path, source, payload):
     return json.loads(out.read_text(encoding="utf-8"))
 
 
-# 밀려난 작업·늦게 온 축척 답 시험이 함께 쓰는 토막: 화면 상태와, 부른 것을 적어 두는 가짜 함수들
-_TRACK_STUBS = """
-const state = {currentId: 'p1', info: null, overlay: new Map(), sentGen: new Map(), analysisJobs: new Map(),
-               pendingScale: new Map(), requestWarnings: new Map(), exportAfter: null, version: 5, history: null};
-const timers = new Map();
-const busy = new Set();
-let calls = [];
-let onList = null;             // 목록을 새로 받는 동안 일어난 일
-function isBusy(key) { return busy.has(key); }
-function updateTableChrome() {}
-function updateActions() {}
-function renderAll() { calls.push('renderAll'); }
-async function refreshList() {
-  calls.push('refreshList');
-  if (onList) { onList(); }
-}
-function startExport(imageIds, definition) { calls.push('export:' + JSON.stringify([imageIds || null, definition || null])); }
-function reset() {
-  state.currentId = 'p1';
-  state.info = {id: 'p1', pending_job: null, analyzed: true};      // 작업을 따라가기 전에 받아 둔 사진 정보
-  onList = null;
-  for (const key of ['overlay', 'sentGen', 'analysisJobs', 'pendingScale', 'requestWarnings']) { state[key].clear(); }
-  state.exportAfter = null;
-  timers.clear();
-  busy.clear();
-  calls = [];
-}
-"""
+def js_class(js_text, name):
+    """app.js 에서 '  class <name> extends' 로 시작하는 클래스 하나(한 줄짜리이거나 두 칸 들여 쓴 닫는 괄호까지)."""
+    start = js_text.index("\n  class %s extends" % name) + 1
+    line_end = js_text.index("\n", start)
+    if js_text[start:line_end].rstrip().endswith("{}"):
+        return js_text[start:line_end + 1]
+    end = js_text.index("\n  }\n", start) + len("\n  }\n")
+    return js_text[start:end]
 
 
-def test_superseded_job_with_nothing_left_to_follow_is_settled(tmp_path, js_text):
-    """밀려난(superseded) 작업을 따라가던 쪽이 사진 정보를 다시 받았는데 따라갈 작업이 없으면(밀어낸 작업이 벌써 끝남)
-    정리를 합니다(마지막 검증 FUNC2-01). 예전에는 아무것도 하지 않아 서버가 이미 받은 변경이 '보내지 않은 설정'으로
-    남았습니다(다른 창이 넣은 분석이 이 화면이 알기 전에 끝난 경우 등).
-
-    app.js 의 trackAnalysis·nothingToFollow·settleSuperseded·sentGenOf·numberWaiting 을 떼어 내 node 로 돌립니다. 작업을
-    묻는 일(followJob)은 'superseded' 를 돌려주는 가짜이고, 사진 정보를 다시 받는 일(refreshCurrent)은 경우마다 정한 답을
-    화면 상태에 넣는 가짜입니다(진짜는 서버가 기다리는 작업을 알려 주면 그 작업을 따라가기 시작합니다. 가짜도 그렇게 적습니다).
-    보는 것
-      sent       서버가 이미 받은 변경(번호가 마지막으로 보낸 번호와 같음): 지우고, 축척 바꾸는 중 표시와 요청의 주의를 거두고,
-                 목록을 새로 받고 화면을 다시 그립니다
-      unsent     아직 보내지 않은 변경(번호가 다름): 남깁니다(RC2-01 과 같은 규칙). 나머지 정리는 합니다
-      waiting    숫자 칸이 0.5초를 기다리는 중: 번호가 같아도 남깁니다
-      neverDone  한 번도 분석하지 못한 사진: 남깁니다(고른 설정을 다음 [분석]에 실어야 합니다)
-      pending    서버에 기다리는 작업이 있어 그 작업을 따라가기 시작함: 정리하지 않습니다(그 작업이 끝날 때 합니다)
-      pendingOnly 서버에 기다리는 작업이 있는데 화면이 아직 따라가지 않음(가짜만 만드는 경우): 그래도 정리하지 않습니다
-      trackedOnly 사진 정보에는 기다리는 작업이 없는데 화면이 그사이 다른 작업을 따라가기 시작함: 정리하지 않습니다
-      failed     사진 정보를 받지 못함(연결 끊김 등): 정리하지 않습니다(전에 받아 둔 정보로 판단하지 않음)
-      chained    분석이 끝나면 이어서 내보내기로 해 둠: 이어서 내보냅니다(누를 때의 사진 묶음·정의 그대로)
-      chainedBusy 그런데 분석 요청이 가는 중: 내보내지 않고 그대로 둡니다(그 분석이 끝날 때 합니다)
-      chainedNew 그런데 목록을 새로 받는 동안 새 작업을 따라가기 시작함: 내보내지 않고 그대로 둡니다
-      otherImage 그사이 다른 사진을 고름: 사진 정보를 받지 않고 아무것도 하지 않습니다
-      switched   사진 정보를 받는 동안 다른 사진을 고름: 그 사진의 정보로 이 사진을 정리하지 않습니다
-      displaced  따라가던 자리를 더 새 작업에 내줌: 아무것도 하지 않습니다(전부터 있던 동작)"""
-    _need_node()
-    stubs = _TRACK_STUBS + """
-let view = {status: 'superseded'};
-let answer = null;             // refreshCurrent 가 받을 사진 정보(null 이면 받지 못함)
-let takeover = null;           // followJob 이 도는 동안 자리를 가져갈 작업 번호
-let follows = true;            // refreshCurrent 가 찾은 기다리는 작업을 따라가기 시작하는지(진짜는 늘 따라갑니다)
-let alsoTracks = null;         // refreshCurrent 가 도는 동안 화면이 따라가기 시작한 다른 작업
-let switchTo = null;           // refreshCurrent 가 도는 동안 고른 다른 사진
-async function followJob(jobId) {
-  calls.push('follow:' + jobId);
-  if (takeover) { state.analysisJobs.set('p1', takeover); }
-  return view;
-}
-async function refreshCurrent() {
-  calls.push('refreshCurrent');
-  if (!answer) { return false; }
-  state.info = Object.assign({id: state.currentId}, answer);
-  if (answer.pending_job && follows) { state.analysisJobs.set(state.currentId, answer.pending_job); }
-  if (alsoTracks) { state.analysisJobs.set(state.currentId, alsoTracks); }
-  if (switchTo) {
-    state.currentId = switchTo;
-    state.info = {id: switchTo, pending_job: null, analyzed: true};
-  }
-  return true;
-}
-function change(id, sent) {
-  const overlay = {settings: {thin_kernel: 'rect'}, gen: 7};
-  state.overlay.set(id, overlay);
-  state.sentGen.set(id, sent ? 7 : 3);
-  state.pendingScale.set(id, {scale: {}});
-  state.requestWarnings.set(id, [{code: 'memory_low'}]);
-}
-function look() {
-  return {overlay: state.overlay.has('p1'), pendingScale: state.pendingScale.has('p1'),
-          warnings: state.requestWarnings.has('p1'), tracking: state.analysisJobs.get('p1') || null,
-          exportAfter: Boolean(state.exportAfter), calls: calls.slice()};
-}
-"""
-    body = "\n".join(js_any_function(js_text, n) for n in ("sentGenOf", "numberWaiting", "nothingToFollow",
-                                                            "settleSuperseded", "trackAnalysis"))
-    run = """
-async function main() {
-  const out = {};
-  const run = async (name, prepare) => {
-    reset();
-    view = {status: 'superseded'};
-    answer = {pending_job: null, analyzed: true};
-    takeover = null;
-    follows = true;
-    alsoTracks = null;
-    switchTo = null;
-    change('p1', true);
-    if (prepare) { prepare(); }
-    await trackAnalysis('p1', 'j3', sentGenOf('p1'));
-    out[name] = look();
-  };
-  await run('sent');
-  await run('unsent', () => change('p1', false));
-  await run('waiting', () => timers.set('settings', {owner: 'p1'}));
-  await run('neverDone', () => { answer = {pending_job: null, analyzed: false}; });
-  await run('pending', () => { answer = {pending_job: 'j4', analyzed: true}; });
-  await run('pendingOnly', () => { answer = {pending_job: 'j4', analyzed: true}; follows = false; });
-  await run('trackedOnly', () => { alsoTracks = 'j5'; });
-  await run('failed', () => { answer = null; });
-  await run('chained', () => { state.exportAfter = {id: 'p1', imageIds: ['p1', 'p2'], definition: 'SG'}; });
-  await run('chainedBusy', () => { state.exportAfter = {id: 'p1', imageIds: null}; busy.add('analyze-request'); });
-  await run('chainedNew', () => {
-    state.exportAfter = {id: 'p1', imageIds: null};
-    onList = () => state.analysisJobs.set('p1', 'j6');
-  });
-  await run('otherImage', () => { state.currentId = 'p2'; });
-  await run('switched', () => { switchTo = 'p2'; });
-  await run('displaced', () => { takeover = 'j9'; });
-  return out;
-}
-"""
-    got = run_node_async(tmp_path, stubs + body + run, {})
-    settled = ["follow:j3", "refreshCurrent", "refreshList", "renderAll"]
-    base = {"pendingScale": False, "warnings": False, "tracking": None, "exportAfter": False}
-    assert got["sent"] == dict(base, overlay=False, calls=settled)
-    assert got["unsent"] == dict(base, overlay=True, calls=settled)
-    assert got["waiting"] == dict(base, overlay=True, calls=settled)
-    assert got["neverDone"] == dict(base, overlay=True, calls=settled)
-    kept = {"overlay": True, "pendingScale": True, "warnings": True, "exportAfter": False}
-    assert got["pending"] == dict(kept, tracking="j4", calls=["follow:j3", "refreshCurrent"])
-    assert got["pendingOnly"] == dict(kept, tracking=None, calls=["follow:j3", "refreshCurrent"])
-    assert got["trackedOnly"] == dict(kept, tracking="j5", calls=["follow:j3", "refreshCurrent"])
-    assert got["failed"] == dict(kept, tracking=None, calls=["follow:j3", "refreshCurrent"])
-    assert got["chained"] == dict(base, overlay=False, calls=settled + ['export:[["p1","p2"],"SG"]'])
-    assert got["chainedBusy"] == dict(base, overlay=False, exportAfter=True, calls=settled)
-    assert got["chainedNew"] == dict(base, overlay=False, exportAfter=True, tracking="j6", calls=settled)
-    assert got["otherImage"] == dict(kept, tracking=None, calls=["follow:j3"])
-    assert got["switched"] == dict(kept, tracking=None, calls=["follow:j3", "refreshCurrent"])
-    assert got["displaced"] == dict(kept, tracking="j9", calls=["follow:j3"])
+SYNC_JS = os.path.join(os.path.dirname(APP_JS), "sync.js")
 
 
 def test_refresh_current_tells_whether_fresh_info_was_adopted(tmp_path, js_text):
-    """refreshCurrent 는 방금 받은 사진 정보를 화면이 받아들였을 때만 true 를 돌려줍니다(마지막 검증 FUNC2-01). 밀려난 작업을
-    따라가던 쪽이 '따라갈 작업이 없다'를 방금 받은 정보로만 판단하려고 이 값을 봅니다(받지 못했는데 전에 받아 둔 정보로
-    정리하면 안 됩니다. 늘 false 이면 정리가 한 번도 일어나지 않습니다).
+    """refreshCurrent 는 방금 받은 사진 정보를 화면이 받아들였을 때만 true 를 돌려줍니다(마지막 검증 FUNC2-01).
 
-    app.js 의 refreshCurrent·sentGenOf 를 떼어 내 node 로 돌립니다. 서버에 묻는 일(request)과 받아들이는 일(adoptInfo)은
-    경우마다 정한 대로 답하는 가짜입니다.
+    순서와 무관한 구조(PHASE4_PLAN 24장)부터 refreshCurrent 는 규칙에 사건 online 을 넣고, 그 물음(명령 http info)의 답에서
+    지금 사진의 명령 view 가 나와 화면이 받아들였는지로 답합니다. 그래서 규칙(sync.js)과 해석기(runSync·syncExec·fetchInfo·
+    showView·adoptInfo·refreshCurrent)는 진짜를 떼어 돌리고, 서버에 묻는 일(request)과 화면 함수(loadResult·dropResult·
+    renderAll·reportError)와 작업 묻기(followAnalysis)·읽기(loadImage)만 적어 두는 가짜입니다. 사진 상태는 진짜 서버의 꼴
+    (sync{rev, pending, …})이고, 화면은 그 사진을 rev 1 로 받아 둔 채 시작합니다.
       none      고른 사진이 없음 → false(묻지 않음)
       lost      받지 못함(연결 끊김 등) → false
-      stale     받는 동안 더 새 요청이 나감 → false
+      stale     받는 동안 더 새 물음이 나가 그 답을 먼저 받음(같은 rev 의 먼저 물은 답은 보이지 않음. D6) → false
       switched  받는 동안 다른 사진을 고름 → false
-      rejected  오래된 답이라 버림(adoptInfo 가 false) → false
-      unloaded  서버가 사진을 메모리에 두고 있지 않아 다시 읽음 → false
+      rejected  오래된 답(화면이 아는 rev 보다 낮음. R1) → false
+      unloaded  서버가 사진을 메모리에 두고 있지 않아 규칙이 다시 읽음(POST …/load. R17) → false
       plain     분석 전 사진의 정보를 받아들임 → true
       analyzed  분석한 사진: 결과도 받음 → true
-      pending   서버에 기다리는 작업이 있음: 마지막으로 보낸 번호를 주어 그 작업을 따라가고 → true
-      tracked   그 작업을 이미 따라가고 있음: 한 번 더 따라가지 않고 → true"""
+      pending   서버에 기다리는 작업이 있음: 그 작업을 묻기 시작하고(명령 poll 한 번. R7) → true
+      tracked   그 작업을 이미 묻고 있음: 한 번 더 묻지 않고 → true"""
     _need_node()
-    stubs = _TRACK_STUBS + """
-state.seq = {info: 0};
-state.loadingId = null;
-let reply = null;              // request 가 돌려줄 사진 정보(null 이면 던짐)
+    stubs = """
+const PlantimgSync = require(input.sync);
+const TEXT = {disconnected: '끊김', fallbackMessage: '모름', fallbackAdvice: '다시'};
+const state = {currentId: 'p1', info: null, version: 0, history: null, sync: null, result: null, doneSay: null,
+               listAnswer: null, listDrawn: null, errors: [], notes: [], focusTableAfterAnalysis: false};
+const timers = new Map();
+let calls = [];
+let polls = [];
+let reply = null;              // request 가 돌려줄 사진 정보(null 이면 끊김)
 let during = null;             // 받는 동안 일어난 일
-let adopt = true;
-let tracked = [];
-class Lost extends Error {}
-async function request(method, url) {
+async function request(method, url, body, options) {
   calls.push(method + ' ' + url);
-  if (during) { during(); }
-  if (!reply) { throw new Lost('끊김'); }
-  return reply;
+  if (during) { const d = during; during = null; d(); }
+  if (!reply) { throw new NetworkError('끊김'); }
+  return options && options.status ? {status: 200, data: reply} : reply;
 }
 function reportError(source) { calls.push('error:' + source); }
-function adoptInfo(info) {
-  if (adopt) { state.info = info; }
-  return adopt;
-}
-async function selectImage(id) { calls.push('select:' + id); }
-function trackAnalysis(id, jobId, sentGen) { tracked.push([id, jobId, sentGen]); state.analysisJobs.set(id, jobId); }
 async function loadResult(attempt) { calls.push('loadResult:' + attempt); }
 function dropResult() { calls.push('dropResult'); }
+function renderAll() { calls.push('renderAll'); }
+function followAnalysis(cmd) { polls.push(cmd.id + ':' + cmd.job); }
+async function loadImage(cmd) { await request('POST', '/api/images/' + cmd.id + '/load'); }
+function viewerCall() {}
+function renderView() {}
+function renderScale() {}
+function renderSettings() {}
+function renderWaiting() {}
+function restoreFocus() {}
+function manualDraftValue() { return null; }
+function refreshList() {}
 """
-    body = "\n".join(js_any_function(js_text, n) for n in ("sentGenOf", "refreshCurrent"))
+    names = ("runSync", "syncShape", "renderSync", "syncTimer", "waitNumber", "syncExec", "syncNote", "clearErrorOf",
+             "settled", "replyOf", "requestReply", "syncError", "fetchInfo", "showView", "sayDone", "adoptInfo",
+             "refreshCurrent", "analysisRunning", "debounce", "cancelDebounce", "numberWaiting")
+    body = js_class(js_text, "ApiError") + js_class(js_text, "NetworkError") \
+        + "\n".join(js_any_function(js_text, n) for n in names)
     run = """
+const snap = (rev, more) => {
+  const o = Object.assign({analyzed: false, loaded: true, pending: null}, more || {});
+  return {id: 'p1', status: o.analyzed ? 'analyzed' : 'ready', version: 1, loaded: o.loaded, analyzed: o.analyzed,
+          settings: {method: 'otsu', value: null, resolved: {}},
+          sync: {rev: rev, opened: 1, applied: {}, seen: {}, fails: [], done: null,
+                 pending: o.pending ? {job_id: o.pending, kind: 'analysis', settings: {method: 'otsu', value: null},
+                                       scale: null, scale_changed: false, warnings: [], acks: {}, since: 1, by: []} : null}};
+};
+/** 화면이 p1 을 골라 다 읽고 사진 상태(first)를 받아 둔 채 시작합니다(규칙에 사건을 바로 넣음) */
+function open(first) {
+  state.sync = PlantimgSync.create('w1', null);
+  const load = PlantimgSync.step(state.sync, {t: 'select', id: 'p1'}).find((c) => c.c === 'http');
+  const ask = PlantimgSync.step(state.sync, {t: 'reply', req: load, res: {http: 200, state: 'done'}}).find((c) => c.c === 'http');
+  PlantimgSync.step(state.sync, {t: 'reply', req: ask, res: Object.assign({http: 200}, first)});
+  state.currentId = 'p1';
+  state.info = first;
+  state.version = first.version;
+}
 async function main() {
   const out = {};
-  const run = async (name, info, prepare) => {
-    reset();
-    state.seq.info = 0;
-    state.sentGen.set('p1', 7);
-    tracked = [];
-    reply = info;
+  const run = async (name, first, answer, prepare) => {
+    open(first);
+    calls = [];
+    polls = [];
+    reply = answer;
     during = null;
-    adopt = true;
     if (prepare) { prepare(); }
     const got = await refreshCurrent();
-    out[name] = {got: got, calls: calls.slice(), tracked: tracked.slice()};
+    out[name] = {got: got, calls: calls.slice(), polls: polls.slice()};
   };
-  const info = (more) => Object.assign({id: 'p1', loaded: true, analyzed: false, pending_job: null}, more || {});
-  await run('none', info(), () => { state.currentId = null; });
-  await run('lost', null);
-  await run('stale', info(), () => { during = () => { state.seq.info += 1; }; });
-  await run('switched', info(), () => { during = () => { state.currentId = 'p2'; }; });
-  await run('rejected', info(), () => { adopt = false; });
-  await run('unloaded', info({loaded: false}));
-  await run('plain', info());
-  await run('analyzed', info({analyzed: true}));
-  await run('pending', info({analyzed: true, pending_job: 'j4'}));
-  await run('tracked', info({analyzed: true, pending_job: 'j4'}), () => state.analysisJobs.set('p1', 'j4'));
+  await run('none', snap(1), snap(2), () => { state.currentId = null; });
+  await run('lost', snap(1), null);
+  await run('stale', snap(1), snap(2), () => {
+    during = () => {
+      // 받는 동안 더 새 물음이 나가 그 답(같은 rev)을 먼저 받음
+      const newer = PlantimgSync.step(state.sync, {t: 'online'}).find((c) => c.c === 'http');
+      PlantimgSync.step(state.sync, {t: 'reply', req: newer, res: Object.assign({http: 200}, snap(2))});
+    };
+  });
+  await run('switched', snap(1), snap(2), () => {
+    during = () => { state.currentId = 'p2'; PlantimgSync.step(state.sync, {t: 'select', id: 'p2'}); };
+  });
+  await run('rejected', snap(2), snap(1));
+  await run('unloaded', snap(1), snap(2, {loaded: false}));
+  await run('plain', snap(1), snap(2));
+  await run('analyzed', snap(1, {analyzed: true}), snap(2, {analyzed: true}));
+  await run('pending', snap(1, {analyzed: true}), snap(2, {analyzed: true, pending: 'j4'}));
+  await run('tracked', snap(1, {analyzed: true, pending: 'j4'}), snap(2, {analyzed: true, pending: 'j4'}));
   return out;
 }
 """
-    got = run_node_async(tmp_path, stubs + body + run, {})
+    got = run_node_async(tmp_path, stubs + body + run, {"sync": SYNC_JS})
     ask = "GET /api/images/p1"
-    assert got["none"] == {"got": False, "calls": [], "tracked": []}
-    assert got["lost"] == {"got": False, "calls": [ask, "error:load"], "tracked": []}
+    assert got["none"] == {"got": False, "calls": [], "polls": []}
+    assert got["lost"] == {"got": False, "calls": [ask, "error:load"], "polls": []}
     for name in ("stale", "switched", "rejected"):
-        assert got[name] == {"got": False, "calls": [ask], "tracked": []}, name
-    assert got["unloaded"] == {"got": False, "calls": [ask, "select:p1"], "tracked": []}
-    assert got["plain"] == {"got": True, "calls": [ask, "dropResult", "renderAll"], "tracked": []}
-    assert got["analyzed"] == {"got": True, "calls": [ask, "loadResult:0", "renderAll"], "tracked": []}
-    assert got["pending"] == {"got": True, "calls": [ask, "loadResult:0", "renderAll"], "tracked": [["p1", "j4", 7]]}
-    assert got["tracked"] == {"got": True, "calls": [ask, "loadResult:0", "renderAll"], "tracked": []}
-
-
-def test_late_scale_answer_does_not_take_over_a_newer_job(tmp_path, js_text):
-    """축척 요청(putScale)의 답이 오기를 기다리는 동안 화면이 다른 분석 작업을 따라가기 시작했으면(축척 요청 뒤에 누른 모양
-    단추·토글의 분석 요청이 먼저 답을 받음. 서버에서는 그 작업이 축척 작업을 밀어냄), 늦게 온 축척 답의 작업으로 그 자리를
-    빼앗지 않습니다(마지막 검증 FUNC2-01). 빼앗으면 새 작업이 끝난 것을 받아 줄 곳이 없어, 서버가 이미 쓴 변경이 '보내지
-    않은 설정'으로 남았습니다. 따라가던 작업이 요청을 보낼 때와 같거나 없으면 예전처럼 축척 작업을 따라갑니다.
-
-    app.js 의 putScale·sentGenOf 를 떼어 내 node 로 돌립니다. 서버에 묻는 일(request)은 답을 주기 전에 경우마다 정한 대로
-    '그사이에 일어난 일'(따라가는 작업이 바뀜)을 화면 상태에 넣는 가짜입니다. 실제 화면에서의 같은 순서는 흐름 시험
-    (tests/integration/test_app_sg_e2e.py 의 scale_put_late 단계)이 봅니다."""
-    _need_node()
-    stubs = _TRACK_STUBS + """
-let during = null;             // 축척 답을 기다리는 동안 일어난 일
-let tracked = [];
-function exportLocked() { return false; }
-function setScaleError() {}
-function busyBegin(key) { busy.add(key); }
-function busyEnd(key) { busy.delete(key); }
-function restoreFocus() {}
-function trackAnalysis(id, jobId, sentGen) { tracked.push([id, jobId, sentGen]); state.analysisJobs.set(id, jobId); }
-async function request(method, url, body) {
-  calls.push(method + ' ' + url + ' ' + JSON.stringify(body));
-  if (during) { during(); }
-  return {version: 5, job_id: 'j3', scale: {dpi: 300}, warnings: [], min_area: null, thin: null, history: null};
-}
-"""
-    body = "\n".join(js_any_function(js_text, n) for n in ("sentGenOf", "putScale"))
-    run = """
-async function main() {
-  const out = {};
-  const run = async (name, before, happens) => {
-    reset();
-    tracked = [];
-    state.info = {id: 'p1'};
-    state.sentGen.set('p1', 7);
-    if (before) { state.analysisJobs.set('p1', before); }
-    during = happens || null;
-    const ok = await putScale({method: 'dpi', dpi: 300});
-    out[name] = {ok: ok, tracked: tracked.slice(), tracking: state.analysisJobs.get('p1') || null,
-                 pendingScale: state.pendingScale.has('p1'), busy: Array.from(busy), sent: calls[0]};
-  };
-  await run('alone', null, null);
-  await run('sameJob', 'j2', null);
-  await run('newerJob', null, () => state.analysisJobs.set('p1', 'j4'));
-  await run('replacedJob', 'j2', () => state.analysisJobs.set('p1', 'j4'));
-  await run('endedJob', 'j2', () => state.analysisJobs.delete('p1'));
-  await run('foundSame', null, () => state.analysisJobs.set('p1', 'j3'));
-  return out;
-}
-"""
-    got = run_node_async(tmp_path, stubs + body + run, {})
-    sent = 'PUT /api/images/p1/scale {"base_version":5,"method":"dpi","dpi":300}'
-    follow = {"ok": True, "tracked": [["p1", "j3", 7]], "tracking": "j3", "pendingScale": True, "busy": [], "sent": sent}
-    assert got["alone"] == follow, "따라가던 작업이 없으면 축척 작업을 따라갑니다"
-    assert got["sameJob"] == follow, "요청을 보낼 때 따라가던 작업 그대로이면 축척 작업이 더 새 작업입니다"
-    assert got["endedJob"] == follow, "따라가던 작업이 그사이 끝났으면 축척 작업을 따라갑니다"
-    keep = {"ok": True, "tracked": [], "pendingScale": True, "busy": [], "sent": sent}
-    assert got["newerJob"] == dict(keep, tracking="j4"), "그사이 따라가기 시작한 작업의 자리를 빼앗지 않습니다"
-    assert got["replacedJob"] == dict(keep, tracking="j4")
-    assert got["foundSame"] == dict(keep, tracking="j3"), "이미 따라가고 있는 같은 작업을 한 번 더 따라가지 않습니다"
-
-
-# 끝난 작업의 정리(trackAnalysis 의 '끝남' 갈래)를 돌려 보는 토막: 작업을 묻는 일(followJob)은 시험이 답을 줄 때까지 기다리는
-# 가짜라서, 같은 작업을 따라가는 둘 가운데 누가 먼저 '끝남'을 받을지 시험이 정합니다. 사진 정보를 다시 받는 일(refreshCurrent)은
-# 진짜처럼 서버에 기다리는 작업이 있으면 마지막으로 보낸 번호를 주어 그 작업을 따라가기 시작합니다
-_DONE_STUBS = _TRACK_STUBS + """
-state.notes = [];
-state.result = null;
-state.focusTableAfterAnalysis = false;
-let waiters = [];              // followJob 이 답을 기다리는 곳(부른 차례대로): {jobId, give(view)}
-let spawned = [];              // refreshCurrent 가 따라가기 시작한 작업의 약속
-let pendingOnServer = null;    // refreshCurrent 가 받을 사진 정보의 pending_job
-function followJob(jobId) {
-  calls.push('follow:' + jobId);
-  return new Promise((resolve) => waiters.push({jobId: jobId, give: resolve}));
-}
-async function refreshCurrent() {
-  calls.push('refreshCurrent');
-  state.info = {id: state.currentId, pending_job: pendingOnServer, analyzed: true};
-  if (pendingOnServer && state.analysisJobs.get(state.currentId) !== pendingOnServer) {
-    spawned.push(trackAnalysis(state.currentId, pendingOnServer, sentGenOf(state.currentId)));
-  }
-  return true;
-}
-function clearError(source) { calls.push('clearError:' + source); }
-function clearNote(source) { calls.push('clearNote:' + source); }
-function toast() {}
-function setNote() {}
-function setError(source) { calls.push('setError:' + source); }
-function reportError(source) { calls.push('reportError:' + source); }
-function dropExportAfter() {}
-function imageBrief() { return {status: 'analyzed'}; }
-function rereadActions() { return []; }
-function analysisRunning() { return state.analysisJobs.size > 0; }
-function announce() { calls.push('announce'); }
-function noObjectsText() { return ''; }
-function fresh() {
-  reset();
-  waiters = [];
-  spawned = [];
-  pendingOnServer = null;
-}
-function look() {
-  return {overlay: state.overlay.has('p1'), tracking: state.analysisJobs.get('p1') || null, calls: calls.slice()};
-}
-const DONE = {status: 'done', result: {}};
-"""
-
-
-def test_finished_job_clears_what_the_server_had_taken_by_the_time_it_ended(tmp_path, js_text):
-    """작업이 '끝남'으로 끝났을 때 보낼 설정(overlay)을 지울지는, 따라가기 시작할 때 받은 번호뿐 아니라 끝난 때의 마지막으로
-    보낸 번호(sentGenOf)로도 견줍니다(재확인 RCK-01, 2026-12-10).
-
-    분석 요청(모양 단추)과 축척 요청(dpi)이 함께 가는 중에 서버는 분석 요청을 먼저 받고 화면은 축척 답을 먼저 받으면,
-    putScale 이 축척 작업을 따라가기 시작할 때 주는 번호는 아직 옛 값입니다(분석 요청의 답이 와야 state.sentGen 이 바뀜).
-    그 뒤 분석 작업이 밀린 것을 보고 refreshCurrent 가 같은 축척 작업을 새 번호로 한 번 더 따라가는데, 옛 번호를 받은 쪽이
-    먼저 '끝남'을 받으면 고치기 전에는 overlay 를 남겼고(번호가 다름) 늦은 쪽은 자리를 잃어 말없이 돌아가, 서버가 이미 받아
-    분석까지 끝낸 변경이 '보내지 않은 설정'으로 남았습니다(표가 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막힘).
-
-    app.js 의 trackAnalysis·nothingToFollow·settleSuperseded·sentGenOf·overlayGenOf·numberWaiting 을 떼어 내 node 로 돌립니다.
-    같은 작업 j8 을 둘이 따라갑니다(먼저 쪽은 그때의 마지막으로 보낸 번호, 나중 쪽은 그사이 바뀐 번호를 받음)
-      sent          그사이 서버가 그 변경(번호 7)을 받음, 옛 번호 쪽이 먼저 끝남을 받음: 지웁니다(고치기 전에는 남김).
-                    늦은 쪽은 아무것도 하지 않습니다(목록·사진 정보를 한 번 더 받지 않음)
-      sentNewFirst  같은 경우에 새 번호 쪽이 먼저 받음: 지웁니다(전부터 그랬습니다). 누가 먼저 받든 결과가 같아야 합니다
-      notAnswered   분석 요청의 답이 아직 오지 않음(마지막으로 보낸 번호가 그대로 옛 값): 남깁니다
-      changedAfter  서버가 받은 뒤에 또 바꿈(번호가 더 새 것. 아직 보내지 않음): 남깁니다(RC2-01 의 규칙)
-      waiting       번호는 같지만 숫자 칸이 0.5초를 기다리는 중: 남깁니다(RC-01)
-    하나가 따라가는 경우(전부터 있던 규칙이 그대로인지)
-      carried       그 요청에 실은 변경: 지웁니다(V-FUNC-01)
-      carriedNumberOnly  받은 번호와는 같고 마지막으로 보낸 번호와는 다름(받은 번호로 견주는 줄이 그대로 있는지): 지웁니다
-      carriedThenChanged  보낸 뒤에 또 바꿈: 남깁니다
-      neverSent     한 번도 보내지 않은 변경(축척을 바꾸기 앞에 [수동 값]만 고름. 마지막으로 보낸 번호 0): 남깁니다(RC2-01)
-      carriedWaiting 실은 변경이지만 숫자 칸이 기다리는 중: 남깁니다
-      noNumber      번호 없이 부름: 예전처럼 지웁니다
-      noOverlay     보낼 설정이 없음: 그대로 끝납니다
-    chain 은 위의 순서를 처음부터 잇습니다: 축척 작업 j8 을 옛 번호로 따라감 → 분석 요청의 답이 와 번호 7 을 적고 분석 작업
-    j7 을 따라감 → j7 이 밀려남 → 사진 정보에 기다리는 작업 j8 → 같은 작업을 번호 7 로 한 번 더 따라감 → 먼저 따라가던
-    쪽이 먼저 '끝남'을 받음. 끝나면 overlay 가 없고 따라가는 작업도 없어야 합니다. 실제 화면에서의 같은 순서는 흐름 시험
-    (tests/integration/test_app_sg_e2e.py 의 scale_answer_first 단계)이 봅니다."""
-    _need_node()
-    body = "\n".join(js_any_function(js_text, n) for n in ("sentGenOf", "overlayGenOf", "numberWaiting", "nothingToFollow",
-                                                            "settleSuperseded", "trackAnalysis"))
-    run = """
-async function main() {
-  const out = {};
-  const two = async (name, o) => {
-    fresh();
-    state.overlay.set('p1', {settings: {thin_kernel: 'rect'}, gen: o.gen});
-    state.sentGen.set('p1', o.sentAtStart);
-    const first = trackAnalysis('p1', 'j8', sentGenOf('p1'));      // 먼저 따라가기 시작(putScale 이 부르는 꼴)
-    state.sentGen.set('p1', o.sentAtEnd);                          // 그사이 분석 요청의 답이 옴(startAnalysis 가 적는 꼴)
-    if (o.changedTo) { state.overlay.get('p1').gen = o.changedTo; }
-    const second = trackAnalysis('p1', 'j8', sentGenOf('p1'));     // 같은 작업을 한 번 더 따라감(refreshCurrent 가 부르는 꼴)
-    if (o.waiting) { timers.set('settings', {owner: 'p1'}); }
-    const order = o.newFirst ? [[1, second], [0, first]] : [[0, first], [1, second]];
-    waiters[order[0][0]].give(DONE);
-    await order[0][1];
-    const afterFirst = look();
-    waiters[order[1][0]].give(DONE);
-    await order[1][1];
-    out[name] = {afterFirst: afterFirst, afterSecond: look()};
-  };
-  await two('sent', {gen: 7, sentAtStart: 3, sentAtEnd: 7});
-  await two('sentNewFirst', {gen: 7, sentAtStart: 3, sentAtEnd: 7, newFirst: true});
-  await two('notAnswered', {gen: 7, sentAtStart: 3, sentAtEnd: 3});
-  await two('changedAfter', {gen: 7, sentAtStart: 3, sentAtEnd: 7, changedTo: 9});
-  await two('waiting', {gen: 7, sentAtStart: 3, sentAtEnd: 7, waiting: true});
-  const one = async (name, o, param) => {
-    fresh();
-    if (o.gen) { state.overlay.set('p1', {settings: {thin_kernel: 'rect'}, gen: o.gen}); }
-    state.sentGen.set('p1', o.sent);
-    if (o.waiting) { timers.set('settings', {owner: 'p1'}); }
-    const done = trackAnalysis('p1', 'j8', param);
-    waiters[0].give(DONE);
-    await done;
-    out[name] = look();
-  };
-  await one('carried', {gen: 7, sent: 7}, 7);
-  await one('carriedNumberOnly', {gen: 7, sent: 3}, 7);
-  await one('carriedThenChanged', {gen: 9, sent: 7}, 7);
-  await one('neverSent', {gen: 9, sent: 0}, 0);
-  await one('carriedWaiting', {gen: 7, sent: 7, waiting: true}, 7);
-  await one('noNumber', {gen: 9, sent: 7}, undefined);
-  await one('noOverlay', {gen: 0, sent: 7}, 7);
-  // 같은 순간에 낸 분석 요청과 축척 요청: 서버는 분석 요청(작업 j7)을 먼저 받고, 화면은 축척 답(작업 j8)을 먼저 받음
-  fresh();
-  state.overlay.set('p1', {settings: {thin_kernel: 'rect'}, gen: 7});
-  state.sentGen.set('p1', 3);
-  const scale = trackAnalysis('p1', 'j8', sentGenOf('p1'));
-  state.sentGen.set('p1', 7);
-  const sent = trackAnalysis('p1', 'j7', 7);
-  pendingOnServer = 'j8';
-  waiters[1].give({status: 'superseded'});
-  await sent;
-  const followers = waiters.map((w) => w.jobId);
-  const numbers = {tracking: state.analysisJobs.get('p1'), overlay: state.overlay.has('p1')};
-  pendingOnServer = null;
-  waiters[0].give(DONE);
-  await scale;
-  const afterFirst = look();
-  waiters[2].give(DONE);
-  await spawned[0];
-  out.chain = {followers: followers, whileRunning: numbers, afterFirst: afterFirst, afterSecond: look()};
-  return out;
-}
-"""
-    got = run_node_async(tmp_path, _DONE_STUBS + body + run, {})
-    both = ["follow:j8", "follow:j8"]
-    ended = ["clearError:analyze", "clearNote:analysis", "refreshList", "refreshCurrent"]
-
-    def after(overlay):
-        return {"overlay": overlay, "tracking": None, "calls": both + ended}
-
-    for name, kept in (("sent", False), ("sentNewFirst", False), ("notAnswered", True), ("changedAfter", True),
-                       ("waiting", True)):
-        # 먼저 '끝남'을 받은 쪽이 정리하고, 늦은 쪽은 자리가 없어 아무것도 하지 않습니다(부른 것이 늘지 않음)
-        assert got[name] == {"afterFirst": after(kept), "afterSecond": after(kept)}, name
-    for name, kept in (("carried", False), ("carriedNumberOnly", False), ("carriedThenChanged", True), ("neverSent", True),
-                       ("carriedWaiting", True), ("noNumber", False), ("noOverlay", False)):
-        assert got[name] == {"overlay": kept, "tracking": None, "calls": ["follow:j8"] + ended}, name
-    chain = got["chain"]
-    assert chain["followers"] == ["j8", "j7", "j8"], "밀려난 분석 작업을 따라가던 쪽이 축척 작업을 한 번 더 따라갑니다"
-    assert chain["whileRunning"] == {"tracking": "j8", "overlay": True}
-    calls = ["follow:j8", "follow:j7", "refreshCurrent", "follow:j8"] + ended
-    assert chain["afterFirst"] == {"overlay": False, "tracking": None, "calls": calls}
-    assert chain["afterSecond"] == chain["afterFirst"]
+        assert got[name] == {"got": False, "calls": [ask], "polls": []}, name
+    unloaded = got["unloaded"]
+    assert unloaded["got"] is False and unloaded["polls"] == []
+    assert unloaded["calls"].count(ask) == 1 and unloaded["calls"][-1] == "POST /api/images/p1/load", unloaded
+    assert "error:load" not in unloaded["calls"]
+    assert got["plain"] == {"got": True, "calls": [ask, "dropResult", "renderAll"], "polls": []}
+    assert got["analyzed"] == {"got": True, "calls": [ask, "loadResult:0", "renderAll"], "polls": []}
+    assert got["pending"] == {"got": True, "calls": [ask, "loadResult:0", "renderAll"], "polls": ["p1:j4"]}
+    assert got["tracked"] == {"got": True, "calls": [ask, "loadResult:0", "renderAll"], "polls": []}
 
 
 def test_adopt_info_drops_an_answer_older_than_what_the_screen_knows(tmp_path, js_text):

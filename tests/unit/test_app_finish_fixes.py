@@ -716,12 +716,14 @@ def test_D10_0개_안내는_지운_조각_수와_프로그램이_뺀_물체_수�
 
 
 def test_R2_01_분석이_도는_동안의_내보내기는_버리지_않고_이어_둔다(js):
+    # 순서와 무관한 구조(PHASE4_PLAN 24장)부터 '도는 중이면 숫자 기다림보다 먼저 보고 걸어 둔다'는 판정은 규칙(sync.js)이
+    # 합니다(test_app_sync_rules.py 의 test_R12_… 와 test_이어_내보내기는_도는_중을_먼저_보고_…). 여기서는 규칙의 알림
+    # (note toast export-after-running)을 실행기가 지금 글 그대로 띄우는지 봅니다
     body = function_body(js, "startExport")
-    waiting = body.index("analysisRunning() || isBusy('analyze-request')")
-    assert waiting < body.index("timers.has('settings')"), "숫자를 기다리는 것보다 먼저 봅니다"
-    head = body[waiting:body.index("timers.has('settings')")]
-    assert "state.exportAfter = {id: state.currentId, imageIds: imageIds || null}" in head
-    assert "toast(TEXT.exportAfterRunning)" in head and "announce(TEXT.exportAfterRunning)" in head
+    assert "runSync({t: 'export'" in body
+    note = function_body(js, "syncNote")
+    running = note.split("if (cmd.source === 'export-after-running') {")[1].split("} else {")[0]
+    assert "toast(TEXT.exportAfterRunning)" in running and "announce(TEXT.exportAfterRunning)" in running
     key = function_body(js, "onGlobalKey")
     assert re.search(r"!\$\('export-button'\)\.disabled\s*\|\|\s*\(!isBusy\('export'\)\s*&&\s*\(analysisRunning\(\)", key), \
         "Ctrl+S 는 [내보내기]가 잠겨 있어도 분석이 도는 중이면 받습니다"
@@ -730,7 +732,10 @@ def test_R2_01_분석이_도는_동안의_내보내기는_버리지_않고_이�
 def test_R2_03_이어_내보내기를_그만둘_때_그_잠깐_알림만_거둔다(js):
     drop = function_body(js, "dropExportAfter")
     assert "hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning])" in drop
-    assert drop.index("state.exportAfter = null") < drop.index("hideToast(") < drop.index("setError('export-chain'")
+    # 걸어 둔 것을 비우는 일(exportAfter = null)은 규칙이 알림 명령보다 먼저 합니다(test_app_sync_rules.py 의
+    # test_이어_내보내기는_도는_중을_먼저_보고_…). 실행기는 잠깐 알림을 거둔 뒤에 그만뒀다는 글을 띄웁니다
+    assert drop.index("hideToast(") < drop.index("setError('export-chain'")
+    assert "dropExportAfter(cmd.id, true)" in function_body(js, "syncNote")
     hide = function_body(js, "hideToast")
     assert "texts.indexOf(" in hide and ".hidden = true" in hide, "보이는 글이 그 글일 때만 숨깁니다"
 
@@ -811,11 +816,16 @@ def test_V2_02_사진에_딸린_오류는_번호를_적어_두고_그_사진을_
     assert "imageId: (extra && extra.imageId) || null," in function_body(js, "setError")
     select = function_body(js, "selectImage")
     assert "reportError('load', e, {imageId: id});" in select and "setError('load', job.error, {imageId: id});" in select
-    assert "reportError('load', e, {imageId: id});" in function_body(js, "refreshCurrent")
+    # 사진 정보 물음은 명령 http info 의 실행기(fetchInfo)가 보냅니다(순서와 무관한 구조. id 는 cmd.id 를 받은 지역 변수)
+    assert "reportError('load', e, {imageId: id});" in function_body(js, "fetchInfo")
     assert "reportError('analyze', e, {imageId: id});" in function_body(js, "loadResult")
-    assert "reportError('analyze', e, {imageId: id});" in function_body(js, "startAnalysis")
-    track = function_body(js, "trackAnalysis")
-    assert "reportError('analyze', e, {imageId: id});" in track and "imageId: id});" in track.split("setError('analyze'")[1]
+    # 분석 오류 두 가지(요청 거절, 작업 오류)는 규칙의 알림 명령을 실행기(syncNote)가 사진 번호와 함께 적습니다. 규칙이 그
+    # 명령에 늘 사진 번호를 싣는 것은 test_app_sync_rules.py 의 test_오류_알림_명령에는_늘_사진_번호가_있다 가 봅니다
+    note = function_body(js, "syncNote")
+    job_error = note.split("if (cmd.source === 'analyze') {")[1].split("} else if")[0]
+    assert "setError('analyze', cmd.error || {}, {actions: rereadActions(cmd.error || {}), imageId: cmd.id});" in job_error
+    rejected = note.split("} else if (cmd.source === 'analyze-request') {")[1].split("} else if")[0]
+    assert "reportError('analyze', syncError(cmd), {imageId: cmd.id});" in rejected
     assert "{imageId: id}" in function_body(js, "dropExportAfter"), "이어 내보내기를 그만둔 글도 그 사진에 딸립니다"
     assert "reportError('edit', e, {imageId: id});" in function_body(js, "editRequest")
     assert "reportError('tiles', e, {imageId: id," in function_body(js, "onViewerTileError")
