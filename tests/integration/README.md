@@ -210,7 +210,7 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
   잘못된 세기(`bad_16`·`bad_abc`·`bad_half`, 칸을 떠날 때 `bad_left`), 기본값 쓰기(`reset`), 세기 0 정사각형(`rect0`),
   겹친 입력(`race_thin`·`race_min_area`), 내보내기(`export_sg`·`export_feret`, 세기를 고치자마자 Ctrl+S `export_deferred`),
   축척을 바꿔 다시 분석하는 동안 넣은 값(`scale_race_thin`·`scale_race_min_area`), 축척을 바꾸기 바로 앞에 넣은 값(`scale_wait_thin`),
-  그동안 고른 수동 값(`scale_manual`), [수동 값]만 골라 둔 채 축척을 바꿈(`scale_pick_before`), 그 채로 다른 창이 넣은 축척 작업을 찾아 따라감(`scale_pick_other_window`), 설정을 보낸 바로 뒤 축척을 바꿈(`scale_sent_before`), 축척 요청의 답이 늦게 옴(`scale_put_late`), 보낸 작업을 다른 창의 분석이 밀어내고 먼저 끝남(`sent_other_window_done`), 분석 요청의 답보다 축척 답을 먼저 받음(`scale_answer_first`), 축척을 파일 값으로 되돌림(`scale_restored`), 축척 없는 사진(`noscale_sg`), 1100 × 720 창(`small_window`), 480 px 창(`narrow_note`), 기기 픽셀 2배 창(`dpr2_lines`·`dpr2_feret`).
+  그동안 고른 수동 값(`scale_manual`), [수동 값]만 골라 둔 채 축척을 바꿈(`scale_pick_before`), 그 채로 다른 창이 dpi 450 을 넣음(화면이 받은 사진 정보에 그 작업이 기다리는 작업으로 있었으면 따라감. `scale_pick_other_window`), 설정을 보낸 바로 뒤 축척을 바꿈(`scale_sent_before`), 축척 요청의 답이 늦게 옴(`scale_put_late`), 보낸 작업을 다른 창의 분석이 밀어내고 먼저 끝남(`sent_other_window_done`), 분석 요청의 답보다 축척 답을 먼저 받음(`scale_answer_first`), 축척을 파일 값으로 되돌림(`scale_restored`), 축척 없는 사진(`noscale_sg`), 1100 × 720 창(`small_window`), 480 px 창(`narrow_note`), 기기 픽셀 2배 창(`dpr2_lines`·`dpr2_feret`).
   SG 화면 단계 D 까지는 31개였고(C 단계 보고의 '32개'는 D-5 에서 바로잡음), SG 화면 재수정에서 7개를,
   SG 화면 재수정 2차에서 5개를, RC2-01 에서 3개를 더했습니다(`docs/DECISIONS.md` 2026-12-10 'SG 화면 재수정'·'SG 화면 재수정 2차'·'RC2-01' 절).
   마지막 검증 재수정(FUNC2-01)에서 2개를 더해 48개입니다(`docs/DECISIONS.md` '마지막 검증 재수정' 소절).
@@ -253,9 +253,96 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
   분석 작업이 축척 요청보다 먼저 끝나 축척 요청이 409 가 되면 판 번호를 서버 값으로 바꿔 한 번 더 보내고(`rebased`), 화면이 받는
   분석 작업의 상태를 '밀려남'으로 바꿉니다(`sentEndInjected`. 이번에 돌린 실행에서는 둘 다 늘 거짓이었고, 그 순서를 일부러 만든
   사본에서 둘 다 참이 되는 것을 보았습니다).
+- 순서와 무관한 설정 맞추기 단계 6(2026-12-11, 구현 계획 11장): 위의 끼워 넣기를 모두 뺐습니다. 답을 고치지 않고 차례만 바꿉니다.
+  - `scale_pick_other_window`: 사진 정보의 답을 가로채 작업 번호를 넣던 것(`injected`)을 뺐습니다. 대신 화면이 받은 진짜 사진
+    정보에 다른 창의 작업이 기다리는 작업으로 있었는지(`pendingSeen`)를 적고, 있었으면 화면이 그 작업을 물었는지(`followed` ≥ 1),
+    없었으면 묻지 않았는지(`followed` = 0)를 봅니다. 다른 창 작업을 5초 물음으로 따라가는 길은 새 순서 흐름 시험의
+    `other_window_follow` 가 큰 사진으로 늘 만듭니다.
+  - `sent_other_window_done`: 화면이 받는 작업 상태를 '밀려남'으로 바꾸던 것(`injected`)을 뺐습니다. 보낸 작업의 서버 끝 상태는
+    '밀려남' 또는 '끝남'이고, 화면이 다른 창의 작업을 물은 횟수(`otherJobAsked`)는 적기만 합니다(끝 상태 단언은 그대로).
+  - `scale_answer_first`: 같은 축척 작업을 두 번 묻기를 기다리던 것(`heldAsks` 2)과 `pendingInjected`·`sentEndInjected` 를 뺐습니다.
+    축척 답을 화면에 주고 축척 작업을 묻는 물음 하나를 줄에 세운 뒤, 분석 요청을 서버에 닿게 하고(그 답을 화면이 다 받음) 그다음
+    줄을 풉니다. `heldAsks` 는 1 이어야 하고(화면은 한 작업을 하나만 물음), `(sentEnd, rebased)` 는 ('superseded', 거짓) 또는
+    ('done', 참)입니다.
+  - 이 파일만 Python 3.13 으로 세 번 잇달아 돌린 결과: 49 passed, 38.68~39.54초. 흐름 자체(보고 `seconds`) 35.02~35.85초.
+    같은 때 같은 PC 에서 고치기 전 판(01b85bf)의 도구는 49 passed, 39.15~39.35초(흐름 35.22~35.42초)라 늘지 않았습니다.
 - 같은 화면을 브라우저 없이(또는 node 함수 하나씩) 보는 단위 시험은 `tests/unit/test_app_sg_api.py`(43개),
   `tests/unit/test_app_sg_ui.py`(20개. 마지막 검증 재수정에서 3개, 재확인 RCK-01 에서 2개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
+
+## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6)
+
+```
+PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.py tests/integration/test_app_sync_e2e_orders.py -q
+```
+
+- 화면이 요청을 보낸 차례·서버가 받은 차례·답이 화면에 닿는 차례가 어떻게 섞여도 끝에 보이는 것이 같은지를 실제 서버와 실제
+  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group`)으로 두 파일이 나눠 씁니다(걸음이 많아
+  한 파일의 180초 한도에 들지 않음). SG 흐름 시험과 따로 둡니다(그 흐름의 90초 상한에 걸음을 보태지 않게).
+- 원칙: 답을 지어내지 않습니다. Playwright 의 `page.route` 로 요청이 서버에 닿는 때(`route.fetch` 를 늦춤)와 진짜 답이 화면에
+  닿는 때(`route.fulfill` 을 늦춤)만 바꿉니다. 답을 잃게 할 때는 서버에 닿게 한 뒤 끊습니다(`route.abort`). 다른 창이 하는 일은
+  `page.request`(route 에 걸리지 않음)로 서버에 바로 넣습니다. 걸음마다 새 창과 그 걸음만의 사진 사본을 씁니다.
+- 보려는 순서가 만들어졌는지는 진짜 답(작업 번호, 서버의 작업 끝 상태, 화면이 받은 사진 정보의 기다리는 작업)에서 확인합니다.
+  안 맞으면 새 사본으로 세 번까지 다시 만들고, 그래도 안 되면 '보려는 순서가 만들어지지 않음'으로 실패합니다.
+- 장면: `tools/phase4_scenes.py --sg` 의 합성 정조 사진(1800 × 1200, 600 dpi, 분석 0.1초대)과 그것을 3 × 3 으로 붙인 큰 사진
+  (5400 × 3600, 600 dpi, 분석 1초 넘음. 서버 작업이 기다리는 중이어야 하는 걸음이 씀). 실제 사진이 아닙니다.
+- 한도: 걸음 하나 30초(도구 안), 파일 하나 180초(도구 `--deadline 170` + subprocess timeout 180초). 넘으면 보고의 `stopped` 에
+  멈춘 걸음이 적힙니다. `PLANTIMG_SYNC_E2E_ONLY=이름,이름` 이면 그 걸음만 돌고 나머지 걸음의 시험은 건너뜁니다.
+  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/plan`·`<폴더>/orders` 에 설정과 보고 JSON 을 남깁니다.
+- 판단은 화면에 보이는 것(DOM: 흐림, 주 버튼, 목록 ↻, 설정 칸, 축척 칸과 '다시 분석이 끝나면 쓰입니다' 글, 오류·알림 글이 나타난
+  차례)과 서버의 사진 상태로 합니다. 작업마다 화면이 동시에 묻는 것은 하나여야 합니다(`asks[작업].most` ≤ 1).
+  `getState().sync`(규칙의 상태)는 따로 `test_규칙_상태가_끝에_조용하다` 하나에서만 봅니다(같은 도구를 고치기 전 판에서도 돌리게).
+
+`test_app_sync_e2e.py`(`--group plan`, 구현 계획 10장 ㄴ 의 아홉 걸음)
+
+1. `scale_then_toggle_post_first`(RCK-01): dpi 300 뒤 곧 [정사각형]. 서버에는 분석 요청 먼저(202 A), 축척 요청 나중(200 S, A 를
+   밀어냄), 화면에는 축척 답 먼저. 끝: 흐림 없음, [내보내기], 모양을 실은 분석 요청 한 번, 서버·화면 [정사각형]·300 dpi.
+2. `scale_then_toggle_put_first`(FUNC2-01 가): 같은 동작, 서버에는 축척 요청 먼저(S 가 밀려남), 화면에는 분석 답 먼저. 끝은 1 과 같음.
+3. `two_posts_swapped_at_server`: [원형](요청 1) → [정사각형](요청 2)을 서버 앞에서 붙잡았다가 요청 2 를 먼저 보냄. 요청 1 은
+   409 `stale_request` 이고 글이 없으며 끝은 [정사각형].
+4. `error_then_next_request_carries_all`(C-1 + F8): 원본 사본을 바꿔 둔 채 [수동 값] 100(202, 서버에서 `source_changed` 오류). 화면이
+   그 오류를 알기 전에(사진 정보 물음을 붙잡음) 120 으로 고침 → 요청 2 의 본문에 방법과 값이 함께 실림. 오류 글은 한 번이고
+   [다시 읽기] 단추가 있으며, 파일을 되돌리고 누르면 다시 읽기 요청(`reload: true`)이 한 번. 끝: 서버·화면 [수동 값] 120.
+5. `other_window_follow`(큰 사진): [수동 값]만 골라 둔 채, 5초 목록 물음을 서버 앞에서 붙잡은 동안 다른 창이 [정사각형] 분석을
+   넣음. 화면이 받은 사진 정보에 그 작업이 기다리는 작업으로 있고, 화면이 그 작업을 물으며, 끝나면 새 값이 보이고 골라 둔 [수동 값]은 남음.
+6. `answer_while_away`: 사진 둘. A 에서 [정사각형](답을 붙잡음) → B 로 옮김 → 그동안 답과 끝남 → A 로 돌아옴. 떠나 있는 동안에도
+   A 의 목록 표시가 ↻ 가 아니고, 끝에 흐림이 없음.
+7. `error_text_survives_later_done`: 내 작업이 `source_changed` 로 끝나 오류 글이 뜬 뒤 다른 창의 분석(세기 2)이 끝남. 화면이 그 뒤
+   사진 정보를 받아도 내 오류 글은 남고, [분석]을 누르면 지워짐.
+8. `other_window_undo_follow`(F1·F4): 다른 창이 되돌리면 5초 물음 뒤 화면의 설정 칸·판 번호가 서버와 같고 '바뀌는 중' 축척 글이
+   없음. 같은 rev 의 목록 답을 두 번 받습니다(목록을 다시 그린 횟수 `listDraws` 는 적기만 함).
+9. `export_after_lost_answer`(F3, 큰 사진): dpi 300 의 답을 잃게 하고(서버는 받음) 화면이 끊김을 처리하자마자 Ctrl+S. 서버에서 그
+   작업이 끝나기 전에는 내보내지 않고, 끝난 뒤 화면이 받은 사진 정보 다음에 한 번 내보냄. 내보낸 `분석조건.json` 의 축척 300 dpi.
+
+`test_app_sync_e2e_orders.py`(`--group orders`, 열두 걸음)
+
+- 01b85bf 에서 찾은 나쁜 순서 다섯(p14 기능 검증의 hunt3 경우를 화면 밖에서만 보도록 옮김):
+  `error_tracked_then_scale`(D:error:tracked-then-put. 화면이 묻던 [정사각형] 작업이 오류로 끝난 뒤 dpi 300. 그 작업이 줄에서
+  기다리게 큰 사진 B 의 다른 창 분석으로 작업 줄을 붙잡아 둠), `error_then_scale_answer_first`(D:error:rck:put,post:hold-none),
+  `two_answers_while_away_put_post`·`two_answers_while_away_post_put`(F:two:answers-while-away), `two_followers_finish_while_away`
+  (F:two:followers-finish-while-away). 오류 순서의 끝: 오류 글 한 번이 끝까지 남고, 모양은 서버·화면 모두 [원형]으로 같고, 300 dpi.
+  사진 둘 순서의 끝: 떠나 있는 동안 ↻ 없음, 돌아오면 흐림 없음, 서버·화면 [정사각형]·300 dpi.
+- 코드로만 읽은 순서 둘: `analysis_answers_swapped`(분석 요청 둘의 답이 뒤바뀜), `scale_before_known_error`(보낸 분석의 오류를 알기
+  전에 축척을 바꿈. 축척 답을 받자마자 묻기를 풂).
+- 규칙 쪽에서 메운 구멍: `remove_reopen_error_switch`(D1: 빼기 전에 보낸 분석의 오류 글이 A 를 다시 연 사이 B 를 보는 동안 한 번
+  뜸. A 를 다시 고르면 사진을 고를 때 지우는 지금 동작대로 지워지고 더 뜨지 않음), `bad_value_reject_before_timer`·
+  `bad_value_reject_after_timer`(D3: 최소 면적 칸의 '0.0.5' 는 화면이 글자 그대로 보내 서버가 400 으로 거절함. 그 답이 0.05 를 실은
+  더 새 요청의 0.5초 타이머 앞에 오든 뒤에 오든 끝이 같고 거절 글이 없음), `number_then_remove_busy`(D4, 큰 사진: 세기 3 을 친 뒤
+  0.5초 안에 빼기 → 409 busy → 세기 3 을 실은 요청이 나감), `post_before_remove_reaches_reopened`(D5: 빼기 전에 떠난 요청이 다시 연
+  사진에 닿으면 409 `stale_request`, 모양이 바뀌지 않음).
+
+잰 값(Python 3.13, 이 PC, 2026-12-11)입니다.
+- 두 파일을 차례로 세 번 잇달아 돌린 결과(skipped 0, 다시 만든 걸음 없음):
+  `test_app_sync_e2e.py` 14 passed 62.55·62.14·61.49초(도구의 흐름 `seconds` 58.62·58.33·57.48초),
+  `test_app_sync_e2e_orders.py` 16 passed 69.40·70.27·69.19초(흐름 65.44·66.07·65.35초).
+- 걸음 하나에 가장 오래 걸린 것: plan 묶음은 `other_window_undo_follow` 11.1초·`export_after_lost_answer` 10.9초, orders 묶음은
+  `number_then_remove_busy` 8.8초. 나머지는 3~8초입니다(걸음 한도 30초).
+- 고치기 전 판(01b85bf)에 같은 도구·시험을 넣어 돌린 결과: orders 묶음은 나쁜 순서 다섯 가운데 넷(`error_tracked_then_scale` 오류 글이
+  한 번도 뜨지 않음, `error_then_scale_answer_first` 오류 글이 끝에 없음, `two_answers_while_away_*` 떠나 있는 동안 ↻)이 두 번 모두
+  실패하고 `two_followers_finish_while_away` 는 다섯 번 가운데 세 번 실패(같은 작업을 둘이 동시에 물음)했습니다. 코드로만 읽은 순서
+  둘과 D3·D4·D5 도 실패하고 D1 은 통과했습니다. plan 묶음은 1·2·6 이 통과하고(01b85bf 에서 이미 고친 순서), 3(요청 1 이 서버에
+  받아들여짐)·5·7·8(5초 목록 물음이 없음)·9(작업이 끝나기 전에 내보냄)가 실패, 4 는 옛 화면이 202 뒤 작업을 바로 물어 오류를 먼저
+  알아 '보려는 순서가 만들어지지 않음'이었습니다.
 
 ## 레시피 설정 흐름 시험(`test_app_recipe_reset_e2e.py`, 합치기 검증 재수정 SEAM-U1)
 

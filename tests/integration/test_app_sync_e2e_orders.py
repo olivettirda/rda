@@ -156,7 +156,7 @@ def test_D1_빼기_전에_보낸_분석의_오류는_다시_연_뒤_한_번(run)
 
 def _bad_value_end(s):
     assert s["first"]["status"] == 400, s["first"]
-    assert s["second"]["status"] == 202 and s["second"]["body"]["settings"] == {"min_area_mm2": 0.05}
+    assert s["second"]["status"] == 202 and (s["second"]["body"] or {}).get("settings") == {"min_area_mm2": 0.05}, s["second"]
     assert s["secondEnd"] == "done"
     assert_quiet_end(s)
     assert s["end"]["look"]["minArea"] == "0.05"
