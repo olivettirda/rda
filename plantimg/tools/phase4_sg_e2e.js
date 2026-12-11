@@ -21,6 +21,8 @@
        찾아 따라감(고름이 남음) → 설정을 보낸 바로 뒤 축척을 바꿈(보낸 변경은 작업이 끝나면 지워짐)
      → 축척 요청의 답이 늦게 오는 동안 모양 단추를 누름(서버가 받은 변경이 '보내지 않은 설정'으로 남지 않음)
      → 모양 단추를 누른 바로 뒤 다른 창이 축척을 바꿔 넣은 작업이 화면이 알기 전에 끝남(같음. 끝나면 축척을 되돌림)
+     → 모양 단추의 분석 요청과 dpi 의 축척 요청이 함께 가는 중에 화면이 축척 답을 먼저 받음(같음. 재확인 RCK-01. 축척을
+       되돌리는 것은 이 단계 뒤입니다)
      → 축척 없는 사진 → 낮은 창(1100 × 720)의 쪽 넘침 → 좁은 창(480 px)의 SG 안내 줄
      → 화면 배율 200 %(기기 픽셀 2배)에서 선의 픽셀
    칸에 값을 넣을 때는 page.fill 로 한 번에 넣습니다(SG 화면 재수정 VT-06: 한 글자씩 치면 '16' 의 '1' 처럼 중간 값이
@@ -914,6 +916,181 @@ async function otherWindowDoneStep(page, watch, config, kernel, otherDpi) {
   return out;
 }
 
+/** 분석 요청(모양 단추)과 축척 요청(dpi)이 함께 가는 중에, 서버는 분석 요청을 먼저 받고 화면은 축척 답을 먼저 받아도,
+    서버가 이미 받아 분석까지 끝낸 변경이 화면에 '보내지 않은 설정'으로 남지 않는지 봅니다(재확인 RCK-01).
+    하는 일
+      1) 모양 단추를 누릅니다. 분석 요청이 서버에 닿은 것(작업 A)을 본 뒤에도 그 답은 화면에 주지 않고 붙잡아 둡니다.
+      2) dpi 를 바꿉니다. 축척 요청이 서버에 닿으면(작업 S. A 를 밀어내고 그 설정을 이어받음) 그 답도 붙잡습니다.
+      3) 축척 답을 먼저 줍니다. 화면은 작업 S 를 따라가기 시작합니다(분석 요청의 답을 아직 못 받아, 따라가기 시작할 때의
+         '마지막으로 보낸 번호'는 옛 값). 화면이 S 를 묻는 요청은 줄을 세워 붙잡아 둡니다.
+      4) 분석 답을 줍니다. 화면은 작업 A 를 따라가다 밀려난 것을 알고 사진 정보를 다시 받아, 기다리는 작업 S 를 새 번호로 한
+         번 더 따라갑니다(같은 작업을 묻는 쪽이 둘). 둘째 물음도 줄에 섭니다.
+      5) 서버에서 S 가 끝난 뒤, 먼저 온 물음(먼저 따라가던 쪽)부터 풉니다. 그쪽이 정리를 시작한 것(목록을 새로 받음)을 본
+         뒤에 나머지를 풉니다.
+    고치기 전에는 먼저 따라가던 쪽이 '끝남'을 받고도 보낼 설정을 남겼고(따라가기 시작할 때 받은 번호와 다름), 늦은 쪽은
+    자리를 잃어 말없이 돌아가, 표가 '다시 분석 필요'로 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막혔습니다.
+    답을 주는 순서를 이 도구가 정하므로 시간에 기대지 않습니다. 시간에 따라 달라질 수 있는 세 가지는 화면이 가는 길이
+    같아지게 맞추고, 맞췄는지를 적습니다.
+      - 사진 정보를 다시 받을 때 S 가 벌써 끝났으면 기다리는 작업이 없으므로, 그때만 S 의 번호를 넣어 줍니다(pendingInjected).
+      - 축척 요청이 닿기 전에 A 가 끝나 버렸으면(밀리지 않음) 서버의 판 번호가 올라 축척 요청이 409 로 돌아옵니다. 그때만 판
+        번호를 서버 값으로 바꿔 한 번 더 보내고(rebased), 화면이 받는 A 의 상태를 'superseded' 로 바꿉니다(sentEndInjected).
+        서버의 끝 상태는 두 경우에 같습니다(모양도 축척도 씀).
+    순서가 실제로 만들어졌는지는 order 에 적습니다: 작업 번호(서버가 만든 차례. 축척 작업이 분석 작업보다 뒤여야 함),
+    S 의 끝을 풀 때 줄에 서 있던 물음 수(둘이어야 함). 화면 읽기용 알림 칸은 이 단계의 알림만 보려고 시작할 때 비웁니다.
+    돌려주는 값: {sent: 분석 요청의 답, put: 축척 답, order: {sentJob, scaleJob, heldAsks}, sentEnd: 서버에서 A 의 끝 상태,
+    pendingInjected, rebased, sentEndInjected, bodies: 분석 요청의 본문들, scaleJobAsked·sentJobAsked: 화면이 물은 횟수,
+    after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
+async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
+  const seen = watchRequests(page);
+  const out = { bodies: seen.bodies, pendingInjected: false, rebased: false, sentEndInjected: false };
+  const gate = () => {
+    const g = {};
+    g.wait = new Promise((resolve) => { g.open = resolve; });
+    g.reached = new Promise((resolve) => { g.hit = resolve; });
+    return g;
+  };
+  const post = gate();
+  const put = gate();
+  let sentJob = null;
+  let scaleJob = null;
+  const holdPost = async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    post.answer = { status: response.status(), body: await response.json() };
+    sentJob = post.answer.body.job_id || null;
+    post.hit();
+    await post.wait;
+    await route.fulfill({ response: response });
+  };
+  const holdPut = async (route) => {
+    const request = route.request();
+    if (request.method() !== 'PUT') {
+      await route.continue();
+      return;
+    }
+    let response = await route.fetch();
+    if (response.status() === 409) {
+      const body = Object.assign({}, request.postDataJSON(), { base_version: await serverVersion(page, config) });
+      response = await route.fetch({ postData: JSON.stringify(body) });
+      out.rebased = true;
+    }
+    put.answer = { status: response.status(), body: await response.json() };
+    scaleJob = put.answer.body.job_id || null;
+    put.hit();
+    await put.wait;
+    await route.fulfill({ response: response });
+  };
+  const asks = [];              // 화면이 작업 S 를 물은 요청을 풀어 주는 함수(온 차례대로)
+  let holding = true;
+  const holdJobs = async (route) => {
+    const name = decodeURIComponent(new URL(route.request().url()).pathname.replace(/^.*\//, ''));
+    if (name === scaleJob && holding) {
+      await new Promise((resolve) => asks.push(resolve));
+      await route.continue();
+      return;
+    }
+    if (name !== sentJob) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const json = await response.json();
+    if (json.status === 'done') {
+      json.status = 'superseded';
+      delete json.result;
+      out.sentEndInjected = true;
+    }
+    await route.fulfill({ response: response, json: json });
+  };
+  let armed = false;
+  const inject = async (route) => {
+    if (!armed || route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    armed = false;
+    const response = await route.fetch();
+    const json = await response.json();
+    if (!json.pending_job) {
+      json.pending_job = scaleJob;
+      out.pendingInjected = true;
+    }
+    await route.fulfill({ response: response, json: json });
+  };
+  const waitAsks = async (count, what) => {
+    for (let i = 0; asks.length < count; i += 1) {
+      if (i > 400) {
+        throw new Error(what);
+      }
+      await page.waitForTimeout(25);
+    }
+  };
+  const number = (job) => Number(String(job).replace(/^\D+/, ''));
+  const analyzeUrl = /\/api\/images\/[^/]+\/analyze$/;
+  const scaleUrl = /\/api\/images\/[^/]+\/scale$/;
+  const infoUrl = /\/api\/images\/[^/]+$/;
+  await page.route('**/api/jobs/**', holdJobs);
+  await page.route(analyzeUrl, holdPost);
+  await page.route(scaleUrl, holdPut);
+  await page.route(infoUrl, inject);
+  try {
+    await page.evaluate(() => { document.getElementById('live-status').textContent = ''; });
+    await page.click(seg('thin-kernel-control', kernel));
+    await post.reached;
+    out.sent = { status: post.answer.status, version: post.answer.body.version, job: Boolean(sentJob) };
+    if (!sentJob) {
+      throw new Error('모양 단추를 눌렀는데 분석 작업이 없습니다: ' + JSON.stringify(post.answer).slice(0, 200));
+    }
+    await fillField(page, 'dpi-input', dpi);
+    await page.keyboard.press('Enter');
+    await put.reached;
+    out.put = { status: put.answer.status, version: put.answer.body.version, job: Boolean(scaleJob) };
+    if (!scaleJob) {
+      throw new Error('축척을 바꿨는데 다시 분석 작업이 없습니다: ' + JSON.stringify(put.answer).slice(0, 200));
+    }
+    put.open();
+    await waitAsks(1, '화면이 축척 작업을 묻지 않았습니다');
+    armed = true;
+    post.open();
+    await waitAsks(2, '화면이 축척 작업을 한 번 더 따라가지 않았습니다(같은 작업을 둘이 따라가는 순서가 만들어지지 않음)');
+    await waitServerJob(page, config, scaleJob);
+    const sentUrl = new URL('/api/jobs/' + encodeURIComponent(sentJob), config.url).toString();
+    out.sentEnd = (await (await page.request.get(sentUrl)).json()).status;
+    const target = await serverVersion(page, config);
+    out.order = { sentJob: number(sentJob), scaleJob: number(scaleJob), heldAsks: asks.length };
+    const listed = page.waitForResponse((r) => r.request().method() === 'GET'
+      && /\/api\/state$/.test(new URL(r.url()).pathname), { timeout: lib.WAIT_MS });
+    asks.shift()();             // 먼저 따라가던 쪽(옛 번호)이 '끝남'을 받습니다
+    await listed;               // 그쪽이 정리를 시작했습니다(목록을 새로 받음)
+    holding = false;
+    asks.splice(0).forEach((open) => open());
+    await waitVersion(page, watch, target);
+    out.scaleJobAsked = seen.counts.jobs.filter((id) => id === scaleJob).length;
+    out.sentJobAsked = seen.counts.jobs.filter((id) => id === sentJob).length;
+    out.after = await waitingLook(page);
+    out.kernel = await page.evaluate(() => {
+      const on = document.querySelector('#thin-kernel-control .seg[aria-checked="true"]');
+      return on ? on.dataset.value : null;
+    });
+    out.live = await page.evaluate(() => document.getElementById('live-status').textContent);
+    out.rows = await page.evaluate(() => document.querySelectorAll('[id="object-table-body"] tr').length);
+  } finally {
+    post.open();
+    put.open();
+    holding = false;
+    asks.splice(0).forEach((open) => open());
+    await page.unroute('**/api/jobs/**', holdJobs);
+    await page.unroute(analyzeUrl, holdPost);
+    await page.unroute(scaleUrl, holdPut);
+    await page.unroute(infoUrl, inject);
+    seen.stop();
+  }
+  return out;
+}
+
 /** 내보내기를 누르고 '내보냈습니다' 알림과 마지막 내보내기 칸이 바뀔 때까지 기다립니다. */
 async function exportNow(page, watch, before) {
   await page.click(sel('export-button'));
@@ -1152,6 +1329,11 @@ async function flowSg(page, watch, report, config) {
   // 12f) 모양 단추 [원형]을 누른 바로 뒤, 다른 창이 dpi 450 을 넣은 작업이 이 화면이 알기 전에 끝납니다(FUNC2-01 의
   //      둘째 길). 밀려난 작업을 따라가던 쪽이 정리해, 보낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다
   await flow.record('sent_other_window_done', { race: await otherWindowDoneStep(page, watch, config, 'disk', 450) },
+                    { api: true });
+  // 12g) 모양 단추 [정사각형]을 누르고 곧 dpi 300 을 넣습니다. 서버는 분석 요청을 먼저 받았는데 화면은 축척 답을 먼저
+  //      받고, 같은 축척 작업을 따라가는 둘 가운데 먼저 따라가던 쪽이 먼저 '끝남'을 받습니다(재확인 RCK-01). 서버가 받아
+  //      분석까지 끝낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다
+  await flow.record('scale_answer_first', { race: await scaleAnswerFirstStep(page, watch, config, '300', 'rect') },
                     { api: true });
   before = await version(page);
   await page.click(sel('settings-reset-button'));

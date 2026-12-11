@@ -206,7 +206,11 @@ def test_SG_흐름은_90초_안에_끝난다(run):
     가장 느린 65.9초의 약 1.37배, 혼자일 때의 약 2.6배입니다. 재수정 2차의 기준(바쁜 때의 약 1.5배)에는 못 미치고 재수정의
     기준(바쁜 때의 약 1.3배, 혼자일 때의 두 배 넘게)에는 맞습니다. 기대값을 느슨하게 바꾸지 않으려고 상한은 그대로 둡니다
     (작업자가 정함. 1.5배로 맞추려면 100초입니다). 바쁜 반복이 셋이면 단계를 더하기 전 흐름도 99~101초로 90초를 넘었습니다.
-    잰 값은 docs/PHASE4_PLAN.md 23.13 에 적었습니다."""
+    잰 값은 docs/PHASE4_PLAN.md 23.13 에 적었습니다.
+
+    재확인 RCK-01(2026-12-10)에서 축척 단계 하나를 더한 뒤 다시 쟀습니다. 혼자 34.7~35.0초(세 번), CPU 하나 + 바쁜 반복
+    둘이면 60.5~63.8초(세 번)였습니다(단계를 더하기 전 흐름은 이번에 같은 부하에서 다시 재지 않았습니다). 90초는 가장 느린
+    63.8초의 약 1.41배, 혼자일 때의 약 2.6배이고 상한은 그대로 둡니다. 잰 값은 docs/PHASE4_PLAN.md 23.14 에 적었습니다."""
     step(run, "dpr2_feret")
     assert run["report"]["seconds"] < 90, run["report"]["seconds"]
 
@@ -826,10 +830,59 @@ def test_보낸_작업을_밀어낸_다른_창의_분석이_화면이_알기_전
     assert api["scale"]["dpi"] == 450, "마지막에 넣은 것은 다른 창의 값입니다"
 
 
+def test_분석_요청의_답보다_축척_답을_먼저_받아도_보낸_변경이_보내지_않은_설정으로_남지_않는다(run):
+    """모양 단추 [정사각형]을 누르고 곧 dpi 300 을 넣습니다. 두 요청이 함께 가는 중에 서버는 분석 요청을 먼저 받고(축척
+    작업이 분석 작업을 밀어내고 그 설정을 이어받음) 화면은 축척 답을 먼저 받습니다(재확인 RCK-01). 화면이 축척 작업을
+    따라가기 시작할 때는 분석 요청의 답을 아직 못 받아 '마지막으로 보낸 번호'가 옛 값입니다. 그 뒤 분석 작업이 밀린 것을
+    알고 같은 축척 작업을 새 번호로 한 번 더 따라가는데, 흐름 도구가 작업을 묻는 요청을 줄 세워 먼저 따라가던 쪽이 먼저
+    '끝남'을 받게 합니다. 서버는 모양도 축척도 받아 분석을 끝냈으므로 화면에 기다리는 표시가 남지 않아야 합니다.
+    고치기 전에는 먼저 따라가던 쪽이 보낼 설정을 남기고(받은 번호와 다름) 늦은 쪽은 자리를 잃어 말없이 돌아가, 표가
+    '다시 분석 필요'로 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막혔습니다([분석]을 한 번 누르면 풀림. 결과 수치는
+    맞았습니다. 답을 붙잡지 않고 두 동작을 같은 순간에 냈을 때 60번에 5번 걸렸습니다. docs/PHASE4_PLAN.md 23.14).
+
+    순서가 만들어지지 않은 실행을 통과로 세지 않으려고 다음을 봅니다.
+      order.scaleJob > order.sentJob  서버가 분석 요청을 먼저 받았습니다(작업 번호는 서버가 만든 차례)
+      order.heldAsks == 2             축척 작업의 끝을 풀 때, 그 작업을 묻는 쪽이 둘이었습니다(먼저 온 물음부터 풂)
+      sentEnd                         서버에서 분석 작업의 끝 상태. 보통 'superseded'(밀림)입니다. 축척 요청이 닿기 전에
+                                      끝나 버렸으면 'done' 이고, 그때는 흐름 도구가 축척 요청의 판 번호를 서버 값으로 바꿔
+                                      다시 보내고(rebased) 화면이 받는 상태를 'superseded' 로 바꿉니다(sentEndInjected).
+                                      서버의 끝 상태와 화면이 가는 길은 두 경우에 같습니다
+      pendingInjected                 화면이 사진 정보를 다시 받을 때 축척 작업이 벌써 끝나 있어, 흐름 도구가 기다리는 작업의
+                                      번호를 넣어 주었는지(어느 쪽이든 화면은 그 작업을 한 번 더 따라갑니다)"""
+    s = step(run, "scale_answer_first")
+    race = s["race"]
+    assert race["sent"] == {"status": 202, "version": race["sent"]["version"], "job": True}, race["sent"]
+    assert race["put"] == {"status": 200, "version": race["put"]["version"], "job": True}, race["put"]
+    order = race["order"]
+    assert order["scaleJob"] > order["sentJob"], "서버가 분석 요청을 먼저 받은 순서가 아닙니다(보려는 순서가 만들어지지 않음)"
+    assert order["heldAsks"] == 2, "같은 축척 작업을 둘이 따라가는 순서가 만들어지지 않았습니다"
+    assert race["scaleJobAsked"] >= 2 and race["sentJobAsked"] >= 1, race
+    assert (race["sentEnd"], race["sentEndInjected"], race["rebased"]) in (("superseded", False, False),
+                                                                           ("done", True, True)), race
+    assert isinstance(race["pendingInjected"], bool)
+    assert len(race["bodies"]) == 1, race["bodies"]
+    body = race["bodies"][0]
+    assert body.get("settings") == {"thin_kernel": "rect"} and "method" not in body and "value" not in body, body
+    after = race["after"]
+    assert after["tableDimmed"] is False and not after["tableCount"].startswith("다시 분석 필요"), after
+    assert after["primary"] == ["export-button"], "주 버튼은 [내보내기]입니다"
+    assert after["fileShown"] == "analyzed" and after["fileWords"] == FILE_DONE_WORDS, after
+    assert after["unsent"] == [], after
+    assert after["method"] == "manual" and after["manualPending"] == "", "앞 단계에서 보낸 수동 값은 그대로입니다"
+    assert race["kernel"] == "rect"
+    assert race["rows"] > 0 and race["live"] == "분석이 끝났습니다. 물체 %d개입니다." % race["rows"], race["live"]
+    api = s["api"]
+    assert api["settings"]["given"]["thin_kernel"] == "rect" and api["settings"]["given"]["thin_iterations"] == 2
+    assert api["settings"]["method"] == "manual"
+    assert api["thin"]["iterations"] == 2 and api["thin"]["kernel"] == "rect"
+    assert api["scale"]["dpi"] == 300, "축척도 바뀌었습니다"
+    assert s["snap"]["rowCount"] == race["rows"] == len(api["rows"])
+
+
 def test_축척을_되돌린_뒤의_SG_표는_처음과_같다(run, engine):
     """축척 단계 아홉과 [기본값 쓰기], [파일의 해상도] 뒤에는 처음(파일의 600 dpi, 기본 설정)의 SG 값과 같습니다.
     (마지막 검증 FUNC2-01 에서 단계 둘(scale_put_late, sent_other_window_done)을 더해 일곱에서 아홉이 됐습니다. 기대값은
-    그대로입니다.)"""
+    그대로입니다. 재확인 RCK-01 에서 단계 하나(scale_answer_first)를 더해 열이 됐습니다. 기대값은 그대로입니다.)"""
     s = step(run, "scale_restored")
     assert s["api"]["settings"]["given"] == {}
     assert s["api"]["scale"]["from"] == "file" and s["api"]["scale"]["mm_per_px"] == engine["mm"]
