@@ -28,18 +28,35 @@
     remove_image 는 사진을 목록에서만 뺍니다. 원본 파일은 읽지도 고치지도 않습니다. 뺀 사진의 상태(분석 결과 보관본,
     내가 뺀 물체, 되돌리기 기록, 축척, 설정)는 프로그램을 끌 때까지 간직하고(픽셀과 피라미드는 버림), 같은 경로를 다시
     열면 그 상태 그대로 목록에 되살립니다. 그 사진의 읽기·분석 작업이 돌고 있으면 빼지 않습니다(409).
+순서와 무관한 설정 맞추기(PHASE4_PLAN 24장. 있던 답의 꼴은 그대로이고 열쇠만 보탭니다)
+    사진 정보(GET /api/images/<id> 와 409 답의 'state')에 열쇠 'sync' 하나를 보탭니다(_sync_view). 화면은 이 '사실'로만
+    받지 않은 변경을 지우거나 되돌립니다.
+    - 'rev': 사진 상태의 번호. 실행 전체에서 하나씩 커지는 수(_REV). 판 번호(version)나 기다리는 요청(pending)이 바뀔 때마다
+      (ImageState 의 property 가 대입마다 올림), 읽기 작업이 읽은 값(sha256 등)을 바꿀 때, 목록에서 빼거나 다시 열 때 오릅니다.
+      사진 정보 가운데 rev 없이 바뀌는 열쇠는 'loaded'·'current'·'levels' 셋뿐입니다.
+    - 'opened': 열기 번호. 사진을 열 때마다(처음 열기·뺀 사진 다시 열기) 실행 전체에서 하나씩 커지는 수(_OPENED).
+    - 'pending': 기다리는 요청의 보기(설정·축척과 그 표시값, 'scale_changed', 'warnings', 'acks', 'since', 'by') 또는 None.
+    - 'applied': 마지막으로 끝난 분석이 쥐고 있던 화면별 번호. 'seen': 받아들인 분석 요청 번호 가운데 화면별 가장 큰 것.
+    - 'fails': 오류로 버려진 작업(최근 SYNC_FAILS_KEEP 개). 'done': 마지막으로 끝난 분석.
+    분석 요청 본문의 선택 값 'client'(화면 이름, 1~64자)·'seq'(0 이상의 정수)가 둘 다 맞으면 'seq' 가 그 화면의 'seen' 보다 작은
+    요청을 409 'stale_request' 로 거절합니다(판 번호를 본 뒤). 분석·축척 요청 본문의 선택 값 'opened' 가 정수이고 지금 열기
+    번호와 다르면(목록에서 빼기 전에 떠난 요청이 다시 연 뒤에 닿음) 판 번호보다 먼저 409 'stale_request' 로 거절합니다.
+    선택 값이 없거나 꼴이 맞지 않으면 지금과 똑같이 동작합니다(옛 화면·시험 도구). 화면 이름은 사진마다 SYNC_NAMES_KEEP 개까지
+    간직합니다(가장 오래 쓰지 않은 이름부터 버림).
 """
 
+import collections
 import copy
 import datetime
 import functools
+import itertools
 import math
 import os
 import threading
 import warnings
 
 from . import engine
-from .jobs import JobError, JobQueue, Superseded, is_memory_error
+from .jobs import JobError, JobQueue, Superseded, describe_error, is_memory_error
 from .paths import DEFAULT_RESULTS_DIR, EMPTY_TEXT_ADVICE, EMPTY_TEXT_MESSAGE, HOLDS_RESULTS_ADVICE, \
     collect_images, open_pasted, same_file_key, sha256_file
 from .store import pack_labels, unpack_labels
@@ -72,9 +89,17 @@ __all__ = [
     "SCALE_RANGE_TEXT",
     "EXPORT_ADVICE",
     "EXPORT_ADVICE_MORE",
+    "SYNC_FAILS_KEEP",
+    "SYNC_NAMES_KEEP",
 ]
 
 HISTORY_LIMIT = 100               # 사진마다 되돌리기 기록 단계 수(계획 4장)
+SYNC_FAILS_KEEP = 8               # 사진마다 간직하는 '오류로 버려진 작업'(sync.fails) 수(PHASE4_PLAN 24장)
+SYNC_NAMES_KEEP = 16              # 사진마다 간직하는 화면 이름(sync.seen·applied) 수. 넘치면 가장 오래 쓰지 않은 것부터 버림
+SYNC_NAME_MAX = 64                # 화면 이름(본문의 'client')의 최대 글자 수
+# 사진 상태 번호(rev)와 열기 번호(opened). 실행 전체에서 하나씩 커집니다(Session 의 잠금 안에서만 부릅니다)
+_REV = itertools.count(1)
+_OPENED = itertools.count(1)
 ARCHIVE_LIMIT = 10                # 사진마다 분석 결과 보관본 수(계획 4장)
 # 분석 전 메모리 어림(계획 3장 '메모리'). Phase 3 기록: 9900×14000(1억 3860만 픽셀) 전체 흐름 최대 약 1.7 GB
 # → 픽셀당 약 12.3 바이트. 올려서 13 바이트로 어림합니다. '주의'를 띄울지만 정하고 분석을 막지 않습니다.
@@ -170,6 +195,9 @@ TEXT = {
     "not_analyzed_left_out": ("아직 분석하지 않았습니다.", "이 사진을 분석한 뒤 내보내 주십시오."),
     "no_images": ("내보낼 사진이 없습니다.", "사진을 분석한 뒤 내보내 주십시오."),
     "busy_left_out": ("분석이 끝나지 않았습니다.", "분석이 끝난 뒤 내보내 주십시오."),
+    # 순서와 무관한 설정 맞추기(PHASE4_PLAN 24장): 같은 화면의 더 새 분석 요청을 이미 받았거나, 목록에서 빼기 전에 떠난
+    # 요청이 다시 연 뒤에 닿음. 화면은 이 글을 보이지 않습니다(더 새 요청이 다 실어 감).
+    "stale_request": ("더 새 요청을 이미 받았습니다.", "그대로 두시면 됩니다."),
 }
 # 내보내기 오류 가운데 화면에서 할 수 있는 일로 권고를 바꾸는 것(plantimg.export 의 권고는 일괄 처리에도 쓰는 글입니다).
 # 'out_in_source': 화면에는 결과 폴더를 고르는 방법이 없으므로 사진을 새 폴더에 넣게 합니다(검증 V4-03·R-01).
@@ -530,12 +558,48 @@ def _rebase_scale(scale, old_info, new_info):
     return out
 
 
+def _sync_name(value):
+    """본문의 'client'(화면 이름): 1~SYNC_NAME_MAX 자의 글자면 그대로, 꼴이 맞지 않으면 None(없는 것으로 봄)."""
+    if isinstance(value, str) and 0 < len(value) <= SYNC_NAME_MAX:
+        return value
+    return None
+
+
+def _sync_count(value):
+    """본문의 'seq'·'opened': 0 이상의 정수(true·false·실수·글자 아님)면 그대로, 꼴이 맞지 않으면 None."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 # ---------------------------------------------------------------------------
 # 사진 하나의 상태
 # ---------------------------------------------------------------------------
 
 class ImageState:
-    """사진 하나의 상태. Session 의 잠금 안에서만 고칩니다."""
+    """사진 하나의 상태. Session 의 잠금 안에서만 고칩니다.
+
+    version·pending 은 property 입니다. 대입할 때마다 rev(사진 상태 번호)를 새로 매깁니다(대입하는 자리를 하나하나
+    고치지 않아도 놓치는 곳이 없게. PHASE4_PLAN 24장). sync_* 는 순서와 무관한 설정 맞추기의 사실입니다(Session._sync_view).
+    """
+
+    @property
+    def version(self):
+        return self._version
+
+    @version.setter
+    def version(self, value):
+        self._version = value
+        self.rev = next(_REV)
+
+    @property
+    def pending(self):
+        return self._pending
+
+    @pending.setter
+    def pending(self, value):
+        self._pending = value
+        self.rev = next(_REV)
 
     def __init__(self, image_id, entry, file_info, resolution_error=""):
         self.id = image_id
@@ -560,9 +624,17 @@ class ImageState:
         self.user_excluded = set()
         self.undo = []
         self.redo = []
+        self.rev = 0
         self.version = 1
-        self.pending = None              # {'job_id', 'kind', 'scale', 'settings'} 분석을 기다리는 동안
+        # 분석을 기다리는 동안: {'job_id', 'kind', 'scale', 'settings', 'acks', 'since', 'by', 'warnings'}
+        self.pending = None
         self.opened_at = _now_text()
+        self.opened = next(_OPENED)      # 열기 번호(뺀 사진을 다시 열면 새 번호. Session.open_paths)
+        self.sync_seen = {}              # 화면 이름 → 받아들인 분석 요청 번호 가운데 가장 큰 것(줄지 않음)
+        self.sync_applied = {}           # 화면 이름 → 마지막으로 끝난 분석이 쥐고 있던 번호
+        self.sync_fails = []             # 오류로 버려진 작업(최근 SYNC_FAILS_KEEP 개)
+        self.sync_done = None            # 마지막으로 끝난 분석
+        self.sync_names = collections.OrderedDict()   # 화면 이름을 쓴 차례(오래 쓰지 않은 것이 앞)
 
     def snapshot(self):
         return {"scale": copy.deepcopy(self.scale), "settings": copy.deepcopy(self.settings),
@@ -579,7 +651,26 @@ class ImageState:
     def brief(self, current_id):
         return {"id": self.id, "name": self.name, "folder": self.folder, "status": self.status(),
                 "version": self.version, "busy": self.pending is not None, "current": self.id == current_id,
-                "error": dict(self.error) if self.error else None}
+                "error": dict(self.error) if self.error else None, "rev": self.rev}
+
+    def read_facts(self):
+        """읽기 작업이 바꾸는 값(사진 정보에 보이는 것). 바뀌면 rev 를 새로 매깁니다(Session._load_work)."""
+        return (self.sha256, self.shape, self.size_bytes, list(self.read_notes),
+                dict(self.error) if self.error else None, self.resolution_error)
+
+    def sync_touch(self, client):
+        """화면 이름 client 를 방금 쓴 것으로 적습니다. SYNC_NAMES_KEEP 개를 넘으면 가장 오래 쓰지 않은 이름을
+        seen·applied 와 기다리는 요청의 acks·by 에서 함께 지웁니다(오류 기록 fails·끝남 done 은 그때의 사실이라 두고)."""
+        self.sync_names.pop(client, None)
+        self.sync_names[client] = True
+        while len(self.sync_names) > SYNC_NAMES_KEEP:
+            old, _ = self.sync_names.popitem(last=False)
+            self.sync_seen.pop(old, None)
+            self.sync_applied.pop(old, None)
+            if self._pending is not None:
+                self._pending["acks"].pop(old, None)
+                if old in self._pending["by"]:
+                    self._pending["by"].remove(old)
 
     def history(self):
         return {"can_undo": bool(self.undo), "undo_text": self.undo[-1]["text"] if self.undo else "",
@@ -621,6 +712,9 @@ class Session:
         self.last_export = None
         # 목록에서 뺀 사진: 파일 열쇠(ImageState.key) → ImageState. 같은 경로를 다시 열면 되살립니다(검증 U-09)
         self._removed = {}
+        # 목록의 번호: 사진을 열거나(되살리기 포함) 뺄 때 새로 매깁니다. GET /api/state 의 'rev' 는 이것과 열린 사진들의
+        # rev 가운데 가장 큰 것입니다(PHASE4_PLAN 24장)
+        self.list_rev = next(_REV)
 
     def close(self):
         self.jobs.close()
@@ -653,6 +747,14 @@ class Session:
     def _check_idle(self, img):
         if img.pending is not None:
             raise _err("busy", 409, extra={"state": self._info(img)})
+
+    def _check_opened(self, img, body):
+        """분석·축척 요청 본문의 선택 값 'opened'(열기 번호)가 0 이상의 정수인데 지금 열기 번호와 다르면 409 'stale_request'
+        (목록에서 빼기 전에 떠난 요청이 다시 연 뒤에 닿음. 받아들이면 다시 연 사진에 옛 화면의 설정이 들어감). 없거나 꼴이
+        맞지 않으면 보지 않습니다(옛 화면과 같게)."""
+        opened = _sync_count(body.get("opened"))
+        if opened is not None and opened != img.opened:
+            raise _err("stale_request", 409, extra={"state": self._info(img)})
 
     def _is_current(self, img):
         return self._cache is not None and self._cache["id"] == img.id
@@ -732,6 +834,24 @@ class Session:
                 out.append(_notice("read_note", "info", screen, details={"engine_text": text}))
         return out
 
+    def _sync_view(self, img):
+        """사진 정보의 'sync'(PHASE4_PLAN 24장, 모듈 설명 '순서와 무관한 설정 맞추기'). 기다리는 요청의 표시값(settings·scale·
+        scale_warnings·min_area·thin)은 그 요청이 끝난 뒤의 사진 정보와 같은 함수로 만듭니다."""
+        pend = img.pending
+        view = None
+        if pend is not None:
+            mm = pend["scale"].get("mm_per_px")
+            view = {"job_id": pend["job_id"], "kind": pend["kind"],
+                    "settings": self._settings_view(pend["settings"], mm),
+                    "scale": copy.deepcopy(pend["scale"]), "scale_warnings": scale_warnings(pend["scale"]),
+                    "min_area": self._min_area_view(pend["settings"], mm), "thin": self._thin_view(pend["settings"], mm),
+                    "scale_changed": pend["scale"] != img.scale,
+                    "warnings": copy.deepcopy(pend["warnings"]),
+                    "acks": dict(pend["acks"]), "since": pend["since"], "by": list(pend["by"])}
+        return {"rev": img.rev, "opened": img.opened, "pending": view,
+                "applied": dict(img.sync_applied), "seen": dict(img.sync_seen),
+                "fails": copy.deepcopy(img.sync_fails), "done": copy.deepcopy(img.sync_done)}
+
     def _info(self, img):
         loaded = self._is_current(img)
         if loaded:
@@ -756,12 +876,14 @@ class Session:
             "read_notes": list(img.read_notes), "warnings": swarn + self._read_note_notices(img.read_notes),
             "history": img.history(), "analyzed": img.analysis is not None,
             "error": dict(img.error) if img.error else None, "resolution_error": img.resolution_error,
+            "sync": self._sync_view(img),
         }
 
     # -- 상태 보기 -------------------------------------------------------------
 
     def state(self):
-        """GET /api/state: 열린 사진 목록, 지금 사진, 레시피, 마지막 내보내기."""
+        """GET /api/state: 열린 사진 목록, 지금 사진, 레시피, 마지막 내보내기. 'rev' 는 목록의 번호(self.list_rev)와 열린
+        사진들의 rev 가운데 가장 큰 것입니다. 화면은 이 수로 늦게 온 옛 목록 답을 가립니다(PHASE4_PLAN 24장)."""
         with self.lock:
             return {
                 "app": {"program": "plantimg", "name": "식물 영상 분석기", "version": engine.VERSION},
@@ -771,6 +893,7 @@ class Session:
                 "results_dir": self.results_dir,
                 "last_export": copy.deepcopy(self.last_export),
                 "busy": self.jobs.busy(),
+                "rev": max([self.list_rev] + [img.rev for img in self.images.values()]),
             }
 
     def info(self, image_id):
@@ -831,6 +954,9 @@ class Session:
                     # 목록에서 뺐던 사진입니다. 간직해 둔 상태를 그 번호 그대로 목록 끝에 되살립니다(검증 U-09).
                     # 한 번도 읽지 않은 사진이면 뺄 때의 해상도 대신 지금 파일의 해상도를 씁니다(검증 V2-01).
                     self._refresh_unread(back, file_info, res_err)
+                    back.opened = next(_OPENED)      # 새 열기 번호: 빼기 전에 떠난 요청을 가려냄(_check_opened)
+                    back.rev = next(_REV)
+                    self.list_rev = next(_REV)
                     self.images[back.id] = back
                     added.append(back.brief(self.current_id))
                     restored.append(back.id)
@@ -839,6 +965,7 @@ class Session:
                 img = ImageState("p%d" % self._serial, entry, file_info, res_err)
                 img.settings = self.default_settings()
                 self.images[img.id] = img
+                self.list_rev = next(_REV)
                 added.append(img.brief(self.current_id))
             listing = [img.brief(self.current_id) for img in self.images.values()]
             # 이미 열린 사진은 화면이 그 사진으로 옮겨 가 새로 읽을 수 있게 번호를 함께 보냅니다(검증 U-02).
@@ -882,6 +1009,8 @@ class Session:
             if self.current_id == image_id:
                 self.current_id = None
             self._removed[img.key] = img
+            img.rev = next(_REV)                  # 빼기도 사진 상태의 번호를 올립니다(다시 열면 또 오름)
+            self.list_rev = next(_REV)
             near = ids[at + 1:] + ids[:at][::-1]
             next_id = next((i for i in near if self.images[i].status() != "failed"), None)
             return {"removed": {"id": img.id, "name": img.name, "folder": img.folder},
@@ -1024,6 +1153,7 @@ class Session:
             raise
         levels = build_pyramid(rgb)
         with self.lock:
+            facts, version_before = img.read_facts(), img.version
             notice = ""
             if img.sha256 is not None and img.sha256 != digest:
                 self._reset_changed(img)
@@ -1039,6 +1169,8 @@ class Session:
             img.error = None
             if changed:
                 img.version += 1
+            if img.version == version_before and img.read_facts() != facts:
+                img.rev = next(_REV)      # 사진 정보에 보이는 값이 판 번호 없이 바뀜: 사진 상태의 번호는 올립니다
             self._cache = {"id": img.id, "rgb": rgb, "levels": levels, "labels": None, "labels_aid": None}
             self.current_id = img.id
             return self._load_result(img, notice)
@@ -1076,9 +1208,13 @@ class Session:
         (최소 면적의 px 문턱이 바뀌므로) 작업이 끝날 때 축척과 결과를 함께 바꿉니다(되돌리기 한 단계).
         돌려주는 값: {'image_id', 'version', 'status', 'scale', 'warnings', 'job_id'(다시 분석할 때만, 아니면 None),
                      'history', 'min_area', 'thin'(새 축척으로 본 까락·지경 제거 보기, _thin_view. SG 화면 단계 A)}
+        본문의 선택 값(PHASE4_PLAN 24장): 'client'(화면 이름) — 작업을 만들면 그 작업 줄의 sync.pending.by 에 넣습니다(번호는
+        받지 않음: 축척 요청은 화면의 변경을 싣지 않습니다). 'opened'(열기 번호) — 지금 열기와 다르면 409 'stale_request'.
         """
+        client = _sync_name(body.get("client"))
         with self.lock:
             img = self._img(image_id)
+            self._check_opened(img, body)
             self._check_version(img, body.get("base_version"))
             new = build_scale(body, img.file_info)
             pend = img.pending
@@ -1091,9 +1227,9 @@ class Session:
             job_id = None
             if img.analysis is not None or pend is not None:
                 if not _same_scale(new, img.scale):
-                    job_id = self._submit_analysis(img, "scale", new, settings)
+                    job_id = self._submit_analysis(img, "scale", new, settings, client=client)
                 elif pend is not None:
-                    job_id = self._submit_analysis(img, "analysis", new, settings)
+                    job_id = self._submit_analysis(img, "analysis", new, settings, client=client)
             elif not _same_scale(new, img.scale):
                 before = img.snapshot()
                 img.scale = new
@@ -1238,11 +1374,22 @@ class Session:
         (다른 단위의 지금 값은 지움). 값(null 포함)의 뜻은 엔진 resolve_settings 규칙 그대로입니다.
         'reset_settings': true 를 함께 보내면 레시피 기본값에서 시작합니다(settings 를 보내면 그 위에 덮어씀).
         기다리는 분석이 있으면 그것을 밀어냅니다(마지막 것만 계산).
-        돌려주는 값: {'job_id', 'image_id', 'version', 'warnings'(남은 메모리가 모자라 보이면 '주의' 하나)}
+        돌려주는 값: {'job_id', 'image_id', 'version', 'warnings'(남은 메모리가 모자라 보이면 '주의' 하나. 사진 정보의
+                     sync.pending.warnings 와 같은 값)}
+        본문의 선택 값(PHASE4_PLAN 24장): 'client'(화면 이름, 1~64자)·'seq'(0 이상의 정수) — 둘 다 맞을 때만, 판 번호를 본 뒤
+        seq 가 그 화면의 sync.seen 보다 작으면 409 'stale_request'(같은 화면의 더 새 요청을 이미 받음), 받아들이면 sync.seen 과
+        sync.pending.acks 에 그 번호를 적습니다. 'opened'(열기 번호) — 지금 열기와 다르면 판 번호보다 먼저 409 'stale_request'.
         """
+        client = _sync_name(body.get("client"))
+        seq = _sync_count(body.get("seq"))
+        if client is None or seq is None:
+            client = seq = None
         with self.lock:
             img = self._img(image_id)
+            self._check_opened(img, body)
             self._check_version(img, body.get("base_version"))
+            if client is not None and seq < img.sync_seen.get(client, 0):
+                raise _err("stale_request", 409, extra={"state": self._info(img)})
             pend = img.pending
             current = pend["settings"] if pend else img.settings
             method, value = self._parse_threshold(body, current)
@@ -1254,18 +1401,36 @@ class Session:
             settings = {"method": method, "value": value, "given": given}
             self._validate_settings(settings, scale["mm_per_px"])
             kind = "scale" if not _same_scale(scale, img.scale) else "analysis"
-            job_id = self._submit_analysis(img, kind, scale, settings)
+            job_id = self._submit_analysis(img, kind, scale, settings, client=client)
+            if client is not None:
+                img.sync_seen[client] = max(img.sync_seen.get(client, 0), seq)
+                img.pending["acks"][client] = max(img.pending["acks"].get(client, 0), seq)
             return {"job_id": job_id, "image_id": img.id, "version": img.version,
-                    "warnings": self._memory_warnings(img)}
+                    "warnings": copy.deepcopy(img.pending["warnings"])}
 
-    def _submit_analysis(self, img, kind, scale, settings):
-        """잠금 안에서 부릅니다. 기다리는 분석이 있으면 이 작업이 밀어냅니다."""
+    def _submit_analysis(self, img, kind, scale, settings, client=None):
+        """잠금 안에서 부릅니다. 기다리는 분석이 있으면 이 작업이 밀어냅니다.
+
+        순서와 무관한 설정 맞추기(PHASE4_PLAN 24장): 새 요청은 앞 요청이 쥔 것을 이어받습니다. 'acks' = 앞 pending 의 acks
+        (없으면 sync.applied)의 사본, 'since' = 앞 것의 since(없으면 이번에 매겨진 rev: 이 사진이 바빠지기 시작한 때),
+        'by' = 앞 것의 by + client(이 요청을 넣은 화면), 'warnings' = 이 요청을 받을 때의 메모리 주의(_memory_warnings)."""
+        prev = img.pending
         holder = {}
         job_id = self.jobs.submit("analyze", lambda report: self._analysis_work(img.id, holder["id"], report),
                                   image_id=img.id, steps=3)
         holder["id"] = job_id
+        by = list(prev["by"]) if prev is not None else []
+        if client is not None and client not in by:
+            by.append(client)
         img.pending = {"job_id": job_id, "kind": kind, "scale": copy.deepcopy(scale),
-                       "settings": copy.deepcopy(settings)}
+                       "settings": copy.deepcopy(settings),
+                       "acks": dict(prev["acks"] if prev is not None else img.sync_applied),
+                       "since": prev["since"] if prev is not None else None, "by": by,
+                       "warnings": self._memory_warnings(img)}
+        if prev is None:
+            img.pending["since"] = img.rev
+        if client is not None:
+            img.sync_touch(client)
         return job_id
 
     def _still_mine(self, img, job_id):
@@ -1289,11 +1454,25 @@ class Session:
             return self._analysis_steps(img, job_id, report)
         except Superseded:
             raise
-        except BaseException:
+        except BaseException as exc:
             with self.lock:
                 if img.pending is not None and img.pending["job_id"] == job_id:
+                    pend = img.pending
                     img.pending = None
+                    self._sync_failed(img, job_id, pend, describe_error("analyze", exc))
             raise
+
+    def _sync_failed(self, img, job_id, pend, error):
+        """잠금 안에서, 기다리던 분석이 오류로 끝나 pending 을 비운 바로 뒤에 부릅니다. sync.fails 에 한 줄을 넣습니다:
+        {'job_id', 'rev'(pending 을 비운 뒤의 rev), 'error'(작업 보기의 error 와 같은 dict: jobs.describe_error),
+         'lost'(그 작업이 쥐고 있었으나 적용되지 못한 화면별 번호: acks 가운데 applied 보다 큰 것), 'by', 'since',
+         'analyzed'(오류가 난 때 분석한 사진이었는지)}. SYNC_FAILS_KEEP 개를 넘으면 가장 옛 것부터 버립니다.
+        밀려난 작업(Superseded)은 부르지 않습니다."""
+        lost = {c: n for c, n in pend["acks"].items() if n > img.sync_applied.get(c, 0)}
+        img.sync_fails.append({"job_id": job_id, "rev": img.rev, "error": error, "lost": lost,
+                               "by": list(pend["by"]), "since": pend["since"],
+                               "analyzed": img.analysis is not None})
+        del img.sync_fails[:-SYNC_FAILS_KEEP]
 
     def _analysis_steps(self, img, job_id, report):
         with self.lock:
@@ -1376,6 +1555,8 @@ class Session:
             img.analysis = aid
             img.scale = copy.deepcopy(pend["scale"])
             img.settings = copy.deepcopy(settings)
+            done_pend = img.pending
+            img.sync_applied = dict(done_pend["acks"])     # 끝난 요청이 쥐고 있던 번호가 서버 설정에 적용됨
             img.pending = None
             if pend["kind"] == "scale":
                 text = "축척 바꾸기"
@@ -1385,10 +1566,14 @@ class Session:
             img.version += 1
             # 새 라벨(int32, 픽셀당 4바이트)은 캐시(_cache['labels'])에 두지 않습니다. 읽는 곳이 없고, 내보낼 때는
             # 압축본에서 사진마다 한 번씩 풀어 쓰므로 두면 같은 라벨이 두 벌이 됩니다(검증 R-05).
-            return {"image_id": img.id, "version": img.version, "status": img.status(),
-                    "n_rows": len(res["rows"]), "released": released,
-                    "notice": RELEASED_NOTICE % len(released) if released else "",
-                    "kept_exclusions": bool(same and img.user_excluded), "history": img.history()}
+            out = {"image_id": img.id, "version": img.version, "status": img.status(),
+                   "n_rows": len(res["rows"]), "released": released,
+                   "notice": RELEASED_NOTICE % len(released) if released else "",
+                   "kept_exclusions": bool(same and img.user_excluded), "history": img.history()}
+            # 마지막으로 끝난 분석(PHASE4_PLAN 24장). n_rows·notice 는 작업 보기 result 와 같은 값입니다
+            img.sync_done = {"job_id": job_id, "rev": img.rev, "since": done_pend["since"], "by": list(done_pend["by"]),
+                             "n_rows": out["n_rows"], "notice": out["notice"]}
+            return out
 
     # -- 기록(되돌리기) ----------------------------------------------------------
 

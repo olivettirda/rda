@@ -14,6 +14,8 @@
   cv2.error(code -4, StsNoMem)와 그 글이 든 오류도 메모리 부족으로 봅니다(is_memory_error, 검증 SEC-04).
 - 그 밖의 예외는 'internal' 입니다. 예외의 종류와 글을 'detail' 에 넣고 콘솔에는 쓰지 않습니다(콘솔에는 시작·끝
   안내만, 계획 11장).
+- 예외 → 오류 dict 는 describe_error(kind, exc) 한 곳에서 만듭니다. Session 이 오류로 버려진 분석을 사진 상태
+  (sync.fails)에 적을 때도 같은 함수를 써서 작업 보기의 'error' 와 같은 dict 가 됩니다(PHASE4_PLAN 24장).
 """
 
 import collections
@@ -31,6 +33,7 @@ __all__ = [
     "STEP_TEXT",
     "KEEP_JOBS",
     "is_memory_error",
+    "describe_error",
 ]
 
 KEEP_JOBS = 200                   # 끝난 작업을 이만큼만 기억합니다(오래된 것부터 지움).
@@ -75,6 +78,29 @@ def is_memory_error(exc):
         exc = exc.__cause__ or exc.__context__
         seen += 1
     return False
+
+
+def describe_error(kind, exc):
+    """작업 함수가 낸 예외 → 화면에 보낼 오류 dict({'code', 'message', 'advice'(, 'names', 'detail', …)}).
+
+    작업 줄(_run)과 Session 의 분석 작업(_analysis_work: 오류로 버려진 작업을 사진 상태의 sync.fails 에 적음)이 같이
+    씁니다. 그래서 같은 예외면 작업 보기(GET /api/jobs/<id>)의 'error' 와 사진 상태의 sync.fails[].error 가 같은 dict
+    입니다(순서와 무관한 설정 맞추기, PHASE4_PLAN 24장. 'source_changed' 의 'image_ids' 도 그대로 들어감).
+    - JobError: as_dict() 그대로
+    - MemoryError: MEMORY_TEXT[kind] 의 글(없는 kind 면 분석 글). detail 없음
+    - OpenCV 의 메모리 부족(is_memory_error): 위 글 + detail('예외 이름: 글')
+    - 그 밖: 'internal' + detail
+    """
+    if isinstance(exc, JobError):
+        return exc.as_dict()
+    if isinstance(exc, MemoryError):
+        return JobQueue._memory_error(kind)
+    detail = "%s: %s" % (type(exc).__name__, exc)
+    if is_memory_error(exc):              # OpenCV 의 메모리 부족(cv2.error code -4)
+        error = JobQueue._memory_error(kind)
+        error["detail"] = detail
+        return error
+    return {"code": "internal", "message": INTERNAL_MESSAGE, "advice": INTERNAL_ADVICE, "detail": detail}
 
 
 class JobError(Exception):
@@ -274,18 +300,8 @@ class JobQueue:
                 result = job.work(self._report_for(job))
             except Superseded:
                 status = "superseded"
-            except JobError as e:
-                status, error = "error", e.as_dict()
-            except MemoryError:
-                status, error = "error", self._memory_error(job.kind)
-            except Exception as e:          # 뜻밖의 오류도 작업 줄을 멈추지 않게 받습니다
-                status = "error"
-                if is_memory_error(e):      # OpenCV 의 메모리 부족(cv2.error code -4)
-                    error = self._memory_error(job.kind)
-                    error["detail"] = "%s: %s" % (type(e).__name__, e)
-                else:
-                    error = {"code": "internal", "message": INTERNAL_MESSAGE, "advice": INTERNAL_ADVICE,
-                             "detail": "%s: %s" % (type(e).__name__, e)}
+            except Exception as e:          # 뜻밖의 오류도 작업 줄을 멈추지 않게 받습니다(글은 describe_error 하나로)
+                status, error = "error", describe_error(job.kind, e)
             with self._cond:
                 job.status = status
                 job.result = result

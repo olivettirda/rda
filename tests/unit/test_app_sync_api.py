@@ -1,0 +1,669 @@
+"""순서와 무관한 설정 맞추기(PHASE4_PLAN 24장) — 서버가 사진 상태에 보태는 '사실'(sync)을 진짜 Session 으로 봅니다.
+
+계획(순서와 무관한 설정 맞추기 2판) 9장 단계 1 의 새 단위 시험 10묶음과, 사용자 결정(2026-12-11) D5 의 서버 쪽
+('열기 번호'를 실어 다른 열기의 요청을 409 'stale_request' 로 거절)을 봅니다.
+
+- 작업 줄은 진짜 JobQueue 에 작업마다 문을 단 것(GatedQueue)입니다. 문을 열기 전에는 작업이 시작하지 않으므로, 요청이
+  서버에 닿는 차례와 작업이 끝나는 차례를 시험이 정합니다(tools/sync_model/diff_trace.py 와 같은 방식).
+- 장면은 합성입니다(실제 사진이 아님): 160 × 200 밝은 바탕에 어두운 타원 셋(큰 것 둘, 작은 것 하나). 작은 타원은
+  min_area_px 로 뺄 수 있게 넓이가 큰 것의 1/4 쯤입니다.
+- 오류로 끝나는 작업은 지금 흐름 시험처럼 원본 파일을 바꿔 'source_changed' 를 내게 합니다(작업이 끝난 뒤 되돌림).
+- 기대값의 출처: 계획 3.1(서버가 보태는 것)과 5장, 그리고 같은 시험 안에서 받은 작업 보기(GET /api/jobs/<id>)·사진 정보의 값.
+  'rev' 는 값이 아니라 커지는지만 봅니다(실행 전체에서 하나씩 커지는 수).
+"""
+
+import collections
+import os
+import threading
+
+import numpy as np
+import pytest
+
+from plantimg.api import write_image
+from plantimg.app import session as S
+from plantimg.app.jobs import CV_NO_MEMORY_TEXT, MEMORY_TEXT, JobError, JobQueue, describe_error
+
+from .test_app_api import Api, assert_error, make_app
+from .test_app_sg_api import BASE_INFO_KEYS, BASE_SCALE_KEYS
+
+WAIT_S = 120.0
+# 바탕 커밋 01b85bf 의 목록 답(GET /api/state)과 목록의 사진 줄 열쇠(session.py 에서 읽음)
+BASE_STATE_KEYS = {"app", "recipe", "images", "current", "results_dir", "last_export", "busy"}
+BASE_BRIEF_KEYS = {"id", "name", "folder", "status", "version", "busy", "current", "error"}
+BASE_ANALYZE_KEYS = {"job_id", "image_id", "version", "warnings"}
+# 사진 정보 가운데 rev 없이 바뀌어도 되는 열쇠(계획 3.1)
+NO_REV_KEYS = {"loaded", "current", "levels"}
+
+
+class GatedQueue(JobQueue):
+    """진짜 JobQueue 그대로이고, 작업마다 문을 하나 달아 열어 줄 때까지 시작하지 않게 합니다."""
+
+    def __init__(self):
+        self.gates = collections.OrderedDict()
+        super().__init__()
+
+    def submit(self, kind, work, image_id=None, steps=3):
+        gate = threading.Event()
+
+        def gated(report):
+            gate.wait(WAIT_S)
+            return work(report)
+
+        job_id = super().submit(kind, gated, image_id=image_id, steps=steps)
+        self.gates[job_id] = gate
+        return job_id
+
+    def finish_next(self):
+        job_id, gate = self.gates.popitem(last=False)
+        gate.set()
+        view = self.wait(job_id, timeout=WAIT_S)
+        assert view["status"] in ("done", "error", "superseded"), view
+        return view
+
+
+def make_scene(path, seed=1, small=True):
+    """밝은 바탕(245)에 어두운 타원: 큰 것 둘(반지름 22 × 11)과 small 이면 작은 것 하나(11 × 6)."""
+    rng = np.random.default_rng(seed)
+    img = np.full((160, 200, 3), 245, np.uint8)
+    yy, xx = np.mgrid[0:160, 0:200]
+    shapes = [(50, 50, 22.0, 11.0), (130, 60, 22.0, 11.0)]
+    if small:
+        shapes.append((90, 115, 11.0, 6.0))
+    for cx, cy, rx, ry in shapes:
+        img[((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2 <= 1.0] = (60, 90, 120)
+    img = np.clip(img.astype(int) + rng.integers(-3, 4, img.shape), 0, 255).astype(np.uint8)
+    write_image(path, img)
+
+
+class Rig:
+    """진짜 Session + GatedQueue. 사진 두 장(가.png, 나.png)을 같은 폴더에 둡니다."""
+
+    def __init__(self, tmp_path, memory_probe=None):
+        folder = os.path.join(str(tmp_path), "사진 (합성)")
+        os.makedirs(folder)
+        self.paths = {"가": os.path.join(folder, "가.png"), "나": os.path.join(folder, "나.png")}
+        make_scene(self.paths["가"], 1)
+        make_scene(self.paths["나"], 2)
+        self.q = GatedQueue()
+        self.sess = S.Session(results_dir=os.path.join(str(tmp_path), "결과"), jobs=self.q,
+                              app_info={"program": "plantimg", "version": "시험"},
+                              memory_probe=memory_probe or (lambda: None))
+        self.ids = {}
+
+    def open(self, name):
+        out = self.sess.open_paths(paths=[self.paths[name]])
+        pid = out["added"][0]["id"]
+        self.ids[name] = pid
+        return pid
+
+    def load(self, pid, reload=False):
+        self.sess.request_load(pid, reload=reload)
+        return self.q.finish_next()
+
+    def ready(self, name="가"):
+        pid = self.open(name)
+        assert self.load(pid)["status"] == "done"
+        return pid
+
+    def info(self, pid):
+        return self.sess.info(pid)
+
+    def sync(self, pid):
+        return self.sess.info(pid)["sync"]
+
+    def analyze(self, pid, **body):
+        body.setdefault("base_version", self.info(pid)["version"])
+        return self.sess.request_analysis(pid, body)
+
+    def scale(self, pid, **body):
+        body.setdefault("base_version", self.info(pid)["version"])
+        return self.sess.set_scale(pid, body)
+
+    def finish(self):
+        return self.q.finish_next()
+
+    def finish_broken(self, pid):
+        """다음 작업을 원본 파일을 바꾼 채로 끝내고(분석이면 'source_changed' 오류) 파일을 되돌립니다."""
+        path = self.sess.images[pid].path
+        with open(path, "rb") as f:
+            orig = f.read()
+        with open(path, "wb") as f:
+            f.write(orig + b"\nchanged")
+        try:
+            return self.q.finish_next()
+        finally:
+            with open(path, "wb") as f:
+                f.write(orig)
+
+    def close(self):
+        while self.q.gates:
+            self.q.finish_next()
+        self.sess.close()
+
+
+@pytest.fixture
+def rig(tmp_path):
+    r = Rig(tmp_path)
+    yield r
+    r.close()
+
+
+def rejected(call, code):
+    with pytest.raises(S.SessionError) as e:
+        call()
+    assert e.value.code == code, (e.value.code, e.value.message)
+    return e.value
+
+
+# ---------------------------------------------------------------------------
+# 1. 번호 없이 보내면(옛 화면·시험 도구) 있던 답과 열쇠가 그대로이고 sync 만 늘어남
+# ---------------------------------------------------------------------------
+
+def test_1_번호_없이_보내면_있던_답과_열쇠는_그대로이고_sync_만_늘어난다(rig):
+    pid = rig.ready()
+    info = rig.info(pid)
+    assert set(info) == BASE_INFO_KEYS | {"thin", "sync"}
+    assert info["version"] == 2                       # 처음 1, 처음 읽기에서 1 오름(바탕과 같음)
+    state = rig.sess.state()
+    assert set(state) == BASE_STATE_KEYS | {"rev"}
+    assert all(set(b) == BASE_BRIEF_KEYS | {"rev"} for b in state["images"])
+    out = rig.analyze(pid, settings={"thin_kernel": "rect"})
+    assert set(out) == BASE_ANALYZE_KEYS and out["version"] == 2 and out["warnings"] == []
+    sy = rig.sync(pid)
+    assert sy["seen"] == {} and sy["pending"]["acks"] == {} and sy["pending"]["by"] == []
+    assert rig.finish()["status"] == "done"
+    info = rig.info(pid)
+    assert info["version"] == 3 and info["analyzed"] is True and info["settings"]["given"] == {"thin_kernel": "rect"}
+    assert info["sync"]["applied"] == {} and info["sync"]["done"]["by"] == []
+    ans = rig.scale(pid, method="dpi", dpi=300)
+    assert set(ans) == BASE_SCALE_KEYS | {"thin"} and ans["job_id"]
+    assert rig.sync(pid)["pending"]["by"] == []
+    rig.finish()
+    # 꼴이 맞지 않는 client·seq 는 없는 것으로 봅니다(seen 에 적지 않고, 옛 번호 거절도 하지 않음)
+    for client, seq in (("", 3), ("가" * 65, 3), (7, 3), ("w1", -1), ("w1", True), ("w1", 1.5), ("w1", "3"),
+                        ("w1", None)):
+        rig.analyze(pid, client=client, seq=seq)
+        assert rig.sync(pid)["seen"] == {}, (client, seq)
+        rig.finish()
+    rig.analyze(pid, client="w1", seq=5)
+    rig.finish()
+    rig.analyze(pid, client="w1")                     # seq 가 없으면 번호 거절을 하지 않음
+    rig.finish()
+    rig.analyze(pid, seq=1)                           # client 가 없어도 같음
+    rig.finish()
+    assert rig.sync(pid)["seen"] == {"w1": 5}
+
+
+# ---------------------------------------------------------------------------
+# 2. rev 는 사진 상태가 바뀔 때마다 커지고, 목록의 rev 는 사진들의 것보다 작지 않음
+# ---------------------------------------------------------------------------
+
+def test_2_rev_는_바뀔_때마다_커지고_목록의_rev_는_사진들의_것보다_작지_않다(rig):
+    pid = rig.ready("가")
+    other = rig.ready("나")                           # 지금 보는 사진은 '나'
+    infos = []                                        # 같은 rev 의 두 장을 견주려고 모아 둠
+
+    def look(*ids):
+        for i in ids:
+            infos.append(rig.info(i))
+        state = rig.sess.state()
+        assert state["rev"] >= max(b["rev"] for b in state["images"])
+        for b in state["images"]:
+            assert b["rev"] == rig.info(b["id"])["sync"]["rev"]
+        return state["rev"]
+
+    def grows(step, *after):
+        before = rig.sync(pid)["rev"]
+        list_before = look(pid, other)
+        step()
+        for f in after:
+            f()
+        assert rig.sync(pid)["rev"] > before, step
+        assert look(pid, other) > list_before
+        return rig.sync(pid)["rev"]
+
+    def done():
+        assert rig.finish()["status"] == "done"
+
+    grows(lambda: rig.analyze(pid, client="w1", seq=1))                      # 분석 요청
+    grows(done)                                                             # 끝남
+    grows(lambda: rig.scale(pid, method="dpi", dpi=300))                    # 축척(작업)
+    grows(lambda: rig.finish_broken(pid))                                  # 오류
+    grows(lambda: rig.analyze(pid))
+    grows(done)
+    grows(lambda: rig.sess.undo(pid, rig.info(pid)["version"]))             # 되돌리기
+    grows(lambda: rig.sess.redo(pid, rig.info(pid)["version"]))             # 다시 하기
+    grows(lambda: rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": rig.info(pid)["version"]}))
+    # 빼기: 사진 정보는 404 이므로 안쪽 상태와 목록의 rev 로 봅니다
+    before = rig.sync(pid)["rev"]
+    list_before = look(pid, other)
+    rig.sess.remove_image(pid)
+    removed_rev = next(iter(rig.sess._removed.values())).rev
+    assert removed_rev > before and rig.sess.state()["rev"] > list_before
+    # 다시 열기
+    list_before = rig.sess.state()["rev"]
+    rig.open("가")
+    assert rig.sync(pid)["rev"] > removed_rev and rig.sess.state()["rev"] > list_before
+    # 파일이 바뀐 다시 읽기
+    make_scene(rig.paths["가"], 9)
+    rev = grows(lambda: rig.load(pid, reload=True))
+    infos.append(rig.info(pid))
+    # 다른 사진을 읽으면 이 사진의 loaded·current·levels 만 바뀌고 rev 는 그대로
+    rig.load(other)
+    assert rig.sync(pid)["rev"] == rev
+    look(pid, other)
+    rig.load(pid)
+    look(pid, other)
+    # 같은 rev 의 두 장: 다른 열쇠는 loaded·current·levels 뿐
+    pairs = 0
+    seen_loaded_change = False
+    for a in infos:
+        for b in infos:
+            if a is b or a["id"] != b["id"] or a["sync"]["rev"] != b["sync"]["rev"]:
+                continue
+            diff = {k for k in set(a) | set(b) if a.get(k) != b.get(k)}
+            assert diff <= NO_REV_KEYS, (a["id"], diff)
+            pairs += 1
+            seen_loaded_change = seen_loaded_change or "loaded" in diff
+    assert pairs > 0 and seen_loaded_change
+
+
+# ---------------------------------------------------------------------------
+# 3. 받아들이면 seen·acks 에 번호. 둘째 요청은 앞 것을 이어받음. 축척 요청은 by 에만
+# ---------------------------------------------------------------------------
+
+def test_3_받아들이면_seen_과_acks_에_번호_둘째_요청은_이어받고_축척은_by_에만(rig):
+    pid = rig.ready()
+    rig.analyze(pid, client="w1", seq=3, method="manual", value=100)
+    sy = rig.sync(pid)
+    first_rev = sy["rev"]
+    assert sy["seen"] == {"w1": 3}
+    assert sy["pending"]["acks"] == {"w1": 3} and sy["pending"]["by"] == ["w1"] and sy["pending"]["since"] == first_rev
+    rig.analyze(pid, client="w2", seq=5, settings={"thin_kernel": "rect"})
+    sy = rig.sync(pid)
+    assert sy["seen"] == {"w1": 3, "w2": 5}
+    assert sy["pending"]["acks"] == {"w1": 3, "w2": 5} and sy["pending"]["by"] == ["w1", "w2"]
+    assert sy["pending"]["since"] == first_rev and sy["rev"] > first_rev
+    rig.scale(pid, method="dpi", dpi=300, client="w3", seq=9)       # 축척 요청은 번호를 받지 않음
+    sy = rig.sync(pid)
+    assert sy["pending"]["kind"] == "scale"
+    assert sy["pending"]["acks"] == {"w1": 3, "w2": 5} and sy["pending"]["by"] == ["w1", "w2", "w3"]
+    assert sy["seen"] == {"w1": 3, "w2": 5} and sy["pending"]["since"] == first_rev
+    for _ in range(3):
+        rig.finish()
+    sy = rig.sync(pid)
+    assert sy["pending"] is None and sy["applied"] == {"w1": 3, "w2": 5}
+    assert sy["done"]["by"] == ["w1", "w2", "w3"] and sy["done"]["since"] == first_rev
+    # 끝난 뒤의 새 작업 줄은 applied 에서 시작하고 since 는 새로 매김
+    rig.analyze(pid, client="w1", seq=7)
+    sy = rig.sync(pid)
+    assert sy["pending"]["acks"] == {"w1": 7, "w2": 5} and sy["pending"]["by"] == ["w1"]
+    assert sy["pending"]["since"] == sy["rev"] > first_rev
+    # 분석 전 사진의 축척 요청은 작업을 만들지 않으므로 by 도 없음
+    other = rig.ready("나")
+    rig.scale(other, method="dpi", dpi=300, client="w3")
+    assert rig.sync(other)["pending"] is None and rig.sync(other)["seen"] == {}
+
+
+# ---------------------------------------------------------------------------
+# 4. 끝나면 applied == 그 요청의 acks, done = {job_id, rev, since, by, n_rows, notice}, pending 없음
+# ---------------------------------------------------------------------------
+
+def test_4_끝나면_applied_와_done_이고_풀린_물체의_알림은_작업_보기와_같다(rig):
+    pid = rig.ready()
+    job = rig.analyze(pid, client="w1", seq=1)["job_id"]
+    since = rig.sync(pid)["pending"]["since"]
+    acks = rig.sync(pid)["pending"]["acks"]
+    view = rig.finish()
+    assert view["status"] == "done"
+    sy = rig.sync(pid)
+    assert sy["pending"] is None and sy["applied"] == acks == {"w1": 1}
+    assert sy["done"] == {"job_id": job, "rev": sy["rev"], "since": since, "by": ["w1"],
+                          "n_rows": view["result"]["n_rows"], "notice": ""}
+    assert view["result"]["n_rows"] == 3
+    # 물체 하나를 뺀 뒤 작은 물체가 빠지는 설정으로 다시 분석하면 라벨이 달라져 뺀 물체가 풀림(RELEASED_NOTICE)
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": rig.info(pid)["version"]})
+    job = rig.analyze(pid, client="w2", seq=4, settings={"min_area_px": 400})["job_id"]
+    view = rig.finish()
+    assert view["status"] == "done" and view["result"]["released"] == [1]
+    sy = rig.sync(pid)
+    assert sy["done"]["job_id"] == job
+    assert sy["done"]["notice"] == view["result"]["notice"] == S.RELEASED_NOTICE % 1
+    assert sy["done"]["n_rows"] == view["result"]["n_rows"] == 2
+    assert sy["applied"] == {"w1": 1, "w2": 4}
+
+
+# ---------------------------------------------------------------------------
+# 5. 오류면 fails 에 한 줄(lost 는 applied 보다 큰 것만), error 는 작업 보기와 같은 dict, 8개까지
+# ---------------------------------------------------------------------------
+
+def test_5_오류면_fails_에_한_줄이고_error_는_작업_보기와_같으며_8개까지(rig):
+    pid = rig.ready()
+    job = rig.analyze(pid, client="w1", seq=1)["job_id"]
+    since = rig.sync(pid)["pending"]["since"]
+    view = rig.finish_broken(pid)
+    assert view["status"] == "error" and view["error"]["code"] == "source_changed"
+    sy = rig.sync(pid)
+    assert sy["pending"] is None and sy["applied"] == {} and sy["done"] is None
+    assert sy["fails"] == [{"job_id": job, "rev": sy["rev"], "error": view["error"], "lost": {"w1": 1}, "by": ["w1"],
+                            "since": since, "analyzed": False}]
+    assert sy["fails"][0]["error"]["image_ids"] == [pid]                  # 화면이 [다시 읽기] 단추를 붙임(F8)
+    # 적용된 것 이하의 번호는 lost 에 넣지 않음
+    rig.analyze(pid, client="w1", seq=2)
+    assert rig.finish()["status"] == "done"
+    rig.analyze(pid, client="w2", seq=4)
+    rig.analyze(pid, client="w1", seq=2)                                   # 같은 번호는 받음(옛 번호가 아님)
+    rig.scale(pid, method="dpi", dpi=300, client="w3")
+    jobs = [rig.sync(pid)["pending"]["job_id"]]
+    rig.finish()
+    rig.finish()
+    view = rig.finish_broken(pid)
+    sy = rig.sync(pid)
+    last = sy["fails"][-1]
+    assert last["job_id"] == jobs[0] and last["error"] == view["error"]
+    assert last["lost"] == {"w2": 4} and last["by"] == ["w2", "w1", "w3"] and last["analyzed"] is True
+    assert sy["applied"] == {"w1": 2}
+    # 열 번 넘게 오류가 나면 최근 8개만 남음
+    jobs = []
+    for i in range(10):
+        jobs.append(rig.analyze(pid, client="w1", seq=10 + i)["job_id"])
+        assert rig.finish_broken(pid)["status"] == "error"
+    fails = rig.sync(pid)["fails"]
+    assert len(fails) == S.SYNC_FAILS_KEEP == 8
+    assert [f["job_id"] for f in fails] == jobs[-8:]
+    assert [f["lost"] for f in fails] == [{"w1": 10 + i} for i in range(2, 10)]
+    assert all(f["rev"] < g["rev"] for f, g in zip(fails, fails[1:]))
+
+
+def test_5_뜻밖의_오류와_메모리_부족도_작업_보기와_같은_dict(rig, monkeypatch):
+    pid = rig.ready()
+    calls = []
+
+    def broken(*args, **kw):
+        calls.append(1)
+        raise MemoryError() if len(calls) == 1 else KeyError("뜻밖")
+
+    monkeypatch.setattr(S.engine, "analyze_image", broken)
+    for code in ("memory", "internal"):
+        rig.analyze(pid, client="w1", seq=len(calls) + 1)
+        view = rig.finish()
+        assert view["status"] == "error" and view["error"]["code"] == code
+        assert rig.sync(pid)["fails"][-1]["error"] == view["error"]
+    assert rig.sync(pid)["fails"][0]["error"] == {"code": "memory", "message": MEMORY_TEXT["analyze"][0],
+                                                 "advice": MEMORY_TEXT["analyze"][1]}
+
+
+def test_describe_error_는_작업_줄의_오류_dict_와_같다():
+    jobs = JobQueue()
+    try:
+        cases = [JobError("source_changed", "바뀌었습니다.", "다시 열어 주십시오.", names=["가"],
+                          extra={"image_ids": ["p1"]}),
+                 MemoryError(), ValueError("풀지 못했습니다: %s" % CV_NO_MEMORY_TEXT), KeyError("뜻밖")]
+        for kind in ("analyze", "load", "export", "모름"):
+            for exc in cases:
+                def work(report, exc=exc):
+                    raise exc
+                view = jobs.wait(jobs.submit(kind, work), timeout=WAIT_S)
+                assert view["status"] == "error"
+                assert view["error"] == describe_error(kind, exc), (kind, exc)
+        assert describe_error("load", MemoryError())["message"] == MEMORY_TEXT["load"][0]
+        assert "detail" not in describe_error("analyze", MemoryError())
+        assert describe_error("analyze", KeyError("뜻밖"))["detail"] == "KeyError: '뜻밖'"
+    finally:
+        jobs.close()
+
+
+# ---------------------------------------------------------------------------
+# 6. seq < seen[client] 이면 409 stale_request + state. 판 번호가 다르면 그보다 먼저 version_conflict
+# ---------------------------------------------------------------------------
+
+def test_6_같은_화면의_옛_번호는_409_stale_request_이고_판_번호를_먼저_본다(rig):
+    pid = rig.ready()
+    job = rig.analyze(pid, client="w1", seq=5, method="triangle")["job_id"]
+    before = rig.info(pid)
+    e = rejected(lambda: rig.analyze(pid, client="w1", seq=4, method="manual", value=100), "stale_request")
+    assert e.status == 409 and e.extra["state"] == rig.info(pid) == before
+    assert (e.message, e.advice) == S.TEXT["stale_request"]
+    assert before["sync"]["pending"]["job_id"] == job and before["sync"]["seen"] == {"w1": 5}
+    e = rejected(lambda: rig.analyze(pid, client="w1", seq=4, base_version=before["version"] - 1), "version_conflict")
+    assert e.status == 409
+    job2 = rig.analyze(pid, client="w1", seq=5)["job_id"]                  # 같은 번호는 받음
+    job3 = rig.analyze(pid, client="w2", seq=1)["job_id"]                  # 다른 화면의 번호는 따로 셈
+    sy = rig.sync(pid)
+    assert sy["pending"]["job_id"] == job3 != job2 and sy["seen"] == {"w1": 5, "w2": 1}
+    assert rig.analyze(pid, seq=0)["job_id"]                               # 번호 없는 옛 화면은 그대로 받음
+    for _ in range(4):
+        rig.finish()
+    assert rig.info(pid)["settings"]["method"] == "triangle"
+
+
+def test_6_화면_서버의_답은_409_와_state(tmp_path):
+    q = GatedQueue()
+    folder = os.path.join(str(tmp_path), "사진")
+    os.makedirs(folder)
+    path = os.path.join(folder, "가.png")
+    make_scene(path)
+    client = Api(make_app(tmp_path, jobs=q))
+    try:
+        (pid,) = client.open(path)
+        client.post("/api/images/%s/load" % pid)
+        q.finish_next()
+        v = client.version(pid)
+        r = client.post("/api/images/%s/analyze" % pid, {"base_version": v, "client": "w1", "seq": 3})
+        assert r.status_code == 202
+        r = client.post("/api/images/%s/analyze" % pid, {"base_version": v, "client": "w1", "seq": 2})
+        body = assert_error(r, 409, "stale_request")
+        assert body["state"]["sync"]["seen"] == {"w1": 3} and body["state"]["id"] == pid
+        assert (body["error"]["message"], body["error"]["advice"]) == S.TEXT["stale_request"]
+        listing = client.get("/api/state").get_json()
+        assert listing["rev"] >= body["state"]["sync"]["rev"] == listing["images"][0]["rev"]
+        q.finish_next()
+    finally:
+        while q.gates:
+            q.finish_next()
+        client.session.close()
+
+
+# ---------------------------------------------------------------------------
+# 7. 밀려난 작업은 fails·done·applied 를 건드리지 않음
+# ---------------------------------------------------------------------------
+
+def test_7_밀려난_작업은_fails_done_applied_를_건드리지_않는다(rig):
+    pid = rig.ready()
+    rig.analyze(pid, client="w1", seq=1, method="manual", value=100)
+    second = rig.analyze(pid, client="w1", seq=2)["job_id"]
+    assert rig.finish()["status"] == "superseded"
+    sy = rig.sync(pid)
+    assert sy["fails"] == [] and sy["done"] is None and sy["applied"] == {}
+    assert sy["pending"]["job_id"] == second and sy["pending"]["acks"] == {"w1": 2}
+    # 밀려난 작업이 문 앞에서 기다리는 동안 파일이 바뀌어도(시작하면 곧 밀려남) 오류로 적지 않음
+    third = rig.analyze(pid, client="w2", seq=1)["job_id"]
+    assert rig.finish_broken(pid)["status"] == "superseded"
+    assert rig.sync(pid)["fails"] == []
+    assert rig.finish()["status"] == "done"
+    sy = rig.sync(pid)
+    assert sy["done"]["job_id"] == third and sy["applied"] == {"w1": 2, "w2": 1} and sy["fails"] == []
+
+
+# ---------------------------------------------------------------------------
+# 8. 되돌리기·다시 하기·파일이 바뀐 다시 읽기 뒤에도 applied·seen 그대로
+# ---------------------------------------------------------------------------
+
+def test_8_되돌리기_다시하기_파일이_바뀐_다시_읽기는_applied_seen_을_건드리지_않는다(rig):
+    pid = rig.ready()
+    rig.analyze(pid, client="w1", seq=1)
+    rig.finish()
+    rig.analyze(pid, client="w2", seq=3, method="triangle")
+    rig.finish_broken(pid)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    rig.finish()
+    keep = {k: rig.sync(pid)[k] for k in ("applied", "seen", "fails", "done")}
+    assert keep["applied"] == {"w1": 2} and keep["seen"] == {"w1": 2, "w2": 3}
+    rev = rig.sync(pid)["rev"]
+    rig.sess.undo(pid, rig.info(pid)["version"])
+    assert rig.info(pid)["settings"]["given"] == {}
+    rig.sess.redo(pid, rig.info(pid)["version"])
+    make_scene(rig.paths["가"], 5)
+    view = rig.load(pid, reload=True)
+    assert view["status"] == "done" and view["result"]["notice"]           # '연 뒤에 바뀌어 새로 읽었습니다'
+    info = rig.info(pid)
+    assert info["analyzed"] is False and info["history"]["can_undo"] is False and info["sync"]["rev"] > rev
+    assert {k: info["sync"][k] for k in keep} == keep
+
+
+# ---------------------------------------------------------------------------
+# 9. pending 의 표시값은 그 요청이 끝난 뒤의 사진 정보와 같음. scale_changed, warnings
+# ---------------------------------------------------------------------------
+
+PENDING_VIEW_KEYS = ("settings", "scale", "scale_warnings", "min_area", "thin")
+
+
+def test_9_pending_의_표시값은_그_요청이_끝난_뒤의_사진_정보와_같다(rig):
+    pid = rig.ready()
+    rig.analyze(pid)
+    rig.finish()
+    # 축척 요청(축척 작업): scale_changed 참, 표시값은 끝난 뒤의 사진 정보와 같음
+    ans = rig.scale(pid, method="dpi", dpi=300, client="w1")
+    pend = rig.sync(pid)["pending"]
+    assert pend["kind"] == "scale" and pend["scale_changed"] is True
+    assert (pend["scale"], pend["scale_warnings"], pend["min_area"], pend["thin"]) == \
+        (ans["scale"], ans["warnings"], ans["min_area"], ans["thin"])        # 지금 축척 답이 주던 값과 같음
+    rig.finish()
+    info = rig.info(pid)
+    assert {k: info[k] for k in PENDING_VIEW_KEYS} == {k: pend[k] for k in PENDING_VIEW_KEYS}
+    # 축척 작업을 이어받은 분석 요청: scale_changed 참(축척은 아직 바뀌는 중)
+    rig.scale(pid, method="dpi", dpi=600)
+    rig.analyze(pid, client="w1", seq=1, settings={"min_area_mm2": 0.5, "thin_iterations": 2})
+    pend = rig.sync(pid)["pending"]
+    assert pend["kind"] == "scale" and pend["scale_changed"] is True and pend["scale"]["dpi"] == 600
+    assert pend["min_area"]["mm2"] == 0.5 and pend["thin"]["iterations"] == 2
+    rig.finish()
+    rig.finish()
+    info = rig.info(pid)
+    assert {k: info[k] for k in PENDING_VIEW_KEYS} == {k: pend[k] for k in PENDING_VIEW_KEYS}
+    # 분석만의 요청: scale_changed 거짓
+    rig.analyze(pid, method="manual", value=120)
+    pend = rig.sync(pid)["pending"]
+    assert pend["kind"] == "analysis" and pend["scale_changed"] is False and pend["scale"] == info["scale"]
+    rig.finish()
+    info = rig.info(pid)
+    assert {k: info[k] for k in PENDING_VIEW_KEYS} == {k: pend[k] for k in PENDING_VIEW_KEYS}
+    # 기다리는 요청이 없으면 pending 은 None
+    assert info["sync"]["pending"] is None
+
+
+def test_9_메모리가_모자라_보이면_pending_의_warnings_가_202_답의_warnings_와_같다(tmp_path):
+    rig = Rig(tmp_path, memory_probe=lambda: 1000)
+    try:
+        pid = rig.ready()
+        out = rig.analyze(pid, client="w1", seq=1)
+        assert [w["code"] for w in out["warnings"]] == ["memory_low"]
+        assert rig.sync(pid)["pending"]["warnings"] == out["warnings"]
+        rig.finish()
+        assert rig.sync(pid)["pending"] is None
+        ans = rig.scale(pid, method="dpi", dpi=300)                      # 축척 작업도 받을 때의 주의를 적음
+        assert rig.sync(pid)["pending"]["warnings"] == out["warnings"] and "warnings" in ans
+    finally:
+        rig.close()
+
+
+# ---------------------------------------------------------------------------
+# 10. 화면 이름이 17개째면 가장 오래 쓰지 않은 이름이 빠짐
+# ---------------------------------------------------------------------------
+
+def test_10_화면_이름이_17개째면_가장_오래_쓰지_않은_이름이_빠진다(rig):
+    pid = rig.ready()
+    names = ["c%02d" % i for i in range(16)]
+    for n in names:
+        rig.analyze(pid, client=n, seq=1)
+    sy = rig.sync(pid)
+    assert set(sy["seen"]) == set(names) == set(sy["pending"]["acks"]) == set(sy["pending"]["by"])
+    rig.analyze(pid, client="c00", seq=2)                                  # c00 을 다시 씀: 가장 오래 쓰지 않은 것은 c01
+    rig.analyze(pid, client="c16", seq=1)
+    sy = rig.sync(pid)
+    want = set(names) - {"c01"} | {"c16"}
+    assert len(want) == S.SYNC_NAMES_KEEP == 16
+    assert set(sy["seen"]) == want == set(sy["pending"]["acks"]) == set(sy["pending"]["by"])
+    assert sy["seen"]["c00"] == 2
+    for _ in range(18):
+        rig.finish()
+    sy = rig.sync(pid)
+    assert set(sy["applied"]) == want and set(sy["done"]["by"]) == want
+    # 빠진 이름이 다시 오면 새 이름처럼 받음(옛 번호로 거절하지 않음). 이번에는 c02 가 빠짐
+    rig.analyze(pid, client="c01", seq=1)
+    sy = rig.sync(pid)
+    assert sy["seen"]["c01"] == 1 and "c02" not in sy["seen"] and "c02" not in sy["pending"]["acks"]
+    assert set(sy["applied"]) == want - {"c02"}
+
+
+# ---------------------------------------------------------------------------
+# D5(사용자 결정 2026-12-11): 열기 번호. 빼기 전에 만든 본문을 다시 연 뒤 보내면 거절되고 설정이 바뀌지 않음
+# ---------------------------------------------------------------------------
+
+def test_D5_열기_번호는_열_때마다_새로_매기고_빼기와_다시_열기마다_rev_가_오른다(rig):
+    pid = rig.ready("가")
+    other = rig.ready("나")
+    first = rig.sync(pid)["opened"]
+    assert rig.sync(other)["opened"] > first
+    rev = rig.sync(pid)["rev"]
+    rig.sess.remove_image(pid)
+    rig.open("가")
+    assert rig.sync(pid)["opened"] > rig.sync(other)["opened"] > first
+    assert rig.sync(pid)["rev"] > rev
+    # 이미 열린 사진을 또 열면(건너뜀) 열기 번호는 그대로
+    opened = rig.sync(pid)["opened"]
+    out = rig.sess.open_paths(paths=[rig.paths["가"]])
+    assert out["added"] == [] and rig.sync(pid)["opened"] == opened
+
+
+def test_D5_빼기_전에_만든_본문을_다시_연_뒤_보내면_거절되고_설정이_바뀌지_않는다(rig):
+    pid = rig.ready()
+    rig.analyze(pid, client="w1", seq=1)
+    rig.finish()
+    info = rig.info(pid)
+    old = info["sync"]["opened"]
+    # 빼기 전에 만든 본문(화면이 보낸 뒤 목록에서 뺌 → 다시 엶 → 그제야 서버에 닿음)
+    analyze_body = {"base_version": info["version"], "client": "w1", "seq": 2, "opened": old,
+                    "method": "manual", "value": 100, "settings": {"thin_kernel": "rect"}}
+    scale_body = {"base_version": info["version"], "client": "w1", "opened": old, "method": "dpi", "dpi": 300}
+    rig.sess.remove_image(pid)
+    rig.open("가")
+    before = rig.info(pid)
+    assert before["version"] == info["version"]                          # 되살린 사진은 판 번호가 같음(판 번호로는 못 가림)
+    assert before["sync"]["opened"] != old
+    for call in (lambda: rig.sess.request_analysis(pid, dict(analyze_body)),
+                 lambda: rig.sess.set_scale(pid, dict(scale_body)),
+                 # 판 번호도 다르면 열기 번호를 먼저 봄
+                 lambda: rig.sess.request_analysis(pid, dict(analyze_body, base_version=1)),
+                 lambda: rig.sess.set_scale(pid, dict(scale_body, base_version=1))):
+        e = rejected(call, "stale_request")
+        assert e.status == 409 and e.extra["state"] == before
+    after = rig.info(pid)
+    assert after == before and after["sync"]["pending"] is None and after["sync"]["seen"] == {"w1": 1}
+    assert after["settings"]["method"] == "otsu" and after["scale"]["method"] == "none"
+    assert not rig.q.gates                                                 # 작업도 만들지 않음
+    # 지금 열기 번호를 실으면 받음
+    rig.sess.request_analysis(pid, dict(analyze_body, opened=before["sync"]["opened"]))
+    rig.finish()
+    assert rig.info(pid)["settings"]["method"] == "manual" and rig.sync(pid)["applied"] == {"w1": 2}
+    rig.sess.set_scale(pid, dict(scale_body, opened=before["sync"]["opened"], base_version=rig.info(pid)["version"]))
+    rig.finish()
+    assert rig.info(pid)["scale"]["dpi"] == 300
+
+
+def test_D5_열기_번호를_싣지_않았거나_꼴이_맞지_않으면_지금과_같다(rig):
+    pid = rig.ready()
+    old = rig.sync(pid)["opened"]
+    rig.sess.remove_image(pid)
+    rig.open("가")
+    # 싣지 않은 옛 화면의 요청은 다시 연 뒤에도 받음(지금 동작 그대로)
+    rig.analyze(pid, method="triangle")
+    rig.finish()
+    assert rig.info(pid)["settings"]["method"] == "triangle"
+    for i, bad in enumerate((True, -1, "%d" % old, 1.5, None)):
+        rig.analyze(pid, opened=bad, method="manual", value=90 + i)
+        rig.finish()
+        assert rig.info(pid)["settings"]["value"] == 90 + i
+        rig.scale(pid, opened=bad, method="dpi", dpi=300 + i)
+        rig.finish()
+        assert rig.info(pid)["scale"]["dpi"] == 300 + i

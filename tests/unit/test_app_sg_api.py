@@ -390,7 +390,7 @@ def test_세기_4로_분석하면_엔진에_같은_설정을_준_결과와_같�
         (pid,) = c.open(scene["path"])
         c.load(pid)
         info = c.info(pid)
-        assert set(info) == BASE_INFO_KEYS | {"thin"}
+        assert set(info) == BASE_INFO_KEYS | {"thin", "sync"}
         assert info["thin"] == {"iterations": 0, "kernel": "disk", "removed_width_px": None, "removed_width_mm": None}
         c.analyze(pid, settings=settings)
         res = c.result(pid)
