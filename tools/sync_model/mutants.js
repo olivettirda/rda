@@ -71,6 +71,8 @@ const ONE = [
     edits: [{ find: '              if (newer) {\n', replace: '              if (false) {\n' }] },
   { name: 'D4-noRewait', expect: ['I4w'], expectOrder: ['I4w'], scenario: 'd4-toggle-number-remove', d: 'D4', why: '빼기가 거절돼도 그만둔 숫자를 다시 기다리지 않음',
     edits: [{ find: '          if (ctx.hadWait && !st.wait', replace: '          if (false && ctx.hadWait && !st.wait' }] },
+  { name: 'D4-noAwaySend', expect: ['I4w'], slow: true, expectOrder: ['I4w'], scenario: 'd4b-toggle-number-remove-switch', d: 'D4', why: '빼기 답이 오기 전에 다른 사진으로 옮겼으면 빼기가 거절돼도 그 숫자를 보내지 않음',
+    edits: [{ find: '          if (ctx.hadWait && id !== st.current', replace: '          if (false && ctx.hadWait && id !== st.current' }] },
   { name: 'D5-noOpened', expect: ['I7'], slow: true, expectOrder: ['I7'], scenario: 'c9-remove-reopen-error', d: 'D5', why: '분석 요청에 열기 번호를 싣지 않음',
     edits: [{ find: "    if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }\n", replace: '' }] },
   { name: 'D6-anyAsk', expect: ['I3d'], slow: true, expectOrder: ['I3d'], scenario: 'f5c-steal', d: 'D6', why: '같은 rev 의 먼저 물은 답도 화면에 보임',

@@ -613,7 +613,8 @@ def test_D1_D6_메운_순서의_규칙_쪽(tmp_path):
     다른 사진을 골라도 그 사진의 상태를 한 번 받아 둡니다.
     D2: 거절된 요청의 칸은 '아직 받아들여졌을 수 있는 가장 새 내 값'으로 되돌립니다(바탕 값이 잠깐 보이지 않게).
     D3: 옛 요청의 거절이 0.5초 기다리는 숫자(곧 보낼 더 새 요청)보다 먼저 오면 그 요청의 결과까지 미룹니다.
-    D4: 숫자를 친 뒤 0.5초 안에 뺐는데 빼기가 거절되면 그 숫자를 다시 기다립니다(실행기가 0.5초를 새로 잼).
+    D4: 숫자를 친 뒤 0.5초 안에 뺐는데 빼기가 거절되면 그 숫자를 다시 기다립니다(실행기가 0.5초를 새로 잼). 빼기 답이 오기 전에
+    다른 사진으로 옮겼으면 옮길 때 기다리던 숫자를 먼저 보내는 것과 같게 그 숫자를 지금 보냅니다(단계 8 의 깊은 묶음이 찾은 순서).
     D5: 분석·축척 본문에 그 사진의 열기 번호(opened)를 싣고, 다른 열기라며 거절된 축척(409 stale_request)은 조용히 넘깁니다.
     D6: 사진 상태를 실어 올 수 있는 요청마다 물은 차례(ctx.ask)를 매깁니다(같은 rev 의 장은 더 나중에 물은 답만 보임. R1 시험)."""
     got = run_js(tmp_path, r"""
@@ -662,6 +663,13 @@ rm = only(step(a.st, { t: 'remove', id: 'p1' }), 'http', 'remove');
 out.d4During = S.waitOf(a.st);
 c = reply(a.st, rm, { http: 409, error: { code: 'busy' } });
 out.d4 = { errs: errs(c), wait: S.waitOf(a.st) };
+// D4 의 둘째: 빼기 답이 오기 전에 다른 사진으로 옮김 → 빼기가 409 면 옮길 때처럼 그 숫자를 지금 보냄
+a = open({ rev: 2 });
+change(a.st, { t: 'T1' }, true);
+rm = only(step(a.st, { t: 'remove', id: 'p1' }), 'http', 'remove');
+out.d4AwaySwitch = pick(step(a.st, { t: 'select', id: 'p2' }), 'http', 'analyze').length;
+c = reply(a.st, rm, { http: 409, error: { code: 'busy' } });
+out.d4Away = { errs: errs(c), sent: pick(c, 'http', 'analyze').map((x) => [x.id, x.body.settings]), wait: S.waitOf(a.st) };
 // D5
 a = open({ rev: 2, opened: 7 });
 r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
@@ -685,6 +693,8 @@ out.d6 = asks;
     assert got["d3Accepted"] == {"errs": [], "err": None, "body": {"t": "T2"}}
     assert got["d4During"] is None
     assert got["d4"] == {"errs": [["remove", 409, None, False]], "wait": "p1"}
+    assert got["d4AwaySwitch"] == 0
+    assert got["d4Away"] == {"errs": [["remove", 409, None, False]], "sent": [["p1", {"t": "T1"}]], "wait": None}
     assert got["d5"] == {"analyze": 7, "scale": 7}
     assert got["d5Stale"] == []
     assert got["d6"][1] > got["d6"][0] and got["d6"][2] > got["d6"][1]

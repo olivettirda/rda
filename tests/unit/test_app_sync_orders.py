@@ -9,8 +9,8 @@ tools/sync_model/ 의 탐색기(explore.js 화면 하나, explore2.js 화면 둘
   (c10-bad-value-error 만 40초), 묶음 전체 90초 한도. 묶음은 node 를 몇 개 함께 띄워 나눠 돌립니다(PLANTIMG_SYNC_JOBS 로 개수).
 - 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(k2·x7)는 어김이 나온다(검사가 실제로 본다는 증거).
 - 변종(늘 돎): 규칙 파일의 글자 한 군데를 바꾼 사본으로 돌리면 어김이 나오고, 걸린 검사가 적어 둔 것과 같다. PLAN 18.3 의 17개와
-  이번에 메운 순서(D1~D8)를 되돌린 13개. 바꿀 글자가 규칙 파일에 꼭 한 번 있어야 한다.
-- 이름 붙은 순서(늘 돎): replay.js 의 15개는 새 규칙에서 어김 0, 옛 규칙 모형에서는 PLAN 16장의 표대로 어김. D 항목 13개는 새 규칙에서
+  이번에 메운 순서(D1~D8)를 되돌린 14개. 바꿀 글자가 규칙 파일에 꼭 한 번 있어야 한다.
+- 이름 붙은 순서(늘 돎): replay.js 의 15개는 새 규칙에서 어김 0, 옛 규칙 모형에서는 PLAN 16장의 표대로 어김. D 항목 14개는 새 규칙에서
   어김 0. 걸음 도구(probes/) 넷의 결과가 새 규칙·1판 규칙에서 표와 같다.
 - 깊은 묶음(PLANTIMG_SYNC_DEEP=1 일 때만): 빠른 묶음에 없는 화면 하나 시나리오 전부(240초), 화면 둘 x·y·z(110초), 화면 둘 변종
   m1~m5(110초). 시나리오마다 상태 150만 한도. 한도에서 멈춘 것도 통과로 치되 이름과 상태 수를 경고로 알립니다.
@@ -85,8 +85,8 @@ QUICK2_MIN = {
 
 PLAN_MUTANTS = ("noRev", "noAckDrop", "dropAllOnDone", "noMut", "noStale", "dropOnHeld", "doneClearsAll", "noCover", "timerClears",
                 "rejectDropsAll", "analyzedGate", "unsureAny", "noView", "rejectNoCover", "noListGuard", "noRejectErr", "noReload")
-D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait", "D5-noOpened", "D6-anyAsk", "D7-noViewing",
-             "D7-chainDrop", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
+D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait", "D4-noAwaySend", "D5-noOpened", "D6-anyAsk",
+             "D7-noViewing", "D7-chainDrop", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
 TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
@@ -315,7 +315,7 @@ def test_메운_순서_D1_D8_을_되돌린_변종이_시나리오와_이름_붙�
             bad.append("%s: 이름 붙은 순서의 어김 %d, 검사 %s(적어 둔 것 %s)"
                        % (name, order["total"], order["codes"], meta[name]["expectOrder"]))
     assert not bad, "\n".join(bad)
-    assert took < MUTANT_LIMIT_S, "D 변종 13개가 %.1f초 걸림(한도 %.0f초)" % (took, MUTANT_LIMIT_S)
+    assert took < MUTANT_LIMIT_S, "D 변종 14개가 %.1f초 걸림(한도 %.0f초)" % (took, MUTANT_LIMIT_S)
 
 
 def _prefix_match(name, table):

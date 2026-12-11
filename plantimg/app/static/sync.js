@@ -398,6 +398,12 @@
       오류 글은 사용자의 동작으로만 지웁니다(R15) */
   function startAnalysis(st, id, draft, out, byUser) {
     if (!id || id !== st.current || !viewReady(st)) { return; }
+    pushAnalysis(st, id, draft, out, byUser);
+  }
+
+  /** startAnalysis 의 몸통. 지금 보는 사진인지는 부르는 쪽이 봅니다(D4: 빼기가 거절될 때 이미 다른 사진으로 옮겼으면 그 사진의
+      숫자를 지금 보냄) */
+  function pushAnalysis(st, id, draft, out, byUser) {
     adoptDraft(st, id, draft);
     if (st.wait === id) { st.wait = null; }
     const im = st.images[id];
@@ -814,6 +820,12 @@
           if (ctx.hadWait && !st.wait && id === st.current && viewReady(st) && im && !im.gone
               && Object.keys(im.ov).some((s) => im.ov[s].seq > im.lastSent)) {
             st.wait = id;
+          }
+          // [D4] 빼기 답이 오기 전에 다른 사진으로 옮겼으면, 사진을 옮길 때 기다리던 숫자를 먼저 보내는 것(R16)과 같게 지금 보냅니다
+          // (빼기 답이 옮기기 앞에 오든 뒤에 오든 끝이 같게)
+          if (ctx.hadWait && id !== st.current && im && !im.gone && im.snap
+              && Object.keys(im.ov).some((s) => im.ov[s].seq > im.lastSent)) {
+            pushAnalysis(st, id, undefined, out, false);
           }
           return;
         }

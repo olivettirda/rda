@@ -119,6 +119,8 @@ const dset = [
   { name: 'd3-bad-number-export', maxActs: 3, per: { bad: 1, number: 1, export: 1 } },
   // D4: 숫자를 치고 0.5초 안에 빼기, 빼기가 409(서버가 작업을 쥐고 있음) → 숫자를 다시 기다렸다가 보냄
   { name: 'd4-toggle-number-remove', maxActs: 3, per: { toggle: 1, number: 1, remove: 1 } },
+  // D4 의 둘째: 빼기 답이 오기 전에 다른 사진으로 옮김(빼기가 409 면 옮길 때와 같게 그 숫자를 보냄. 단계 8 의 깊은 묶음이 w4 에서 찾음)
+  { name: 'd4b-toggle-number-remove-switch', maxActs: 4, per: { toggle: 1, number: 1, remove: 1, switch: 1 }, order: ['toggle', 'number', 'remove', 'switch'] },
   // D5: 빼기 전에 보낸 분석이 다시 연 뒤에 서버에 닿음(409 stale_request 로 조용히)
   { name: 'd5-toggle-remove-reopen', maxActs: 2, per: { toggle: 1, remove: 1 }, err: 1 },
   // D6: 다른 창이 다른 사진을 읽어 서버가 이 사진을 내려놓음(같은 rev 에서 loaded 만 바뀜)
