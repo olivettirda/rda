@@ -80,3 +80,133 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
    --json` 으로 다시 재어 `expect` 를 고치고 까닭을 적음
 4. 상태 수가 하한 아래로 줄었으면 검사·사건이 헐거워진 것인지 먼저 찾음. 늘거나 줄어든 까닭이 맞으면 다시 재어 하한(90 %)을 고침
 5. 큰 고침 뒤에는 `PLANTIMG_SYNC_DEEP=1` 로 깊은 묶음을 한 번 돌림(한 시간 넘게 걸림)
+
+## 시나리오(`scenarios.js`)
+
+시나리오는 탐색의 한도입니다. `per` 는 사용자 동작마다의 횟수, `maxActs` 는 사용자 동작 전체, `err` 는 오류로 끝나는 작업 수,
+`other` 는 다른 창의 동작 수, `lose` 는 연결 끊김 수입니다. 사진은 둘(A: 분석함, B: 분석 전)이고 화면은 A 를 보는 데서 시작합니다
+(`startAnalyzed: false` 면 A 도 분석 전). 사용자 동작: `toggle`(누르면 바로 보내는 설정), `number`(0.5초 뒤 보내는 숫자 칸),
+`pick`([수동 값]만 고름), `value`([수동 값]의 값만 고침), `scale`(축척), `analyze`, `export`, `switch`(사진 옮기기), `undo`·`redo`·
+`edit`, `clear`(숫자 칸 비우기), `bad`(서버가 받지 않는 값), `remove`(목록에서 빼고 다시 엶), `reread`·`reselect`, `folder`(같은 폴더에
+축척). 서버 쪽 사건 깃발: `tick`(5초 물음), `otherUndo`(다른 창의 되돌리기), `steal`(다른 창이 다른 사진을 읽음), `changed`(사진 파일이
+바뀜), `lateOnline`(끊긴 뒤 online 이 따로 옴), `listLate`(목록 답이 늦게·뒤바뀌어 옴), `poll404`(작업 보기 404), `broken`(사진 읽기 실패).
+
+| 무리 | 뜻 | 예 |
+|---|---|---|
+| `k` | 알려진 나쁜 순서가 들어 있는 가장 작은 한도. 옛 규칙의 판(`@01b85bf`·`@ab98a84`·`@648399c`·`@pre-RC2-01`·`@pre-RC-01`·`@pre-V-FUNC-01`)으로도 돌림 | `k1-toggle-scale`, `k3-toggle-scale-error` |
+| `s` | 넓게: 동작 종류를 섞어 둘·셋. `@01b85bf` 로도 돌림 | `s1-any2-error`, `s7-lost-connection` |
+| `c` | 최종안에서 보탠 한도(C-1: 받았으나 적용 전에 오류로 버려진 변경, 숫자 칸 비우기, 되돌리기, 빼고 다시 열기) | `c1-toggle-number-error`, `c10-bad-value-error` |
+| `s8a`~`s8c` | 시간 한도에 걸린 `s8-away` 를 나눈 것 | `s8b-away-number` |
+| `w` | 설계 검증자가 넓힌 한도 | `w1-any3-error2-lose` |
+| `f`·`e`·`v`·`l` | 최종안 깨뜨리기(F1~F13) 뒤에 보탠 한도(`f`: F 항목, `e`: 편집·되돌리기·다시 하기, `v`: 되돌리기와 다른 창, `l`: 늦은 목록 답) | `f5c-steal`, `e1-edit-undo-redo`, `l3-list-late-reopen` |
+| `d` | 이번에 메운 구멍 D1~D8 의 순서. 바꾸지 않은 규칙에서 어김 0 이고 D 변종을 잡음 | `d1-remove-reopen-switch-error`, `d8a-pick-value-poll404` |
+| `x`·`y`·`z`·`m` | 화면 둘 탐색기(`explore2.js`). `m` 은 화면 둘 변종의 한도 | `x9-lost-twice`, `y7-undo-then-change`, `m3-noHint-ok` |
+
+`k2-toggle-other`(화면 하나)와 `x7-two-windows-notick`(화면 둘)은 5초 물음이 없는 한도라 다른 창의 변경을 모르는 것이 정상이고,
+I3o 어김이 나와야 합니다(`MUST_VIOLATE`·`MUST_VIOLATE2`. 검사가 실제로 본다는 증거).
+
+## 변종(`mutants.js`)
+
+화면 하나(`ONE`, 30개: 설계 계획 18.3 의 17개 + D1~D8 을 되돌린 13개). '걸린 검사'는 20초 한도로 멈추지 않고 돌려 잰 것이고, D 항목은
+`/` 뒤에 이름 붙은 순서에서 걸린 검사(`expectOrder`)입니다. 'slow' 는 그렇게 돌리면 20초에 걸려 시험이 어김 하나에서 멈추게 돌리는 변종입니다.
+
+| 변종 | 출처 | 시나리오 | 걸린 검사 | slow | 바꾼 것 |
+|---|---|---|---|---|---|
+| `noRev` | 18.3 | `k1-toggle-scale` | CF·I1·I1s·I3·I3b·I3v·I8 |  | 옛 사진 상태도 받아들임 |
+| `noAckDrop` | 18.3 | `k1-toggle-scale` | I1·I1s |  | 적용된 변경을 지우지 않음 |
+| `dropAllOnDone` | 18.3 | `k8-toggle-number` | I2 |  | 끝나면 받지 않은 변경까지 지움 |
+| `noMut` | 18.3 | `s1-any2-error` | CF·I6 |  | 가는 중인 요청을 도는 중으로 치지 않음 |
+| `noStale` | 18.3 | `k5-toggle-toggle` | I2 |  | 서버가 옛 번호의 요청을 409 stale_request 로 거절하지 않음 |
+| `dropOnHeld` | 18.3 | `c1-toggle-number-error` | ACC·I2·I2n |  | 서버가 쥐면 바로 지움(C-1 이 다시 생김) |
+| `doneClearsAll` | 18.3 | `k3-toggle-scale-error` | I2 |  | 끝남이 오류 글을 늘 지움 |
+| `noCover` | 18.3 | `c12-toggle2-number-error` | ACC·I2n | 예 | 더 새 요청이 실어 갔는지 보지 않고 되돌림 |
+| `timerClears` | 18.3 | `c1-toggle-number-error` | I5k |  | 0.5초 타이머의 보내기도 오류 글을 지움 |
+| `rejectDropsAll` | 18.3 | `c10-bad-value-error` | ACC·CF | 예 | 거절 때 그 번호까지의 칸을 모두 지움 |
+| `analyzedGate` | 18.3 | `f2-unanalyzed-other-undo` | CF·I1s |  | 분석한 사진일 때만 적용된 변경을 지움(F2 를 되돌림) |
+| `unsureAny` | 18.3 | `f3-lose-late-export` | I6 | 예 | 아무 사진 정보 답이나 끊김의 모름을 풂(F3 를 되돌림) |
+| `noView` | 18.3 | `v1-undo-other` | I3v |  | 409 의 사진 상태를 받아들일 때 화면에 알리지 않음 |
+| `rejectNoCover` | 18.3 | `f13-bad-toggle-number2` | ACC·I2n | 예 | 거절된 요청의 칸을 더 새 요청이 실어 가도 되돌림(F13 을 되돌림) |
+| `noListGuard` | 18.3 | `l3-list-late-reopen` | CF·I2 |  | 옛 목록 답도 씀 |
+| `noRejectErr` | 18.3 | `c10-bad-value-error` | I2 | 예 | 거절의 오류 글을 띄우지 않음 |
+| `noReload` | 18.3 | `f5c-steal` | I3L |  | 읽혀 있지 않은 줄 알아도 다시 읽지 않음 |
+| `D1-noReopenInfo` | D1 | `d1-remove-reopen-switch-error` | CF·I5r / I5r |  | 다시 연 사진의 상태를 다른 사진을 고른 사이에 받아 두지 않음 |
+| `D2-dropOnReject` | D2 | `f13-bad-toggle-number2` | ACC / ACC | 예 | 거절 때 앞 요청이 실은 내 값으로 돌리지 않고 지움 |
+| `D3-rejectNow` | D3 | `d3-bad-number-export` | CF / CF |  | 더 새 요청이 가는 중이어도 옛 요청의 거절 글을 바로 띄움 |
+| `D4-noRewait` | D4 | `d4-toggle-number-remove` | I4w / I4w |  | 빼기가 거절돼도 그만둔 숫자를 다시 기다리지 않음 |
+| `D5-noOpened` | D5 | `c9-remove-reopen-error` | I7 / I7 | 예 | 분석 요청에 열기 번호를 싣지 않음 |
+| `D6-anyAsk` | D6 | `f5c-steal` | I3d / I3d | 예 | 같은 rev 의 먼저 물은 답도 화면에 보임 |
+| `D7-noViewing` | D7 | `c7a-number-other-error-tick` | CF / CF |  | 줄곧 보고 있던 사진의 남의 작업 오류를 기다림을 본 때만 알림 |
+| `D7-chainDrop` | D7 | `c5-export-error` | CF / CF |  | 누르기 전에 보낸 더 새 요청이 다시 실어 가도 이어 내보내기를 그만둠 |
+| `D7-noAgain` | D7 | `c4-lost-error` | I2 / I2 | 예 | 덮였던 오류의 칸을 되돌릴 때 그 글을 다시 띄우지 않음 |
+| `D7-relNoRevert` | D7 | `d7a-bad-toggle-number-pick` | CF / CF |  | 미뤄 둔 거절을 기다리던 숫자를 그만둘 때 띄우면서 그 칸을 되돌리지 않음 |
+| `D7-revertApplied` | D7 | `d7b-number-toggle-bad-pick` | I1·I1s / I1·I1s |  | 되돌린 값이 서버가 이미 적용한 번호의 것이어도 보낼 설정으로 둠 |
+| `D8-poll404` | D8 | `d8a-pick-value-poll404` | I1·I1s·I3b·I4 / I1·I1s·I3b·I4 |  | 작업 보기가 404 이면 사진 상태를 다시 받지 않음 |
+| `D8-broken` | D8 | `d8b-switch-broken` | I3e / I3e | 예 | 사진 읽기 실패(state error)를 읽힌 것으로 봄 |
+
+화면 둘(`TWO`, 다섯. 깊은 묶음에서만 돎):
+
+| 변종 | 걸린 검사 | 기대 | 바꾼 것 |
+|---|---|---|---|
+| `m1-noRelevance` | I5x | 잡혀야 함 | 남의·옛 오류 글도 보임 |
+| `m2-dropOnHeld` | ACC2 | 잡혀야 함 | 서버가 쥐면 바로 지움 |
+| `m3-noHint-ok` | - | 어김 0 이어야 함 | 답의 판 번호를 쓰지 않음(409 뒤 다시 보내기로 풀려 끝 상태는 같음) |
+| `m4-doneClearsAll` | - | 화면 둘 탐색기로 잡히지 않음(알리기만) | 끝남이 오류 글을 늘 지움 |
+| `m5-noReload` | I3L | 잡혀야 함 | 읽혀 있지 않은 줄 알아도 다시 읽지 않음 |
+
+`m4-doneClearsAll` 과 같은 글자 바꿈은 화면 하나 변종 `doneClearsAll` 이 `k3-toggle-scale-error` 에서 I2 로 잡습니다(늘 도는 시험).
+
+## 배선 경우(`wiring.js`, 29)
+
+`app.js` 에서 글 그대로 떼어 내는 함수(`REAL`, 45개): `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`, `syncExec`,
+`syncNote`, `clearErrorOf`, `settled`, `replyOf`, `requestReply`, `syncError`, `syncState`, `fetchInfo`, `sendAnalysis`, `sendScale`,
+`followAnalysis`, `showView`, `sayDone`, `loadImage`, `selectImage`, `rereadImage`, `removeImage`, `editRequest`, `listTicket`,
+`onListAnswer`, `refreshList`, `pollList`, `connectionBack`, `adoptInfo`, `pendingScaleOf`, `rereadActions`, `setError`, `clearError`,
+`reportError`, `debounce`, `cancelDebounce`, `numberWaiting`, `dropExportAfter`, `unsentImages`, `imageBrief`, `isBusy`,
+`analysisRunning`, `renderWaiting`, `unsentKey`. 그리기 함수와 `fetch` 는 가짜이고 서버는 `server_rules.js` 입니다. `app.js` 에서 이
+함수의 이름을 바꾸거나 나누면 `wiring.js` 의 `REAL` 과 `tests/unit/test_app_sync_wiring.py` 를 함께 고칩니다(시험이 '함수가 없음'으로
+알려 줌).
+
+| 경우 | 보는 것 | 흉내·변종(어긋나야 함) |
+|---|---|---|
+| F1 | 늦은 같은 판의 장이 끝난 축척 바꾸기를 다시 '바뀌는 중'으로 보이게 하지 않음 | 흉내 `two-gates`(사진 정보를 받은 곳에서 한 번 더 받아들임) |
+| F1b | 사진 정보 두 장의 앞뒤가 바뀌어도 보이는 기다리는 작업이 서버와 같음 | 흉내 `two-gates` |
+| F4 | 5초 물음 뒤 다른 창의 설정을 따라감 | 흉내 `dedupe`(목록 rev 가 같으면 규칙에 넣지 않음) |
+| F4b | 빼기 전에 물은 목록 답이 뺀 사진을 되살리지 않음 | - |
+| F5 | [다시 읽기]·깨진 타일이 다시 읽기 요청을 내고 받지 않은 변경을 남김 | - |
+| F5d | 읽히지 않은 사진을 스스로 다시 읽음 | 규칙 변종 `noReload` |
+| F5s | 옛 답의 '읽혀 있음'으로 다시 읽지 않음 | 규칙 변종 `reloadAny` |
+| F6 | 끝남 알림이 작업 보기 먼저든 사진 정보 먼저든 한 번, 같은 글 | - |
+| F8 | 작업 오류 글의 [다시 읽기] 단추 | - |
+| F9가 | 거절 오류 글이 다음 분석 시작에 지워짐 | 규칙 변종 `noRejectErr` |
+| F9나 | 분석 시작이 내보내기 막힘 글을 지움 | - |
+| F9다 | 오류 글의 사진 범위 | - |
+| F9라 | 축척 작업이 도는 동안에도 내보내기 막힘 글이 남음 | 흉내 `unsentOnly` |
+| F11 | 고른 사진만 내보내기 | 규칙 변종 `exportAll` |
+| D4 | 빼기가 거절되면 숫자를 다시 기다려 보냄 | 규칙 변종 `D4-noRewait` |
+| D5 | 빼기 전에 떠난 분석 요청이 409 `stale_request` | 규칙 변종 `D5-noOpened` |
+| D6 | 같은 rev 의 먼저 물은 답을 보이지 않음 | 규칙 변종 `D6-anyAsk` |
+
+표의 17줄(F6 은 차례 둘)이 18경우이고, 흉내·변종 11경우를 더해 29경우입니다. 흉내(`two-gates`·`dedupe`·`unsentOnly`)는 `app.js` 의
+글을, 규칙 변종(`noReload`·`reloadAny`·`noRejectErr`·`exportAll`·`D4-noRewait`·`D5-noOpened`·`D6-anyAsk`)은 `sync.js` 의 글을 바꿔
+만들고, 바꿀 글이 꼭 한 번 있는지를 시험이 먼저 봅니다. 흉내·변종은 같은 걸음에서 다른 끝을 내야 '맞음'입니다.
+
+## 어김이 나왔을 때 걸음을 다시 밟는 법
+
+1. 탐색기로 어김의 예를 봅니다: `node explore.js 시나리오 --show 2`(화면 둘은 `explore2.js`). 예마다 처음부터 그 상태까지의 사건이
+   차례로 찍힙니다. 깜박임(어김은 아님: 받아들인 값이 잠깐 옛 값으로 보였다 돌아옴)은 `--flicker` 로 봅니다.
+2. 이름 붙은 순서라면 `node replay.js 이름 일부 --steps` 로 그 순서를 새 규칙과 옛 규칙에서 한 걸음씩 봅니다.
+3. 사건 차례를 손으로 바꿔 보려면 `probes/` 의 걸음 도구 꼴로 작은 파일을 씁니다(`probes/drive.js` 를 `require`).
+   `world()` 로 서버와 사진 A·B 를 만들고, `addClient(W, '창')`·`open(W, '창', 'A')` 로 화면을 열고, `user(W, '창', 사건, '설명')` 으로
+   사용자 동작, `srv(W, 고르기)`(요청이 서버에 닿음)·`rcv(W, 고르기)`(답이 화면에 닿음)·`both`·`lose`(끊김)·`online`·`tick`(5초 물음)·
+   `timer`(0.5초)·`job(W, 'done'|'error')`(서버의 작업 끝)·`end(W, '창', 작업)`(화면이 작업 끝을 받음)·`drain(W)`(남은 것을 차례대로)
+   를 부르고, `view(W, '창', 'A')` 로 서버·화면 상태를, `print(W, 제목)` 으로 걸음 기록을 찍습니다. 규칙은 `PROBE_RULES=new|v1|old`
+   로 고릅니다(`old` 는 옛 규칙 모형이라 새 사건 일부를 받지 않음).
+4. 고친 뒤에는 아래 '규칙을 고친 뒤' 차례를 따릅니다.
+
+## 검사의 면제를 고칠 때
+
+검사(`explore.js`·`explore2.js`)에는 어김으로 치지 않는 경우(면제)가 몇 있습니다. 면제를 넓히면 진짜 잘못도 가려질 수 있습니다.
+설계 때 ACC 면제를 넓게 고쳤더니 변종 `rejectDropsAll` 이 잡히지 않게 된 일이 있었습니다. 그래서 면제를 고치면 변종 전부
+(`node mutants.js all --secs 20 --auto`, 화면 둘은 `PLANTIMG_SYNC_DEEP=1` 의 깊은 묶음)를 다시 돌려 모두 잡히는지 봅니다. 지금 ACC 의
+면제는 '뒤에 고른 값이 거절돼 드러난 옛 값을 실은 작업이 오류로 끝난 경우' 하나입니다('거절이 있었던 사진의 앞서 보낸 내 값' 면제는
+D2 를 메우며 없앴습니다. `explore.js` 머리 주석).

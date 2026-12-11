@@ -362,3 +362,50 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.
   JSON(`recipe_report.json`)이 남습니다. node·Playwright 가 없을 때 건너뛰는 규칙은 위 흐름 시험과 같습니다.
 - 2026-12-10 에 Python 3.13 으로 이 파일만 돌린 결과: 11 passed, 약 10초(흐름 자체 5.1초). 고치기 전 화면(0b9b0fd 의 `app.js`)에
   같은 시험을 넣으면 2 failed, 9 passed 입니다.
+
+## 모든 순서 탐색기(`tools/sync_model/`, 순서와 무관한 설정 맞추기 단계 4)
+
+브라우저 없이 node 로 도는 시험이라 `tests/unit` 에 있지만, 순서 흐름 시험과 짝이라 여기에도 적습니다. 자세한 것은
+`tools/sync_model/README.md` 와 `docs/PHASE4_PLAN.md` 24.6 에 있습니다.
+
+```
+python -m pytest tests/unit/test_app_sync_orders.py -q                         # 빠른 묶음(늘 돎)
+PLANTIMG_SYNC_DEEP=1 python -m pytest tests/unit/test_app_sync_orders.py -q    # 깊은 묶음까지(한 시간 넘게)
+```
+
+- 탐색기(`explore.js` 화면 하나, `explore2.js` 화면 둘)는 화면 규칙 `plantimg/app/static/sync.js` 를 사본 없이 그 경로에서 불러,
+  사용자 동작·서버 쪽 사건·답이 닿는 차례의 모든 순서를 돌리고 조용한 상태·끝 상태마다 불변식과 합류(같은 사용자 동작이면 답의
+  차례와 상관없이 끝이 같음)를 봅니다. 서버는 진짜 `Session` 과 차등 시험을 거친 모형(`server_rules.js`)입니다.
+- 빠른 묶음: 화면 하나 21개 + 화면 둘 4개가 어김 0 으로 끝까지 돌고 상태 수가 하한(처음 잰 수의 90 %) 이상이어야 합니다.
+  시나리오 하나 20초(`c10-bad-value-error` 만 40초), 묶음 90초. node 를 셋까지 함께 띄웁니다(`PLANTIMG_SYNC_JOBS`).
+- 늘 도는 나머지: 5초 물음이 없는 한도(`k2-toggle-other`·`x7-two-windows-notick`)는 어김이 나와야 함, 변종 30개(규칙 글자 한 곳을
+  바꾼 사본)가 모두 잡힘, 이름 붙은 순서 15개 + D 순서 13개가 새 규칙에서 어김 0 이고 옛 규칙에서는 표대로 어김, 걸음 도구 넷.
+- 깊은 묶음(`PLANTIMG_SYNC_DEEP=1`): 빠른 묶음에 없는 화면 하나 시나리오 전부(240초), 화면 둘 x·y·z(110초), 화면 둘 변종 m1~m5.
+  시나리오마다 상태 150만 한도. 한도에서 멈춘 것도 통과로 치되 이름과 상태 수를 경고로 알립니다. `PLANTIMG_SYNC_DEEP_LOG=파일` 이면
+  시나리오마다의 결과를 JSON 줄로 씁니다.
+- node 가 없으면 건너뜁니다. `PLANTIMG_REQUIRE_BROWSER=1` 이면 건너뛰지 않고 실패합니다.
+- 규칙(`sync.js`)을 고치면 이 시험을 돌립니다. 어김이 나오면 `tools/sync_model/README.md` 의 '어김이 나왔을 때 걸음을 다시 밟는 법'을
+  따릅니다.
+
+## 배선 시험(`test_app_sync_wiring.py`, 순서와 무관한 설정 맞추기 단계 5)
+
+```
+python -m pytest tests/unit/test_app_sync_wiring.py -q
+node tools/sync_model/wiring.js [-v 경우 이름 앞부분]
+```
+
+- `plantimg/app/static/app.js` 의 해석기 함수(규칙의 명령을 요청·그리기로 옮기는 함수)를 글 그대로 떼어, 진짜 규칙(`sync.js`)과
+  서버 모형과 함께 돌립니다. 그리기 함수와 `fetch` 는 가짜입니다. 브라우저 없이 29경우를 30초 안에 봅니다.
+- 떼는 함수(`tools/sync_model/wiring.js` 의 `REAL`, 45개): `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`,
+  `syncExec`, `syncNote`, `clearErrorOf`, `settled`, `replyOf`, `requestReply`, `syncError`, `syncState`, `fetchInfo`,
+  `sendAnalysis`, `sendScale`, `followAnalysis`, `showView`, `sayDone`, `loadImage`, `selectImage`, `rereadImage`, `removeImage`,
+  `editRequest`, `listTicket`, `onListAnswer`, `refreshList`, `pollList`, `connectionBack`, `adoptInfo`, `pendingScaleOf`,
+  `rereadActions`, `setError`, `clearError`, `reportError`, `debounce`, `cancelDebounce`, `numberWaiting`, `dropExportAfter`,
+  `unsentImages`, `imageBrief`, `isBusy`, `analysisRunning`, `renderWaiting`, `unsentKey`.
+- **`app.js` 에서 이 함수의 이름을 바꾸거나 나누거나 합치면 `wiring.js` 의 `REAL` 과 이 시험을 함께 고쳐야 합니다.** 시험
+  `test_해석기_함수가_app_js_에_있다` 가 없는 함수를 알려 줍니다. 흉내·변종이 바꿀 글(`app.js`·`sync.js` 의 한 줄)이 바뀌어도
+  `test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다` 가 알려 줍니다.
+- 정적 단언: 보이는 사진 정보는 view 실행기(`showView`)만 바꿈(`adoptInfo` 를 다른 곳에서 부르지 않음), 옛 판정 장치
+  (`trackAnalysis`·`sentGenOf`·`overlayGenOf` 등)와 보기용 사본이 없음, 목록과 다시 맞추기는 규칙의 사건으로 넣음.
+- 경우 표와 흉내·변종은 `tools/sync_model/README.md` 의 '배선 경우'에 있습니다. 그리기의 잘못은 이 시험이 보지 않습니다(흐름 시험과
+  기존 화면 시험이 맡음).

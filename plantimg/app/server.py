@@ -37,7 +37,7 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
     GET  /fonts/<파일>                          plantimg/fonts 의 OTF
     GET  /static/<파일>                         plantimg/app/static 의 파일
 오류는 모두 {'error': {'code', 'message', 'advice'(, 'detail')}} 꼴입니다(필요하면 맨 위에 'state' 등을 더함).
-순서와 무관한 설정 맞추기(PHASE4_PLAN 24장, Session 의 모듈 설명): 사진 정보에 'sync', 목록의 사진 줄과 목록 전체에 'rev' 를
+순서와 무관한 설정 맞추기(PHASE4_PLAN 24.3, Session 의 모듈 설명): 사진 정보에 'sync', 목록의 사진 줄과 목록 전체에 'rev' 를
 보탭니다. 분석 요청 본문의 선택 값 'client'·'seq'·'opened', 축척 요청 본문의 선택 값 'client'·'opened' 는 본문 그대로
 Session 에 넘깁니다(없으면 지금과 같음). 맞지 않는 요청은 409 'stale_request' 와 'state' 로 답합니다.
 
