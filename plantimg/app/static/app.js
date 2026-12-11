@@ -2646,9 +2646,14 @@
     return PlantimgSync.unsent(state.sync, imageIds || null).map((id) => imageBrief(id) || {id: id, name: id});
   }
 
-  /** 보내지 않은 설정이 생기거나 없어졌을 때 표·주 버튼·알림을 맞춥니다. */
+  /** 보내지 않은 설정이 생기거나 없어졌을 때 표·주 버튼·알림을 맞춥니다.
+      '보내지 않은 설정이 있어 내보내지 않았습니다'라는 글은 받지 않은 변경이 남은 사진이 하나도 없을 때만 지웁니다.
+      규칙의 unsent 는 작업이 도는 사진을 뺍니다(그 사진은 작업이 끝난 뒤 이어서 내보냄). 그것만 보면 [수동 값]만 골라 둔 채
+      축척 작업이 도는 동안 이 글이 지워지고, 작업이 끝나 고름이 그대로 남아도 글은 돌아오지 않습니다. 옛 화면은 이 함수를
+      설정을 바꿀 때만 불러 작업이 도는 동안 글을 그대로 두었습니다(흐름 scale_pick_other_window). 분석을 시작할 때 지우는
+      것은 규칙의 note clear 가 합니다. */
   function renderWaiting() {
-    if (!unsentImages().length) {
+    if (!unsentImages().length && !state.images.some((img) => PlantimgSync.overlayOf(state.sync, img.id) !== null)) {
       clearError('export-unsent');
     }
     if (unsentKey() !== state.unsentShown) {

@@ -6,7 +6,8 @@ pendingScaleOf·rereadActions·clearErrorOf·selectImage·onListAnswer·listTick
 (tools/sync_model/server_rules.js)로 보내 걸음대로 돌립니다(tools/sync_model/wiring.js).
 
 - 경우: 설계 기록의 21경우(F1·F1b·F4·F4b·F5·F5d·F5s·F6 둘·F8·F9가·나·다·F11, 옛 배선 흉내·규칙 변종 포함)와 D4·D5·D6 의
-  배선 쪽(바꾸지 않은 규칙과 그 구멍을 되돌린 변종). 옛 배선 흉내(two-gates·dedupe)는 app.js 의 글을 바꿔 만들고(찾는 글이 꼭 한 번),
+  배선 쪽(바꾸지 않은 규칙과 그 구멍을 되돌린 변종), F9라(축척 작업이 도는 동안의 내보내기 막힘 글). 옛 배선 흉내(two-gates·dedupe·
+  unsentOnly)는 app.js 의 글을 바꿔 만들고(찾는 글이 꼭 한 번),
   규칙 변종(noReload·reloadAny·noRejectErr·exportAll·D4-noRewait·D5-noOpened·D6-anyAsk)은 sync.js 의 글을 바꾼 사본입니다.
   흉내·변종은 같은 걸음에서 다른 끝을 내야 맞음입니다(고침이 실제로 그 순서를 막는다는 증거).
 - 정적 단언: adoptInfo 를 부르는 곳은 view 실행기(showView) 하나, state.info 에 값을 넣는 곳은 adoptInfo 하나이고 그 밖은 비우기
@@ -48,6 +49,7 @@ CASES = [
     "F6 끝남 알림(작업 보기 먼저)", "F6 끝남 알림(사진 정보 먼저)",
     "F8 오류 글의 [다시 읽기]",
     "F9가 거절 오류 글", "F9가 거절 오류 글(변종 noRejectErr)", "F9나 분석 시작이 내보내기 막힘 글을 지움", "F9다 오류 글의 사진 범위",
+    "F9라 축척 작업이 도는 동안에도 내보내기 막힘 글이 남음", "F9라 축척 작업이 도는 동안에도 내보내기 막힘 글이 남음(unsentOnly)",
     "F11 고른 사진만 내보내기", "F11 고른 사진만 내보내기(변종 exportAll)",
     "D4 빼기가 거절되면 숫자를 다시 기다려 보냄", "D4 빼기가 거절되면 숫자를 다시 기다려 보냄(변종 D4-noRewait)",
     "D5 빼기 전에 떠난 분석 요청", "D5 빼기 전에 떠난 분석 요청(변종 D5-noOpened)",
@@ -98,9 +100,10 @@ def test_해석기_함수가_app_js_에_있다(js_text):
     assert "PlantimgSync.create(" in js_text
 
 
-def test_배선_시험_스물일곱_경우가_app_js_에서_뗀_함수로_모두_맞다():
-    """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종)이 app.js 에서 글 그대로 뗀 해석기로 모두 맞고, 흉내·변종은 같은
-    걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
+def test_배선_시험_스물아홉_경우가_app_js_에서_뗀_함수로_모두_맞다():
+    """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종), F9라(흐름 scale_pick_other_window 가 찾은 것: [수동 값]만 골라
+    막힌 내보내기의 글이 축척 작업이 도는 동안 지워지면 안 됨. 흉내 unsentOnly 포함)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
+    흉내·변종은 같은 걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
     _need_node()
     began = time.monotonic()
     done = subprocess.run([NODE, WIRING_JS, "--json"], capture_output=True, text=True, encoding="utf-8", timeout=TIME_LIMIT,
@@ -113,13 +116,13 @@ def test_배선_시험_스물일곱_경우가_app_js_에서_뗀_함수로_모두
     bad = [x for x in rows if not x["ok"]]
     assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)[:4000]
     assert [x["case"] for x in rows] == CASES
-    assert summary[0]["total"] == len(CASES) == 27 and summary[0]["ok"] == 27
+    assert summary[0]["total"] == len(CASES) == 29 and summary[0]["ok"] == 29
     assert done.returncode == 0, done.stderr[-2000:]
     assert took < TIME_LIMIT
 
 
 def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
-    """옛 배선 흉내(two-gates·dedupe)와 이 도구가 만드는 규칙 변종의 찾는 글이 app.js·sync.js 에 꼭 한 번 있어야 합니다(글이 바뀌어
+    """옛 배선 흉내(two-gates·dedupe·unsentOnly)와 이 도구가 만드는 규칙 변종의 찾는 글이 app.js·sync.js 에 꼭 한 번 있어야 합니다(글이 바뀌어
     흉내가 조용히 빠지지 않게). 배선 시험이 그 글로 흉내를 만들어 돌리므로 위 시험도 걸리지만, 까닭을 따로 알리려고 둡니다.
     mutants.js 의 변종(noReload·D4·D5·D6)은 test_app_sync_orders.py 가 같은 것을 봅니다."""
     _need_node()
@@ -134,7 +137,8 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
     done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=TIME_LIMIT, cwd=ROOT)
     assert done.returncode == 0, done.stderr
     got = json.loads(done.stdout)
-    assert got == {"app:two-gates": [1], "app:dedupe": [1], "sync:reloadAny": [1], "sync:exportAll": [1], "sync:noRejectErr": [1]}
+    assert got == {"app:two-gates": [1], "app:dedupe": [1], "app:unsentOnly": [1], "sync:reloadAny": [1], "sync:exportAll": [1],
+                   "sync:noRejectErr": [1]}
 
 
 def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):

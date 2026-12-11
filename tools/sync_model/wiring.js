@@ -33,7 +33,8 @@ const REAL = ['syncShape', 'runSync', 'renderSync', 'syncTimer', 'waitNumber', '
   'replyOf', 'requestReply', 'syncError', 'syncState', 'fetchInfo', 'sendAnalysis', 'sendScale', 'followAnalysis', 'showView', 'sayDone',
   'loadImage', 'selectImage', 'rereadImage', 'removeImage', 'editRequest', 'listTicket', 'onListAnswer', 'refreshList', 'pollList',
   'connectionBack', 'adoptInfo', 'pendingScaleOf', 'rereadActions', 'setError', 'clearError', 'reportError', 'debounce',
-  'cancelDebounce', 'numberWaiting', 'dropExportAfter', 'unsentImages', 'imageBrief', 'isBusy', 'analysisRunning'];
+  'cancelDebounce', 'numberWaiting', 'dropExportAfter', 'unsentImages', 'imageBrief', 'isBusy', 'analysisRunning', 'renderWaiting',
+  'unsentKey'];
 const CONSTS = ['POLL_MS', 'NUMBER_WAIT_MS', 'PING_MS', 'PING_LOST_MS'];
 
 /* 화면 함수의 가짜. 창의 state 를 쓰는 것이 있어 묶음 안에 글로 둡니다 */
@@ -42,7 +43,7 @@ const FAKES = `
   function renderView() {}
   function renderScale() {}
   function renderSettings() {}
-  function renderWaiting() {}
+  function renderFileList() { state.unsentShown = unsentKey(); }
   function restoreFocus() {}
   function renderAll() {}
   function renderNotices() {}
@@ -148,7 +149,8 @@ function buildUi(appText) {
 /* ── 변종과 흉내 ── */
 
 /* 옛 배선 흉내(app.js 의 글을 바꿈). two-gates: 1판 배선처럼 사진 정보 답을 받은 곳에서 adoptInfo 를 한 번 더 부름.
-   dedupe: 1판 배선처럼 목록 전체 rev 가 지난번과 같으면 규칙에 넣지 않음(넣을 때도 rev·표 없이) */
+   dedupe: 1판 배선처럼 목록 전체 rev 가 지난번과 같으면 규칙에 넣지 않음(넣을 때도 rev·표 없이).
+   unsentOnly: 단계 5 첫 배선처럼 '내보내지 않았습니다' 글을 규칙의 unsent(작업이 도는 사진은 뺌)만 보고 지움 */
 const APP_VARIANTS = {
   'two-gates': [{ find: "    const cmds = runSync({t: 'reply', req: cmd, res: res});\n    await settled(cmds);\n    if (cmds.some(",
     replace: "    const cmds = runSync({t: 'reply', req: cmd, res: res});\n    if (res.http === 200) { adoptInfo(res); }\n"
@@ -156,6 +158,8 @@ const APP_VARIANTS = {
   dedupe: [{ find: "    return runSync({t: 'tick', revs: revs, rev: answer.rev, tag: ticket});",
     replace: '    if (state.lastListRev === answer.rev) { return []; }\n    state.lastListRev = answer.rev;\n'
       + "    return runSync({t: 'tick', revs: revs});" }],
+  unsentOnly: [{ find: '    if (!unsentImages().length && !state.images.some((img) => PlantimgSync.overlayOf(state.sync, img.id) !== null)) {',
+    replace: '    if (!unsentImages().length) {' }],
 };
 
 /* 규칙 변종 가운데 mutants.js 에 없는 것(설계 기록 sync_core.js 의 깃발과 같은 뜻으로 글을 바꿈).
@@ -779,6 +783,32 @@ async function f9c() {
     ok: shownA === 'A' && afterSwitch === false && shownB === 'B' && stillB === 'B' };
 }
 
+/* F9라: [수동 값]만 골라 막힌 내보내기의 글은 그 사진의 축척 작업이 도는 동안과 끝난 뒤에도 남음(고름은 아직 보내지 않은
+   변경이므로). 흐름 scale_pick_other_window 의 같은 표시 단언을 배선에서 봄. 흉내 unsentOnly 는 작업이 도는 동안 지움 */
+async function f9d(mode) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  const shownNow = () => u.state.errors.some((x) => x.source === 'export-unsent');
+  await act(W, 'w1', { t: 'change', change: { method: 'manual' } }, '[수동 값]만 고름(값을 기다림)');
+  await act(W, 'w1', { t: 'export', payload: { imageIds: ['A'], definition: null }, ids: ['A'], draft: null }, '[내보내기]');
+  const blocked = shownNow();
+  await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 600 } }, 'dpi 를 600 으로(Enter)');
+  await both(W, { who: 'w1', kind: 'scale' });
+  await both(W, { who: 'w1', kind: 'info' });                         // 기다리는 축척 작업이 든 사진 정보
+  const running = W.Sync.running(u.state.sync, 'A');
+  const duringJob = shownNow();
+  job(W, 'done'); await drain(W);
+  const afterJob = shownNow();
+  const ov = W.Sync.overlayOf(u.state.sync, 'A');
+  const pickKept = Boolean(ov) && ov.method === 'manual';
+  return { W: W, name: 'F9라 축척 작업이 도는 동안에도 내보내기 막힘 글이 남음' + (mode ? '(' + mode + ')' : ''),
+    obs: { blocked: blocked, running: running, duringJob: duringJob, afterJob: afterJob, pickKept: pickKept,
+      exports: u.env.exports.length },
+    ok: mode ? (blocked && running && !duringJob && !afterJob && pickKept)
+      : (blocked && running && duringJob && afterJob && pickKept && u.env.exports.length === 0) };
+}
+
 /* F11: 고른 사진만 내보낼 때 고르지 않은 사진의 받지 않은 변경으로 막히지 않음. 변종 exportAll 은 막힘 */
 async function f11(variant) {
   const W = world({ analyzedB: true, sync: variant });
@@ -874,7 +904,7 @@ const CASES = [
   () => f4(''), () => f4('dedupe'), () => f4b(),
   () => f5(), () => f5d(''), () => f5d('noReload'), () => f5s(''), () => f5s('reloadAny'),
   () => f6(false), () => f6(true), () => f8(),
-  () => f9a(''), () => f9a('noRejectErr'), () => f9b(), () => f9c(),
+  () => f9a(''), () => f9a('noRejectErr'), () => f9b(), () => f9c(), () => f9d(''), () => f9d('unsentOnly'),
   () => f11(''), () => f11('exportAll'),
   () => d4(''), () => d4('D4-noRewait'), () => d5(''), () => d5('D5-noOpened'), () => d6(''), () => d6('D6-anyAsk'),
 ];
