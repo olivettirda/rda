@@ -175,16 +175,7 @@
     hover: null,
     history: null,
     view: {outlines: true, numbers: true, autoExcluded: false},
-    overlay: new Map(),       // 사진 번호 → 아직 서버 상태가 되지 않은 설정(분석 전에 바꾼 값, 분석을 기다리는 값)
-    // 설정을 바꿀 때마다 1씩 올려 그 overlay 의 gen 에 적는 번호. 분석 요청을 보낸 뒤 설정이 또 바뀌었는지 보려고 씁니다
-    // (SG 화면 재수정 V-FUNC-01: 분석이 끝날 때 보내지 않은 새 값까지 지우던 것)
-    overlayGen: 0,
-    // 사진 번호 → 서버가 마지막으로 받은 분석 요청에 실려 있던 overlay 의 번호(startAnalysis 가 적음). 화면이 설정을 싣지
-    // 않은 작업(축척 바꾸기, 새로 고침 뒤 찾은 작업)이 끝날 때 '이미 보낸 변경'과 '아직 보내지 않은 변경'을 가릅니다(RC2-01)
-    sentGen: new Map(),
-    pendingScale: new Map(),  // 사진 번호 → 다시 분석이 끝나면 쓰일 축척
     analysisJobs: new Map(),  // 사진 번호 → 따라가고 있는 분석 작업 번호
-    requestWarnings: new Map(),  // 사진 번호 → 분석 요청의 답에 온 주의(남은 메모리 등)
     errors: [],             // [{source, message, advice, names, detail, actions}]
     notes: [],              // [{source, imageId, kind, title, message, advice, items}]
     scaleError: null,
@@ -824,7 +815,8 @@
       seen.add(key);
       out.push(w);
     };
-    (state.requestWarnings.get(info.id) || []).forEach(push);
+    // 도는 분석의 주의(남은 메모리 등): 서버가 기다리는 요청에 적어 둔 것(분석 요청의 202 답과 같은 글. 순서와 무관한 구조 F7)
+    ((info.sync && info.sync.pending && info.sync.pending.warnings) || []).forEach(push);
     if (state.result) {
       (state.result.warnings || []).forEach(push);
     }
@@ -1323,11 +1315,7 @@
       return;
     }
     const wasCurrent = id === state.currentId;
-    // 화면이 그 사진에 대해 간직하던 것(보내지 않은 설정, 알림, [다시 읽기])을 지웁니다.
-    state.overlay.delete(id);
-    state.sentGen.delete(id);
-    state.pendingScale.delete(id);
-    state.requestWarnings.delete(id);
+    // 화면이 그 사진에 대해 간직하던 것(알림, [다시 읽기])을 지웁니다. 보내지 않은 설정은 규칙이 함께 잊습니다(R14).
     state.notes = state.notes.filter((item) => item.imageId !== id);
     dropRereadAction(id);
     // 내보내지 못한 까닭으로 이 사진을 든 오류 글(축척이 섞임 등)은 이제 맞지 않으므로 지웁니다. 그 사진에 딸린
@@ -1644,9 +1632,6 @@
     state.info = info;
     state.version = info.version;
     state.history = info.history || state.history;
-    if (!info.busy) {
-      state.pendingScale.delete(info.id);
-    }
     if (info.loaded) {
       viewerCall('setImage', info);
     }
@@ -2443,8 +2428,10 @@
     }
   }
 
+  /** 지금 사진의 분석이 도는 중인지(규칙 R6: 서버에 기다리는 요청이 있거나, 보낸 바꾸는 요청이 가는 중이거나, 연결이
+      끊겨 서버가 받았는지 모르는 동안) */
   function analysisRunning() {
-    return Boolean(state.currentId && state.analysisJobs.has(state.currentId));
+    return Boolean(state.currentId && PlantimgSync.running(state.sync, state.currentId));
   }
 
   // -- 아직 보내지 않은 설정(검증 R1-01) -------------------------------------------------
@@ -2452,26 +2439,19 @@
   // '수동 값'을 고르고 값을 정하지 않았을 때, 숫자 칸을 고치고 0.5초를 기다리는 동안. 그동안에는 표를 '다시 분석
   // 필요'처럼 흐리게 하고 주 버튼을 [분석]으로 두며, 내보내지 않습니다(화면에 보이는 설정으로 낸 값이라고 믿지 않게).
 
-  /** 그 overlay 에 보낼 변경이 들어 있는지 */
-  function overlayChanged(overlay) {
-    return Boolean(overlay) && (Boolean(overlay.reset) || overlay.method !== undefined || overlay.value !== undefined
-      || Object.keys(overlay.settings || {}).length > 0);
-  }
-
   /** 지금 사진(분석한 사진)에 아직 보내지 않은 설정이 있는지. 분석 전 사진의 변경은 [분석]을 누를 때 보내므로
-      여기에 들지 않습니다(그때는 주 버튼이 이미 [분석]입니다). */
+      여기에 들지 않습니다(그때는 주 버튼이 이미 [분석]입니다). 판정은 규칙(waiting)이 합니다. */
   function settingsWaiting() {
     const info = state.info;
-    if (!info || !info.loaded || !info.analyzed || state.loadingId || analysisRunning()) {
+    if (!info || !info.loaded || state.loadingId) {
       return false;
     }
-    return overlayChanged(state.overlay.get(info.id));
+    return PlantimgSync.waiting(state.sync, info.id);
   }
 
-  /** 내보내려는 사진 가운데 보내지 않은 설정이 남은 것(사진 요약의 목록). imageIds 를 주면 그 사진만 봅니다. */
+  /** 내보내려는 사진 가운데 보내지 않은 설정이 남은 것(사진 요약의 목록). imageIds 를 주면 그 사진만 봅니다(규칙 unsent). */
   function unsentImages(imageIds) {
-    return state.images.filter((img) => img.status === 'analyzed' && !state.analysisJobs.has(img.id)
-      && (!imageIds || imageIds.indexOf(img.id) >= 0) && overlayChanged(state.overlay.get(img.id)));
+    return PlantimgSync.unsent(state.sync, imageIds || null).map((id) => imageBrief(id) || {id: id, name: id});
   }
 
   /** 보내지 않은 설정이 생기거나 없어졌을 때 표·주 버튼·알림을 맞춥니다. */
@@ -2677,8 +2657,10 @@
   // 축척(계획 7장, SPEC 10장)
   // ---------------------------------------------------------------------------
 
+  /** 다시 분석을 기다리는 새 축척(없으면 null). 규칙이 받아들인 사진 상태의 기다리는 요청이 축척을 바꾸는 중일 때만
+      값이 있습니다(보기용 사본을 따로 두지 않습니다. 순서와 무관한 구조 F1) */
   function pendingScaleOf(info) {
-    return info ? state.pendingScale.get(info.id) || null : null;
+    return info ? PlantimgSync.pendingView(state.sync, info.id) : null;
   }
 
   /** 화면에 보일 축척: 다시 분석을 기다리는 새 축척이 있으면 그것, 아니면 서버의 지금 축척 */
@@ -3100,20 +3082,15 @@
       기본값(recipe.defaults) 위에 레시피 파일의 값(recipe.settings)을 덮습니다. 예전에는 엔진 기본값만 보여, 레시피
       파일에 설정이 적혀 있으면 분석 전 사진에서 [기본값 쓰기] 뒤의 토글과 까락·지경 제거 칸이 서버가 쓸 값과 달랐습니다
       (합치기 검증 재수정 SEAM-U1, 2026-12-10. 지금 기본 레시피는 settings 가 비어 있어 보이는 값이 그대로입니다). */
+  /** 화면에 보일 설정: 서버의 설정(기다리는 요청이 있으면 그 설정) 위에 아직 받지 않은 변경(규칙 R5). */
   function shownSettings() {
     const info = state.info;
-    const overlay = state.overlay.get(info.id) || null;
-    const recipe = state.recipe || {};
-    const base = overlay && overlay.reset
-      ? {method: recipe.default_method, value: null,
-         resolved: Object.assign({}, recipe.defaults || {}, recipe.settings || {})}
-      : info.settings;
-    return {
-      overlay: overlay,
-      method: overlay && overlay.method !== undefined ? overlay.method : base.method,
-      value: overlay && overlay.value !== undefined ? overlay.value : base.value,
-      resolved: Object.assign({}, base.resolved || {}, overlay ? overlay.settings : {}),
-    };
+    const shown = PlantimgSync.shown(state.sync, info.id);
+    if (shown) {
+      return shown;
+    }
+    return {overlay: null, method: info.settings.method, value: info.settings.value,
+            resolved: Object.assign({}, info.settings.resolved || {})};
   }
 
   function minAreaKey(minArea) {
@@ -3333,104 +3310,27 @@
     }
   }
 
-  /** 설정을 바꿉니다. change: {method, value, settings: {이름: 값}, reset}. options.wait 이면 0.5초 기다렸다가 보냅니다. */
+  /** 설정을 바꿉니다. change: {method, value, settings: {이름: 값}, reset}. options.wait 이면 0.5초 기다렸다가 보냅니다.
+      보낼지, 기다릴지([수동 값]만 골랐을 때, 숫자 칸), 분석 전이라 기억만 할지는 규칙이 정합니다(R16). 숫자를 칠 때마다
+      0.5초를 다시 셉니다. */
   function changeSetting(change, options) {
     const id = state.currentId;
     const info = state.info;
     if (!id || !info || !info.loaded || exportLocked()) {
       return;
     }
-    let overlay = state.overlay.get(id) || {settings: {}};
-    if (change.reset) {
-      overlay = {reset: true, method: state.recipe ? state.recipe.default_method : undefined, settings: {}};
+    const wait = Boolean(options && options.wait);
+    runSync({t: 'change', change: change, wait: wait, draft: manualDraftValue()});
+    if (wait && PlantimgSync.waitOf(state.sync) === id) {
+      waitNumber(id);
     }
-    if (change.method !== undefined) {
-      overlay.method = change.method;
-      if (change.method !== 'manual') {
-        delete overlay.value;
-      }
-    }
-    if (change.value !== undefined) {
-      overlay.value = change.value;
-    }
-    if (change.settings) {
-      Object.assign(overlay.settings, change.settings);
-    }
-    touchOverlay(overlay);
-    state.overlay.set(id, overlay);
     renderSettings();
-    if (!info.analyzed && !analysisRunning()) {
-      return;                 // 분석 전: 기억만 하고 [분석]을 누를 때 보냅니다
-    }
-    const noManualValue = () => {
-      const shown = shownSettings();
-      return shown.method === 'manual' && (shown.value === null || shown.value === undefined);
-    };
-    if (noManualValue()) {
-      // '수동 값'만 골랐을 때는 값을 정할 때까지 기다립니다. 칸에 채운 값은 지금 임계값을 자릿수만 줄인 것이라,
-      // 고르기만 해도 다시 분석하면 값이 조금 바뀔 수 있습니다. 그 상태에서 다른 설정(분리, 최소 면적 등)을 바꾸면
-      // 칸에 보이는 값을 보낼 값으로 삼아 함께 다시 분석합니다. 바꾼 설정을 삼키지 않습니다(검증 R1-01).
-      const pickedOnly = change.method === 'manual' && !change.settings && !change.reset && change.value === undefined;
-      if (!pickedOnly) {
-        adoptManualDraft();
-        renderSettings();
-      }
-      if (noManualValue()) {
-        cancelDebounce('settings');
-        renderWaiting();      // 표를 흐리게 하고 주 버튼을 [분석]으로 둡니다. 값을 넣을 때까지 기다립니다
-        return;
-      }
-    }
-    if (options && options.wait) {
-      debounce('settings', NUMBER_WAIT_MS, () => startAnalysis(id), id);
-      renderWaiting();
-    } else {
-      cancelDebounce('settings');
-      startAnalysis(id);
-    }
   }
 
-  /** 수동 값 칸에 미리 채워 둔 값(또는 그 칸에 적혀 있는 값)을 보낼 값으로 삼습니다(검증 U-04). */
-  function adoptManualDraft() {
-    const id = state.currentId;
-    if (!id || !state.info || !state.info.settings) {
-      return;
-    }
-    const shown = shownSettings();
-    if (shown.method !== 'manual' || (shown.value !== null && shown.value !== undefined)) {
-      return;
-    }
-    const value = parseNumber($('manual-input').value);
-    if (value === null) {
-      return;
-    }
-    const overlay = state.overlay.get(id) || {settings: {}};
-    overlay.value = value;
-    touchOverlay(overlay);
-    state.overlay.set(id, overlay);
-  }
-
-  /** 보낼 설정(overlay)이 바뀌었다고 적습니다(새 번호). 분석이 끝날 때 보낸 뒤에 바뀐 overlay 는 지우지 않습니다
-      (trackAnalysis, SG 화면 재수정 V-FUNC-01). */
-  function touchOverlay(overlay) {
-    state.overlayGen += 1;
-    overlay.gen = state.overlayGen;
-  }
-
-  /** 그 사진의 보낼 설정(overlay)의 지금 번호(없으면 0). startAnalysis 가 분석 요청에 실은 번호로 trackAnalysis 에 줍니다.
-      작업이 끝났을 때 overlay 의 번호가 이와 같으면 그 작업으로 끝난 변경으로 보고 지우고, 다르면(그 뒤에 바뀜) 남깁니다. */
-  function overlayGenOf(id) {
-    const overlay = state.overlay.get(id);
-    return overlay && overlay.gen ? overlay.gen : 0;
-  }
-
-  /** 그 사진에서 서버가 마지막으로 받은 분석 요청에 실려 있던 overlay 의 번호(보낸 적이 없으면 0). 화면이 설정을 싣지 않은
-      작업(축척 바꾸기, 새로 고침 뒤 찾은 작업)을 따라가기 시작할 때 trackAnalysis 에 줍니다. 번호는 바꿀 때마다 새로 매겨
-      (touchOverlay) 사진끼리도 겹치지 않으므로, overlay 의 번호가 이것과 같으면 '이미 보낸 변경', 다르면 '아직 보내지 않은
-      변경'입니다. 보낸 변경은 그 작업이 끝날 때 지우고, 보내지 않은 변경은 축척을 바꾸기 앞에 생겼든 작업이 도는 동안
-      생겼든 남깁니다(RC2-01). */
-  function sentGenOf(id) {
-    return state.sentGen.get(id) || 0;
+  /** 수동 값 칸에 적혀 있는 값(미리 채운 지금 임계값 포함, 검증 U-04). [수동 값]을 골랐는데 보낼 값이 없으면 규칙이
+      이 값을 보낼 값으로 삼습니다. 숫자가 아니면 null. */
+  function manualDraftValue() {
+    return parseNumber($('manual-input').value);
   }
 
   /** 그 사진의 숫자 칸 변경이 0.5초를 기다리는 중인지(아직 보내지 않음). 기다리는 동안 다른 분석 작업(축척 바꾸기 등)이
@@ -3441,20 +3341,9 @@
   }
 
   /** 아직 보내지 않은 설정 값 하나를 버립니다(숫자 칸을 비웠을 때). 그것 말고 기다리던 변경이 없으면 보내려던
-      다시 분석도 그만둡니다. */
+      다시 분석도 그만둡니다(규칙 clearSetting). */
   function dropPendingSetting(key) {
-    const id = state.currentId;
-    const overlay = id ? state.overlay.get(id) : null;
-    if (!overlay) {
-      return;
-    }
-    delete overlay.settings[key];
-    const rest = overlay.reset || overlay.method !== undefined || overlay.value !== undefined
-      || Object.keys(overlay.settings).length > 0;
-    if (!rest) {
-      state.overlay.delete(id);
-      cancelDebounce('settings');
-    }
+    runSync({t: 'clearSetting', key: key});
     renderWaiting();
   }
 

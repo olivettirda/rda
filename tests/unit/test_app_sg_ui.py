@@ -401,38 +401,6 @@ out.help.served5 = thinHelpText(5);
     assert got["help"]["served5"] == "폭 %.2f mm(11 px)보다 가는 부분을 지웁니다." % (11 * mm)
 
 
-def test_sent_number_is_kept_per_image_and_never_matches_an_unsent_change(tmp_path, js_text):
-    """마지막으로 보낸 번호(sentGenOf)는 사진마다 따로 적히고, 번호는 바꿀 때마다 새로 매겨(touchOverlay) 사진끼리도 겹치지
-    않습니다. 그래서 보내지 않은 변경의 번호는 어느 사진의 보낸 번호와도 같을 수 없고(RC2-01: 축척 작업이 끝날 때 지우지
-    않음), 보낸 변경의 번호는 그 사진의 보낸 번호와 같습니다(지움). 보낸 뒤 또 바꾸면 달라집니다(남김)."""
-    _need_node()
-    stubs = """
-const state = {overlay: new Map(), overlayGen: 0, sentGen: new Map()};
-function change(id) {
-  const overlay = state.overlay.get(id) || {settings: {}};
-  touchOverlay(overlay);
-  state.overlay.set(id, overlay);
-}
-"""
-    body = "\n".join(js_function(js_text, n) for n in ("touchOverlay", "overlayGenOf", "sentGenOf"))
-    run = """
-out = {};
-const pair = (id) => [overlayGenOf(id), sentGenOf(id)];
-out.none = pair('p0');
-change('p1');
-state.sentGen.set('p1', overlayGenOf('p1'));      // p1: 바꾸고 보냄
-change('p2');                                     // p2: 바꾸기만 함
-out.sent = pair('p1');
-out.unsent = pair('p2');
-change('p1');                                     // p1: 보낸 뒤 또 바꿈
-out.changedAfter = pair('p1');
-state.overlay.delete('p1');
-out.cleared = pair('p1');
-"""
-    got = run_node(tmp_path, stubs + body + run, {})
-    assert got == {"none": [0, 0], "sent": [1, 1], "unsent": [2, 0], "changedAfter": [3, 1], "cleared": [0, 1]}
-
-
 def test_number_waiting_belongs_to_one_image(tmp_path, js_text):
     """숫자 칸의 0.5초 기다림은 그 사진의 것으로 적힙니다(debounce 의 owner). 다른 사진의 분석 작업이 끝날 때 이 사진의
     기다림을 보고 그 사진의 보낼 설정을 남기면 안 됩니다(SG 화면 재수정 2차 RC-01, numberWaiting). 기다림이 끝나거나
@@ -960,28 +928,42 @@ def test_adopt_info_drops_an_answer_older_than_what_the_screen_knows(tmp_path, j
       newer    더 높은 판 번호: 받아들이고 화면의 판 번호를 올립니다
       older    더 낮은 판 번호: 버립니다(화면 상태 그대로)
       other    다른 사진의 정보: 버립니다
-      idle     서버가 바쁘지 않으면(busy 아님) 축척을 바꾸는 중이라는 표시를 거둡니다. 바쁘면 그대로 둡니다"""
+      idle     서버가 바쁘지 않으면(busy 아님) 축척을 바꾸는 중이라는 표시를 거둡니다. 바쁘면 그대로 둡니다
+    순서와 무관한 구조(PHASE4_PLAN 24장)부터 '바뀌는 중' 표시는 보기용 사본(state.pendingScale)이 아니라 화면이 받아들인 장의
+    기다리는 요청에서 읽습니다(pendingScaleOf → PlantimgSync.pendingView. 여기서는 그 장만 보는 가짜). 그래서 idle 뒤에 옛 장이
+    늦게 와도(버림) 표시가 되살아나지 않습니다(olderAfterIdle)."""
     _need_node()
     stubs = """
-const state = {currentId: 'p1', info: null, version: 0, history: null, pendingScale: new Map()};
+const state = {currentId: 'p1', info: null, version: 0, history: null, sync: {}};
 let shown = [];
 function viewerCall(name, info) { shown.push(name + ':' + info.version); }
+// 규칙의 가짜: 화면이 받아들인 장(state.info)의 기다리는 요청이 축척을 바꾸는 중일 때만 새 축척을 돌려줍니다
+const PlantimgSync = {pendingView: (st, id) => {
+  const p = state.info && state.info.id === id && state.info.sync ? state.info.sync.pending : null;
+  return p && p.scale_changed ? {scale: p.scale} : null;
+}};
 """
     run = """
 out = {};
-const info = (version, more) => Object.assign({id: 'p1', version: version, loaded: true, busy: true, pending_job: 'j4',
-                                               history: {v: version}}, more || {});
+const info = (version, more) => {
+  const got = Object.assign({id: 'p1', version: version, loaded: true, busy: true, pending_job: 'j4', history: {v: version}},
+                            more || {});
+  // 서버가 바쁘면 기다리는 요청(축척을 바꾸는 중)이 sync.pending 에 있습니다
+  got.sync = {pending: got.busy && got.pending_job ? {job_id: got.pending_job, scale_changed: true, scale: {}} : null};
+  return got;
+};
 const look = () => ({version: state.version, pending: state.info ? state.info.pending_job : null, history: state.history,
-                     scale: state.pendingScale.has('p1'), shown: shown.slice()});
-state.pendingScale.set('p1', {scale: {}});
+                     scale: pendingScaleOf(state.info) !== null, shown: shown.slice()});
 out.first = [adoptInfo(info(5)), look()];
 out.same = [adoptInfo(info(5, {pending_job: 'j5'})), look()];
 out.newer = [adoptInfo(info(6, {pending_job: 'j6'})), look()];
 out.older = [adoptInfo(info(5, {pending_job: 'j4'})), look()];
 out.other = [adoptInfo(info(9, {id: 'p2'})), look()];
 out.idle = [adoptInfo(info(6, {busy: false, pending_job: null, loaded: false})), look()];
+out.olderAfterIdle = [adoptInfo(info(5, {pending_job: 'j4'})), look()];
 """
-    got = run_node(tmp_path, stubs + js_function(js_text, "adoptInfo") + run, {})
+    body = "\n".join(js_function(js_text, n) for n in ("adoptInfo", "pendingScaleOf"))
+    got = run_node(tmp_path, stubs + body + run, {})
     assert got["first"] == [True, {"version": 5, "pending": "j4", "history": {"v": 5}, "scale": True, "shown": ["setImage:5"]}]
     assert got["same"] == [True, {"version": 5, "pending": "j5", "history": {"v": 5}, "scale": True,
                                   "shown": ["setImage:5", "setImage:5"]}]
@@ -990,6 +972,8 @@ out.idle = [adoptInfo(info(6, {busy: false, pending_job: null, loaded: false})),
     assert got["older"] == [False, newer], "오래된 답은 버리고 화면 상태를 그대로 둡니다"
     assert got["other"] == [False, newer]
     assert got["idle"] == [True, dict(newer, pending=None, scale=False)]
+    # 옛 장(축척을 바꾸는 중이던 때)이 늦게 와도 '바뀌는 중' 표시를 되살리지 않습니다(보기용 사본이 없음. 순서와 무관한 구조 F1)
+    assert got["olderAfterIdle"] == [False, dict(newer, pending=None, scale=False)]
 
 
 @pytest.fixture(scope="module")
