@@ -1,0 +1,1609 @@
+/* 순서와 무관한 설정 맞추기의 흐름 시험(PHASE4_PLAN 24장, 계획 10장 (ㄴ)). 실제 서버와 실제 브라우저에서 진짜 답의 차례만
+   바꿔 화면이 끝에 보이는 것을 적습니다.
+
+   tests/integration/test_app_sync_e2e.py 가 부릅니다. 이 파일은 화면을 움직이고 본 것을 JSON 으로 적기만 합니다.
+   맞는지 틀린지는 파이썬 시험이 판단합니다. SG 흐름(tools/phase4_sg_e2e.js)과 따로 둡니다(그 흐름의 시간 상한을 건드리지 않게).
+
+   원칙
+     - 답을 지어내지 않습니다. Playwright 의 page.route 로 화면의 요청이 서버에 닿는 때(route.fetch 를 늦춤)와 진짜 답이
+       화면에 닿는 때(route.fulfill 을 늦춤)만 바꿉니다. 답을 잃게 할 때는 서버에 닿게 한 뒤(route.fetch) route.abort 합니다.
+     - 다른 창이 하는 일은 화면을 거치지 않는 요청(page.request, route 에 걸리지 않음)으로 서버에 바로 넣습니다.
+     - 보려는 순서가 만들어졌는지는 진짜 답(작업 번호, 상태 번호, 서버의 작업 끝 상태)에서 확인합니다. 맞지 않으면 그 걸음을
+       새 사진으로 세 번까지 다시 만들고, 그래도 안 되면 '보려는 순서가 만들어지지 않음'으로 적습니다(말없이 다른 순서를 보고
+       통과하지 않게).
+     - 걸음마다 새 창(브라우저 문맥)과 그 걸음만의 사진 사본을 씁니다(앞 걸음이 남긴 것이 섞이지 않게). 사본은 config.work
+       폴더에 만들고, 원본(config.scenes)은 읽기만 합니다. 원본 파일이 바뀐 때를 만드는 걸음은 자기 사본만 바꿉니다.
+     - 화면의 안쪽 상태(getState().sync)는 있으면 적기만 하고, 흐름을 정하는 데는 쓰지 않습니다(같은 도구를 고치기 전
+       판에서도 돌릴 수 있게). 화면에서 읽는 것은 DOM 과 getState() 의 맨 위 열쇠입니다.
+
+   쓰는 법
+     NODE_PATH=$(npm root -g) node tools/phase4_sync_e2e.js --config <설정.json> --report <보고.json>
+       [--group plan|orders] [--only 이름,이름] [--deadline 초]
+     --group plan 은 계획 10장 ㄴ 의 아홉 걸음(test_app_sync_e2e.py), orders 는 그 밖의 순서(test_app_sync_e2e_orders.py)입니다.
+   설정(JSON)
+     url     서버 주소(python -m plantimg.app --no-browser --port 0 --results <폴더>)
+     scenes  {base: 합성 정조 사진(600 dpi, 1800 × 1200), big: 같은 장면을 3 × 3 으로 붙인 큰 사진(분석이 1초 넘게 걸림)}
+     work    걸음마다 사진 사본을 만들 폴더
+   보고(JSON)
+     steps    {걸음 이름: 그 걸음에서 본 것}. 모든 걸음에 made(순서를 만들었는지), attempts(다시 만든 까닭), seconds,
+              error(멈춘 곳과 까닭), watch(콘솔 오류·실패한 요청·서버 밖 요청), asks(작업마다 화면이 물은 횟수와 동시에
+              물은 가장 큰 수), notices(오류·알림 글이 나타난 차례), end(끝 상태: 화면 look, 서버 info) 가 있습니다
+     order    돈 걸음의 차례
+     stopped  시간 한도로 멈췄으면 그때 돌던 걸음 이름(없으면 null)
+     seconds  걸린 시간 */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const lib = require('./phase4_lib.js');
+
+const args = lib.parseArgs(process.argv.slice(2));
+const sel = lib.sel;
+const seg = (group, value) => sel(group) + ' .seg[data-value="' + value + '"]';
+const STEP_MS = 30000;          // 걸음 하나의 한도(계획 10장 ㄴ)
+const WAIT_MS = 10000;          // 걸음 안에서 조건 하나를 기다리는 한도
+const TRIES = 3;                // 보려는 순서가 만들어지지 않으면 다시 만드는 횟수
+
+function readConfig() {
+  if (!args.config || !args.report) {
+    process.stderr.write('쓰는 법: node tools/phase4_sync_e2e.js --config <설정.json> --report <보고.json> '
+      + '[--only 이름,이름] [--deadline 초]\n');
+    process.exit(2);
+  }
+  return JSON.parse(fs.readFileSync(args.config, 'utf8'));
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const pathOf = (r) => new URL(r.url()).pathname;
+const jobNumber = (job) => Number(String(job || '').replace(/^\D+/, ''));
+
+/** 순서가 만들어지지 않았음을 알리는 오류(그 걸음을 새 사진으로 다시 만듭니다). */
+class NotMade extends Error {}
+
+/** 열리기를 기다리는 문. open() 하면 wait 가 풀립니다. */
+function gate() {
+  const g = { opened: false };
+  g.wait = new Promise((resolve) => {
+    g.open = () => {
+      g.opened = true;
+      resolve();
+    };
+  });
+  return g;
+}
+
+/** 한 번 일어나는 일. fire(값) 하면 p 가 그 값으로 풀립니다. */
+function signal() {
+  const s = { fired: false, value: undefined };
+  s.p = new Promise((resolve) => {
+    s.fire = (value) => {
+      if (!s.fired) {
+        s.fired = true;
+        s.value = value;
+        resolve(value);
+      }
+    };
+  });
+  return s;
+}
+
+/** promise 를 ms 안에 기다립니다. 넘으면 what 을 적은 오류(NotMade 이면 다시 만듦). */
+async function within(promise, ms, what, notMade) {
+  let timer = null;
+  const late = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(notMade ? new NotMade(what) : new Error(what)), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 화면의 요청 종류(주소와 방법으로) */
+function kindOf(request) {
+  const p = pathOf(request);
+  const m = request.method();
+  if (m === 'POST' && /^\/api\/images\/[^/]+\/analyze$/.test(p)) {
+    return 'analyze';
+  }
+  if (m === 'PUT' && /^\/api\/images\/[^/]+\/scale$/.test(p)) {
+    return 'scale';
+  }
+  if (m === 'POST' && /^\/api\/images\/[^/]+\/remove$/.test(p)) {
+    return 'remove';
+  }
+  if (m === 'POST' && /^\/api\/images\/[^/]+\/load$/.test(p)) {
+    return 'load';
+  }
+  if (m === 'POST' && /^\/api\/images\/[^/]+\/(undo|redo|edit)$/.test(p)) {
+    return 'edit';
+  }
+  if (m === 'GET' && /^\/api\/images\/[^/]+$/.test(p)) {
+    return 'info';
+  }
+  if (m === 'GET' && /^\/api\/jobs\/[^/]+$/.test(p)) {
+    return 'job';
+  }
+  if (m === 'GET' && p === '/api/state') {
+    return 'list';
+  }
+  if (m === 'POST' && p === '/api/export') {
+    return 'export';
+  }
+  if (m === 'POST' && p === '/api/open') {
+    return 'open';
+  }
+  return null;
+}
+
+function bodyOf(request) {
+  try {
+    return request.postDataJSON();
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 요청을 붙잡는 틀(걸음마다 새 쪽에 하나). 종류마다 계획(slot)을 미리 넣어 두면, 그 종류의 요청이 오는 차례대로 계획을
+    하나씩 씁니다. 계획이 없는 요청은 그대로 지나갑니다.
+    slot 의 문: toServer(열리면 서버에 보냄), toScreen(열리면 답을 화면에 줌). lose 이면 서버에 보낸 뒤 화면에는 끊김으로
+    줍니다(route.abort). 일: arrived(요청이 옴), answered(서버가 답함: {status, json}), delivered(화면에 줌).
+    작업 묻기(GET /api/jobs/<번호>)는 jobHold(번호) 가 참이면 서버에 보내기 전에 줄을 세웁니다(releaseJobs 로 풂). */
+class Rig {
+  constructor(page) {
+    this.page = page;
+    this.slots = { analyze: [], scale: [], remove: [], load: [], info: [], list: [], export: [] };
+    this.jobHold = null;
+    this.jobQueue = [];
+    this.handler = null;
+  }
+
+  plan(kind, options) {
+    const o = options || {};
+    const slot = {
+      kind: kind, toServer: o.holdServer ? gate() : null, toScreen: o.holdScreen ? gate() : null, lose: Boolean(o.lose),
+      arrived: signal(), answered: signal(), delivered: signal(), when: o.when || null, request: null,
+    };
+    this.slots[kind].push(slot);
+    return slot;
+  }
+
+  async install() {
+    const take = (kind, request) => {
+      const list = this.slots[kind] || [];
+      const i = list.findIndex((s) => !s.request && (!s.when || s.when(request)));
+      if (i < 0) {
+        return null;
+      }
+      list[i].request = request;
+      return list[i];
+    };
+    const through = async (route) => {
+      const request = route.request();
+      const kind = kindOf(request);
+      if (kind === 'job') {
+        await this.onJob(route);
+        return;
+      }
+      const slot = kind ? take(kind, request) : null;
+      if (!slot) {
+        await route.continue();
+        return;
+      }
+      slot.body = bodyOf(request);
+      slot.arrived.fire(Date.now());
+      if (slot.toServer) {
+        await slot.toServer.wait;
+      }
+      let response = null;
+      try {
+        response = await route.fetch();
+      } catch (e) {
+        slot.answered.fire({ status: 0, json: null, error: String(e.message || e) });
+        await route.abort().catch(() => null);
+        slot.delivered.fire(Date.now());
+        return;
+      }
+      let json = null;
+      try {
+        json = JSON.parse(await response.text());
+      } catch (e) {
+        json = null;
+      }
+      slot.answered.fire({ status: response.status(), json: json });
+      if (slot.lose) {
+        await route.abort('connectionreset').catch(() => null);
+        slot.delivered.fire(Date.now());
+        return;
+      }
+      if (slot.toScreen) {
+        await slot.toScreen.wait;
+      }
+      await route.fulfill({ response: response }).catch(() => null);
+      slot.delivered.fire(Date.now());
+    };
+    this.handler = through;
+    await this.page.route(/\/api\//, through);
+  }
+
+  async onJob(route) {
+    const name = decodeURIComponent(pathOf(route.request()).replace(/^.*\//, ''));
+    if (this.jobHold && this.jobHold(name)) {
+      await new Promise((resolve) => this.jobQueue.push({ name: name, release: resolve, done: false }));
+    }
+    await route.continue().catch(() => null);
+  }
+
+  held(name) {
+    return this.jobQueue.filter((q) => !q.done && (!name || q.name === name));
+  }
+
+  releaseJobs() {
+    this.jobHold = null;
+    for (const q of this.jobQueue) {
+      if (!q.done) {
+        q.done = true;
+        q.release();
+      }
+    }
+  }
+
+  /** 걸음이 끝날 때: 모든 문을 열고 붙잡은 물음을 풉니다. */
+  async openAll() {
+    for (const kind of Object.keys(this.slots)) {
+      for (const s of this.slots[kind]) {
+        if (s.toServer) {
+          s.toServer.open();
+        }
+        if (s.toScreen) {
+          s.toScreen.open();
+        }
+      }
+    }
+    this.releaseJobs();
+  }
+
+  async uninstall() {
+    await this.openAll();
+    if (this.handler) {
+      await this.page.unroute(/\/api\//, this.handler).catch(() => null);
+    }
+  }
+}
+
+/** 화면이 보낸 요청과 받은 답을 적습니다(쪽의 사건만 봄. 요청을 바꾸지 않음). 작업마다 물은 횟수(asked)와 동시에 묻고
+    있던 가장 큰 수(most)를 셉니다(사진마다 한 작업만 묻는지). */
+class Recorder {
+  constructor(page) {
+    this.t0 = Date.now();
+    this.requests = [];
+    this.answers = [];
+    this.failed = [];
+    this.asks = {};
+    this.lists = [];            // 목록 답(GET /api/state)의 {t, rev}: 같은 rev 를 두 번 받았는지 봄
+    this.reads = [];
+    const jobName = (r) => decodeURIComponent(pathOf(r).replace(/^.*\//, ''));
+    const ask = (r) => {
+      const name = jobName(r);
+      return this.asks[name] || (this.asks[name] = { asked: 0, inflight: 0, most: 0 });
+    };
+    page.on('request', (r) => {
+      const kind = kindOf(r);
+      if (!kind) {
+        return;
+      }
+      const item = { t: Date.now() - this.t0, kind: kind, path: pathOf(r) };
+      if (r.method() !== 'GET') {
+        item.body = bodyOf(r);
+      }
+      this.requests.push(item);
+      if (kind === 'job') {
+        const a = ask(r);
+        a.asked += 1;
+        a.inflight += 1;
+        a.most = Math.max(a.most, a.inflight);
+      }
+    });
+    const done = (failed) => (r) => {
+      if (kindOf(r) === 'job') {
+        ask(r).inflight -= 1;
+      }
+      if (failed && kindOf(r)) {
+        this.failed.push({ t: Date.now() - this.t0, kind: kindOf(r), path: pathOf(r) });
+      }
+    };
+    page.on('requestfinished', done(false));
+    page.on('requestfailed', done(true));
+    page.on('response', (res) => {
+      const kind = kindOf(res.request());
+      if (kind === 'list') {
+        const item = { t: Date.now() - this.t0, rev: null };
+        this.lists.push(item);
+        this.reads.push(res.json().then((json) => {
+          item.rev = json ? json.rev : null;
+        }, () => null));
+        return;
+      }
+      if (!kind) {
+        return;
+      }
+      const item = { t: Date.now() - this.t0, kind: kind, path: pathOf(res.request()), status: res.status() };
+      this.answers.push(item);
+      this.reads.push(res.json().then((json) => {
+        if (!json) {
+          return;
+        }
+        if (json.job_id) {
+          item.job = json.job_id;
+        }
+        if (json.error && json.error.code) {
+          item.code = json.error.code;
+        }
+        if (kind === 'info') {
+          item.version = json.version;
+          item.pending = json.sync ? (json.sync.pending ? json.sync.pending.job_id : null) : (json.pending_job || null);
+          item.rev = json.sync ? json.sync.rev : null;
+        } else if (kind === 'job') {
+          item.state = json.status;
+        }
+      }, () => null));
+    });
+  }
+
+  /** 받은 답의 본문을 다 읽을 때까지 기다립니다. */
+  async flush() {
+    await Promise.all(this.reads);
+  }
+
+  of(kind) {
+    return this.requests.filter((r) => r.kind === kind);
+  }
+}
+
+/** 쪽 안에서 글(오류·알림 글, 축척 오류 글, 연결 끊김 글)이 나타나고 사라진 차례를 적습니다(DOM 만 봄). */
+async function installDomLog(page) {
+  await page.evaluate(() => {
+    const t0 = performance.now();
+    const log = window.__syncE2eLog = [];
+    const text = (n) => n.innerText.replace(/\s+/g, ' ').trim();
+    const shownNode = (n) => Boolean(n) && !n.hidden && n.getClientRects().length > 0;
+    let last = new Set();
+    const scan = () => {
+      const now = new Set();
+      for (const n of document.querySelectorAll('[id="notice-list"] .notice')) {
+        if (shownNode(n)) {
+          now.add('notice|' + (n.dataset.source || '') + '|' + (n.classList.contains('is-error') ? 'error' : 'note') + '|'
+            + text(n));
+        }
+      }
+      const scaleError = document.getElementById('scale-error');
+      if (shownNode(scaleError) && text(scaleError)) {
+        now.add('scale-error|||' + text(scaleError));
+      }
+      if (shownNode(document.getElementById('connection-alert'))) {
+        now.add('offline|||' + text(document.getElementById('connection-alert')));
+      }
+      const t = Math.round(performance.now() - t0);
+      for (const k of now) {
+        if (!last.has(k)) {
+          log.push({ t: t, ev: 'show', key: k, image: (window.PlantimgApp.getState() || {}).currentId || null });
+        }
+      }
+      for (const k of last) {
+        if (!now.has(k)) {
+          log.push({ t: t, ev: 'hide', key: k, image: (window.PlantimgApp.getState() || {}).currentId || null });
+        }
+      }
+      last = now;
+    };
+    new MutationObserver(scan).observe(document.body, { childList: true, subtree: true, attributes: true,
+                                                      characterData: true });
+    scan();
+    // 목록을 다시 그린 횟수(사진 목록의 자식이 바뀐 묶음 수. 적기만 함)
+    window.__syncE2eListDraws = [];
+    const list = document.getElementById('file-list');
+    if (list) {
+      new MutationObserver(() => window.__syncE2eListDraws.push(Math.round(performance.now() - t0)))
+        .observe(list, { childList: true });
+    }
+  });
+}
+
+async function domLog(page) {
+  return page.evaluate(() => (window.__syncE2eLog || []).map((e) => {
+    const [where, source, kind, words] = e.key.split('|');
+    return { t: e.t, ev: e.ev, where: where, source: source, kind: kind, text: words, image: e.image };
+  }));
+}
+
+/** 화면에 보이는 설정·축척·기다리는 표시·글을 읽습니다(사용자가 보는 것). sync 는 화면의 규칙 상태가 있으면 적기만 합니다. */
+async function look(page) {
+  return page.evaluate(() => {
+    const $ = (id) => document.getElementById(id);
+    const shown = (node) => Boolean(node) && !node.hidden && node.getClientRects().length > 0;
+    const text = (id) => (shown($(id)) ? $(id).innerText.replace(/\s+/g, ' ').trim() : '');
+    const segOf = (id) => ($(id).querySelector('.seg[aria-checked="true"]') || { dataset: {} }).dataset.value || '';
+    const app = window.PlantimgApp.getState();
+    const item = (id) => document.querySelector('.file-item[data-image-id="' + id + '"]');
+    const cur = app.currentId ? item(app.currentId) : null;
+    return {
+      currentId: app.currentId, loading: app.loading, busy: app.busy, offline: app.offline,
+      exportAfter: app.exportAfter, sync: app.sync || null,
+      status: document.body.dataset.status, analyzing: document.body.dataset.analyzing || '',
+      version: Number(document.body.dataset.version || 0),
+      method: segOf('method-control'), manualHidden: $('manual-row').hidden, manualValue: $('manual-input').value,
+      manualPending: text('manual-pending'),
+      thin: $('thin-input').value, kernel: segOf('thin-kernel-control'), minArea: $('min-area-input').value,
+      split: $('split-toggle').getAttribute('aria-checked'),
+      primary: Array.from(document.querySelectorAll('.is-primary')).filter(shown).map((n) => n.id),
+      tableDimmed: $('table-scroll').classList.contains('is-dimmed'), tableCount: text('table-count'),
+      rows: document.querySelectorAll('[id="object-table-body"] tr').length,
+      fileShown: cur ? (cur.dataset.shownStatus || '') : '', fileStatus: cur ? cur.dataset.status : '',
+      files: Array.from(document.querySelectorAll('.file-item')).map((n) => ({ id: n.dataset.imageId,
+        status: n.dataset.status, shown: n.dataset.shownStatus || '', current: n.getAttribute('aria-selected') === 'true' })),
+      chip: text('scale-chip'), scaleValue: text('scale-value'), scaleError: text('scale-error'), dpi: $('dpi-input').value,
+      scaleSource: text('scale-source'),          // '… · 다시 분석이 끝나면 쓰입니다.' 이면 축척이 바뀌는 중
+      notices: Array.from(document.querySelectorAll('[id="notice-list"] .notice')).filter(shown).map((n) => ({
+        source: n.dataset.source || '', error: n.classList.contains('is-error'),
+        text: n.innerText.replace(/\s+/g, ' ').trim(),
+        buttons: Array.from(n.querySelectorAll('button')).map((b) => b.getAttribute('aria-label') || b.textContent.trim()),
+      })),
+      toast: text('toast-box'), offlineAlert: text('connection-alert'),
+    };
+  });
+}
+
+/** 서버가 아는 사진 상태(화면을 거치지 않음, route 에 걸리지 않음) */
+async function serverInfo(w, id) {
+  const url = new URL('/api/images/' + encodeURIComponent(id), w.url).toString();
+  const res = await w.page.request.get(url);
+  if (res.status() !== 200) {
+    return { http: res.status() };
+  }
+  const j = await res.json();
+  const s = j.settings || {};
+  return {
+    http: 200, version: j.version, status: j.status, analyzed: j.analyzed, loaded: j.loaded,
+    method: s.method, value: s.value, given: s.given || {}, resolved: s.resolved || {},
+    scale: j.scale ? { from: j.scale.from, dpi: j.scale.dpi, method: j.scale.method } : null,
+    pending: j.sync ? (j.sync.pending ? j.sync.pending.job_id : null) : (j.pending_job || null),
+    rev: j.sync ? j.sync.rev : null, fails: j.sync ? j.sync.fails.length : null,
+  };
+}
+
+async function jobState(w, job) {
+  const url = new URL('/api/jobs/' + encodeURIComponent(job), w.url).toString();
+  const res = await w.page.request.get(url);
+  if (res.status() !== 200) {
+    return 'http ' + res.status();
+  }
+  return (await res.json()).status;
+}
+
+/** 서버에서 그 작업이 끝날 때까지(끝남·오류·밀려남) 기다립니다. 돌려주는 값: 끝 상태 */
+async function serverJobEnd(w, job, ms) {
+  const limit = Date.now() + (ms || WAIT_MS);
+  for (;;) {
+    const s = await jobState(w, job);
+    if (['done', 'error', 'superseded'].indexOf(s) >= 0 || /^http/.test(s)) {
+      return s;
+    }
+    if (Date.now() > limit) {
+      throw new Error('서버에서 작업 ' + job + ' 이 끝나지 않았습니다(' + s + ')');
+    }
+    await sleep(20);
+  }
+}
+
+/** 다른 창이 하듯 화면을 거치지 않고 서버에 바로 보냅니다(이 창의 토큰. base_version 은 서버의 지금 값). */
+async function outside(w, method, tail, body, id) {
+  const base = new URL('/api/images/' + encodeURIComponent(id), w.url).toString();
+  const info = await (await w.page.request.get(base)).json();
+  const res = await w.page.request.fetch(base + tail, {
+    method: method, headers: { 'Content-Type': 'application/json', 'X-Plantimg-Token': w.token },
+    data: JSON.stringify(Object.assign({ base_version: info.version }, body || {})),
+  });
+  let json = null;
+  try {
+    json = await res.json();
+  } catch (e) {
+    json = null;
+  }
+  return { status: res.status(), json: json, job: json && json.job_id ? json.job_id : null };
+}
+
+/** 화면이 가라앉고 숫자 칸의 0.5초 기다림까지 끝난 뒤(사용자가 더 움직이지 않음) */
+async function calm(w) {
+  await lib.settle(w.page, w.watch, WAIT_MS);
+  await w.page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await sleep(650);
+  await lib.settle(w.page, w.watch, WAIT_MS);
+  await sleep(120);
+  await lib.settle(w.page, w.watch, WAIT_MS);
+}
+
+/** 끝 상태: 화면에 보이는 것과 서버의 사진 상태(지금 보는 사진, 그리고 ids 의 사진들). */
+async function endOf(w, ids) {
+  await w.rec.flush();
+  const out = { look: await look(w.page) };
+  out.info = out.look.currentId ? await serverInfo(w, out.look.currentId) : null;
+  out.others = {};
+  for (const id of ids || []) {
+    out.others[id] = await serverInfo(w, id);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 창·사진·사용자 동작
+// ---------------------------------------------------------------------------
+
+/** 새 창(브라우저 문맥) 하나를 열고 화면을 띄웁니다. 화면은 서버가 지금 보는 사진을 되살립니다. */
+async function openWindow(browser, config) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1,
+                                             colorScheme: 'light' });
+  const page = await context.newPage();
+  const w = { context: context, page: page, url: config.url, config: config };
+  w.watch = new lib.Watch(page, config.url);
+  w.rec = new Recorder(page);
+  await lib.openPage(page, config.url);
+  w.token = await page.evaluate(() => document.querySelector('meta[name="plantimg-token"]').getAttribute('content'));
+  await installDomLog(page);
+  w.rig = new Rig(page);
+  await w.rig.install();
+  return w;
+}
+
+async function closeWindow(w) {
+  if (w.rig) {
+    await w.rig.uninstall().catch(() => null);
+  }
+  await w.context.close().catch(() => null);
+}
+
+/** 원본 장면(config.scenes[kind])을 걸음 사본 폴더에 새 이름으로 베낍니다. 돌려주는 값: 사본 경로 */
+function copyScene(config, kind, name) {
+  fs.mkdirSync(config.work, { recursive: true });
+  const target = path.join(config.work, name + '.png');
+  fs.copyFileSync(config.scenes[kind], target);
+  return target;
+}
+
+const currentId = (page) => page.evaluate(() => window.PlantimgApp.getState().currentId);
+const version = (page) => page.evaluate(() => Number(document.body.dataset.version || 0));
+
+/** 화면이 그 판 번호보다 새 분석 결과를 보일 때까지(분석함, 도는 중 아님) 기다립니다. */
+async function waitAnalyzed(w, before, ms) {
+  await w.page.waitForFunction((old) => Number(document.body.dataset.version || 0) > old
+    && document.body.dataset.status === 'analyzed' && document.body.dataset.analyzing !== 'true', before,
+  { timeout: ms || WAIT_MS });
+  await lib.settle(w.page, w.watch, WAIT_MS);
+}
+
+/** 사본을 경로 칸에 붙여 넣어 엽니다(지금 보는 사진이 됨). analyze 가 거짓이 아니면 [분석]까지 합니다. 돌려주는 값: 사진 번호 */
+async function openCopy(w, file, analyze) {
+  const page = w.page;
+  const before = await currentId(page);
+  const input = (await page.isVisible(sel('path-input'))) ? 'path-input' : 'empty-path-input';
+  await lib.pastePath(page, input, file);
+  await page.waitForFunction((old) => {
+    const st = window.PlantimgApp.getState();
+    return st.currentId && st.currentId !== old && !st.loading && document.body.dataset.status === 'ready';
+  }, before, { timeout: WAIT_MS });
+  await lib.settle(page, w.watch, WAIT_MS);
+  const id = await currentId(page);
+  if (analyze !== false) {
+    const v = await version(page);
+    await page.click(sel('analyze-button'));
+    await waitAnalyzed(w, v);
+  }
+  return id;
+}
+
+/** 목록에서 그 사진을 누릅니다. settle 이 거짓이면(답을 붙잡고 있어 화면이 바쁨) 고른 것만 확인합니다. */
+async function goTo(w, id, settle) {
+  await w.page.click('.file-item[data-image-id="' + id + '"]');
+  await w.page.waitForFunction((want) => window.PlantimgApp.getState().currentId === want, id, { timeout: WAIT_MS });
+  if (settle !== false) {
+    await w.page.waitForFunction(() => !window.PlantimgApp.getState().loading
+      && ['ready', 'analyzed', 'stale'].indexOf(document.body.dataset.status) >= 0, null, { timeout: WAIT_MS });
+    await lib.settle(w.page, w.watch, WAIT_MS);
+  } else {
+    await sleep(300);
+  }
+}
+
+const act = {
+  kernel: (w, value) => w.page.click(seg('thin-kernel-control', value)),
+  dpi: async (w, value) => {
+    await w.page.fill(sel('dpi-input'), String(value));
+    await w.page.keyboard.press('Enter');
+  },
+  thin: async (w, value, enter) => {
+    await w.page.fill(sel('thin-input'), String(value));
+    if (enter) {
+      await w.page.keyboard.press('Enter');
+    }
+  },
+  manual: async (w, value, enter) => {
+    await w.page.click(seg('method-control', 'manual'));
+    if (value !== undefined && value !== null) {
+      await w.page.fill(sel('manual-input'), String(value));
+      if (enter) {
+        await w.page.keyboard.press('Enter');
+      }
+    }
+  },
+  remove: (w, id) => w.page.click('.file-remove[data-image-id="' + id + '"]'),
+};
+
+/** 화면이 그 작업을 물을 때까지 기다립니다(쪽이 보낸 요청으로 봄). */
+async function waitAsked(w, job, what) {
+  await within((async () => {
+    while (!(w.rec.asks[job] && w.rec.asks[job].asked > 0)) {
+      await sleep(20);
+    }
+  })(), WAIT_MS, what || ('화면이 작업 ' + job + ' 을 묻지 않았습니다'));
+}
+
+/** 그 종류의 요청이 화면에 닿아(받은 답을 다 읽어) 끝날 때까지 기다리는 약속을 만듭니다. */
+function finished(w, kind) {
+  return w.page.waitForEvent('requestfinished', { predicate: (r) => kindOf(r) === kind, timeout: WAIT_MS });
+}
+
+// ---------------------------------------------------------------------------
+// 걸음 돌리기
+// ---------------------------------------------------------------------------
+
+/** 걸음 하나: 새 창과 새 사본으로 fn 을 돌립니다. fn 이 NotMade 를 던지면(보려는 순서가 만들어지지 않음) 세 번까지
+    다시 만듭니다. 돌려주는 값: 보고의 그 걸음 칸 */
+async function runStep(browser, config, step, index, deadline) {
+  const started = Date.now();
+  const out = { made: false, attempts: [], error: null, seconds: null };
+  for (let attempt = 1; attempt <= TRIES; attempt += 1) {
+    const left = Math.min(STEP_MS - (Date.now() - started), deadline - Date.now());
+    if (left <= 1000) {
+      out.error = out.error || ('걸음 한도(' + STEP_MS / 1000 + '초) 또는 파일 한도에 걸림');
+      break;
+    }
+    let w = null;
+    try {
+      w = await openWindow(browser, config);
+      const ctx = {
+        w: w, attempt: attempt, config: config, browser: browser,
+        file: (kind, label) => copyScene(config, kind, '걸음 ' + String(index).padStart(2, '0') + '-' + attempt
+          + ' ' + (label || step.name) + ' (합성)'),
+      };
+      const running = step.fn(ctx);
+      running.catch(() => null);
+      const res = await within(running, left, '걸음이 한도 안에 끝나지 않았습니다(' + Math.round(left / 1000) + '초)');
+      Object.assign(out, res || {});
+      out.made = true;
+      out.error = null;
+    } catch (e) {
+      if (e instanceof NotMade) {
+        out.attempts.push(String(e.message));
+        out.error = '보려는 순서가 만들어지지 않음: ' + out.attempts.join(' / ');
+      } else {
+        out.error = String((e && e.stack) || e).slice(0, 1500);
+      }
+    }
+    if (w) {
+      try {
+        await w.rec.flush();
+        out.notices = await domLog(w.page).catch(() => null);
+        out.asks = w.rec.asks;
+        out.requests = w.rec.requests.filter((r) => r.kind !== 'job' && r.kind !== 'list').map((r) => {
+          const item = { t: r.t, kind: r.kind, path: r.path };
+          if (r.body !== undefined) {
+            item.body = r.body;
+          }
+          return item;
+        });
+        out.answers = w.rec.answers.filter((r) => r.kind !== 'job');
+        out.lists = w.rec.lists;
+        out.listDraws = await w.page.evaluate(() => window.__syncE2eListDraws || []).catch(() => null);
+        out.failedRequests = w.rec.failed;
+        out.watch = w.watch.summary();
+      } catch (e) {
+        out.recordError = String(e.message || e);
+      }
+      await closeWindow(w);
+    }
+    if (out.made || !(out.attempts.length === attempt)) {
+      break;
+    }
+  }
+  out.seconds = (Date.now() - started) / 1000;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 걸음에서 함께 쓰는 것
+// ---------------------------------------------------------------------------
+
+/** 걸음의 사본(kind: base·big)을 열고(analyze 가 거짓이 아니면 분석까지) 그 사진 번호와 사본 경로를 돌려줍니다. */
+async function prep(ctx, kind, label, analyze) {
+  const file = ctx.file(kind, label);
+  const id = await openCopy(ctx.w, file, analyze);
+  return { id: id, file: file };
+}
+
+/** 사본 파일의 바이트를 바꿔 서버의 분석이 source_changed 로 끝나게 합니다. 돌려주는 함수는 원래 바이트로 되돌립니다. */
+function breakFile(file) {
+  const orig = fs.readFileSync(file);
+  fs.writeFileSync(file, Buffer.concat([orig, Buffer.from('\n바뀜')]));
+  return () => fs.writeFileSync(file, orig);
+}
+
+/** [수동 값] 칸에 값만 넣습니다(방법은 고르지 않음). */
+async function typeManual(w, value, enter) {
+  await w.page.fill(sel('manual-input'), String(value));
+  if (enter) {
+    await w.page.keyboard.press('Enter');
+  }
+}
+
+/** 화면의 축척 요청이 끝날 때까지(busy 에 scale 이 없음) */
+async function scaleIdle(w) {
+  await w.page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('scale') < 0, null, { timeout: WAIT_MS });
+}
+
+/** 분석 오류 글이 보일 때까지 기다립니다. 돌려주는 값: 그 글({source, error, text, buttons}) */
+async function waitAnalyzeError(w, ms) {
+  await w.page.waitForFunction(() => Array.from(document.querySelectorAll('[id="notice-list"] .notice.is-error'))
+    .some((n) => n.dataset.source === 'analyze' && !n.hidden), null, { timeout: ms || WAIT_MS });
+  return (await look(w.page)).notices.find((n) => n.error && n.source === 'analyze');
+}
+
+/** 화면이 그 작업을 묻는 요청을 하나라도 붙잡혀 있게 될 때까지(Rig.jobHold) */
+async function waitHeld(w, job, ms) {
+  await within((async () => {
+    while (!w.rig.held(job).length) {
+      await sleep(20);
+    }
+  })(), ms || WAIT_MS, '화면이 작업 ' + job + ' 을 묻지 않았습니다', true);
+}
+
+/** 화면이 받은 사진 정보 답 가운데 pred 에 맞는 것이 올 때까지(Recorder 의 답 기록) */
+async function waitInfoAnswer(w, pred, ms, what, notMade) {
+  return within((async () => {
+    for (;;) {
+      await w.rec.flush();
+      const hit = w.rec.answers.find((a) => a.kind === 'info' && a.status === 200 && pred(a));
+      if (hit) {
+        return hit;
+      }
+      await sleep(30);
+    }
+  })(), ms || WAIT_MS, what || '맞는 사진 정보 답이 오지 않았습니다', notMade);
+}
+
+/** 서버 작업의 끝을 따로 지켜보고 그 때(Recorder 의 시계)를 적습니다. */
+function watchEnd(w, job, out, key) {
+  return serverJobEnd(w, job, 20000).then((state) => {
+    out[key] = { job: job, state: state, t: Date.now() - w.rec.t0 };
+    return state;
+  });
+}
+
+/** 사진 두 장(B 를 먼저 열고 분석, 그다음 A 를 열고 분석. A 를 보는 채로 끝남) */
+async function prepTwo(ctx, kind) {
+  const b = await prep(ctx, kind || 'base', 'B');
+  const a = await prep(ctx, kind || 'base', 'A');
+  return { a: a, b: b };
+}
+
+// ---------------------------------------------------------------------------
+// 걸음(계획 10장 ㄴ 의 아홉, 01b85bf 에서 찾은 나쁜 순서 다섯, 코드로만 읽은 순서 둘, D1·D3·D4·D5)
+// 각 걸음은 { name, group, fn } 입니다. group: 'plan'(계획의 아홉) 또는 'orders'(그 밖). fn 은 그 걸음에서 본 것을 돌려줍니다.
+// ---------------------------------------------------------------------------
+
+const STEPS = [];
+
+/* 1. scale_then_toggle_post_first(RCK-01 의 순서): dpi 300 을 넣고 곧 모양 단추 [정사각형]. 두 요청을 서버 앞에서 붙잡았다가
+      분석 요청을 먼저 서버에 보내고(202 A) 축척 요청을 보냄(200 S, A 를 밀어냄). 화면에는 축척 답을 먼저 주고 그 처리가 끝난
+      뒤에 분석 답을 줍니다. 조건: A 202, S 200(작업 있음), A 가 서버에서 밀려남(superseded). */
+async function toggleScaleOrder(ctx, serverFirst) {
+  const w = ctx.w;
+  const out = {};
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const put = w.rig.plan('scale', { holdServer: true, holdScreen: true });
+  const post = w.rig.plan('analyze', { holdServer: true, holdScreen: true });
+  await act.dpi(w, 300);
+  await within(put.arrived.p, WAIT_MS, '축척 요청이 나가지 않았습니다');
+  await act.kernel(w, 'rect');
+  await within(post.arrived.p, WAIT_MS, '분석 요청이 나가지 않았습니다');
+  const first = serverFirst === 'post' ? post : put;
+  const second = serverFirst === 'post' ? put : post;
+  first.toServer.open();
+  const r1 = await within(first.answered.p, WAIT_MS, '첫 요청의 답');
+  second.toServer.open();
+  const r2 = await within(second.answered.p, WAIT_MS, '둘째 요청의 답');
+  const p = serverFirst === 'post' ? r1 : r2;
+  const s = serverFirst === 'post' ? r2 : r1;
+  out.order = { serverFirst: serverFirst, post: p.status, put: s.status, A: p.json && p.json.job_id, S: s.json && s.json.job_id,
+                postCode: p.json && p.json.error ? p.json.error.code : null };
+  if (p.status !== 202 || s.status !== 200 || !out.order.S) {
+    throw new NotMade('서버가 분석 요청(202)과 축척 요청(200, 작업)을 받지 않았습니다: ' + JSON.stringify(out.order));
+  }
+  const ends = {};
+  const aEnd = watchEnd(w, out.order.A, ends, 'A');
+  const sEnd = watchEnd(w, out.order.S, ends, 'S');
+  // 화면에는 서버에 늦게 닿은 쪽의 답을 먼저 줍니다(RCK-01: 축척 답 먼저, FUNC2-01 가: 분석 답 먼저)
+  const screenFirst = serverFirst === 'post' ? put : post;
+  const screenSecond = serverFirst === 'post' ? post : put;
+  screenFirst.toScreen.open();
+  await within(screenFirst.delivered.p, WAIT_MS, '먼저 줄 답');
+  if (screenFirst === put) {
+    await scaleIdle(w);
+  } else {
+    await sleep(150);
+  }
+  screenSecond.toScreen.open();
+  await within(screenSecond.delivered.p, WAIT_MS, '나중 줄 답');
+  await aEnd;
+  await sEnd;
+  out.ends = ends;
+  const pushedOut = serverFirst === 'post' ? ends.A.state : ends.S.state;
+  if (pushedOut !== 'superseded') {
+    throw new NotMade('먼저 서버에 닿은 작업이 밀려나지 않았습니다(이미 끝남): ' + JSON.stringify(ends));
+  }
+  await waitAnalyzed(w, 0, 15000).catch(() => null);
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+STEPS.push({ name: 'scale_then_toggle_post_first', group: 'plan', fn: (ctx) => toggleScaleOrder(ctx, 'post') });
+
+/* 2. scale_then_toggle_put_first(FUNC2-01 가): 같은 동작. 서버에는 축척 요청이 먼저(200 S), 분석 요청이 나중(202 A, S 를
+      밀어냄). 화면에는 분석 답을 먼저 주고 축척 답을 나중에 줍니다. 조건: S 200(작업), A 202, S 가 서버에서 밀려남. */
+STEPS.push({ name: 'scale_then_toggle_put_first', group: 'plan', fn: (ctx) => toggleScaleOrder(ctx, 'put') });
+
+/* 3. two_posts_swapped_at_server: [정사각형]으로 분석해 둔 사진에서 [원형](요청 1) → [정사각형](요청 2). 두 요청을 서버 앞에서
+      붙잡았다가 요청 2 를 먼저 서버에 보내고(202) 요청 1 을 보냄. 화면에는 받은 차례대로 줍니다.
+      조건: 요청 2 가 202. 단언(파이썬): 요청 1 은 409 stale_request, 화면 글 없음, 서버·화면 모두 [정사각형]. */
+STEPS.push({ name: 'two_posts_swapped_at_server', group: 'plan', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  w.watch.allow(409, 'POST', /\/analyze$/);
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  let v = await version(w.page);
+  await act.kernel(w, 'rect');
+  await waitAnalyzed(w, v);
+  await calm(w);
+  const p1 = w.rig.plan('analyze', { holdServer: true });
+  const p2 = w.rig.plan('analyze', { holdServer: true });
+  await act.kernel(w, 'disk');
+  await within(p1.arrived.p, WAIT_MS, '요청 1 이 나가지 않았습니다');
+  await act.kernel(w, 'rect');
+  await within(p2.arrived.p, WAIT_MS, '요청 2 가 나가지 않았습니다');
+  out.bodies = [p1.body, p2.body];
+  p2.toServer.open();
+  const r2 = await within(p2.answered.p, WAIT_MS, '요청 2 의 답');
+  p1.toServer.open();
+  const r1 = await within(p1.answered.p, WAIT_MS, '요청 1 의 답');
+  out.order = { first: r2.status, second: r1.status, secondCode: r1.json && r1.json.error ? r1.json.error.code : null,
+                job: r2.json && r2.json.job_id };
+  if (r2.status !== 202) {
+    throw new NotMade('나중 요청이 서버에 먼저 닿아 받아들여지지 않았습니다: ' + JSON.stringify(out.order));
+  }
+  await within(p1.delivered.p, WAIT_MS, '요청 1 의 답을 화면에 줌');
+  out.jobEnd = await serverJobEnd(w, out.order.job);
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+} });
+
+/* 4. error_then_next_request_carries_all(C-1 의 순서 + F8): 원본 사본을 바꿔 둠 → [수동 값] 100 + Enter(요청 1). 그 202 답(J1)은
+      화면에 주고, 화면이 뒤이어 묻는 사진 정보는 서버 앞에서 붙잡습니다(화면은 J1 이 오류로 끝난 것을 아직 모름). 서버에서 J1 이
+      오류(source_changed)로 끝난 뒤 값을 120 + Enter(요청 2, 서버 앞에서 붙잡음). 사진 정보를 풀어 화면이 오류를 알게 함 → 오류
+      글의 [다시 읽기] 단추를 확인 → 파일을 되돌리고 [다시 읽기](읽기 요청 reload: true) → 읽기가 끝난 뒤 요청 2 를 서버에 보냄.
+      조건: 요청 1 202, J1 이 서버에서 error, 요청 2 가 화면이 오류를 알기 전에 나감. 단언(파이썬): 요청 2 의 본문(method manual·
+      value 120), 끝 상태, 오류 글 한 번, [다시 읽기] 단추, 읽기 요청 한 번(reload: true). */
+STEPS.push({ name: 'error_then_next_request_carries_all', group: 'plan', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const restore = breakFile(a.file);
+  try {
+    const p1 = w.rig.plan('analyze', {});
+    const info = w.rig.plan('info', { holdServer: true });
+    await act.manual(w, 100, true);
+    const r1 = await within(p1.answered.p, WAIT_MS, '요청 1 의 답');
+    out.first = { status: r1.status, job: r1.json && r1.json.job_id, body: p1.body };
+    if (r1.status !== 202) {
+      throw new NotMade('요청 1 이 받아들여지지 않았습니다: ' + r1.status);
+    }
+    await within(info.arrived.p, WAIT_MS, '요청 1 뒤의 사진 정보 물음이 나가지 않았습니다', true);
+    out.firstEnd = await serverJobEnd(w, out.first.job);
+    if (out.firstEnd !== 'error') {
+      throw new NotMade('요청 1 의 작업이 오류로 끝나지 않았습니다: ' + out.firstEnd);
+    }
+    const before = await look(w.page);
+    out.beforeSecond = { method: before.method, manualHidden: before.manualHidden, notices: before.notices.length };
+    if (before.manualHidden || before.notices.some((n) => n.error)) {
+      throw new NotMade('화면이 요청 2 앞에 오류를 알았습니다');
+    }
+    const p2 = w.rig.plan('analyze', { holdServer: true });
+    await typeManual(w, 120, true);
+    await within(p2.arrived.p, WAIT_MS, '요청 2 가 나가지 않았습니다');
+    out.second = { body: p2.body };
+    info.toServer.open();
+    out.errorNotice = await waitAnalyzeError(w);
+    out.midLook = await look(w.page);
+    restore();
+    const load = w.rig.plan('load', {});
+    await w.page.click('[id="notice-list"] .notice.is-error[data-source="analyze"] .notice-action button');
+    const lr = await within(load.answered.p, WAIT_MS, '다시 읽기 요청의 답');
+    out.reload = { status: lr.status, body: load.body };
+    await w.page.waitForFunction(() => !window.PlantimgApp.getState().loading, null, { timeout: WAIT_MS });
+    await sleep(100);
+    p2.toServer.open();
+    const r2 = await within(p2.answered.p, WAIT_MS, '요청 2 의 답');
+    out.second.status = r2.status;
+    out.second.job = r2.json && r2.json.job_id;
+    out.second.code = r2.json && r2.json.error ? r2.json.error.code : null;
+    if (out.second.job) {
+      out.secondEnd = await serverJobEnd(w, out.second.job);
+    }
+    await calm(w);
+    out.end = await endOf(w);
+  } finally {
+    restore();
+  }
+  return out;
+} });
+
+async function main() {
+  const config = readConfig();
+  const report = { steps: {}, order: [], stopped: null, error: null, seconds: null };
+  const started = Date.now();
+  const deadline = started + (Number(args.deadline) || 170) * 1000;
+  const only = args.only ? String(args.only).split(',') : null;
+  const group = args.group || null;
+  const pw = lib.loadPlaywright();
+  if (!pw) {
+    report.error = 'Playwright 를 불러오지 못했습니다';
+    fs.writeFileSync(args.report, JSON.stringify(report, null, 1));
+    process.exit(3);
+  }
+  const browser = await pw.chromium.launch();
+  try {
+    let index = 0;
+    for (const step of STEPS) {
+      index += 1;
+      if ((only && only.indexOf(step.name) < 0) || (group && step.group !== group)) {
+        continue;
+      }
+      if (Date.now() > deadline - 3000) {
+        report.stopped = step.name;
+        break;
+      }
+      process.stderr.write('걸음 ' + step.name + ' …\n');
+      report.order.push(step.name);
+      report.steps[step.name] = await runStep(browser, config, step, index, deadline);
+      process.stderr.write('  ' + (report.steps[step.name].error ? '멈춤' : '끝') + ' '
+        + report.steps[step.name].seconds + '초\n');
+      fs.writeFileSync(args.report, JSON.stringify(report, null, 1));
+    }
+  } catch (e) {
+    report.error = String((e && e.stack) || e);
+  } finally {
+    await browser.close().catch(() => null);
+    report.seconds = (Date.now() - started) / 1000;
+    fs.writeFileSync(args.report, JSON.stringify(report, null, 1));
+  }
+  process.exit(report.error ? 1 : 0);
+}
+
+/* 5. other_window_follow(큰 사진): 분석한 사진에서 [수동 값]만 골라 둠(값은 아직 없음) → 화면의 5초 목록 물음을 서버 앞에서
+      붙잡은 동안 시험이 API 로 바로 분석([정사각형])을 넣음(다른 창, 작업 X) → 목록 물음을 풂.
+      조건: 화면이 받은 사진 정보에 X 가 기다리는 작업으로 있음. 단언(파이썬): 화면이 X 를 물음(followed ≥ 1), 끝나면 새 값이
+      보임, [수동 값] 고름은 그대로. */
+STEPS.push({ name: 'other_window_follow', group: 'plan', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  const a = await prep(ctx, 'big', 'A');
+  out.id = a.id;
+  await act.manual(w);
+  await calm(w);
+  const list = w.rig.plan('list', { holdServer: true });
+  await within(list.arrived.p, 7000, '화면이 5초 안에 목록을 묻지 않았습니다');
+  const o = await outside(w, 'POST', '/analyze', { settings: { thin_kernel: 'rect' } }, a.id);
+  out.other = { status: o.status, job: o.job };
+  if (o.status !== 202 || !o.job) {
+    throw new Error('다른 창의 분석 요청이 받아들여지지 않았습니다: ' + JSON.stringify(o.json));
+  }
+  list.toServer.open();
+  const ends = {};
+  const xEnd = watchEnd(w, o.job, ends, 'X');
+  out.seenPending = await waitInfoAnswer(w, (ans) => ans.pending === o.job, 4000,
+    '화면이 받은 사진 정보에 다른 창의 작업이 기다리는 작업으로 없었습니다', true);
+  await xEnd;
+  out.ends = ends;
+  const server = await serverInfo(w, a.id);
+  await w.page.waitForFunction((v) => Number(document.body.dataset.version || 0) === v
+    && document.body.dataset.analyzing !== 'true', server.version, { timeout: WAIT_MS });
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+} });
+
+/* 6. answer_while_away: 사진 둘(B, A). A 에서 모양 단추 [정사각형](요청은 서버에 바로 닿고 202 답만 화면 앞에서 붙잡음) →
+      B 로 옮김 → 그동안 답을 주고 서버에서 작업이 끝남 → 1.5초 뒤 A 로 돌아옴.
+      조건: 요청 202, 작업이 서버에서 done. 단언(파이썬): 흐림 없음, 목록 ↻ 없음(떠나 있는 동안과 끝), 서버·화면 [정사각형]. */
+async function awayStep(ctx, opts) {
+  const w = ctx.w;
+  const out = {};
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const post = w.rig.plan('analyze', { holdScreen: true });
+  const put = opts.dpi ? w.rig.plan('scale', { holdScreen: true }) : null;
+  await act.kernel(w, 'rect');
+  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  let sr = null;
+  if (put) {
+    await act.dpi(w, 300);
+    sr = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
+  }
+  out.order = { post: pr.status, K: pr.json && pr.json.job_id, put: sr ? sr.status : null, S: sr && sr.json ? sr.json.job_id : null };
+  if (pr.status !== 202 || (put && (sr.status !== 200 || !out.order.S))) {
+    throw new NotMade('서버가 요청을 받아들이지 않았습니다: ' + JSON.stringify(out.order));
+  }
+  await goTo(w, two.b.id, false);
+  const first = opts.release === 'post,put' || !put ? post : put;
+  const second = first === post ? put : post;
+  first.toScreen.open();
+  if (second) {
+    await sleep(150);
+    second.toScreen.open();
+  }
+  const ends = {};
+  out.lastEnd = await watchEnd(w, out.order.S || out.order.K, ends, 'last');
+  if (out.order.S) {
+    out.kEnd = await serverJobEnd(w, out.order.K);
+  }
+  out.ends = ends;
+  if (out.lastEnd !== 'done') {
+    throw new NotMade('마지막 작업이 서버에서 끝나지 않았습니다: ' + out.lastEnd);
+  }
+  await sleep(1500);
+  const away = await look(w.page);
+  out.away = { files: away.files, currentId: away.currentId, sync: away.sync };
+  await goTo(w, two.a.id);
+  await calm(w);
+  out.end = await endOf(w, [two.a.id, two.b.id]);
+  return out;
+}
+
+STEPS.push({ name: 'answer_while_away', group: 'plan', fn: (ctx) => awayStep(ctx, {}) });
+
+/* 7. error_text_survives_later_done: 원본 사본을 바꿔 둠 → 모양 단추 [정사각형] → 내 작업이 오류(source_changed)로 끝나 오류
+      글이 뜸 → 파일을 되돌림 → 시험이 API 로 바로 분석(세기 2, 다른 창, 작업 X)을 넣어 끝냄 → 화면이 5초 물음으로 그 끝을
+      받음 → [분석]을 누름.
+      조건: X 가 서버에서 done, 화면이 X 뒤의 사진 정보를 받음. 단언(파이썬): X 뒤에도 내 오류 글이 그대로, [분석]을 누르면 지워짐. */
+STEPS.push({ name: 'error_text_survives_later_done', group: 'plan', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const restore = breakFile(a.file);
+  try {
+    const post = w.rig.plan('analyze', {});
+    await act.kernel(w, 'rect');
+    const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+    out.mine = { status: pr.status, job: pr.json && pr.json.job_id };
+    out.mineEnd = out.mine.job ? await serverJobEnd(w, out.mine.job) : null;
+    if (out.mineEnd !== 'error') {
+      throw new NotMade('내 작업이 오류로 끝나지 않았습니다: ' + out.mineEnd);
+    }
+    out.errorNotice = await waitAnalyzeError(w);
+    restore();
+    await calm(w);
+    const o = await outside(w, 'POST', '/analyze', { settings: { thin_iterations: 2 } }, a.id);
+    out.other = { status: o.status, job: o.job };
+    if (o.status !== 202 || !o.job) {
+      throw new Error('다른 창의 분석 요청이 받아들여지지 않았습니다: ' + JSON.stringify(o.json));
+    }
+    out.otherEnd = await serverJobEnd(w, o.job);
+    if (out.otherEnd !== 'done') {
+      throw new NotMade('다른 창의 작업이 끝나지 않았습니다: ' + out.otherEnd);
+    }
+    const server = await serverInfo(w, a.id);
+    out.otherVersion = server.version;
+    const since = Date.now() - w.rec.t0;
+    const mine = '/api/images/' + encodeURIComponent(a.id);
+    out.seenOther = await waitInfoAnswer(w, (ans) => ans.path === mine && ans.t >= since && ans.version >= server.version, 7000,
+      '화면이 다른 창의 작업 뒤 사진 정보를 받지 않았습니다');
+    await calm(w);
+    out.afterOther = await look(w.page);
+    const v = await version(w.page);
+    await w.page.click(sel('analyze-button'));
+    await waitAnalyzed(w, v);
+    await calm(w);
+    out.end = await endOf(w);
+  } finally {
+    restore();
+  }
+  return out;
+} });
+
+/* 8. other_window_undo_follow(F1·F4): 분석하고 모양 단추 [정사각형]으로 다시 분석해 끝냄 → 가만히 둠 → 시험이 API 로 바로
+      되돌리기(다른 창) → 화면이 5초 물음으로 받음 → 다음 5초 물음까지 더 둠(같은 rev 의 목록을 두 번 받음).
+      단언(파이썬): 화면의 설정 칸·판 번호가 서버와 같음, '바뀌는 중' 축척 글이 없음. 목록을 다시 그린 횟수는 적기만 함. */
+STEPS.push({ name: 'other_window_undo_follow', group: 'plan', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const v = await version(w.page);
+  await act.kernel(w, 'rect');
+  await waitAnalyzed(w, v);
+  await calm(w);
+  const o = await outside(w, 'POST', '/undo', {}, a.id);
+  out.other = { status: o.status, version: o.json ? o.json.version : null };
+  if (o.status !== 200) {
+    throw new Error('다른 창의 되돌리기가 받아들여지지 않았습니다: ' + JSON.stringify(o.json));
+  }
+  const server = await serverInfo(w, a.id);
+  out.serverAfterUndo = { version: server.version, kernel: server.resolved.thin_kernel, rev: server.rev };
+  const listsBefore = w.rec.lists.length;
+  await w.page.waitForFunction((want) => Number(document.body.dataset.version || 0) === want.version
+    && (document.querySelector('[id="thin-kernel-control"] .seg[aria-checked="true"]') || { dataset: {} }).dataset.value
+      === want.kernel, out.serverAfterUndo, { timeout: 7000 });
+  out.followedAt = Date.now() - w.rec.t0;
+  // 다음 5초 물음까지(같은 rev 의 목록 답을 한 번 더 받음)
+  await within((async () => {
+    while (w.rec.lists.length < listsBefore + 2) {
+      await sleep(50);
+    }
+  })(), 7000, '화면이 목록을 두 번 묻지 않았습니다');
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+} });
+
+/* 9. export_after_lost_answer(F3, 큰 사진): dpi 300 + Enter → 그 요청을 서버에 닿게 한 뒤(200, 작업 S) 화면에는 끊김으로 줌 →
+      화면이 그 끊김을 처리하자마자 Ctrl+S.
+      조건: 축척 요청 200(작업 있음). 단언(파이썬): S 가 서버에서 끝나기 전에는 내보내기 요청이 나가지 않음, 끝난 뒤 화면이
+      받은 사진 정보 뒤에 한 번 나감, 내보낸 결과의 축척이 300 dpi. */
+STEPS.push({ name: 'export_after_lost_answer', group: 'plan', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = { lost: [] };
+  const a = await prep(ctx, 'big', 'A');
+  out.id = a.id;
+  out.fileName = path.basename(a.file);
+  const put = w.rig.plan('scale', { lose: true });
+  await act.dpi(w, 300);
+  const sr = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
+  out.put = { status: sr.status, job: sr.json && sr.json.job_id };
+  if (sr.status !== 200 || !out.put.job) {
+    throw new NotMade('축척 요청이 작업을 만들지 않았습니다: ' + JSON.stringify(out.put));
+  }
+  out.lost.push(new URL(put.request.url()).pathname);
+  const ends = {};
+  const sEnd = watchEnd(w, out.put.job, ends, 'S');
+  await within(put.delivered.p, WAIT_MS, '끊김을 화면에 줌');
+  // 화면이 끊김을 받아 처리한 바로 뒤(서버가 받았는지 모르는 동안)에 누릅니다. 끊김을 처리하기 전에 누르면 R11 이 이어
+  // 내보내기를 그만두므로(연결이 끊겨 그만둠) 그 순서는 이 걸음이 보려는 것이 아닙니다
+  await scaleIdle(w);
+  await w.page.keyboard.press('Control+s');
+  out.pressedAt = Date.now() - w.rec.t0;
+  await sEnd;
+  out.ends = ends;
+  await within((async () => {
+    while (!w.rec.answers.some((r) => r.kind === 'export')) {
+      await sleep(50);
+    }
+  })(), 15000, '내보내기 요청이 나가지 않았습니다');
+  await w.page.waitForFunction(() => {
+    const box = document.getElementById('toast-box');
+    return !box.hidden && box.textContent.indexOf('내보냈습니다.') >= 0;
+  }, null, { timeout: 15000 });
+  await calm(w);
+  await w.rec.flush();
+  const exp = w.rec.answers.find((r) => r.kind === 'export');
+  if (exp && exp.job) {
+    const res = await w.page.request.get(new URL('/api/jobs/' + encodeURIComponent(exp.job), w.url).toString());
+    const job = await res.json();
+    out.exported = { status: job.status, images: ((job.result || {}).images || []).map((im) => ({ id: im.id, scale: im.scale })),
+                     folder: (job.result || {}).folder || null };
+  }
+  out.end = await endOf(w);
+  return out;
+} });
+
+// ---------------------------------------------------------------------------
+// 01b85bf 에서 찾은 나쁜 순서 다섯(p14 hunt3 의 D·F 경우를 화면 밖에서만 보도록 옮김), 코드로만 읽은 순서 둘, D1·D3·D4·D5
+// ---------------------------------------------------------------------------
+
+/** 일꾼(작업 줄은 하나)을 붙잡아 둘 다른 창의 분석: 큰 사진 B 를 연(분석하지 않음) 뒤 그 사진에 API 로 분석을 넣습니다.
+    그동안 들어온 내 작업은 줄에서 기다립니다(화면이 받은 사진 정보에 기다리는 작업으로 보임). */
+async function occupyWorker(w, bigId) {
+  const o = await outside(w, 'POST', '/analyze', { settings: { thin_iterations: 1 } }, bigId);
+  if (o.status !== 202 || !o.job) {
+    throw new Error('일꾼을 붙잡을 분석이 받아들여지지 않았습니다: ' + JSON.stringify(o.json));
+  }
+  return o.job;
+}
+
+/* O1. error_tracked_then_scale(hunt3 D:error:tracked-then-put): 원본 사본을 바꿔 둠 → 모양 단추 [정사각형](202 K). 화면은 K 를
+       기다리는 작업으로 받아 묻기 시작하는데 그 물음은 붙잡아 둠 → 서버에서 K 가 오류로 끝남 → 파일을 되돌림 → dpi 300(200, 작업 S)
+       → S 가 서버에서 끝나고 0.6초 뒤 K 의 물음을 풂. (K 가 줄에서 기다리게 큰 사진 B 의 다른 창 분석으로 일꾼을 붙잡아 둡니다.)
+       조건: K 202, 화면이 K 를 물음, K 가 error, S 200(작업). release: 'after-end'(S 가 끝난 뒤 풂) 또는 'after-answer'(축척 답을
+       받자마자 풂: 코드로만 읽은 순서 2 '보낸 분석의 오류를 알기 전에 축척을 바꿈') */
+async function errorThenScale(ctx, release) {
+  const w = ctx.w;
+  const out = {};
+  const b = await prep(ctx, 'big', 'B', false);
+  const a = await prep(ctx, 'base', 'A');
+  out.ids = { A: a.id, B: b.id };
+  const restore = breakFile(a.file);
+  try {
+    out.blocker = await occupyWorker(w, b.id);
+    const post = w.rig.plan('analyze', { holdScreen: true });
+    await act.kernel(w, 'rect');
+    const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+    out.K = pr.json && pr.json.job_id;
+    if (pr.status !== 202 || !out.K) {
+      throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + pr.status);
+    }
+    w.rig.jobHold = (n) => n === out.K;
+    post.toScreen.open();
+    await waitHeld(w, out.K, 4000);
+    out.kEnd = await serverJobEnd(w, out.K, 15000);
+    if (out.kEnd !== 'error') {
+      throw new NotMade('K 가 오류로 끝나지 않았습니다: ' + out.kEnd);
+    }
+    restore();
+    const put = w.rig.plan('scale', {});
+    await act.dpi(w, 300);
+    const sr = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
+    out.put = { status: sr.status, S: sr.json && sr.json.job_id };
+    if (sr.status !== 200 || !out.put.S) {
+      throw new NotMade('축척 요청이 작업을 만들지 않았습니다: ' + JSON.stringify(out.put));
+    }
+    await within(put.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
+    if (release === 'after-answer') {
+      out.heldAtRelease = w.rig.held(out.K).length;
+      w.rig.releaseJobs();
+    }
+    out.sEnd = await serverJobEnd(w, out.put.S, 15000);
+    if (release !== 'after-answer') {
+      await sleep(600);
+      out.mid = await look(w.page);
+      out.heldAtRelease = w.rig.held(out.K).length;
+      w.rig.releaseJobs();
+    }
+    await sleep(900);
+    await calm(w);
+    out.end = await endOf(w);
+  } finally {
+    restore();
+  }
+  return out;
+}
+
+STEPS.push({ name: 'error_tracked_then_scale', group: 'orders', fn: (ctx) => errorThenScale(ctx, 'after-end') });
+
+/* O2. error_then_scale_answer_first(hunt3 D:error:rck:put,post:hold-none): 원본 사본을 바꿔 둠 → 모양 단추(202 K, 답은 화면 앞에서
+       붙잡음) → K 가 서버에서 오류 → 파일을 되돌림 → dpi 300(200 S, 답도 붙잡음) → 화면에 축척 답을 먼저 주고 그 처리가 끝난 뒤
+       분석 답을 줌. 조건: K 202·error, S 200(작업). */
+STEPS.push({ name: 'error_then_scale_answer_first', group: 'orders', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const restore = breakFile(a.file);
+  try {
+    const post = w.rig.plan('analyze', { holdScreen: true });
+    await act.kernel(w, 'rect');
+    const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+    out.K = pr.json && pr.json.job_id;
+    if (pr.status !== 202 || !out.K) {
+      throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + pr.status);
+    }
+    out.kEnd = await serverJobEnd(w, out.K);
+    if (out.kEnd !== 'error') {
+      throw new NotMade('K 가 오류로 끝나지 않았습니다: ' + out.kEnd);
+    }
+    restore();
+    const put = w.rig.plan('scale', { holdScreen: true });
+    await act.dpi(w, 300);
+    const sr = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
+    out.put = { status: sr.status, S: sr.json && sr.json.job_id };
+    if (sr.status !== 200 || !out.put.S) {
+      throw new NotMade('축척 요청이 작업을 만들지 않았습니다: ' + JSON.stringify(out.put));
+    }
+    put.toScreen.open();
+    await within(put.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
+    await scaleIdle(w);
+    await sleep(60);
+    post.toScreen.open();
+    await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+    out.sEnd = await serverJobEnd(w, out.put.S);
+    await sleep(900);
+    out.mid = await look(w.page);
+    await calm(w);
+    out.end = await endOf(w);
+  } finally {
+    restore();
+  }
+  return out;
+} });
+
+/* O3·O4. two_answers_while_away_put_post / _post_put(hunt3 F:two:answers-while-away): 사진 둘. A 에서 모양 단추 + dpi 300(두 답 모두
+       화면 앞에서 붙잡음) → B 로 옮김 → 답을 풂(축척 먼저 / 분석 먼저) → 작업이 서버에서 끝나고 1.5초 뒤 A 로 돌아옴. */
+STEPS.push({ name: 'two_answers_while_away_put_post', group: 'orders',
+             fn: (ctx) => awayStep(ctx, { dpi: true, release: 'put,post' }) });
+STEPS.push({ name: 'two_answers_while_away_post_put', group: 'orders',
+             fn: (ctx) => awayStep(ctx, { dpi: true, release: 'post,put' }) });
+
+/* O5. two_followers_finish_while_away(hunt3 F:two:followers-finish-while-away): 사진 둘. A 에서 모양 단추 + dpi 300(두 답 모두 붙잡음)
+       → 축척 답을 먼저 주고(그 작업 S 를 묻는 것은 붙잡음) 분석 답을 줌 → S 가 서버에서 끝남 → B 로 옮김 → S 의 물음을 풂 → 1.2초
+       뒤 A 로 돌아옴. 조건: K 202, S 200(작업), S done. */
+STEPS.push({ name: 'two_followers_finish_while_away', group: 'orders', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const post = w.rig.plan('analyze', { holdScreen: true });
+  const put = w.rig.plan('scale', { holdScreen: true });
+  await act.kernel(w, 'rect');
+  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  await act.dpi(w, 300);
+  const sr = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
+  out.order = { post: pr.status, K: pr.json && pr.json.job_id, put: sr.status, S: sr.json && sr.json.job_id };
+  if (pr.status !== 202 || sr.status !== 200 || !out.order.S) {
+    throw new NotMade('서버가 요청을 받아들이지 않았습니다: ' + JSON.stringify(out.order));
+  }
+  w.rig.jobHold = (n) => n === out.order.S;
+  put.toScreen.open();
+  await within(put.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
+  await scaleIdle(w);
+  await sleep(60);
+  post.toScreen.open();
+  await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+  out.sEnd = await serverJobEnd(w, out.order.S);
+  out.kEnd = await serverJobEnd(w, out.order.K);
+  if (out.sEnd !== 'done') {
+    throw new NotMade('S 가 서버에서 끝나지 않았습니다: ' + out.sEnd);
+  }
+  await sleep(300);
+  out.held = w.rig.held(out.order.S).length;
+  await goTo(w, two.b.id, false);
+  w.rig.releaseJobs();
+  await sleep(1200);
+  const away = await look(w.page);
+  out.away = { files: away.files, currentId: away.currentId };
+  await goTo(w, two.a.id);
+  await calm(w);
+  out.end = await endOf(w, [two.a.id, two.b.id]);
+  return out;
+} });
+
+/* C1. analysis_answers_swapped(코드로만 읽은 순서 1): 모양 단추 [정사각형](요청 1) → 세기 3 + Enter(요청 2). 서버에는 차례대로
+       닿고(둘 다 202), 화면에는 요청 2 의 답을 먼저, 요청 1 의 답을 나중에 줍니다. */
+STEPS.push({ name: 'analysis_answers_swapped', group: 'orders', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const p1 = w.rig.plan('analyze', { holdScreen: true });
+  const p2 = w.rig.plan('analyze', { holdScreen: true });
+  await act.kernel(w, 'rect');
+  const r1 = await within(p1.answered.p, WAIT_MS, '요청 1 의 답');
+  await act.thin(w, 3, true);
+  const r2 = await within(p2.answered.p, WAIT_MS, '요청 2 의 답');
+  out.order = { first: r1.status, A1: r1.json && r1.json.job_id, second: r2.status, A2: r2.json && r2.json.job_id,
+                bodies: [p1.body, p2.body] };
+  if (r1.status !== 202 || r2.status !== 202) {
+    throw new NotMade('두 요청이 모두 받아들여지지 않았습니다: ' + JSON.stringify(out.order));
+  }
+  p2.toScreen.open();
+  await within(p2.delivered.p, WAIT_MS, '요청 2 의 답을 화면에 줌');
+  await sleep(200);
+  p1.toScreen.open();
+  await within(p1.delivered.p, WAIT_MS, '요청 1 의 답을 화면에 줌');
+  out.ends = { A1: await serverJobEnd(w, out.order.A1), A2: await serverJobEnd(w, out.order.A2) };
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+} });
+
+/* C2. scale_before_known_error(코드로만 읽은 순서 2): O1 과 같은 앞부분, 축척 답을 받자마자 K 의 물음을 풂. */
+STEPS.push({ name: 'scale_before_known_error', group: 'orders', fn: (ctx) => errorThenScale(ctx, 'after-answer') });
+
+/* D1. remove_reopen_error_switch: 사진 둘(B, A). 원본 사본 A 를 바꿔 둠 → A 에서 모양 단추(요청은 서버 앞에서 붙잡음) → A 를 목록에서
+       뺌(서버 앞에서 붙잡음) → 분석 요청을 서버에 보냄(202 K) → K 가 오류로 끝남 → 빼기를 서버에 보냄(200) → 화면이 빼기 답을 받고
+       B 로 옮김 → 분석 답을 줌 → 파일을 되돌리고 A 를 다시 엶(읽기 요청은 서버 앞에서 붙잡음) → B 를 고름 → A 의 읽기를 서버에 보냄.
+       조건: K 202·error, 빼기 200. 단언(파이썬): K 의 오류 글이 한 번 뜸(B 를 보는 동안도 되고, 다시 A 를 볼 때 더 뜨지 않음). */
+STEPS.push({ name: 'remove_reopen_error_switch', group: 'orders', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const restore = breakFile(two.a.file);
+  try {
+    const post = w.rig.plan('analyze', { holdServer: true, holdScreen: true });
+    const rem = w.rig.plan('remove', { holdServer: true });
+    await act.kernel(w, 'rect');
+    await within(post.arrived.p, WAIT_MS, '분석 요청이 나가지 않았습니다');
+    await act.remove(w, two.a.id);
+    await within(rem.arrived.p, WAIT_MS, '빼기 요청이 나가지 않았습니다');
+    post.toServer.open();
+    const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+    out.K = pr.json && pr.json.job_id;
+    if (pr.status !== 202 || !out.K) {
+      throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + pr.status);
+    }
+    out.kEnd = await serverJobEnd(w, out.K);
+    if (out.kEnd !== 'error') {
+      throw new NotMade('K 가 오류로 끝나지 않았습니다: ' + out.kEnd);
+    }
+    rem.toServer.open();
+    const rr = await within(rem.answered.p, WAIT_MS, '빼기 요청의 답');
+    out.remove = rr.status;
+    if (rr.status !== 200) {
+      throw new NotMade('빼기가 받아들여지지 않았습니다: ' + rr.status);
+    }
+    await within(rem.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+    await w.page.waitForFunction((b) => window.PlantimgApp.getState().currentId === b, two.b.id, { timeout: WAIT_MS });
+    post.toScreen.open();
+    await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+    await lib.settle(w.page, w.watch, WAIT_MS);
+    out.afterRemove = await look(w.page);
+    restore();
+    const load = w.rig.plan('load', { holdServer: true });
+    await lib.pastePath(w.page, 'path-input', two.a.file);
+    await within(load.arrived.p, WAIT_MS, '다시 연 A 의 읽기 요청이 나가지 않았습니다');
+    out.reopenLoad = { path: new URL(load.request.url()).pathname };
+    await w.page.waitForFunction((id) => window.PlantimgApp.getState().currentId === id, two.a.id, { timeout: WAIT_MS })
+      .catch(() => null);
+    out.reopenedSameId = (await currentId(w.page)) === two.a.id;
+    await goTo(w, two.b.id, false);
+    load.toServer.open();
+    const lr = await within(load.answered.p, WAIT_MS, '다시 연 A 의 읽기 답');
+    out.load = lr.status;
+    await calm(w);
+    out.whileB = await look(w.page);
+    await goTo(w, two.a.id);
+    await calm(w);
+    out.end = await endOf(w, [two.a.id, two.b.id]);
+  } finally {
+    restore();
+  }
+  return out;
+} });
+
+/* D3. bad_value_reject_before_timer / _after_timer: 최소 면적 칸에 서버가 받지 않는 값('0.0.5', 화면은 글자 그대로 보냄)을 넣고
+       Enter(요청 1, 400 답은 화면 앞에서 붙잡음) → 같은 칸에 0.05 를 침(0.5초 기다림). 거절 답을 0.5초 타이머가 요청 2 를 보내기
+       앞에(before) / 요청 2 가 나간 뒤에(after) 줌. 단언(파이썬): 두 걸음의 끝(보이는 설정·오류 글·흐림)이 같음. */
+async function badValueStep(ctx, when) {
+  const w = ctx.w;
+  const out = {};
+  w.watch.allow(400, 'POST', /\/analyze$/);
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const p1 = w.rig.plan('analyze', { holdScreen: true });
+  const p2 = w.rig.plan('analyze', {});
+  await w.page.fill(sel('min-area-input'), '0.0.5');
+  await w.page.keyboard.press('Enter');
+  const r1 = await within(p1.answered.p, WAIT_MS, '요청 1 의 답');
+  out.first = { status: r1.status, code: r1.json && r1.json.error ? r1.json.error.code : null, body: p1.body };
+  if (r1.status !== 400) {
+    throw new Error('서버가 그 값을 400 으로 거절하지 않았습니다: ' + JSON.stringify(out.first));
+  }
+  await w.page.fill(sel('min-area-input'), '0.05');
+  out.typedAt = Date.now() - w.rec.t0;
+  if (when === 'before') {
+    p1.toScreen.open();
+    await within(p1.delivered.p, WAIT_MS, '거절 답을 화면에 줌');
+    out.deliveredAt = Date.now() - w.rec.t0;
+    if (p2.arrived.fired) {
+      throw new NotMade('거절 답을 주기 전에 0.5초 타이머가 요청 2 를 보냈습니다');
+    }
+    await within(p2.arrived.p, WAIT_MS, '요청 2 가 나가지 않았습니다');
+  } else {
+    await within(p2.arrived.p, WAIT_MS, '요청 2 가 나가지 않았습니다');
+    p1.toScreen.open();
+    await within(p1.delivered.p, WAIT_MS, '거절 답을 화면에 줌');
+    out.deliveredAt = Date.now() - w.rec.t0;
+  }
+  const r2 = await within(p2.answered.p, WAIT_MS, '요청 2 의 답');
+  out.second = { status: r2.status, job: r2.json && r2.json.job_id, body: p2.body };
+  if (out.second.job) {
+    out.secondEnd = await serverJobEnd(w, out.second.job);
+  }
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+STEPS.push({ name: 'bad_value_reject_before_timer', group: 'orders', fn: (ctx) => badValueStep(ctx, 'before') });
+STEPS.push({ name: 'bad_value_reject_after_timer', group: 'orders', fn: (ctx) => badValueStep(ctx, 'after') });
+
+/* D4. number_then_remove_busy(큰 사진): 모양 단추 [정사각형](202 K, 1초 넘게 돎) → 세기 칸에 3(0.5초 기다림) → 0.5초 안에 목록에서 빼기
+       → 서버는 K 가 기다리는 중이라 409 busy. 조건: 빼기 409. 단언(파이썬): 세기 3 을 실은 분석 요청이 빼기 거절 뒤에 나가고, 끝에
+       서버·화면 모두 세기 3·[정사각형]. */
+STEPS.push({ name: 'number_then_remove_busy', group: 'orders', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  w.watch.allow(409, 'POST', /\/remove$/);
+  const a = await prep(ctx, 'big', 'A');
+  out.id = a.id;
+  const post = w.rig.plan('analyze', {});
+  const rem = w.rig.plan('remove', {});
+  await act.kernel(w, 'rect');
+  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  out.K = pr.json && pr.json.job_id;
+  await act.thin(w, 3, false);
+  await act.remove(w, a.id);
+  const rr = await within(rem.answered.p, WAIT_MS, '빼기 요청의 답');
+  out.remove = { status: rr.status, code: rr.json && rr.json.error ? rr.json.error.code : null, t: Date.now() - w.rec.t0 };
+  if (rr.status !== 409) {
+    throw new NotMade('빼기가 거절되지 않았습니다(작업이 이미 끝남): ' + rr.status);
+  }
+  out.kEnd = await serverJobEnd(w, out.K, 15000);
+  await within((async () => {
+    while (!w.rec.requests.some((r) => r.kind === 'analyze' && r.body && r.body.settings
+      && r.body.settings.thin_iterations === 3)) {
+      await sleep(50);
+    }
+  })(), 4000, '세기 3 을 실은 분석 요청이 나가지 않았습니다').catch((e) => {
+    out.noResend = String(e.message);
+  });
+  await sleep(300);
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+} });
+
+/* D5. post_before_remove_reaches_reopened: 사진 둘(B, A). A 에서 모양 단추(요청은 서버 앞에서 붙잡음) → A 를 목록에서 뺌(200) → A 를
+       다시 엶 → 붙잡았던 분석 요청을 서버에 보냄. 조건: 빼기 200, 다시 연 A 가 같은 번호. 단언(파이썬): 서버가 409 stale_request,
+       서버·화면 모두 모양이 바뀌지 않음, 오류 글 없음. */
+STEPS.push({ name: 'post_before_remove_reaches_reopened', group: 'orders', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  w.watch.allow(409, 'POST', /\/analyze$/);
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const post = w.rig.plan('analyze', { holdServer: true });
+  const rem = w.rig.plan('remove', {});
+  await act.kernel(w, 'rect');
+  await within(post.arrived.p, WAIT_MS, '분석 요청이 나가지 않았습니다');
+  await act.remove(w, two.a.id);
+  const rr = await within(rem.answered.p, WAIT_MS, '빼기 요청의 답');
+  out.remove = rr.status;
+  if (rr.status !== 200) {
+    throw new NotMade('빼기가 받아들여지지 않았습니다: ' + rr.status);
+  }
+  // 붙잡은 분석 요청이 가는 중이라 화면은 가라앉지 않습니다(settle 을 쓰지 않음). B 를 다 읽을 때까지만 기다립니다
+  await w.page.waitForFunction((b) => window.PlantimgApp.getState().currentId === b && !window.PlantimgApp.getState().loading
+    && document.body.dataset.status === 'analyzed', two.b.id, { timeout: WAIT_MS });
+  await lib.pastePath(w.page, 'path-input', two.a.file);
+  await w.page.waitForFunction((id) => window.PlantimgApp.getState().currentId === id && !window.PlantimgApp.getState().loading,
+    two.a.id, { timeout: WAIT_MS }).catch(() => null);
+  out.reopenedSameId = (await currentId(w.page)) === two.a.id;
+  if (!out.reopenedSameId) {
+    throw new Error('다시 연 A 가 같은 번호로 되살아나지 않았습니다');
+  }
+  post.toServer.open();
+  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  out.post = { status: pr.status, code: pr.json && pr.json.error ? pr.json.error.code : null, body: post.body };
+  await calm(w);
+  out.end = await endOf(w, [two.a.id]);
+  return out;
+} });
+
+module.exports = { STEPS: STEPS };
+
+if (require.main === module) {
+  main();
+}
