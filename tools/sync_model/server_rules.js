@@ -197,7 +197,10 @@ function analyze(S, id, body) {
     value = null;
   }
   const given = Object.assign({}, body.reset_settings ? DEFAULT_SETTINGS.given : current.given, body.settings || {});
-  if (body.settings && body.settings.bad) { return err(400, 'bad_settings'); }            // _validate_settings
+  // _validate_settings: 모형에서는 열쇠 bad 나 'X' 로 시작하는 설정 값을 서버가 받지 않는 값으로 둡니다(탐색기의 '받지 않는 값')
+  if (body.settings && Object.keys(body.settings).some((k) => k === 'bad' || /^X/.test(String(body.settings[k])))) {
+    return err(400, 'bad_settings');
+  }
   const scale = pend ? pend.scale : img.scale;
   const kind = sameScale(scale, img.scale) ? 'analysis' : 'scale';
   const jobId = submit(S, img, kind, scale, { method: method, value: value, given: given }, sync ? body.client : null);

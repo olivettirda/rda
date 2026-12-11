@@ -1,0 +1,869 @@
+'use strict';
+/* 설정 맞추기의 규칙(순수 함수 묶음). DOM·fetch·타이머·시계를 쓰지 않습니다.
+   app.js 는 사건을 step(st, ev) 에 넣고 돌려받은 명령(요청 보내기, 작업 묻기, 화면에 보이기, 알림)을 그대로 실행합니다.
+   같은 파일을 node 의 모든 순서 탐색기(tools/sync_model/explore.js, explore2.js)와 규칙 시험(tests/unit/test_app_sync_rules.py)이
+   그대로 불러 씁니다. 브라우저에서는 window.PlantimgSync, node 에서는 module.exports 입니다(파일 끝).
+   규칙 번호(R1~R18)와 메운 구멍(D1~D6)은 docs/PHASE4_PLAN.md 와 설계 기록의 번호입니다.
+
+   화면이 사진마다 들고 있는 것(st.images[id])
+     rev    받아들인 사진 상태 가운데 가장 새 것의 번호(서버가 매김). 이보다 옛 답은 버립니다(R1).
+     snap   그 사진 상태 한 장(서버의 사진 정보 + sync). 기다리는 요청(sync.pending)·적용된 번호(sync.applied)·받은 번호(sync.seen)·
+            오류 목록(sync.fails)·마지막으로 끝난 분석(sync.done)이 함께 들어 있습니다.
+     ov     아직 서버에 '적용되지 않은' 변경. 칸(reset, method, value, s:<설정 이름>)마다 {v: 값, seq: 바꾼 차례}.
+     hint   답에서 본 가장 큰 판 번호. 다음 요청의 base_version = max(snap.version, hint).
+     flying 이 화면이 보내고 아직 답을 받지 못한 분석 요청의 번호들. ok: 202 를 받은 분석 요청 번호 가운데 가장 큰 것.
+     sent   [D2] 아직 받아들여졌을 수 있는 내 분석 요청마다 실어 보낸 칸들 {seq, vals}. 거절된 요청의 칸을 되돌릴 때 이 값으로 돌립니다.
+     err    보이고 있는 분석 오류 글 {job, rev, mine, covered, need, user, analyzed, request}.
+     rej    [D3] 더 새 요청이 가는 중이라 미뤄 둔 거절 {seq, status, error, analyzed}. rjx: 글을 띄운 거절 가운데 가장 큰 번호.
+     vask   [D6] 지금 보이는 장을 물은 차례(같은 rev 의 장은 더 나중에 물은 답만 보입니다).
+     epoch  목록에서 뺄 때마다 +1. 빼기 전에 보낸 요청의 답을 가려냅니다(R14).
+     unsure·ug  서버가 내 요청을 받았는지 모름과 그 세대(R13).  poll: 묻는 작업 번호(R7).  cover: 오류로 버려진 변경을 더 새 요청이
+            다시 실어 감(R8).  gone: 목록에서 빠짐.
+   '누가 어떤 답을 먼저 받았는가'는 어디에도 적지 않습니다. 사진 상태의 판정은 adopt 하나가 합니다. */
+(function () {
+  function isManual(method) { return method === 'manual'; }
+
+  function clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
+
+  /** 규칙의 상태를 새로 만듭니다. me: 이 화면의 이름(화면을 열 때마다 새로 만듦). recipe: GET /api/state 의 recipe
+      (default_method, defaults, settings 를 읽음) */
+  function create(me, recipe) {
+    return {
+      me: me,
+      seq: 0,                 // 변경과 분석 요청에 매기는 번호(화면 전체에서 하나, 커지기만 함. R2)
+      ask: 0,                 // 요청마다 매기는 물은 차례(D6)
+      recipe: recipe || { default_method: 'otsu', defaults: {}, settings: {} },
+      current: null, loading: null, loadSeq: 0, fresh: false,
+      loaded: false,          // 지금 보는 사진을 서버가 메모리에 두고 있다고 믿는가(R17)
+      images: {},
+      mut: {},                // 사진 번호 → 보낸 바꾸는 요청(분석·축척) 가운데 뒤따르는 사진 상태까지 아직 받지 못한 수
+      fly: {},                // 사진 번호 → 보내고 아직 답을 받지 못한 요청 수(사진 정보 물음 포함)
+      wait: null,             // 숫자 칸의 0.5초 기다림이 걸린 사진 번호
+      scaleBusy: false,
+      exportAfter: null,      // {id, payload, ids, sent}: 그 사진이 조용해지면 이어서 내보냄(R12)
+      view: null,             // {id, rev}: 지금 보는 사진을 고른 뒤 처음 받아들인 장의 rev(그 뒤로 계속 보고 있음. R8 의 watched)
+      listRev: 0,             // 받아들인 목록 답 가운데 가장 큰 rev
+      openGen: 0,             // 내가 사진을 처음 열거나 빼거나 다시 열 때마다 +1(그 앞에 물은 목록 답은 쓰지 않음)
+    };
+  }
+
+  function blank() {
+    return { rev: 0, epoch: 0, snap: null, ov: {}, poll: null, gone: false, err: null, unsure: false, ug: 0, hint: 0,
+      flying: [], ok: 0, cover: null, sent: [], rej: null, rjx: 0, vask: 0, lastSent: 0, under: [], maybe: [] };
+  }
+
+  /** 서버가 그 요청을 받았는지 모르게 됨(연결 끊김). 세대를 올려, 그 앞에 물은 사진 정보 답이 이것을 풀지 못하게 합니다 */
+  function markUnsure(im) { im.unsure = true; im.ug += 1; }
+
+  function img(st, id) {
+    if (!st.images[id]) { st.images[id] = blank(); }
+    return st.images[id];
+  }
+
+  function pendingOf(im) { return im && im.snap && im.snap.sync ? im.snap.sync.pending : null; }
+
+  function hasOverlay(im) { return Object.keys(im.ov).length > 0; }
+
+  /** 다음 요청에 실을 판 번호: 사진 상태의 것과 답에서 본 것 가운데 큰 것 */
+  function version(st, id) {
+    const im = st.images[id];
+    if (!im || !im.snap) { return null; }
+    return Math.max(im.snap.version, im.hint || 0);
+  }
+
+  /** 그 사진의 분석이 도는 중인지(R6): 서버에 기다리는 요청이 있거나, 보낸 바꾸는 요청이 아직 가는 중이거나, 연결이 끊겨
+      서버가 그 요청을 받았는지 모르는 동안 */
+  function running(st, id) {
+    const im = st.images[id];
+    return Boolean(im && (pendingOf(im) || (st.mut[id] || 0) > 0 || im.unsure));
+  }
+
+  /** 표를 흐리게 하고 주 버튼을 [분석]으로 두는 상태(분석한 사진에 받지 않은 변경이 있고 도는 분석이 없음) */
+  function waiting(st, id) {
+    const im = st.images[id];
+    return Boolean(im && im.snap && im.snap.analyzed && !running(st, id) && hasOverlay(im));
+  }
+
+  function viewReady(st) { return Boolean(st.current) && !st.loading && st.fresh; }
+
+  /** 받지 않은 변경을 지금 화면(app.js)의 overlay 꼴로: {reset?, method?, value?, settings: {이름: 값}}. 없으면 null */
+  function overlayOf(st, id) {
+    const im = st.images[id];
+    if (!im || !hasOverlay(im)) { return null; }
+    const out = { settings: {} };
+    for (const slot of Object.keys(im.ov)) {
+      if (slot.slice(0, 2) === 's:') { out.settings[slot.slice(2)] = im.ov[slot].v; } else { out[slot] = im.ov[slot].v; }
+    }
+    return out;
+  }
+
+  /** 화면에 보일 설정(R5) = 서버의 설정(기다리는 요청이 있으면 그 설정) 위에 받지 않은 변경. [기본값 쓰기] 뒤의 바탕은
+      엔진 기본값(recipe.defaults) 위에 레시피 파일의 값(recipe.settings)입니다(지금의 shownSettings 와 같음) */
+  function shown(st, id) {
+    const im = st.images[id];
+    if (!im || !im.snap) { return null; }
+    const ov = im.ov;
+    const p = pendingOf(im);
+    const recipe = st.recipe || {};
+    const base = ov.reset
+      ? { method: recipe.default_method, value: null, resolved: Object.assign({}, recipe.defaults || {}, recipe.settings || {}) }
+      : (p ? p.settings : im.snap.settings) || {};
+    const resolved = Object.assign({}, base.resolved || {});
+    for (const slot of Object.keys(ov)) {
+      if (slot.slice(0, 2) === 's:') { resolved[slot.slice(2)] = ov[slot].v; }
+    }
+    return {
+      overlay: overlayOf(st, id),
+      method: ov.method ? ov.method.v : base.method,
+      value: ov.value ? ov.value.v : base.value,
+      resolved: resolved,
+    };
+  }
+
+  /** 축척 패널이 읽는 '바뀌는 중인 축척'(R5, 지금의 pendingScaleOf 값): 든 장의 기다리는 요청이 축척을 바꾸는 중일 때만 */
+  function pendingView(st, id) {
+    const p = pendingOf(st.images[id]);
+    if (!p || !p.scale_changed) { return null; }
+    return { scale: p.scale, warnings: p.scale_warnings || [], min_area: p.min_area === undefined ? null : p.min_area,
+      thin: p.thin === undefined ? null : p.thin };
+  }
+
+  function noManualValue(st, id) {
+    const sh = shown(st, id);
+    return Boolean(sh) && isManual(sh.method) && (sh.value === null || sh.value === undefined);
+  }
+
+  /** 수동 값 칸에 채워 둔 값을 보낼 값으로 삼습니다(지금의 adoptManualDraft) */
+  function adoptDraft(st, id, draft) {
+    if (!noManualValue(st, id) || draft === null || draft === undefined) { return; }
+    st.seq += 1;
+    st.images[id].ov.value = { v: draft, seq: st.seq };
+  }
+
+  /** 분석 요청의 본문(R3): ov 전부(지금 화면의 analysisBody 와 같은 열쇠·값) + 이 화면의 이름(client)·이 요청의 번호(seq)·
+      그 사진의 열기 번호(opened. D5: 다른 열기에 보낸 요청이면 서버가 409 stale_request 로 거절) */
+  function body(st, id) {
+    const im = st.images[id];
+    const ov = im.ov;
+    const b = { base_version: version(st, id), client: st.me, seq: st.seq };
+    const sy = im.snap && im.snap.sync;
+    if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }
+    if (ov.method) { b.method = ov.method.v; }
+    if (ov.value) { b.value = ov.value.v; }
+    const s = {};
+    for (const slot of Object.keys(ov)) {
+      if (slot.slice(0, 2) === 's:') { s[slot.slice(2)] = ov[slot].v; }
+    }
+    if (Object.keys(s).length) { b.settings = s; }
+    if (ov.reset) { b.reset_settings = true; }
+    return b;
+  }
+
+  /** 번호가 seq 이하인 변경을 지웁니다(서버에 적용됐거나, 오류로 버려져 되돌릴 때) */
+  function dropUpTo(im, seq) {
+    for (const slot of Object.keys(im.ov)) {
+      if (im.ov[slot].seq <= seq) { delete im.ov[slot]; }
+    }
+    im.sent = im.sent.filter((e) => e.seq > seq);
+  }
+
+  /** 서버가 적용한 이 화면의 가장 새 분석 요청 번호(받은 사진 상태의 sync.applied) */
+  function appliedOf(st, im) { return im && im.snap && im.snap.sync ? (im.snap.sync.applied[st.me] || 0) : 0; }
+
+  /** [D2] 번호가 seq 보다 작은, 아직 받아들여졌을 수 있는 내 요청 가운데 그 칸을 실은 가장 새 것 */
+  function aliveBefore(im, seq, slot) {
+    let best = null;
+    for (const e of im.sent) {
+      if (e.seq < seq && e.vals[slot] && (!best || e.seq > best.seq)) { best = e; }
+    }
+    return best;
+  }
+
+  /** 받아들여지지 않은 요청(번호 hi)만 실었던 칸(lo < seq <= hi)을 되돌립니다. [D2] 그 칸을 실은, 아직 받아들여졌을 수 있는
+      가장 새 내 요청이 있으면 그 값으로 돌리고(서버가 그 값을 쥐고 있을 수 있음), 없으면 지웁니다(서버의 값을 따름).
+      돌려놓은 값의 번호가 서버가 이미 적용한 내 번호(applied) 이하이면 그 값은 서버에 있으므로 보낼 설정으로 두지 않습니다(R4) */
+  function revert(im, lo, hi, applied) {
+    const back = [];
+    for (const slot of Object.keys(im.ov)) {
+      if (im.ov[slot].seq > lo && im.ov[slot].seq <= hi) {
+        const e = aliveBefore(im, hi, slot);
+        if (e) { im.ov[slot] = clone(e.vals[slot]); } else { delete im.ov[slot]; }
+        if (im.ov[slot]) { back.push(slot); }
+      }
+    }
+    if (im.ov.method && isManual(im.ov.method.v) && !im.ov.value) {
+      const e = aliveBefore(im, hi, 'value');
+      if (e) { im.ov.value = clone(e.vals.value); back.push('value'); }
+    }
+    for (const slot of back) { if (im.ov[slot] && im.ov[slot].seq <= (applied || 0)) { delete im.ov[slot]; } }
+  }
+
+  /** 오류 글을 띄웁니다. 앞 글이 아직 지워지지 않았으면 그 밑에 둡니다: 위 글이 끝남으로 지워질 때 밑의 글이 아직 남을 것이면
+      다시 보입니다(D7: 작업 오류와 요청 거절이 화면에 닿는 차례가 달라도 끝에 남는 글이 같게). 글 자리는 하나입니다 */
+  function pushErr(im, e, note, out) {
+    if (im.err) {
+      im.under.push(im.err);
+      if (im.under.length > 8) { im.under.shift(); }
+    }
+    e.note = note;
+    im.err = e;
+    out.push(note);
+  }
+
+  /** 지금 글과 밑의 글 모두에 fn 을 씁니다 */
+  function eachErr(im, fn) {
+    if (im.err) { fn(im.err); }
+    for (const e of im.under) { fn(e); }
+  }
+
+  /** 번호 L 까지를 실었던 요청이 버려졌을 때, 그 변경을 이 화면의 더 새 분석 요청이 다시 실어 갔는지(가는 중이거나 202) */
+  function covers(im, L) {
+    return im.ok > L || im.flying.some((s) => s > L) || im.maybe.some((s) => s > L);
+  }
+
+  /** 오류로 버려진 변경을 '더 새 요청이 다시 실어 감'으로 두었는데(cover) 그 요청이 받아들여지지 않았으면 지금 되돌립니다 */
+  function recheckCover(im, out) {
+    if (!im || im.gone || !im.cover || covers(im, im.cover.need)) { return; }
+    const lost = im.cover.analyzed ? Object.keys(im.ov).filter((s) => im.ov[s].seq <= im.cover.need) : [];
+    if (im.cover.analyzed) { dropUpTo(im, im.cover.need); }
+    const need = im.cover.need;
+    const top = im.err;
+    eachErr(im, (e) => { if (e.covered && e.need <= need && e.coverSeq === undefined) { e.covered = false; e.lost = lost; } });
+    im.cover = null;
+    // 덮였던 오류의 칸을 지금 되돌림: 떠 있는 그 오류 글을 다시 띄웁니다(값이 사라지는 걸음에 그 까닭이 함께 보이게)
+    if (out && lost.length && top && top === im.err && !top.covered && top.need <= need) { out.push(Object.assign({}, top.note, { again: true })); }
+  }
+
+  function ensurePoll(st, id, out) {
+    const im = st.images[id];
+    const p = pendingOf(im);
+    if (p && im.poll !== p.job_id) {
+      im.poll = p.job_id;
+      out.push({ c: 'poll', id: id, job: p.job_id });
+    } else if (!p) {
+      im.poll = null;
+    }
+  }
+
+  function dropExportAfter(st, id, failed, out) {
+    if (!st.exportAfter || st.exportAfter.id !== id) { return; }
+    st.exportAfter = null;
+    if (failed) { out.push({ c: 'note', what: 'error', source: 'export-chain', id: id }); }
+  }
+
+  /* ---------------------------------------------------------------------------------------------------------------
+     R1 하나뿐인 판정: 사진 상태 한 장을 받아 맞춥니다. 어느 요청의 답으로 왔든(사진 정보, 409 의 state, 묻던 작업이 끝난 뒤
+     다시 받은 것, 5초 물음 뒤 받은 것) 같은 함수입니다. 한 장에 든 오류·끝남은 rev 차례대로 처리합니다(R8·R9).
+     ask: 그 장을 물은 차례(D6). 같은 rev 의 장은 규칙의 상태를 바꾸지 않고, 지금 보이는 장보다 나중에 물은 것만 화면에 보입니다
+     (loaded·current·levels 처럼 rev 없이 바뀌는 값이 먼저 물은 답으로 되돌아가지 않게). 규칙 밖에서 받은 장(snap 사건)은 ask 가 없습니다.
+     --------------------------------------------------------------------------------------------------------------- */
+  function adopt(st, snap, out, ask) {
+    const id = snap.id;
+    const im = st.images[id];
+    if (!im || im.gone || !snap.sync) { return false; }
+    const sy = snap.sync;
+    if (sy.rev < im.rev) { return false; }                         // 늦게 온 옛 답
+    const prev = im.rev;
+    // 답을 잃은 요청을 서버가 받았음이 보이면 202 를 받은 것과 같이 둡니다(같은 rev 의 장이어도)
+    const seenMe = (sy.seen || {})[st.me] || 0;
+    if (im.maybe.some((x) => x <= seenMe)) {
+      im.ok = Math.max(im.ok, ...im.maybe.filter((x) => x <= seenMe));
+      im.maybe = im.maybe.filter((x) => x > seenMe);
+    }
+    const same = sy.rev === prev && im.snap !== null;
+    if (same) {
+      ensurePoll(st, id, out);
+      if (ask === undefined || ask <= im.vask) { return true; }    // 같은 rev 의 먼저 물은 답: 보이는 값을 바꾸지 않음(D6)
+      im.vask = ask;
+    } else {
+      const me = st.me;
+      im.rev = sy.rev;
+      im.snap = snap;
+      im.vask = ask || 0;
+      // 사용자가 이 사진을 고른 뒤 받아들인 장이 이미 있고 지금도 보고 있음: 그 사이 남의 작업이 시작해 끝났으면 화면이 그 작업의
+      // 기다림을 못 봤어도 사용자는 그 사진을 보고 있었으므로 알립니다(D7: 기다림이 든 장이 먼저 닿든 끝남이 든 장이 먼저 닿든 같게)
+      const viewing = id === st.current && Boolean(st.view) && st.view.id === id;
+      if (im.carry) {                                                // [D1] 빼기 때 떠 있던 작업 오류 글을 다시 띄움
+        for (const e of im.carry) { pushErr(im, e, Object.assign({}, e.note, { again: true }), out); }
+        delete im.carry;
+      }
+      const evs = [];
+      for (const f of sy.fails || []) { if (f.rev > prev) { evs.push({ t: 'fail', rev: f.rev, f: f }); } }
+      if (sy.done && sy.done.rev > prev) { evs.push({ t: 'done', rev: sy.done.rev, d: sy.done }); }
+      evs.sort((a, b) => a.rev - b.rev);
+      for (const e of evs) {
+        if (e.t === 'fail') {
+          const f = e.f;
+          const L = (f.lost || {})[me] || 0;                       // 그 작업이 쥐고 있다가 버린 내 번호(없으면 0)
+          const mine = L > 0 || (f.by || []).indexOf(me) >= 0;     // 내 요청(분석·축척)이 그 작업 줄에 실려 있었음
+          const watched = prev > 0 && (prev >= f.since || viewing); // 그 작업 줄이 기다리는 것을 이 화면이 봤거나, 사용자가 줄곧 보고 있음
+          if (L > 0) { im.sent = im.sent.filter((x) => x.seq > L); }   // 그 번호까지의 내 요청은 서버가 버렸음
+          if (!mine && !watched) { continue; }                      // 남의 작업의, 본 적 없는 오류: 알리지 않음
+          const covered = L > 0 && covers(im, L);                   // 버려진 변경을 내 더 새 요청이 다시 실어 감
+          // lost: 오류와 함께 되돌려 잃은 내 칸들. 뒤에 보내는 요청이 그 칸들을 다 다시 실으면(사용자가 새 값을 침) 그 요청이 적용될 때
+          // 이 글을 지웁니다(sendAnalysis. D7: 오류가 그 요청을 보내기 전에 닿든 뒤에 닿든 같게)
+          const lost = L > 0 && !covered && f.analyzed ? Object.keys(im.ov).filter((s) => im.ov[s].seq <= L) : [];
+          pushErr(im, { job: f.job_id, rev: f.rev, mine: mine, covered: covered, need: L, user: false, analyzed: f.analyzed, lost: lost },
+            { c: 'note', what: 'error', source: 'analyze', id: id, job: f.job_id, error: f.error }, out);
+          // 이어 내보내기는 그만둡니다(R12). 다만 [내보내기]를 누르기 전에 보낸 내 더 새 요청(번호 > L)이 버려진 변경을 다시 실어
+          // 가는 중이면 그 요청의 결과를 기다립니다(그 요청도 오류·거절이면 그때 그만둠). 오류가 화면에 닿는 때가 누르기 전이든
+          // 뒤든 같게 하려는 것입니다(D7)
+          const ea = st.exportAfter;
+          if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) { dropExportAfter(st, id, true, out); }
+          // 오류로 버려진 내 변경은 오류 글과 함께 되돌립니다(그때 분석한 사진이었을 때. 분석 전 사진은 다음 [분석]에 다시 실음)
+          if (L > 0 && !covered && f.analyzed) { dropUpTo(im, L); }
+          if (L > 0) { im.cover = covered ? { need: L, analyzed: f.analyzed } : null; }
+        } else {
+          const d = e.d;
+          const rel = (d.by || []).indexOf(me) >= 0 || (prev > 0 && (prev >= d.since || viewing));
+          // 남의 작업의 오류 글은 뒤의 끝남이 지웁니다. 내 오류 글은, 잃은 변경을 다시 실은 요청이 적용됐을 때만 지웁니다(R9.
+          // D3·D7: 글이 그 요청을 보내기 전에 닿든 뒤에 닿든 끝에 남는 글이 같게). 밑의 글도 같은 규칙으로 지웁니다
+          const gone = (x) => d.rev > x.rev && (!x.mine || (x.covered && (sy.applied[me] || 0) > x.need));
+          im.under = im.under.filter((x) => !gone(x));
+          const clear = Boolean(im.err) && gone(im.err);
+          if (clear) { im.err = null; }
+          if (rel || clear) {
+            out.push({ c: 'note', what: 'done', id: id, job: d.job_id, clearError: clear, notice: d.notice || '', n_rows: d.n_rows });
+          }
+          if (clear && im.under.length) {
+            im.err = im.under.pop();                                 // 밑에 남은 글을 다시 띄웁니다
+            out.push(Object.assign({}, im.err.note, { again: true }));
+          }
+        }
+      }
+      // R4: 서버에 적용된 변경은 지웁니다. 적용된 뒤 누가 되돌려 '분석 전'이 된 사진에서도 지웁니다
+      dropUpTo(im, sy.applied[me] || 0);
+      if (im.cover && (sy.applied[me] || 0) > im.cover.need) { im.cover = null; }
+      if (id === st.current && !(st.view && st.view.id === id)) { st.view = { id: id, rev: sy.rev }; }
+      ensurePoll(st, id, out);
+    }
+    // 화면은 이 명령으로만 보이는 사진 정보를 바꿉니다. loaded 는 장에 든 값이 아니라 규칙이 믿는 값입니다(R17)
+    out.push({ c: 'view', id: id, snap: snap, loaded: id === st.current ? st.loaded : snap.loaded !== false });
+    return true;
+  }
+
+  /** 409 답에 함께 온 사진 상태를 받습니다(R10·R11. 같은 판정) */
+  function adoptConflict(st, snap, out, ask) {
+    return adopt(st, snap, out, ask);
+  }
+
+  /** 사진을 (다시) 읽습니다. reread 면 파일을 새로 읽습니다([다시 읽기]). ov·묻던 작업·epoch 는 그대로 둡니다(R17) */
+  function reload(st, id, out, reread) {
+    st.loadSeq += 1;
+    st.loading = id;
+    if (st.current !== id) { st.view = null; }
+    st.current = id;
+    st.fresh = false;
+    st.loaded = false;
+    const isNew = !st.images[id];
+    const im = img(st, id);
+    if (im.gone || isNew) { im.gone = false; st.openGen += 1; }
+    out.push({ c: 'http', kind: 'load', id: id, body: reread ? { reload: true } : null, ctx: { loadSeq: st.loadSeq } });
+  }
+
+  /** 그 사진이 조용해졌으면(도는 분석·가는 요청·0.5초 기다림 없음) 이어서 내보냅니다(R12) */
+  function settle(st, id, out) {
+    if (id && st.images[id]) { releaseRej(st, id, st.images[id], out); }   // 기다리던 숫자를 보내지 않고 그만뒀으면 미뤄 둔 거절을 띄움
+    const ea = st.exportAfter;
+    if (!ea || ea.id !== id || running(st, id) || st.wait === id) { return; }
+    st.exportAfter = null;
+    startExport(st, null, out, ea.payload, ea.ids);
+  }
+
+  function follow(st, id, out) {
+    st.mut[id] = (st.mut[id] || 0) + 1;
+    out.push({ c: 'http', kind: 'info', id: id, ctx: { mut: true } });
+  }
+
+  /** 분석 요청 하나를 보냅니다. 요청마다 새 번호를 매기고, 실어 보낸 칸을 적어 둡니다(D2) */
+  function sendAnalysis(st, id, attempt, out) {
+    st.seq += 1;
+    st.mut[id] = (st.mut[id] || 0) + 1;
+    const im = st.images[id];
+    im.flying.push(st.seq);
+    im.lastSent = st.seq;
+    im.sent.push({ seq: st.seq, vals: clone(im.ov) });
+    // 오류·거절로 잃은 내 칸을 이 요청이 다 다시 실어 가면(분석 전 사진은 그 변경이 ov 에 남아 있음. 분석한 사진은 사용자가 그 칸에
+    // 새 값을 쳤을 때) 그 글은 이 요청이 적용될 때 지웁니다(R9 의 covered. D3·D7: 글이 이 요청을 보내기 전에 닿든 뒤에 닿든 같게)
+    eachErr(im, (e) => {
+      if (!e.mine || e.need <= 0 || e.covered) { return; }
+      const left = (e.lost || []).filter((slot) => !im.ov[slot]);
+      if (!left.length) { e.covered = true; e.coverSeq = st.seq; e.coverLost = e.lost || []; }
+      e.lost = left;
+    });
+    out.push({ c: 'http', kind: 'analyze', id: id, body: body(st, id), ctx: { seq: st.seq, attempt: attempt } });
+  }
+
+  /** byUser: 사용자가 그 사진에서 직접 일으킨 분석(단추·[분석]·내보내기)인지. 0.5초 타이머·사진 옮기기의 밀어 보내기는 아닙니다.
+      오류 글은 사용자의 동작으로만 지웁니다(R15) */
+  function startAnalysis(st, id, draft, out, byUser) {
+    if (!id || id !== st.current || !viewReady(st)) { return; }
+    adoptDraft(st, id, draft);
+    if (st.wait === id) { st.wait = null; }
+    const im = st.images[id];
+    out.push({ c: 'note', what: 'clear', source: 'export', id: id });
+    // R15: 사용자가 일으킨 분석(가)은 글을 다 지웁니다. 0.5초 타이머·사진 옮기기가 밀어 보낸 분석은, 글이 보이던 때 사용자가 바꾼
+    // 칸을 실었으면(나) 그때 보이던 글(user 표시)만 지웁니다. 밑에 남은 글이 있으면 다시 띄웁니다
+    if (!byUser) { im.under = im.under.filter((e) => !e.user); }
+    if (im.err && (byUser || im.err.user)) {
+      im.err = null;
+      if (byUser) { im.under = []; }
+      out.push({ c: 'note', what: 'clear', source: 'analyze', id: id, byUser: true });
+      if (im.under.length) {
+        im.err = im.under.pop();
+        out.push(Object.assign({}, im.err.note, { again: true }));
+      }
+    }
+    sendAnalysis(st, id, 0, out);
+  }
+
+  /** 내보내기를 막는 사진(R6): 분석한 사진(사진 정보의 status 'analyzed'. 다시 분석 필요 'stale' 은 지금처럼 뺌)에 받지 않은
+      변경이 있고 도는 분석이 없음. ids 를 주면 그 사진만 봅니다(지금의 unsentImages(imageIds)) */
+  function unsent(st, ids) {
+    return Object.keys(st.images).filter((id) => {
+      const im = st.images[id];
+      if (im.gone || !im.snap || (ids && ids.indexOf(id) < 0)) { return false; }
+      return Boolean(im.snap.status === 'analyzed' && !running(st, id) && hasOverlay(im));
+    });
+  }
+
+  /** payload: 내보내기 요청에 그대로 실을 것(규칙은 들여다보지 않음). ids: 내보내려는 사진들(없으면 전부) */
+  function startExport(st, draft, out, payload, ids) {
+    const cur = st.current;
+    if (cur && running(st, cur)) {
+      // sent: 누를 때까지 이 사진에 보낸 내 가장 새 분석 요청 번호(R8 의 이어 내보내기 참고)
+      st.exportAfter = { id: cur, payload: payload, ids: ids || null, sent: st.images[cur].lastSent };
+      out.push({ c: 'note', what: 'toast', source: 'export-after-running', id: cur });
+      return;
+    }
+    if (st.wait) {
+      st.exportAfter = { id: cur, payload: payload, ids: ids || null, sent: 0 };
+      startAnalysis(st, st.wait, draft, out, true);                 // 기다리던 숫자를 지금 보냄(flushDebounce)
+      if (cur && st.images[cur]) { st.exportAfter.sent = st.images[cur].lastSent; }
+      if (cur && running(st, cur)) {
+        out.push({ c: 'note', what: 'toast', source: 'export-after-analysis', id: cur });
+        return;
+      }
+      st.exportAfter = null;
+    }
+    const left = unsent(st, ids || null);
+    if (left.length) {
+      out.push({ c: 'note', what: 'error', source: 'export-unsent', ids: left });
+      return;
+    }
+    out.push({ c: 'export', payload: payload });
+  }
+
+  /** 그 사진이 목록에서 빠짐(R14: 내가 뺐거나, 사진 정보 물음이 404, 목록에 없음) */
+  function forget(st, id, out) {
+    const im = st.images[id];
+    if (im) {
+      if (im.err) { out.push({ c: 'note', what: 'clear', source: 'analyze', id: id, byUser: false, gone: true }); }
+      const rev = im.rev;                                            // rev 는 남겨 둡니다(다시 열어도 옛 답을 버리게)
+      const epoch = im.epoch + 1;
+      // [D1] 떠 있던 작업 오류 글은 다시 열 때 다시 띄웁니다(빼기 전에 그 오류를 받았든, 다시 연 뒤에 받았든 끝에 같은 글이 남게. D7).
+      // 받지 않은 변경은 사라졌으므로 잃은 칸·덮개는 비웁니다. 요청 거절 글은 넘기지 않습니다(빼기 전 요청의 답은 버리므로. R14)
+      // 이미 잊은 사진을 또 잊을 때(빼기 답과 404 가 둘 다 옴)와 다시 열고 아직 상태를 받기 전에 또 뺄 때는 넘길 글을 그대로 둡니다
+      const carry = (im.carry || []).concat(im.under.concat(im.err ? [im.err] : []).filter((e) => e.job)
+        .map((e) => ({ job: e.job, rev: e.rev, mine: e.mine, covered: false, need: e.need, user: false, analyzed: e.analyzed, lost: [], note: e.note })));
+      st.images[id] = blank();
+      if (carry.length) { st.images[id].carry = carry; }
+      st.images[id].rev = rev;
+      st.images[id].epoch = epoch;
+      st.images[id].gone = true;
+      st.openGen += 1;
+    }
+    if (st.wait === id) { st.wait = null; }
+    dropExportAfter(st, id, false, out);
+    if (id === st.current) { st.loadSeq += 1; st.current = null; st.view = null; st.loading = null; st.fresh = false; st.loaded = false; }
+  }
+
+  /** 분석 요청 거절의 오류 글을 띄웁니다(R10, F9: 사진의 오류 글로 적어 다음 사용자 분석이 지우게) */
+  function showReject(st, id, im, r, out) {
+    // lost: 거절된 요청이 실었는데 지금 ov 에 같은 값으로 남지 않은 칸(되돌려 잃은 칸). 서버가 이미 적용한 번호까지의 칸은 잃은 것이
+    // 아닙니다(앞 요청이 적용함. D7: 그 적용이 화면에 이 거절보다 먼저 닿든 뒤에 닿든 같게)
+    const applied = im.snap && im.snap.sync ? (im.snap.sync.applied[st.me] || 0) : 0;
+    const lost = Object.keys(r.vals || {}).filter((slot) => r.vals[slot].seq > applied && (!im.ov[slot] || im.ov[slot].v !== r.vals[slot].v));
+    im.rjx = Math.max(im.rjx, r.seq);
+    pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost },
+      { c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error }, out);
+    dropExportAfter(st, id, true, out);
+  }
+
+  /** [D3] 미뤄 둔 거절: 더 새 요청이 202 를 받았거나 더 새 거절의 글이 떴으면 말없이 버리고, 더 새 요청이 하나도 남지 않았으면
+      (끊김) 지금 글을 띄웁니다. 그래서 거절 답이 더 새 요청의 답보다 먼저 오든 나중에 오든 끝에 남는 글과 이어 내보내기가 같습니다 */
+  function releaseRej(st, id, im, out) {
+    if (!im || im.gone || !im.rej) { return; }
+    const r = im.rej;
+    if (im.ok > r.seq || im.rjx > r.seq) { im.rej = null; return; }
+    if (im.flying.some((s) => s > r.seq) || st.wait === id) { return; }
+    im.rej = null;
+    // 기다리던 숫자를 보내지 않고 그만뒀으면 그 칸들을 실어 갈 더 새 요청이 없습니다: 거절 답이 그때 닿은 것처럼 되돌립니다(D7)
+    if (im.snap && im.snap.analyzed && !covers(im, r.seq)) {
+      revert(im, Math.max(im.ok, 0, ...im.flying.filter((s) => s < r.seq)), r.seq, appliedOf(st, im));
+    }
+    showReject(st, id, im, r, out);
+  }
+
+  const on = {
+    /** 설정을 바꿈. ev: {change: {method, value, settings, reset}, wait, draft} */
+    change(st, ev, out) {
+      const id = st.current;
+      if (!viewReady(st)) { return; }
+      const im = img(st, id);
+      const c = ev.change;
+      st.seq += 1;
+      const seq = st.seq;
+      if (im.err) { im.err.user = true; }                            // 오류 글이 뜬 뒤의 사용자 변경
+      if (c.reset) {
+        im.ov = { reset: { v: true, seq: seq }, method: { v: (st.recipe || {}).default_method, seq: seq } };
+      }
+      if (c.method !== undefined) {
+        im.ov.method = { v: c.method, seq: seq };
+        if (!isManual(c.method)) { delete im.ov.value; }
+      }
+      if (c.value !== undefined) { im.ov.value = { v: c.value, seq: seq }; }
+      for (const key of Object.keys(c.settings || {})) { im.ov['s:' + key] = { v: c.settings[key], seq: seq }; }
+      // 분석 전: 기억만 하고 [분석]을 누를 때 보냄(도는 중이면 바로 보냄. R16)
+      if (!im.snap.analyzed && !running(st, id)) { return; }
+      if (noManualValue(st, id)) {
+        const pickedOnly = c.method !== undefined && isManual(c.method) && !c.settings && !c.reset && c.value === undefined;
+        if (!pickedOnly) { adoptDraft(st, id, ev.draft); }
+        if (noManualValue(st, id)) {
+          if (st.wait === id) { st.wait = null; }
+          settle(st, id, out);
+          return;                                                    // [수동 값]만 골랐을 때는 값을 기다림
+        }
+      }
+      if (ev.wait) {
+        st.wait = id;                                                // 숫자 칸: 0.5초 기다렸다가 보냄
+      } else {
+        startAnalysis(st, id, ev.draft, out, true);
+      }
+    },
+
+    /** 숫자 칸을 비움: 그 칸의 변경을 ov 에서만 지웁니다(서버 값으로 되돌리는 요청은 보내지 않음. 지금의 dropPendingSetting) */
+    clearSetting(st, ev, out) {
+      const id = st.current;
+      const im = id ? st.images[id] : null;
+      if (!im || !viewReady(st)) { return; }
+      delete im.ov['s:' + ev.key];
+      if (!hasOverlay(im) && st.wait === id) { st.wait = null; }
+      settle(st, id, out);
+    },
+
+    /** 0.5초가 지남 */
+    timer(st, ev, out) {
+      const id = st.wait;
+      if (!id) { return; }
+      st.wait = null;
+      startAnalysis(st, id, ev.draft, out, false);
+      settle(st, id, out);
+    },
+
+    analyze(st, ev, out) { startAnalysis(st, st.current, ev.draft, out, true); },
+
+    scale(st, ev, out) {
+      const id = st.current;
+      if (!viewReady(st) || st.scaleBusy) { return; }
+      st.scaleBusy = true;
+      st.mut[id] = (st.mut[id] || 0) + 1;
+      const b = { base_version: version(st, id), scale: ev.scale, client: st.me };
+      const sy = st.images[id].snap.sync;
+      if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }   // D5
+      out.push({ c: 'http', kind: 'scale', id: id, body: b, ctx: {} });
+    },
+
+    /** 사진을 고름(R17). ev.force: 지금 보는 사진이어도 다시 읽음(깨진 타일). ev.reload: 파일도 새로 읽음([다시 읽기]).
+        ev.resume: 화면을 처음 열 때 서버가 이미 읽어 둔 사진을 읽기 요청 없이 되살림 */
+    select(st, ev, out) {
+      const id = ev.id;
+      if (ev.resume) {
+        if (st.current) { return; }
+        st.loadSeq += 1; st.view = null; st.current = id; st.loading = null; st.fresh = false; st.loaded = false;
+        if (!st.images[id] || st.images[id].gone) { img(st, id).gone = false; st.openGen += 1; }
+        out.push({ c: 'http', kind: 'info', id: id, ctx: { view: st.loadSeq } });
+        return;
+      }
+      if (id === st.current && viewReady(st) && !ev.force && !ev.reload) { return; }
+      if (st.wait) { startAnalysis(st, st.wait, ev.draft, out, false); }    // 기다리던 숫자는 사진을 바꾸기 전에 보냄
+      reload(st, id, out, Boolean(ev.reload));
+    },
+
+    export(st, ev, out) { startExport(st, ev.draft, out, ev.payload, ev.ids || null); },
+
+    /** 규칙 밖에서 받은 사진 상태 한 장(규칙의 요청이 아닌 것의 409 state 등)을 같은 판정에 넣습니다 */
+    snap(st, ev, out) {
+      if (adopt(st, ev.snap, out)) { settle(st, ev.snap.id, out); }
+    },
+
+    /** 목록에서 빼기. 0.5초 기다리던 숫자는 그만 기다립니다. 빼기가 거절되면 다시 기다립니다(D4) */
+    remove(st, ev, out) {
+      const hadWait = st.wait === ev.id;
+      if (hadWait) { st.wait = null; }
+      out.push({ c: 'http', kind: 'remove', id: ev.id, ctx: { hadWait: hadWait } });
+    },
+
+    undo(st, ev, out) {
+      const id = st.current;
+      if (!viewReady(st) || running(st, id)) { return; }
+      out.push({ c: 'http', kind: 'undo', id: id, body: { base_version: version(st, id) }, ctx: {} });
+    },
+
+    redo(st, ev, out) {
+      const id = st.current;
+      if (!viewReady(st) || running(st, id)) { return; }
+      out.push({ c: 'http', kind: 'redo', id: id, body: { base_version: version(st, id) }, ctx: {} });
+    },
+
+    /** 내 창의 물체 편집(빼기·되살리기). ev.body: 편집 본문(뺄·되살릴 물체). 판 번호는 규칙이 채웁니다 */
+    edit(st, ev, out) {
+      const id = st.current;
+      if (!viewReady(st) || running(st, id)) { return; }
+      const b = Object.assign({}, ev.body || {}, { base_version: version(st, id) });
+      out.push({ c: 'http', kind: 'edit', id: id, body: b, ctx: {} });
+    },
+
+    /** 목록 답(R13): 사진마다의 rev 가 화면이 아는 것보다 새 것이면 그 사진 상태를 다시 받습니다 */
+    tick(st, ev, out) {
+      if (ev.tag !== undefined && ev.tag !== st.openGen) { out.push({ c: 'relist' }); return; }
+      if (ev.rev !== undefined) {
+        if (ev.rev < st.listRev) { return; }
+        st.listRev = ev.rev;
+      }
+      out.push({ c: 'list', rev: ev.rev });
+      for (const id of Object.keys(st.images)) {
+        const im = st.images[id];
+        if (im.gone || im.rev === 0 || (st.fly[id] || 0) > 0) { continue; }
+        if (ev.revs[id] === undefined) {                             // 목록에 없음: 다른 창이 뺌
+          out.push({ c: 'note', what: 'gone', id: id });
+          forget(st, id, out);
+          continue;
+        }
+        const cares = id === st.current || hasOverlay(im) || pendingOf(im) || im.unsure || (st.exportAfter && st.exportAfter.id === id);
+        if (cares && (ev.revs[id] > im.rev || im.unsure)) {
+          out.push({ c: 'http', kind: 'info', id: id, ctx: { tick: true, sure: true, view: id === st.current && !st.fresh && !st.loading ? st.loadSeq : undefined } });
+        }
+      }
+    },
+
+    /** 끊긴 연결이 돌아옴(R13) */
+    online(st, ev, out) {
+      for (const id of Object.keys(st.images)) {
+        const im = st.images[id];
+        if (im.gone) { continue; }
+        const view = id === st.current && !st.fresh && !st.loading;
+        if (im.rev === 0 && !view) { continue; }
+        if (id === st.current || hasOverlay(im) || pendingOf(im) || im.unsure || (st.exportAfter && st.exportAfter.id === id)) {
+          out.push({ c: 'http', kind: 'info', id: id, ctx: { sure: true, view: view ? st.loadSeq : undefined } });
+        }
+      }
+    },
+
+    /** 묻던 작업이 끝남(done·error·superseded·404 어느 것이든. R7): 그 사진 상태를 다시 받습니다 */
+    jobEnd(st, ev, out) {
+      const im = st.images[ev.id];
+      if (!im || im.gone) { return; }
+      if (im.poll === ev.job) { im.poll = null; }
+      const p = pendingOf(im);
+      if (p && p.job_id === ev.job) { out.push({ c: 'http', kind: 'info', id: ev.id, ctx: {} }); }
+    },
+
+    /** 요청의 답. ev: {req: 보낸 명령(ctx 를 그대로 돌려줌), res: {http: 상태 번호, …본문}} (http 0 은 연결 끊김) */
+    reply(st, ev, out) {
+      const req = ev.req;
+      const res = ev.res || { http: 0 };
+      const http = res.http || 0;
+      const ok2 = http >= 200 && http < 300;
+      const ctx = req.ctx || {};
+      const id = req.id;
+      let im = st.images[id];
+      st.fly[id] = (st.fly[id] || 0) - 1;
+      if (im && req.kind !== 'load' && req.kind !== 'remove' && ctx.epoch !== undefined && ctx.epoch !== im.epoch) {
+        // 목록에서 빼기 전에 보낸 요청의 답: 버립니다(R14, 셈만 맞춤). 그 요청이 다시 연 뒤에 서버에 닿아 무엇인가 바꿨을 수
+        // 있으므로, 지금 열려 있으면 사진 상태를 다시 받습니다
+        if (req.kind === 'info' && ctx.mut) { st.mut[id] -= 1; }
+        if (req.kind === 'analyze') { st.mut[id] -= 1; }
+        if (req.kind === 'scale') { st.scaleBusy = false; st.mut[id] -= 1; }
+        if (!im.gone && im.rev > 0 && ok2 && ['analyze', 'scale', 'undo', 'redo', 'edit'].indexOf(req.kind) >= 0) {
+          out.push({ c: 'http', kind: 'info', id: id, ctx: { sure: true } });
+        }
+        settle(st, id, out);
+        return;
+      }
+      if (im && !im.gone && typeof res.version === 'number' && ok2 && !res.sync) {
+        im.hint = Math.max(im.hint || 0, res.version);              // 바꾸는 요청의 답에 든 판 번호
+      }
+      if (req.kind === 'info') {
+        if (ctx.mut) { st.mut[id] -= 1; }
+        if (http === 200) {
+          // 이 물음을 보낼 때 이 사진을 보고 있었고 읽기가 끝나 있었으며 그 뒤 다시 고르지 않았을 때만 loaded 를 믿습니다(R17)
+          const trusted = id === st.current && !st.loading && ctx.ld !== undefined && ctx.ld === st.loadSeq;
+          if (trusted && st.loaded !== (res.loaded !== false)) {
+            st.loaded = res.loaded !== false;
+            out.push({ c: 'loaded', id: id, loaded: st.loaded });
+          }
+          adopt(st, res, out, ctx.ask);
+          if (trusted && !st.loaded) {
+            // 서버가 이 사진을 메모리에 두고 있지 않음(다른 창이 다른 사진을 읽음): 기다리던 숫자를 먼저 보내고 다시 읽습니다
+            if (st.wait && viewReady(st)) { startAnalysis(st, st.wait, undefined, out, false); }
+            reload(st, id, out, false);
+          }
+          // 모르게 된 뒤에 물은 답만 unsure 를 풉니다(R13). 그때까지 서버가 받지 않은 것으로 나온, 답을 잃은 요청은 받아들여지지 않은
+          // 것으로 보고 덮개를 다시 봅니다
+          if (im && ctx.ug === im.ug) {
+            im.unsure = false;
+            if (im.maybe.length) { im.maybe = []; recheckCover(im, out); }
+          }
+        } else if (http === 404) {
+          if (im && !im.gone) { out.push({ c: 'note', what: 'gone', id: id }); forget(st, id, out); }
+        } else if (ctx.mut && im && !im.gone) {
+          markUnsure(im);                                            // 바꾸는 요청 뒤의 사진 상태를 받지 못함
+        }
+        if (ctx.view !== undefined && ctx.view === st.loadSeq && id === st.current && http === 200) { st.fresh = true; }
+        settle(st, id, out);
+      } else if (req.kind === 'analyze') {
+        st.mut[id] -= 1;
+        const seq = ctx.seq;
+        if (im) { im.flying = im.flying.filter((s) => s !== seq); }
+        if (http === 202) {
+          if (im && !im.gone) { im.ok = Math.max(im.ok, seq); }
+          follow(st, id, out);                                       // 받아들여짐: 사진 상태를 받아 거기서 판정
+        } else {
+          const entry = im ? im.sent.find((e) => e.seq === seq) : null;
+          if (im) { im.sent = im.sent.filter((e) => e.seq !== seq); }   // 이 요청은 받아들여지지 않았음(D2)
+          // 이 요청으로 덮었던 글은 덮개를 잃습니다(그 칸들을 다시 잃은 것으로 둠)
+          if (im) {
+            eachErr(im, (e) => {
+              // 덮은 요청이 받아들여지지 않음: 덮기 전에 잃은 칸으로 되돌림(판 충돌로 다시 보내면 그 요청이 다시 덮음)
+              if (e.covered && e.coverSeq === seq) { e.covered = false; e.lost = e.coverLost || []; delete e.coverSeq; delete e.coverLost; }
+            });
+          }
+          if (http === 409 && res.state) { adoptConflict(st, res.state, out, ctx.ask); }
+          im = st.images[id];
+          const known = im && !im.gone ? im.snap : null;
+          const acked = known ? (known.sync.seen[st.me] || 0) : 0;
+          const code = res.error ? res.error.code : null;
+          if (http === 409 && res.state && (code === 'stale_request' || (known && acked > seq))) {
+            // 이 화면의 더 새 요청을 서버가 이미 받았거나(그 요청이 다 실어 감) 다른 열기의 사진에 보낸 요청(D5): 할 일이 없습니다
+          } else if (http === 409 && code === 'version_conflict' && ctx.attempt === 0 && res.state && known) {
+            sendAnalysis(st, id, 1, out);                            // 판 번호 충돌: 요청 사슬마다 한 번만 다시 보냅니다
+          } else {
+            // 받아들여지지 않음(또는 연결 끊김): 이 요청만 실었던 칸을 되돌립니다(분석한 사진일 때). 더 새 내 분석 요청이 가는
+            // 중이거나 202 를 받았으면 되돌리지 않습니다(그 요청이 다시 실어 감. F13)
+            // 0.5초 뒤에 보낼 숫자가 기다리는 중이면 그 요청이 지금 ov 를 다 실어 갑니다(더 새 요청으로 칩니다. D3·D7: 거절 답이
+            // 타이머보다 먼저 오든 뒤에 오든 같게)
+            const newer = Boolean(im) && (covers(im, seq) || st.wait === id);
+            if (im && im.snap && im.snap.analyzed && !newer) {
+              const lo = Math.max(im.ok, 0, ...im.flying.filter((s) => s < seq));
+              revert(im, lo, seq, appliedOf(st, im));
+            }
+            if (http === 0) {
+              // 답을 잃은 요청은 서버가 받았을 수 있습니다: 다시 받은 사진 상태로 알 때까지 '더 새 요청'으로 셉니다(covers. D7: 덮은 요청의
+              // 답을 잃었을 때 그 요청이 적용된 것을 보기 전에 덮개를 거두지 않게)
+              if (im && !im.gone) { markUnsure(im); im.maybe.push(seq); }
+              out.push({ c: 'note', what: 'error', source: 'analyze-request', id: id, status: 0, error: res.error || null });
+              dropExportAfter(st, id, false, out);
+            } else if (im && !im.gone) {
+              const r = { seq: seq, status: http, error: res.error || null, analyzed: Boolean(im.snap && im.snap.analyzed),
+                vals: entry ? entry.vals : {} };
+              if (newer) {
+                if (!im.rej || im.rej.seq < seq) { im.rej = r; }       // D3: 더 새 요청의 결과를 보고 정함
+              } else if (im.rjx < seq) {
+                showReject(st, id, im, r, out);
+              }                                                      // 더 새 요청의 거절 글이 이미 떴으면 띄우지 않음(D3)
+            }
+            if (http === 409 && !res.state) { out.push({ c: 'http', kind: 'info', id: id, ctx: {} }); }
+          }
+        }
+        releaseRej(st, id, st.images[id], out);
+        recheckCover(st.images[id], out);
+        settle(st, id, out);
+      } else if (req.kind === 'scale') {
+        st.scaleBusy = false;
+        st.mut[id] -= 1;
+        if (http === 200) {
+          follow(st, id, out);
+        } else {
+          if (http === 409 && res.state) { adoptConflict(st, res.state, out, ctx.ask); }
+          if (!(http === 409 && res.error && res.error.code === 'stale_request')) {   // D5: 다른 열기의 사진에 보낸 축척은 조용히
+            if (http === 0 && im && !im.gone) { markUnsure(im); }
+            out.push({ c: 'note', what: 'error', source: 'scale', id: id, status: http, error: res.error || null });
+            dropExportAfter(st, id, http !== 0, out);               // 축척이 바뀌지 않았으니 이어서 내보내지 않습니다
+          }
+        }
+        settle(st, id, out);
+      } else if (req.kind === 'load') {
+        if (ctx.loadSeq !== st.loadSeq) {
+          // 그사이 다른 사진을 골랐음. [D1] 다시 연 사진의 상태를 아직 한 번도 받지 못했으면 지금 받아 둡니다(빼기 전에 보낸
+          // 분석의 오류가 그 사진을 다시 고를 때까지 미뤄지지 않고, 받는 차례와 상관없이 한 번 알려지게)
+          if (http === 200 && res.state !== 'error' && im && !im.gone && im.snap === null && im.rev > 0) {
+            out.push({ c: 'http', kind: 'info', id: id, ctx: {} });
+          }
+          return;
+        }
+        st.loading = null;
+        if (http !== 200 || res.state === 'error') { st.current = null; st.view = null; return; }   // 읽기 실패(D8): 글은 실행기가 띄움
+        out.push({ c: 'http', kind: 'info', id: id, ctx: { view: st.loadSeq } });
+      } else if (req.kind === 'remove') {
+        if (http !== 200) {
+          out.push({ c: 'note', what: 'error', source: 'remove', id: id, status: http, error: res.error || null });
+          // [D4] 빼기 때문에 그만 기다린 숫자가 아직 보내지지 않았으면 다시 기다립니다(실행기가 0.5초를 새로 잼)
+          if (ctx.hadWait && !st.wait && id === st.current && viewReady(st) && im && !im.gone
+              && Object.keys(im.ov).some((s) => im.ov[s].seq > im.lastSent)) {
+            st.wait = id;
+          }
+          return;
+        }
+        forget(st, id, out);
+      } else if (req.kind === 'undo' || req.kind === 'redo' || req.kind === 'edit') {
+        if (http === 200) {
+          out.push({ c: 'http', kind: 'info', id: id, ctx: {} });
+        } else {
+          if (http === 409 && res.state) { adoptConflict(st, res.state, out, ctx.ask); }
+          out.push({ c: 'note', what: 'error', source: 'edit', id: id, status: http, error: res.error || null });
+        }
+      }
+    },
+  };
+
+  const STATEFUL = { info: true, analyze: true, scale: true, undo: true, redo: true, edit: true };
+
+  /** 사건 하나를 넣고 명령 목록을 돌려받습니다. st 를 그 자리에서 고칩니다 */
+  function step(st, ev) {
+    const out = [];
+    const fn = on[ev.t];
+    if (!fn) { throw new Error('모르는 사건: ' + ev.t); }
+    fn(st, ev, out);
+    for (const cmd of out) {
+      if (cmd.c === 'http') {
+        const im = st.images[cmd.id];
+        st.fly[cmd.id] = (st.fly[cmd.id] || 0) + 1;
+        cmd.ctx.epoch = im ? im.epoch : 0;
+        // 그 사진의 상태를 답에 실어 올 수 있는 요청만 물은 차례를 셉니다(D6. 읽기·빼기·작업 묻기·목록의 답은 받아들이지 않음)
+        if (im && STATEFUL[cmd.kind]) { im.asks = (im.asks || 0) + 1; cmd.ctx.ask = im.asks; }
+        if (cmd.kind === 'info') {
+          cmd.ctx.ug = im ? im.ug : 0;                                       // 물을 때의 '모름' 세대(R13)
+          cmd.ctx.ld = cmd.id === st.current && !st.loading ? st.loadSeq : undefined;   // 읽기가 끝난 뒤에 물었는지(R17)
+        }
+      }
+    }
+    return out;
+  }
+
+  /* 읽기 함수(상태를 바꾸지 않음) */
+  function errorOf(st, id) {
+    const im = st.images[id];
+    return im && !im.gone && im.err ? clone(im.err) : null;
+  }
+  function waitOf(st) { return st.wait; }
+  function revOf(st, id) { const im = st.images[id]; return im && !im.gone ? im.rev : 0; }
+  function loadedOf(st) { return st.loaded; }
+  function listTag(st) { return st.openGen; }
+  function exportAfterOf(st) { return st.exportAfter ? clone(st.exportAfter) : null; }
+
+  const api = { create, step, shown, running, waiting, viewReady, body, version, pendingView, overlayOf, errorOf, unsent,
+    waitOf, revOf, loadedOf, listTag, exportAfterOf, isManual };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; }
+  if (typeof window !== 'undefined') { window.PlantimgSync = api; }
+})();

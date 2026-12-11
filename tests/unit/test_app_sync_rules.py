@@ -1,0 +1,998 @@
+"""설정 맞추기 규칙(plantimg/app/static/sync.js)의 표 시험(PHASE4_PLAN 24장, 순서와 무관한 설정 맞추기 4장 규칙 R1~R17).
+
+sync.js 는 DOM·fetch·타이머를 쓰지 않는 순수 함수 묶음이라 node 로 그대로 불러 사건을 넣고 돌려받은 명령과 읽기 함수의 값을 봅니다.
+사진 상태(사진 정보 + sync)는 진짜 서버의 꼴(session.py 의 _info·_sync_view)로 손으로 적은 것이고, 흐름이 긴 경우는 서버 모형
+(tools/sync_model/server_rules.js)과 걸음 도구(tools/sync_model/probes/drive.js)로 만듭니다.
+
+옛 화면 장치(sentGen·trackAnalysis·settleSuperseded 등)를 떼어 돌리던 시험(tests/unit/test_app_sg_ui.py)의 경우 이름을 그대로 써서
+같은 뜻이 새 규칙에 남았는지 한눈에 보이게 했습니다(sent·unsent·waiting·neverDone·pending·…, sentNewFirst·notAnswered·…,
+none·sent·unsent·changedAfter·cleared).
+node 가 없으면 건너뜁니다. 환경 변수 PLANTIMG_REQUIRE_BROWSER=1 을 주면 건너뛰지 않고 실패합니다.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SYNC_PATH = os.path.join(ROOT, "plantimg", "app", "static", "sync.js")
+DRIVE_PATH = os.path.join(ROOT, "tools", "sync_model", "probes", "drive.js")
+NODE = shutil.which("node")
+REQUIRE_BROWSER = "PLANTIMG_REQUIRE_BROWSER"
+
+
+def _need_node():
+    if NODE is None:
+        if os.environ.get(REQUIRE_BROWSER) == "1":
+            pytest.fail("node 가 없어 sync.js 를 돌릴 수 없습니다. %s=1 이므로 건너뛰지 않습니다." % REQUIRE_BROWSER)
+        pytest.skip("node 가 없습니다.")
+
+
+# 시험마다 앞에 붙는 도움 함수. 사진 상태는 진짜 서버의 꼴(id, status, version, loaded, settings{method, value, resolved},
+# analyzed, sync{rev, opened, pending, applied, seen, fails, done})입니다. 이 화면의 이름은 w1 입니다.
+PRELUDE = r"""
+'use strict';
+const S = require(process.env.SYNC_PATH);
+const ME = 'w1';
+const RECIPE = { default_method: 'otsu', defaults: { k: 'k0', t: 't0', x: 'x0' }, settings: { t: 't5' } };
+const BASE = { method: 'otsu', value: null, resolved: { k: 'k0', t: 't0' } };
+const clone = (x) => JSON.parse(JSON.stringify(x));
+function snap(o) {
+  o = o || {};
+  const analyzed = o.analyzed !== false;
+  return {
+    id: o.id || 'p1', status: o.status || (analyzed ? 'analyzed' : 'ready'), version: o.version || 1, analyzed: analyzed,
+    loaded: o.loaded === undefined ? true : o.loaded, settings: o.settings || clone(BASE),
+    sync: { rev: o.rev || 1, opened: o.opened === undefined ? 1 : o.opened, pending: o.pending || null, applied: o.applied || {},
+      seen: o.seen || {}, fails: o.fails || [], done: o.done || null },
+  };
+}
+function info(o) { return Object.assign({ http: 200 }, snap(o)); }
+function pending(o) {
+  o = o || {};
+  return Object.assign({ job_id: 'j1', kind: 'analysis', settings: clone(BASE), scale: { dpi: 300 }, scale_warnings: [], min_area: null,
+    thin: null, scale_changed: false, warnings: [], acks: {}, since: 1, by: [] }, o);
+}
+function pick(list, c, kind) { return list.filter((x) => x.c === c && (kind === undefined || x.kind === kind || x.what === kind)); }
+function only(list, c, kind) {
+  const l = pick(list, c, kind);
+  if (l.length !== 1) { throw new Error(c + '/' + kind + ' 명령이 ' + l.length + '개: ' + JSON.stringify(list)); }
+  return l[0];
+}
+function reply(st, req, res) { return S.step(st, { t: 'reply', req: req, res: res }); }
+function step(st, ev) { return S.step(st, ev); }
+/** 화면 하나가 사진 p1 을 골라 다 읽고 그 사진 상태(o)를 받은 뒤 */
+function open(o, id) {
+  const st = S.create(ME, RECIPE);
+  const load = only(step(st, { t: 'select', id: id || 'p1' }), 'http', 'load');
+  const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+  const out = reply(st, ask, info(Object.assign({ id: id || 'p1' }, o || {})));
+  return { st: st, out: out };
+}
+/** 바꾸기(설정 한 칸). wait 면 숫자 칸(0.5초 기다림) */
+function change(st, settings, wait) { return step(st, { t: 'change', change: { settings: settings }, wait: Boolean(wait), draft: null }); }
+function kinds(list) { return list.map((x) => x.c + (x.kind ? ':' + x.kind : x.what ? ':' + x.what : '')); }
+function ovOf(st, id) { const o = S.overlayOf(st, id || 'p1'); return o ? o.settings : null; }
+const out = {};
+"""
+
+
+def run_js(tmp_path, body, extra_env=None):
+    """PRELUDE + body 를 node 로 돌려 out 을 JSON 으로 받습니다."""
+    _need_node()
+    script = tmp_path / "case.js"
+    script.write_text(PRELUDE + body + "\nconsole.log(JSON.stringify(out));\n", encoding="utf-8")
+    env = dict(os.environ, SYNC_PATH=SYNC_PATH, DRIVE_PATH=DRIVE_PATH)
+    env.update(extra_env or {})
+    res = subprocess.run([NODE, str(script)], capture_output=True, text=True, encoding="utf-8", env=env, timeout=60)
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_파일이_있고_node_문법이_맞으며_브라우저와_node_둘다_내보낸다(tmp_path):
+    _need_node()
+    res = subprocess.run([NODE, "--check", SYNC_PATH], capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    text = open(SYNC_PATH, encoding="utf-8").read()
+    assert "window.PlantimgSync = api" in text and "module.exports = api" in text
+    # 규칙 파일은 DOM·네트워크·타이머·시계를 쓰지 않습니다(순수 함수. 탐색기가 같은 파일을 그대로 씀)
+    for word in ("document.", "fetch(", "setTimeout(", "setInterval(", "Date.now(", "XMLHttpRequest", "localStorage"):
+        assert word not in text, word
+    got = run_js(tmp_path, "out.api = Object.keys(S).sort();")
+    for name in ("create", "step", "shown", "running", "waiting", "viewReady", "body", "version", "pendingView", "overlayOf",
+                 "errorOf", "unsent", "waitOf", "revOf", "loadedOf", "listTag", "exportAfterOf", "isManual"):
+        assert name in got["api"], name
+
+
+def test_R1_사진_상태는_rev_로만_판정한다(tmp_path):
+    """R1: 옛 rev 의 장은 버림(명령 없음), 같은 rev 의 장은 규칙의 상태를 바꾸지 않고 더 나중에 물은 답만 보임(view. D6),
+    더 새 rev 의 장은 받아들임. 어느 요청의 답으로 왔든(사진 정보, 409 의 state) 같은 판정입니다."""
+    got = run_js(tmp_path, r"""
+const a = open({ rev: 5 });
+out.first = { cmds: kinds(a.out), rev: S.revOf(a.st, 'p1'), ready: S.viewReady(a.st) };
+const st = a.st;
+// 연결이 돌아와 사진 정보를 두 번 물음(물은 차례 1, 2)
+const q1 = only(step(st, { t: 'online' }), 'http', 'info');
+const q2 = only(step(st, { t: 'online' }), 'http', 'info');
+out.older = kinds(reply(st, q1, info({ rev: 4, version: 9 })));                 // 옛 rev: 버림
+out.olderKept = { rev: S.revOf(st, 'p1'), version: S.version(st, 'p1') };
+const same2 = reply(st, q2, info({ rev: 5, status: 'stale' }));                 // 같은 rev, 더 나중에 물음: 보이기만
+out.sameLater = { cmds: kinds(same2), status: only(same2, 'view').snap.status, kept: st.images.p1.snap.status };
+const q3 = only(step(st, { t: 'online' }), 'http', 'info');
+const q4 = only(step(st, { t: 'online' }), 'http', 'info');
+reply(st, q4, info({ rev: 5 }));
+out.sameEarlier = kinds(reply(st, q3, info({ rev: 5 })));                       // 같은 rev, 먼저 물은 답: 보이지 않음(D6)
+const q5 = only(step(st, { t: 'online' }), 'http', 'info');
+const newer = reply(st, q5, info({ rev: 7, version: 2 }));
+out.newer = { cmds: kinds(newer), rev: S.revOf(st, 'p1'), version: S.version(st, 'p1') };
+// 409 의 state 도 같은 판정(옛 rev 면 버림)
+const c = change(st, { k: 'K1' });
+const req = only(c, 'http', 'analyze');
+const r409 = reply(st, req, { http: 409, error: { code: 'version_conflict' }, state: snap({ rev: 6, version: 5 }) });
+out.conflictOld = { views: pick(r409, 'view').length, version: S.version(st, 'p1') };
+""")
+    assert got["first"] == {"cmds": ["loaded", "view"], "rev": 5, "ready": True}     # 읽은 뒤 물은 답의 loaded 를 믿음(R17)
+    assert got["older"] == [] and got["olderKept"] == {"rev": 5, "version": 1}
+    assert got["sameLater"] == {"cmds": ["view"], "status": "stale", "kept": "analyzed"}
+    assert got["sameEarlier"] == []
+    assert got["newer"] == {"cmds": ["view"], "rev": 7, "version": 2}
+    assert got["conflictOld"]["views"] == 0 and got["conflictOld"]["version"] == 2
+
+
+def test_R4_적용된_번호까지만_지우고_분석_전_사진에서도_지운다(tmp_path):
+    """R4: 사진 상태의 sync.applied[나] 이하 번호의 변경만 지웁니다(더 새 변경은 남김). 분석 전 사진에서도 같고, 서버에 적용되기
+    전인 분석 전 사진의 변경([분석]을 누르기 전)은 남깁니다."""
+    got = run_js(tmp_path, r"""
+const a = open({ rev: 1 });
+const st = a.st;
+const r1 = only(change(st, { k: 'K1' }), 'http', 'analyze');       // 번호 2(바꿈 1, 요청 2)
+const r2 = only(change(st, { t: 'T3' }), 'http', 'analyze');       // 번호 4
+out.bodies = [r1.body.seq, r2.body.seq, r1.body.client, r2.body.settings];
+reply(st, r1, { http: 202, job_id: 'j1', version: 1 });
+const ask = pick(reply(st, r2, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info')[0];
+// 서버가 번호 2 까지만 적용함: K1 은 지우고 T3 은 남김
+step(st, { t: 'snap', snap: snap({ rev: 2, applied: { w1: 2 }, settings: { method: 'otsu', value: null, resolved: { k: 'K1', t: 't0' } } }) });
+out.partly = ovOf(st);
+step(st, { t: 'snap', snap: snap({ rev: 3, applied: { w1: 4 }, settings: { method: 'otsu', value: null, resolved: { k: 'K1', t: 'T3' } } }) });
+out.all = ovOf(st);
+// 다른 화면의 번호는 보지 않음
+const b = open({ rev: 1 });
+only(change(b.st, { k: 'K9' }), 'http', 'analyze');
+step(b.st, { t: 'snap', snap: snap({ rev: 2, applied: { w2: 99 } }) });
+out.otherName = ovOf(b.st);
+// 분석 전 사진: [분석] 전의 변경은 보내지 않고 남김(R16), 적용된 뒤에는 지움
+const u = open({ rev: 1, analyzed: false });
+out.unanalyzedChange = kinds(change(u.st, { k: 'K1' }));
+step(u.st, { t: 'snap', snap: snap({ rev: 2, analyzed: false, applied: {} }) });
+out.unanalyzedKept = ovOf(u.st);
+const go = only(step(u.st, { t: 'analyze', draft: null }), 'http', 'analyze');
+out.unanalyzedBody = go.body.settings;
+reply(u.st, go, { http: 202, job_id: 'j1', version: 1 });
+step(u.st, { t: 'snap', snap: snap({ rev: 3, analyzed: false, applied: { w1: go.body.seq }, pending: pending({ job_id: 'j1' }) }) });
+out.unanalyzedApplied = ovOf(u.st);
+""")
+    assert got["bodies"] == [2, 4, "w1", {"k": "K1", "t": "T3"}]      # 본문은 ov 전부(R3)
+    assert got["partly"] == {"t": "T3"}
+    assert got["all"] is None
+    assert got["otherName"] == {"k": "K9"}
+    assert got["unanalyzedChange"] == []
+    assert got["unanalyzedKept"] == {"k": "K1"}
+    assert got["unanalyzedBody"] == {"k": "K1"}
+    assert got["unanalyzedApplied"] is None
+
+
+def test_R5_보이는_설정의_바탕과_바뀌는_중인_축척(tmp_path):
+    """R5: 보이는 설정 = 서버의 설정(기다리는 요청이 있으면 그 요청의 설정) 위에 받지 않은 변경. [기본값 쓰기] 뒤의 바탕은
+    recipe.defaults 위에 recipe.settings. 바뀌는 중인 축척(pendingView)은 기다리는 요청이 축척을 바꿀 때(scale_changed)만."""
+    got = run_js(tmp_path, r"""
+const busy = { method: 'manual', value: 120, resolved: { k: 'K7', t: 't0' } };
+const a = open({ rev: 2, pending: pending({ settings: busy, scale_changed: false }) });
+out.pendingBase = S.shown(a.st, 'p1');
+out.noScaleView = S.pendingView(a.st, 'p1');
+const b = open({ rev: 2, pending: pending({ kind: 'scale', scale: { dpi: 600 }, scale_changed: true, scale_warnings: [{ code: 'w' }] }) });
+out.scaleView = S.pendingView(b.st, 'p1');
+const c = open({ rev: 2 });
+change(c.st, { t: 'T1' }, true);
+out.overlayOnTop = S.shown(c.st, 'p1');
+step(c.st, { t: 'change', change: { reset: true }, draft: null });
+out.reset = S.shown(c.st, 'p1');
+""")
+    assert got["pendingBase"] == {"overlay": None, "method": "manual", "value": 120, "resolved": {"k": "K7", "t": "t0"}}
+    assert got["noScaleView"] is None
+    assert got["scaleView"] == {"scale": {"dpi": 600}, "warnings": [{"code": "w"}], "min_area": None, "thin": None}
+    assert got["overlayOnTop"]["resolved"] == {"k": "k0", "t": "T1"} and got["overlayOnTop"]["overlay"] == {"settings": {"t": "T1"}}
+    assert got["reset"]["method"] == "otsu" and got["reset"]["value"] is None
+    assert got["reset"]["resolved"] == {"k": "k0", "t": "t5", "x": "x0"}
+
+
+def test_R7_같은_작업은_한_번만_묻고_끝나면_사진_상태를_다시_받는다(tmp_path):
+    """R7: 기다리는 요청의 작업은 한 번만 묻습니다(poll). 그 작업이 끝나면(done·error·superseded, 작업 보기 404 도) 사진 상태를
+    다시 받습니다. 다른 작업의 끝은 무시합니다."""
+    got = run_js(tmp_path, r"""
+const a = open({ rev: 2, pending: pending({ job_id: 'j4' }) });
+out.firstPoll = pick(a.out, 'poll').map((x) => x.job);
+const st = a.st;
+const q = only(step(st, { t: 'online' }), 'http', 'info');
+out.samePoll = pick(reply(st, q, info({ rev: 3, pending: pending({ job_id: 'j4' }) })), 'poll').length;
+out.otherJob = kinds(step(st, { t: 'jobEnd', id: 'p1', job: 'j9', view: { status: 'done' } }));
+out.end = kinds(step(st, { t: 'jobEnd', id: 'p1', job: 'j4', view: { status: 'done' } }));
+const b = open({ rev: 2, pending: pending({ job_id: 'j5' }) });
+out.end404 = kinds(step(b.st, { t: 'jobEnd', id: 'p1', job: 'j5', view: { status: 404 } }));
+const c = open({ rev: 2, pending: pending({ job_id: 'j6' }) });
+const q2 = only(step(c.st, { t: 'online' }), 'http', 'info');
+out.newJob = pick(reply(c.st, q2, info({ rev: 3, pending: pending({ job_id: 'j7' }) })), 'poll').map((x) => x.job);
+""")
+    assert got["firstPoll"] == ["j4"]
+    assert got["samePoll"] == 0
+    assert got["otherJob"] == []
+    assert got["end"] == ["http:info"]
+    assert got["end404"] == ["http:info"]
+    assert got["newJob"] == ["j7"]
+
+
+def test_R8_작업_오류는_내_것이거나_보던_것만_알리고_내_변경을_함께_되돌린다(tmp_path):
+    """R8: sync.fails 의 오류는 내 요청이 실렸거나(lost[나] > 0 또는 by 에 나), 이 화면이 그 기다림을 봤거나(prev >= since) 줄곧 보고
+    있던 사진(viewing)일 때만 알립니다. 알릴 때 note 에 작업 번호와 error 를 싣습니다. 버려진 내 변경(lost[나] 이하)은 그때 분석한
+    사진이면 함께 되돌리고, 내 더 새 요청이 다시 실어 가는 중이면(covered) 되돌리지 않습니다. 분석 전 사진은 다음 [분석]에 다시 싣도록
+    남깁니다."""
+    got = run_js(tmp_path, r"""
+const ERR = { code: 'engine_error', message: '분석하지 못했습니다.', advice: '다시 해 주십시오.' };
+const fail = (o) => Object.assign({ job_id: 'j1', rev: 4, error: ERR, lost: {}, by: [], since: 3, analyzed: true }, o);
+function note(list) { const n = pick(list, 'note', 'error'); return n.length ? { job: n[0].job, error: n[0].error, source: n[0].source } : null; }
+// mine: 내 변경(번호 2)이 그 작업과 함께 버려짐 → 알림, 되돌림
+let a = open({ rev: 2 });
+let r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+let c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'] })] }) });
+out.mine = { note: note(c), ov: ovOf(a.st), err: S.errorOf(a.st, 'p1').job };
+// mineBy: 내 축척 요청이 실렸던 작업(잃은 번호 없음) → 알림만
+a = open({ rev: 2 });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ by: ['w1'], since: 9 })] }) });
+out.mineBy = note(c) !== null;
+// covered: 그 변경을 내 더 새 요청이 다시 실어 가는 중 → 알리되 되돌리지 않음
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+only(change(a.st, { t: 'T3' }), 'http', 'analyze');                       // 번호 4, 가는 중
+c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'] })] }) });
+out.covered = { note: note(c) !== null, ov: ovOf(a.st), covered: S.errorOf(a.st, 'p1').covered };
+// notAnalyzed: 그 작업이 분석 전 사진의 것 → 알리되 변경은 남김
+a = open({ rev: 2, analyzed: false });
+change(a.st, { k: 'K1' });
+r = only(step(a.st, { t: 'analyze', draft: null }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 4, analyzed: false, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'], analyzed: false })] }) });
+out.notAnalyzed = { note: note(c) !== null, ov: ovOf(a.st) };
+// watched: 남의 작업이지만 이 화면이 그 기다림을 봤음(prev 3 >= since 3)
+a = open({ rev: 3, pending: pending({ job_id: 'j1', by: ['w2'], since: 3 }) });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 5, fails: [fail({ rev: 5, by: ['w2'], lost: { w2: 7 }, since: 3 })] }) });
+out.watched = note(c) !== null;
+// viewing: 기다림이 든 장은 못 봤지만 사용자가 그 사진을 줄곧 보고 있었음
+a = open({ rev: 2 });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 5, fails: [fail({ rev: 5, by: ['w2'], since: 3 })] }) });
+out.viewing = note(c) !== null;
+// neither: 남의 작업이고, 보지 않던 사진(다른 사진을 보는 중)이고, 그 기다림을 본 적 없음 → 알리지 않음
+a = open({ rev: 2 });
+step(a.st, { t: 'select', id: 'p2' });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 5, fails: [fail({ rev: 5, by: ['w2'], since: 3 })] }) });
+out.neither = { note: note(c), err: S.errorOf(a.st, 'p1') };
+""")
+    assert got["mine"] == {"note": {"job": "j1", "error": {"code": "engine_error", "message": "분석하지 못했습니다.",
+                                                           "advice": "다시 해 주십시오."}, "source": "analyze"},
+                           "ov": None, "err": "j1"}
+    assert got["mineBy"] is True
+    assert got["covered"] == {"note": True, "ov": {"k": "K1", "t": "T3"}, "covered": True}
+    assert got["notAnalyzed"] == {"note": True, "ov": {"k": "K1"}}
+    assert got["watched"] is True
+    assert got["viewing"] is True
+    assert got["neither"] == {"note": None, "err": None}
+
+
+def test_R9_R15_오류_글을_지우는_경우와_지우지_않는_경우(tmp_path):
+    """R9: 남의 작업의 오류 글은 뒤에 끝난 작업이 지웁니다. 내 오류 글은 잃은 변경을 다시 실은 내 요청이 적용됐을 때만 끝남이
+    지웁니다. 끝남 알림(note done)에는 n_rows·notice 가 실리고 같은 작업은 한 번만 알립니다.
+    R15: 사용자가 일으킨 분석([분석]·단추)은 글을 지웁니다. 0.5초 타이머의 보내기는 글이 보이던 때 사용자가 바꾼 칸을 실었을 때만
+    지웁니다(글이 뜬 뒤에 사용자가 아무것도 하지 않았으면 지우지 않음)."""
+    got = run_js(tmp_path, r"""
+const ERR = { code: 'engine_error' };
+const fail = (o) => Object.assign({ job_id: 'j1', rev: 4, error: ERR, lost: {}, by: [], since: 3, analyzed: true }, o);
+const done = (o) => Object.assign({ job_id: 'j2', rev: 6, since: 5, by: [], n_rows: 12, notice: '' }, o);
+const doneNote = (list) => pick(list, 'note', 'done').map((n) => ({ job: n.job, clearError: n.clearError, n_rows: n.n_rows, notice: n.notice }));
+// otherCleared: 남의 작업 오류(본 것) → 뒤의 남의 끝남이 지움
+let a = open({ rev: 3, pending: pending({ by: ['w2'], since: 3 }) });
+step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ by: ['w2'] })] }) });
+let c = step(a.st, { t: 'snap', snap: snap({ rev: 6, fails: [fail({ by: ['w2'] })], done: done({ by: ['w2'], notice: 'changed' }) }) });
+out.otherCleared = { done: doneNote(c), err: S.errorOf(a.st, 'p1') };
+// sameDoneOnce: 같은 끝남이 든 장을 또 받음(더 새 rev) → 알리지 않음
+c = step(a.st, { t: 'snap', snap: snap({ rev: 7, done: done({ by: ['w2'] }) }) });
+out.sameDoneOnce = doneNote(c);
+// mineKept: 내 오류(잃은 변경을 아무도 다시 싣지 않음) → 남의 끝남이 지우지 않음
+a = open({ rev: 2 });
+let r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'] })] }) });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 6, done: done({ by: ['w2'] }) }) });
+out.mineKept = { done: doneNote(c), err: S.errorOf(a.st, 'p1') !== null };
+// mineCovered: 잃은 변경을 내 더 새 요청이 실어 갔고 그 요청이 적용된 뒤의 끝남 → 지움
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+const r2 = only(change(a.st, { t: 'T3' }), 'http', 'analyze');
+step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'] })] }) });
+reply(a.st, r2, { http: 202, job_id: 'j2', version: 1 });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 6, applied: { w1: r2.body.seq }, done: done({ by: ['w1'] }) }) });
+out.mineCovered = { done: doneNote(c), err: S.errorOf(a.st, 'p1') };
+// byUser: 오류 글이 보이는 동안 사용자가 단추를 누름 → 지움
+a = open({ rev: 2 });
+step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ by: ['w1'] })] }) });
+c = change(a.st, { k: 'K5' });
+out.byUser = { clear: pick(c, 'note', 'clear').filter((n) => n.source === 'analyze').map((n) => n.byUser), err: S.errorOf(a.st, 'p1') };
+// timerAfterSeen(R15 의 나): 글이 보이는 동안 숫자를 침 → 0.5초 뒤 보내기가 지움
+a = open({ rev: 2 });
+step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ by: ['w1'] })] }) });
+change(a.st, { t: 'T9' }, true);
+c = step(a.st, { t: 'timer', draft: null });
+out.timerAfterSeen = { clear: pick(c, 'note', 'clear').filter((n) => n.source === 'analyze').length, err: S.errorOf(a.st, 'p1') };
+// timerBeforeSeen: 숫자를 친 뒤에 글이 뜸 → 0.5초 뒤 보내기는 지우지 않음
+a = open({ rev: 2 });
+change(a.st, { t: 'T9' }, true);
+step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ by: ['w1'] })] }) });
+c = step(a.st, { t: 'timer', draft: null });
+out.timerBeforeSeen = { clear: pick(c, 'note', 'clear').filter((n) => n.source === 'analyze').length, err: S.errorOf(a.st, 'p1') !== null,
+  sent: pick(c, 'http', 'analyze').length };
+""")
+    assert got["otherCleared"] == {"done": [{"job": "j2", "clearError": True, "n_rows": 12, "notice": "changed"}], "err": None}
+    assert got["sameDoneOnce"] == []
+    # 보고 있는 사진의 끝남이라 알리기는 하되(viewing) 내 오류 글은 지우지 않음
+    assert got["mineKept"] == {"done": [{"job": "j2", "clearError": False, "n_rows": 12, "notice": ""}], "err": True}
+    assert got["mineCovered"] == {"done": [{"job": "j2", "clearError": True, "n_rows": 12, "notice": ""}], "err": None}
+    assert got["byUser"] == {"clear": [True], "err": None}
+    assert got["timerAfterSeen"] == {"clear": 1, "err": None}
+    assert got["timerBeforeSeen"] == {"clear": 0, "err": True, "sent": 1}
+
+
+def test_R10_분석_요청의_답(tmp_path):
+    """R10: 202 → 사진 상태를 따라 받음. 409 stale_request → 할 일 없음(오류 글·다시 보내기 없음). 판 번호 충돌(409 + state) →
+    요청 사슬마다 한 번만 새 판 번호로 다시 보냄, 둘째 충돌은 거절. 400·둘째 충돌 → 그 요청만 실었던 칸을 되돌리고 거절 글
+    (source analyze-request, 상태 번호, error). 되돌리는 범위의 아래 끝은 202 를 받았거나 아직 가는 더 옛 내 요청의 번호.
+    끊김(http 0) → 글(상태 0)과 '모름'(도는 중으로 셈). 더 새 내 요청이 가는 중이면 거절 글을 그 요청의 결과까지 미룸(D3)."""
+    got = run_js(tmp_path, r"""
+const ERR400 = { code: 'bad_settings', message: '받을 수 없는 값입니다.' };
+const errs = (list) => pick(list, 'note', 'error').map((n) => [n.source, n.status, n.error ? n.error.code : null]);
+// accepted
+let a = open({ rev: 2 });
+let r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+let c = reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+out.accepted = { cmds: kinds(c), mut: only(c, 'http', 'info').ctx.mut, running: S.running(a.st, 'p1') };
+// stale
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+c = reply(a.st, r, { http: 409, error: { code: 'stale_request' }, state: snap({ rev: 3, seen: { w1: 9 } }) });
+out.stale = { errs: errs(c), resend: pick(c, 'http', 'analyze').length };
+// conflictOnce / conflictTwice
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+c = reply(a.st, r, { http: 409, error: { code: 'version_conflict' }, state: snap({ rev: 3, version: 4 }) });
+const again = only(c, 'http', 'analyze');
+out.conflictOnce = { base: again.body.base_version, attempt: again.ctx.attempt, carries: again.body.settings, errs: errs(c) };
+c = reply(a.st, again, { http: 409, error: { code: 'version_conflict' }, state: snap({ rev: 4, version: 5 }) });
+out.conflictTwice = { errs: errs(c), resend: pick(c, 'http', 'analyze').length, ov: ovOf(a.st) };
+// bad400: 그 요청만 실었던 칸(T3)을 되돌리고 거절 글. 앞서 202 를 받은 요청의 칸(K1)은 남김
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+const bad = only(change(a.st, { t: 'X3' }), 'http', 'analyze');
+c = reply(a.st, bad, { http: 400, error: ERR400 });
+out.bad400 = { errs: errs(c), ov: ovOf(a.st), request: S.errorOf(a.st, 'p1').request };
+// revertLow: 더 옛 요청(K1)이 아직 가는 중이면 그 번호가 아래 끝(K1 은 남김)
+a = open({ rev: 2 });
+only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+const bad2 = only(change(a.st, { t: 'X3' }), 'http', 'analyze');
+c = reply(a.st, bad2, { http: 400, error: ERR400 });
+out.revertLow = { ov: ovOf(a.st), errs: errs(c) };
+// newer: 옛 요청의 거절이 더 새 요청(가는 중)보다 먼저 옴 → 미룸. 더 새 요청이 202 → 말없이 버림
+a = open({ rev: 2 });
+const old = only(change(a.st, { t: 'X1' }), 'http', 'analyze');
+const nw = only(change(a.st, { t: 'T2' }), 'http', 'analyze');
+c = reply(a.st, old, { http: 400, error: ERR400 });
+out.newerDeferred = { errs: errs(c), ov: ovOf(a.st) };
+c = reply(a.st, nw, { http: 202, job_id: 'j1', version: 1 });
+out.newerAccepted = { errs: errs(c), err: S.errorOf(a.st, 'p1') };
+// newerRejected: 더 새 요청도 거절 → 그 거절 글 하나만
+a = open({ rev: 2 });
+const o2 = only(change(a.st, { t: 'X1' }), 'http', 'analyze');
+const n2 = only(change(a.st, { k: 'X2' }), 'http', 'analyze');
+const c1 = reply(a.st, o2, { http: 400, error: ERR400 });
+const c2 = reply(a.st, n2, { http: 400, error: ERR400 });
+out.newerRejected = { first: errs(c1), second: errs(c2), ov: ovOf(a.st) };
+// lost: 끊김 → 글(상태 0)과 '모름'
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+c = reply(a.st, r, { http: 0, error: { code: 'network' } });
+out.lost = { errs: errs(c), running: S.running(a.st, 'p1') };
+""")
+    assert got["accepted"] == {"cmds": ["http:info"], "mut": True, "running": True}
+    assert got["stale"] == {"errs": [], "resend": 0}
+    assert got["conflictOnce"] == {"base": 4, "attempt": 1, "carries": {"k": "K1"}, "errs": []}
+    assert got["conflictTwice"] == {"errs": [["analyze-request", 409, "version_conflict"]], "resend": 0, "ov": None}
+    assert got["bad400"] == {"errs": [["analyze-request", 400, "bad_settings"]], "ov": {"k": "K1"}, "request": True}
+    assert got["revertLow"] == {"ov": {"k": "K1"}, "errs": [["analyze-request", 400, "bad_settings"]]}
+    assert got["newerDeferred"] == {"errs": [], "ov": {"t": "T2"}}
+    assert got["newerAccepted"] == {"errs": [], "err": None}
+    assert got["newerRejected"] == {"first": [], "second": [["analyze-request", 400, "bad_settings"]], "ov": None}
+    assert got["lost"] == {"errs": [["analyze-request", 0, "network"]], "running": True}
+
+
+def test_R12_내보내기를_누를_때의_네_갈래와_이어_내보내기(tmp_path):
+    """R12: [내보내기]를 누를 때 (가) 보는 사진의 분석이 도는 중이면 그 사진이 조용해진 뒤 이어서 내보냄(알림 export-after-running),
+    (나) 숫자 칸이 기다리는 중이면 그 숫자를 지금 보내고 이어서 내보냄(export-after-analysis), (다) 분석한 사진에 받지 않은 변경이
+    있으면 내보내지 않고 글(export-unsent, 그 사진들), (라) 아니면 바로 내보냄. 내보내기 명령의 payload 는 누를 때 받은 것
+    그대로입니다(규칙은 들여다보지 않음). ids 를 주면 그 사진만 봅니다. 이어 내보내기를 기다리는 사진의 분석이 오류로 끝나면
+    그만두고 글(export-chain)을 띄웁니다."""
+    got = run_js(tmp_path, r"""
+const PAYLOAD = { images: ['p1', 'p2'], definition: 'feret', nested: { a: [1, 2, { b: null }] } };
+const ex = (st, ids) => step(st, { t: 'export', payload: clone(PAYLOAD), ids: ids || null, draft: null });
+// plain
+let a = open({ rev: 2 });
+let c = ex(a.st);
+out.plain = { cmds: kinds(c).filter((k) => k !== 'note:clear'), payload: only(c, 'export').payload };
+// running → 조용해지면 누를 때의 payload 로 내보냄
+a = open({ rev: 2 });
+let r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+c = ex(a.st);
+out.running = { toast: pick(c, 'note', 'toast').map((n) => n.source), exports: pick(c, 'export').length, after: S.exportAfterOf(a.st).id };
+const ask = only(reply(a.st, r, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info');
+c = reply(a.st, ask, info({ rev: 3, pending: pending({ job_id: 'j1', acks: { w1: r.body.seq }, by: ['w1'] }) }));
+out.stillRunning = pick(c, 'export').length;
+const q = only(step(a.st, { t: 'jobEnd', id: 'p1', job: 'j1', view: { status: 'done' } }), 'http', 'info');
+c = reply(a.st, q, info({ rev: 4, applied: { w1: r.body.seq }, done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'], n_rows: 3, notice: '' } }));
+out.chained = { payload: only(c, 'export').payload, after: S.exportAfterOf(a.st) };
+// waiting → 그 숫자를 지금 보냄
+a = open({ rev: 2 });
+change(a.st, { t: 'T1' }, true);
+c = ex(a.st);
+out.waiting = { toast: pick(c, 'note', 'toast').map((n) => n.source), sent: pick(c, 'http', 'analyze').map((x) => x.body.settings), wait: S.waitOf(a.st) };
+// unsent: [수동 값]만 고른 채(값을 기다림) → 내보내지 않음
+a = open({ rev: 2 });
+step(a.st, { t: 'change', change: { method: 'manual' }, draft: null });
+c = ex(a.st);
+out.unsent = { errs: pick(c, 'note', 'error').map((n) => [n.source, n.ids]), exports: pick(c, 'export').length };
+c = ex(a.st, ['p2']);
+out.idsOther = pick(c, 'export').length;
+// chainError: 이어 내보내기를 기다리던 사진의 내 분석이 오류로 끝남 → 그만두고 글
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+ex(a.st);
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [{ job_id: 'j1', rev: 4, error: { code: 'x' }, lost: { w1: r.body.seq }, by: ['w1'], since: 3, analyzed: true }] }) });
+out.chainError = { errs: pick(c, 'note', 'error').map((n) => n.source), after: S.exportAfterOf(a.st), exports: pick(c, 'export').length };
+""")
+    payload = {"images": ["p1", "p2"], "definition": "feret", "nested": {"a": [1, 2, {"b": None}]}}
+    assert got["plain"] == {"cmds": ["export"], "payload": payload}
+    assert got["running"] == {"toast": ["export-after-running"], "exports": 0, "after": "p1"}
+    assert got["stillRunning"] == 0
+    assert got["chained"] == {"payload": payload, "after": None}
+    assert got["waiting"] == {"toast": ["export-after-analysis"], "sent": [{"t": "T1"}], "wait": None}
+    assert got["unsent"] == {"errs": [["export-unsent", ["p1"]]], "exports": 0}
+    assert got["idsOther"] == 1
+    assert got["chainError"] == {"errs": ["analyze", "export-chain"], "after": None, "exports": 0}
+
+
+def test_R13_연결이_돌아옴과_목록_답과_모름의_세대(tmp_path):
+    """R13: 연결이 돌아오면 보는 사진과 받지 않은 변경·기다리는 작업·모름·이어 내보내기가 있는 사진의 상태만 다시 받습니다.
+    목록 답(5초 물음)은 사진마다의 rev 가 더 새 것이고 그 사진을 신경 쓸 때만 다시 받고, 더 옛 목록 답(rev)은 버리며, 내가 사진을
+    열거나 뺀 뒤의 목록이 아니면(tag) 목록을 다시 묻습니다(relist). 연결 끊김으로 생긴 '모름'은 그 뒤에 물은 사진 정보 답만 풉니다(ug)."""
+    got = run_js(tmp_path, r"""
+let a = open({ rev: 2 });
+const st = a.st;
+const on = pick(step(st, { t: 'online' }), 'http', 'info');
+out.online = on.map((x) => x.id);
+reply(st, on[0], info({ rev: 2 }));                                       // 가는 물음이 있는 사진은 목록 답이 다시 묻지 않음
+const tag = S.listTag(st);
+let c = step(st, { t: 'tick', revs: { p1: 2 }, rev: 10, tag: tag });
+out.tickSame = kinds(c);
+c = step(st, { t: 'tick', revs: { p1: 5 }, rev: 11, tag: tag });
+out.tickNewer = kinds(c);
+c = step(st, { t: 'tick', revs: { p1: 9 }, rev: 8, tag: tag });
+out.tickOlder = kinds(c);
+c = step(st, { t: 'tick', revs: { p1: 9 }, rev: 12, tag: tag - 1 });
+out.tickOtherTag = kinds(c);
+// 모름의 세대
+a = open({ rev: 2 });
+const before = only(step(a.st, { t: 'online' }), 'http', 'info');      // 끊기기 전에 물음
+const r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 0, error: { code: 'network' } });
+reply(a.st, before, info({ rev: 3 }));
+out.oldAnswerKeepsUnsure = S.running(a.st, 'p1');
+const after = only(step(a.st, { t: 'online' }), 'http', 'info');
+reply(a.st, after, info({ rev: 3, seen: { w1: 0 } }));
+out.newAnswerClears = S.running(a.st, 'p1');
+""")
+    assert got["online"] == ["p1"]
+    assert got["tickSame"] == ["list"]
+    assert got["tickNewer"] == ["list", "http:info"]
+    assert got["tickOlder"] == []
+    assert got["tickOtherTag"] == ["relist"]
+    assert got["oldAnswerKeepsUnsure"] is True
+    assert got["newAnswerClears"] is False
+
+
+def test_R14_목록에서_뺀_뒤의_옛_답과_열기_세대(tmp_path):
+    """R14: 목록에서 빼면 그 사진의 세대(epoch)가 오르고 그 앞에 보낸 요청의 답은 버립니다(거절이어도 글을 띄우지 않음). 받아들여진
+    답이면 그 요청이 다시 연 사진을 바꿨을 수 있으므로 사진 상태를 다시 받습니다. 사진을 열거나 뺄 때마다 목록 세대(openGen)가
+    올라 그 앞에 물은 목록 답은 쓰지 않습니다."""
+    got = run_js(tmp_path, r"""
+let a = open({ rev: 2 });
+const st = a.st;
+const g0 = S.listTag(st);
+const r1 = only(change(st, { k: 'K1' }), 'http', 'analyze');
+const r2 = only(change(st, { t: 'X2' }), 'http', 'analyze');
+const rm = only(step(st, { t: 'remove', id: 'p1' }), 'http', 'remove');
+let c = reply(st, rm, { http: 200 });
+out.removed = { cmds: kinds(c), rev: S.revOf(st, 'p1'), tagUp: S.listTag(st) > g0 };
+// 다시 엶
+const load = only(step(st, { t: 'select', id: 'p1' }), 'http', 'load');
+const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+reply(st, ask, info({ rev: 5, opened: 2 }));
+out.reopenedTagUp = S.listTag(st) > g0 + 1;
+c = reply(st, r2, { http: 400, error: { code: 'bad_settings' } });
+out.oldReject = kinds(c);
+c = reply(st, r1, { http: 202, job_id: 'j1', version: 1 });
+out.oldAccepted = pick(c, 'http', 'info').map((x) => x.ctx.sure);
+""")
+    assert got["removed"]["cmds"] == [] and got["removed"]["rev"] == 0 and got["removed"]["tagUp"] is True
+    assert got["reopenedTagUp"] is True
+    assert got["oldReject"] == []
+    assert got["oldAccepted"] == [True]
+
+
+def test_R16_분석_전_사진의_변경은_분석을_누를_때_보낸다(tmp_path):
+    """R16: 분석 전 사진에서 바꾼 것은 기억만 하고 [분석]을 누를 때 보냅니다. 그 사진의 분석이 도는 중이면 바로 보냅니다."""
+    got = run_js(tmp_path, r"""
+let a = open({ rev: 2, analyzed: false });
+out.idle = kinds(change(a.st, { k: 'K1' }));
+out.idleOv = ovOf(a.st);
+out.waitingRow = S.waiting(a.st, 'p1');
+const go = only(step(a.st, { t: 'analyze', draft: null }), 'http', 'analyze');
+out.analyze = go.body.settings;
+a = open({ rev: 2, analyzed: false, pending: pending({ job_id: 'j1' }) });
+out.busy = pick(change(a.st, { k: 'K2' }), 'http', 'analyze').map((x) => x.body.settings);
+""")
+    assert got["idle"] == [] and got["idleOv"] == {"k": "K1"}
+    assert got["waitingRow"] is False          # 분석 전 사진은 표 흐림·[분석] 표시 대상이 아님(R6)
+    assert got["analyze"] == {"k": "K1"}
+    assert got["busy"] == [{"k": "K2"}]
+
+
+def test_R17_사진_고르기와_읽혀_있음(tmp_path):
+    """R17: 보고 있는 사진을 또 고르면 아무 일도 없고, force 면 다시 읽고(깨진 타일), reload 면 파일도 새로 읽고([다시 읽기]),
+    resume 이면 읽기 요청 없이 사진 상태만 받습니다(화면을 처음 열 때). '읽혀 있음'(loaded)은 읽기가 끝난 뒤에 물은 답만 믿고,
+    그 답이 loaded: false 면 규칙이 스스로 다시 읽습니다. 그 전에 물은 답의 loaded 는 믿지 않습니다."""
+    got = run_js(tmp_path, r"""
+let a = open({ rev: 2 });
+const st = a.st;
+out.same = kinds(step(st, { t: 'select', id: 'p1' }));
+const f = step(st, { t: 'select', id: 'p1', force: true });
+out.force = pick(f, 'http', 'load').map((x) => x.body);
+a = open({ rev: 2 });
+out.reload = pick(step(a.st, { t: 'select', id: 'p1', reload: true }), 'http', 'load').map((x) => x.body);
+const r = S.create(ME, RECIPE);
+const rc = step(r, { t: 'select', id: 'p1', resume: true });
+out.resume = kinds(rc);
+out.resumeReady = kinds(reply(r, only(rc, 'http', 'info'), info({ rev: 2 })));
+out.resumeViewReady = S.viewReady(r);
+// 믿는 loaded
+a = open({ rev: 2 });
+const q = only(step(a.st, { t: 'online' }), 'http', 'info');
+const c = reply(a.st, q, info({ rev: 3, loaded: false }));
+out.trusted = { cmds: kinds(c), loaded: S.loadedOf(a.st) };
+// 읽는 중에 물은 답(읽기가 끝나기 전)의 loaded 는 믿지 않음
+const bb = open({ rev: 2 });
+const b = bb.st;
+const ld = only(step(b, { t: 'select', id: 'p1', force: true }), 'http', 'load');
+const early = only(step(b, { t: 'online' }), 'http', 'info');            // 다시 읽는 중에 물음
+const ask = only(reply(b, ld, { http: 200, state: 'done' }), 'http', 'info');
+reply(b, ask, info({ rev: 2 }));
+out.untrusted = kinds(reply(b, early, info({ rev: 3, loaded: false })));
+out.untrustedLoaded = S.loadedOf(b);
+""")
+    assert got["same"] == []
+    assert got["force"] == [None]
+    assert got["reload"] == [{"reload": True}]
+    assert got["resume"] == ["http:info"]
+    assert got["resumeReady"] == ["loaded", "view"] and got["resumeViewReady"] is True
+    assert got["trusted"] == {"cmds": ["loaded", "view", "http:load"], "loaded": False}
+    assert got["untrusted"] == ["view"] and got["untrustedLoaded"] is True
+
+
+def test_D1_D6_메운_순서의_규칙_쪽(tmp_path):
+    """D1: 빼기 때 떠 있던 작업 오류 글은 그 사진을 다시 열어 처음 받는 상태에서 다시 띄웁니다(again). 다시 연 사진을 읽는 사이
+    다른 사진을 골라도 그 사진의 상태를 한 번 받아 둡니다.
+    D2: 거절된 요청의 칸은 '아직 받아들여졌을 수 있는 가장 새 내 값'으로 되돌립니다(바탕 값이 잠깐 보이지 않게).
+    D3: 옛 요청의 거절이 0.5초 기다리는 숫자(곧 보낼 더 새 요청)보다 먼저 오면 그 요청의 결과까지 미룹니다.
+    D4: 숫자를 친 뒤 0.5초 안에 뺐는데 빼기가 거절되면 그 숫자를 다시 기다립니다(실행기가 0.5초를 새로 잼).
+    D5: 분석·축척 본문에 그 사진의 열기 번호(opened)를 싣고, 다른 열기라며 거절된 축척(409 stale_request)은 조용히 넘깁니다.
+    D6: 사진 상태를 실어 올 수 있는 요청마다 물은 차례(ctx.ask)를 매깁니다(같은 rev 의 장은 더 나중에 물은 답만 보임. R1 시험)."""
+    got = run_js(tmp_path, r"""
+const errs = (list) => pick(list, 'note', 'error').map((n) => [n.source, n.status === undefined ? null : n.status, n.job || null, Boolean(n.again)]);
+// D1
+let a = open({ rev: 2 });
+let st = a.st;
+let r = only(change(st, { k: 'K1' }), 'http', 'analyze');
+reply(st, r, { http: 202, job_id: 'j1', version: 1 });
+const F = { job_id: 'j1', rev: 4, error: { code: 'x' }, lost: { w1: r.body.seq }, by: ['w1'], since: 3, analyzed: true };
+step(st, { t: 'snap', snap: snap({ rev: 4, fails: [F] }) });
+let rm = only(step(st, { t: 'remove', id: 'p1' }), 'http', 'remove');
+let c = reply(st, rm, { http: 200 });
+out.d1Removed = pick(c, 'note', 'clear').map((n) => n.gone);
+let load = only(step(st, { t: 'select', id: 'p1' }), 'http', 'load');
+let ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+c = reply(st, ask, info({ rev: 6, opened: 2, fails: [F] }));
+out.d1Again = errs(c);
+// D1 의 둘째: 다시 연 사진을 읽는 사이 다른 사진을 고름 → 읽기 답이 오면 그 사진 상태를 받아 둠
+a = open({ rev: 2 });
+st = a.st;
+rm = only(step(st, { t: 'remove', id: 'p1' }), 'http', 'remove');
+reply(st, rm, { http: 200 });
+load = only(step(st, { t: 'select', id: 'p1' }), 'http', 'load');
+step(st, { t: 'select', id: 'p2' });
+out.d1Background = pick(reply(st, load, { http: 200, state: 'done' }), 'http', 'info').map((x) => x.id);
+// D2
+a = open({ rev: 2 });
+only(change(a.st, { t: 'T1' }), 'http', 'analyze');                       // 가는 중
+const bad = only(change(a.st, { t: 'X2' }), 'http', 'analyze');
+c = reply(a.st, bad, { http: 400, error: { code: 'bad_settings' } });
+out.d2 = { ov: ovOf(a.st), errs: errs(c) };
+// D3
+a = open({ rev: 2 });
+const x = only(change(a.st, { t: 'X1' }), 'http', 'analyze');
+change(a.st, { t: 'T2' }, true);                                         // 같은 칸에 새 값, 0.5초 기다림
+c = reply(a.st, x, { http: 400, error: { code: 'bad_settings' } });
+out.d3Deferred = { errs: errs(c), ov: ovOf(a.st) };
+const nw = only(step(a.st, { t: 'timer', draft: null }), 'http', 'analyze');
+c = reply(a.st, nw, { http: 202, job_id: 'j1', version: 1 });
+out.d3Accepted = { errs: errs(c), err: S.errorOf(a.st, 'p1'), body: nw.body.settings };
+// D4
+a = open({ rev: 2 });
+change(a.st, { t: 'T1' }, true);
+rm = only(step(a.st, { t: 'remove', id: 'p1' }), 'http', 'remove');
+out.d4During = S.waitOf(a.st);
+c = reply(a.st, rm, { http: 409, error: { code: 'busy' } });
+out.d4 = { errs: errs(c), wait: S.waitOf(a.st) };
+// D5
+a = open({ rev: 2, opened: 7 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+const sc = only(step(a.st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
+out.d5 = { analyze: r.body.opened, scale: sc.body.opened };
+c = reply(a.st, sc, { http: 409, error: { code: 'stale_request' }, state: snap({ rev: 9, opened: 8 }) });
+out.d5Stale = errs(c);
+// D6
+a = open({ rev: 2 });
+const asks = [];
+asks.push(only(step(a.st, { t: 'online' }), 'http', 'info').ctx.ask);
+asks.push(only(change(a.st, { k: 'K1' }), 'http', 'analyze').ctx.ask);
+asks.push(only(step(a.st, { t: 'online' }), 'http', 'info').ctx.ask);
+out.d6 = asks;
+""")
+    assert got["d1Removed"] == [True]
+    assert got["d1Again"] == [["analyze", None, "j1", True]]
+    assert got["d1Background"] == ["p1"]
+    assert got["d2"] == {"ov": {"t": "T1"}, "errs": [["analyze-request", 400, None, False]]}
+    assert got["d3Deferred"] == {"errs": [], "ov": {"t": "T2"}}
+    assert got["d3Accepted"] == {"errs": [], "err": None, "body": {"t": "T2"}}
+    assert got["d4During"] is None
+    assert got["d4"] == {"errs": [["remove", 409, None, False]], "wait": "p1"}
+    assert got["d5"] == {"analyze": 7, "scale": 7}
+    assert got["d5Stale"] == []
+    assert got["d6"][1] > got["d6"][0] and got["d6"][2] > got["d6"][1]
+
+
+def test_보낸_번호는_사진마다_따로이고_보내지_않은_변경의_번호와_겹치지_않는다(tmp_path):
+    """옛 시험 test_sent_number_is_kept_per_image_and_never_matches_an_unsent_change 의 경우 이름(none·sent·unsent·changedAfter·cleared)을
+    그대로 씁니다. 새 규칙에서 변경의 번호(seq)는 화면 하나에서 커지기만 하고(R2), 사진마다 마지막으로 보낸 요청 번호(lastSent)를
+    따로 둡니다. 보낸 변경의 번호는 그 사진의 보낸 번호 이하이고, 보내지 않은 변경의 번호는 어느 사진의 보낸 번호보다도 큽니다
+    (그래서 서버가 적용한 번호로 지울 때 보내지 않은 변경은 지워지지 않음. R4). 값은 [변경의 가장 큰 번호, 마지막으로 보낸 번호]."""
+    got = run_js(tmp_path, r"""
+const st = S.create(ME, RECIPE);
+function openIn(id, o) {
+  const load = only(step(st, { t: 'select', id: id }), 'http', 'load');
+  const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+  reply(st, ask, info(Object.assign({ id: id }, o)));
+}
+const pair = (id) => {
+  const im = st.images[id];
+  const ov = im ? im.ov : {};
+  return [Math.max(0, ...Object.keys(ov).map((k) => ov[k].seq)), im ? im.lastSent : 0];
+};
+openIn('p0', { rev: 1 });
+out.none = pair('p0');
+openIn('p1', { rev: 1 });
+change(st, { k: 'K1' });                              // p1: 바꾸고 보냄
+out.sent = pair('p1');
+openIn('p2', { rev: 1, analyzed: false });
+change(st, { k: 'K2' });                              // p2: 바꾸기만 함(분석 전 사진)
+out.unsent = pair('p2');
+openIn('p1', { rev: 1 });
+change(st, { t: 'T3' }, true);                        // p1: 보낸 뒤 또 바꿈(0.5초 기다림)
+out.changedAfter = pair('p1');
+step(st, { t: 'clearSetting', key: 't' });
+step(st, { t: 'clearSetting', key: 'k' });
+out.cleared = pair('p1');
+""")
+    none, sent, unsent, changed, cleared = (got[k] for k in ("none", "sent", "unsent", "changedAfter", "cleared"))
+    assert none == [0, 0]
+    assert 0 < sent[0] <= sent[1]                     # 보낸 변경: 그 사진의 보낸 번호 이하
+    assert unsent[1] == 0 and unsent[0] > sent[1]     # 보내지 않은 변경: 어느 보낸 번호보다 큼
+    assert changed[1] == sent[1] and changed[0] > changed[1]
+    assert cleared == [0, sent[1]]
+
+
+# 서버 모형과 걸음 도구로 만드는 흐름. 화면 w1 과 다른 창 w2 가 같은 사진 A(분석한 사진)를 엽니다.
+DRIVE = r"""
+const D = require(process.env.DRIVE_PATH);
+function look(W, who, id) {
+  const st = W.clients[who];
+  const o = S.overlayOf(st, id);
+  const im = st.images[id];
+  return { ov: o ? Object.assign({}, o.settings, o.method ? { method: o.method } : {}) : null, running: S.running(st, id),
+    poll: im ? im.poll : null, wait: S.waitOf(st), chain: Boolean(S.exportAfterOf(st)),
+    exports: W.notes.filter((n) => n.c === 'export' && n.who === who).length, current: st.current };
+}
+function lastCmds(W, who) { return W.notes.filter((n) => n.who === who); }
+const PAY = { images: ['A'], definition: 'feret' };
+"""
+
+
+def test_밀려난_작업을_따라가던_화면이_사진_상태를_다시_받을_때(tmp_path):
+    """옛 시험 test_superseded_job_with_nothing_left_to_follow_is_settled 의 경우 이름을 그대로 씁니다(FUNC2-01). w1 이 K1 을 보내
+    작업 j1 을 따라가는데 다른 창 w2 의 요청이 j1 을 밀어냅니다(j2). 새 규칙에서는 j1 의 끝(superseded)을 받으면 사진 상태를 다시
+    받고, 거기서 서버가 적용한 번호(applied)로 판정합니다.
+      sent        서버가 이미 받은 변경 → 지움, 도는 표시 없음
+      unsent      아직 보내지 않은 변경([수동 값]만 고름) → 남김(K1 은 지움)
+      waiting     숫자 칸이 0.5초를 기다리는 중 → 그 숫자를 남기고 기다림도 그대로
+      neverDone   한 번도 분석하지 못한 사진에서 고른 설정(보내지 않음) → 남김(다음 [분석]에 실음)
+      pending     서버에 기다리는 작업(j2)이 남음 → 지우지 않고 j2 를 따라감
+      pendingOnly 끝을 받기 전에 사진 정보로 j2 를 알게 됨 → 같음(따라가기와 받기가 한 판정)
+      trackedOnly 그사이 내가 또 보낸 요청이 가는 중 → 적용된 K1 만 지우고 그 요청의 변경은 남김, 도는 중
+      failed      사진 정보를 받지 못함(끊김) → 지우지 않음(전에 받아 둔 장으로 판단하지 않음)
+      chained     이어 내보내기 → 조용해지면 내보냄(누를 때의 payload)
+      chainedBusy 그런데 내 분석 요청이 가는 중 → 아직 내보내지 않음
+      chainedNew  그런데 사진 정보에 새 작업이 들어 있음 → 아직 내보내지 않고 그 작업을 따라감
+      otherImage  끝을 받기 전에 다른 사진(B)을 고름 → A 는 A 대로 정리하고 B 는 건드리지 않음
+      switched    사진 정보를 받는 동안 B 를 고름 → 그 답은 A 에만 씀
+      displaced   j2 를 따라가기 시작한 뒤에 j1 의 끝을 받음 → 아무것도 하지 않음"""
+    got = run_js(tmp_path, DRIVE + r"""
+function base() {
+  const W = D.world();
+  D.open(W, 'w1', 'A');
+  D.open(W, 'w2', 'A');
+  D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+  D.both(W, { who: 'w1', kind: 'analyze' });
+  D.both(W, { who: 'w1', kind: 'info' });                 // w1 이 j1 을 따라감
+  D.user(W, 'w2', { t: 'change', change: { settings: { t: 'T2' } } }, 'T2');
+  D.both(W, { who: 'w2', kind: 'analyze' });              // j2 가 j1 을 밀어냄
+  return W;
+}
+function finish(W) { D.job(W, 'done'); D.job(W, 'done'); D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' }); }
+let W = base(); finish(W); out.sent = look(W, 'w1', 'A');
+W = base(); D.user(W, 'w1', { t: 'change', change: { method: 'manual' } }, '[수동 값]만'); finish(W); out.unsent = look(W, 'w1', 'A');
+W = base(); D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T7' } }, wait: true }, '숫자'); finish(W); out.waiting = look(W, 'w1', 'A');
+// neverDone: 분석 전 사진 B
+W = D.world();
+D.open(W, 'w1', 'B'); D.open(W, 'w2', 'B');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K5' } } }, 'K5');
+D.user(W, 'w2', { t: 'analyze' }, '[분석]');
+D.both(W, { who: 'w2', kind: 'analyze' });
+D.job(W, 'done');
+D.tick(W, 'w1');
+D.both(W, { who: 'w1', kind: 'info' });
+out.neverDone = look(W, 'w1', 'B');
+W = base(); D.job(W, 'done'); D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' }); out.pending = look(W, 'w1', 'A');
+W = base(); D.tick(W, 'w1'); D.both(W, { who: 'w1', kind: 'info' }); out.pendingOnly = look(W, 'w1', 'A');
+W = base(); D.job(W, 'done'); D.job(W, 'done');
+D.user(W, 'w1', { t: 'change', change: { settings: { x: 'X3' } } }, 'x');
+D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' }); out.trackedOnly = look(W, 'w1', 'A');
+W = base(); D.job(W, 'done'); D.job(W, 'done'); D.end(W, 'w1', 'j1'); D.lose(W, { who: 'w1', kind: 'info' }); out.failed = look(W, 'w1', 'A');
+W = base(); D.user(W, 'w1', { t: 'export', payload: PAY }, '[내보내기]'); finish(W);
+out.chained = look(W, 'w1', 'A');
+out.chainedPayload = W.notes.filter((n) => n.c === 'export').length ? true : false;
+W = base(); D.user(W, 'w1', { t: 'export', payload: PAY }, '[내보내기]'); D.job(W, 'done'); D.job(W, 'done');
+D.user(W, 'w1', { t: 'change', change: { settings: { x: 'X3' } } }, 'x');
+D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' }); out.chainedBusy = look(W, 'w1', 'A');
+W = base(); D.user(W, 'w1', { t: 'export', payload: PAY }, '[내보내기]'); D.job(W, 'done'); D.job(W, 'done');
+D.both(W, { who: 'w2', kind: 'info' });
+D.user(W, 'w2', { t: 'change', change: { settings: { k: 'K8' } } }, 'K8'); D.both(W, { who: 'w2', kind: 'analyze' });   // j3
+D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' }); out.chainedNew = look(W, 'w1', 'A');
+W = base(); D.user(W, 'w1', { t: 'select', id: 'B' }, 'B 고름'); D.both(W, { who: 'w1', kind: 'load' }); D.both(W, { who: 'w1', kind: 'info', id: 'B' });
+D.job(W, 'done'); D.job(W, 'done'); D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info', id: 'A' });
+out.otherImage = { A: look(W, 'w1', 'A'), B: look(W, 'w1', 'B') };
+W = base(); D.job(W, 'done'); D.job(W, 'done'); D.end(W, 'w1', 'j1'); D.srv(W, { who: 'w1', kind: 'info', id: 'A' });
+D.user(W, 'w1', { t: 'select', id: 'B' }, 'B 고름'); D.rcv(W, { who: 'w1', kind: 'info', id: 'A' });
+out.switched = { A: look(W, 'w1', 'A'), B: look(W, 'w1', 'B') };
+W = base(); D.tick(W, 'w1'); D.both(W, { who: 'w1', kind: 'info' });     // j2 를 따라가기 시작
+D.job(W, 'done');                                                        // j1: 밀려남
+const before = W.net.length;
+D.end(W, 'w1', 'j1');
+out.displaced = { asked: W.net.filter((m) => m.who === 'w1' && m.phase === 'req').length, poll: look(W, 'w1', 'A').poll };
+""")
+    idle = {"running": False, "poll": None, "wait": None, "chain": False, "exports": 0, "current": "A"}
+    assert got["sent"] == dict(idle, ov=None)
+    assert got["unsent"] == dict(idle, ov={"method": "manual"})
+    assert got["waiting"] == dict(idle, ov={"t": "T7"}, wait="A")
+    assert got["neverDone"] == dict(idle, ov={"k": "K5"}, current="B")
+    assert got["pending"] == dict(idle, ov={"k": "K1"}, running=True, poll="j2")
+    assert got["pendingOnly"] == got["pending"]
+    assert got["trackedOnly"] == dict(idle, ov={"x": "X3"}, running=True)
+    assert got["failed"]["ov"] == {"k": "K1"}
+    assert got["chained"] == dict(idle, ov=None, exports=1) and got["chainedPayload"] is True
+    assert got["chainedBusy"] == dict(idle, ov={"x": "X3"}, running=True, chain=True)
+    assert got["chainedNew"] == dict(idle, ov=None, running=True, poll="j3", chain=True)
+    assert got["otherImage"]["A"] == dict(idle, ov=None, current="B")
+    assert got["otherImage"]["B"]["ov"] is None and got["otherImage"]["B"]["current"] == "B"
+    assert got["switched"]["A"] == dict(idle, ov=None, current="B")
+    assert got["displaced"] == {"asked": 0, "poll": "j2"}
+
+
+def test_끝난_작업은_서버가_적용한_번호로_판정한다(tmp_path):
+    """옛 시험 test_finished_job_clears_what_the_server_had_taken_by_the_time_it_ended 의 경우 이름을 그대로 씁니다(RCK-01).
+    분석 요청(K1)과 축척 요청(s9)이 함께 가는데 서버는 분석 요청을 먼저 받고(j1) 축척 요청이 그것을 밀어냅니다(j2, K1 을 실음).
+    새 규칙에서는 '누가 어느 번호로 따라갔는지'가 없고 끝난 뒤 받은 사진 상태의 applied 로만 판정하므로, 답이 닿는 차례와
+    무관하게 끝이 같습니다.
+      sent          축척 답이 먼저 닿음 → 지움(도는 표시·따라가는 작업 없음)
+      sentNewFirst  분석 답이 먼저 닿음 → sent 와 같음
+      notAnswered   축척 작업이 끝날 때 분석 요청이 아직 서버에 닿지 않음 → 남김(그 요청이 가는 중)
+      changedAfter  서버가 받은 뒤 또 바꿈([수동 값]만, 보내지 않음) → 그것만 남김
+      waiting       번호는 같지만 숫자 칸이 0.5초를 기다리는 중 → 그 숫자를 남김
+      carried       하나만 따라감(그 요청에 실은 변경) → 지움
+      carriedNumberOnly 서버가 앞 요청까지만 적용함 → 앞 요청의 변경만 지움
+      carriedThenChanged 보낸 뒤에 또 바꿔 보냄(아직 적용 전) → 남김
+      neverSent     축척을 바꾸기 앞에 [수동 값]만 고름(보낸 적 없음) → 남김(RC2-01)
+      carriedWaiting 실은 변경은 지우고 기다리는 숫자는 남김
+      noNumber      규칙 밖에서 받은 사진 상태(물은 차례 없음)도 같은 판정 → 지움
+      noOverlay     보낼 설정이 없음 → 그대로 끝남
+      chain         위의 순서를 처음부터 끝까지 이음(RCK-01) → 끝나면 보낼 설정도 따라가는 작업도 없음"""
+    got = run_js(tmp_path, DRIVE + r"""
+function rck(first) {
+  const W = D.world();
+  D.open(W, 'w1', 'A');
+  D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+  D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi');
+  D.srv(W, { who: 'w1', kind: 'analyze' });
+  D.srv(W, { who: 'w1', kind: 'scale' });
+  if (first === 'scale') { D.rcv(W, { who: 'w1', kind: 'scale' }); D.rcv(W, { who: 'w1', kind: 'analyze' }); }
+  else { D.rcv(W, { who: 'w1', kind: 'analyze' }); D.rcv(W, { who: 'w1', kind: 'scale' }); }
+  return W;
+}
+let W = rck('scale'); D.drain(W); out.sent = look(W, 'w1', 'A');
+W = rck('analyze'); D.drain(W); out.sentNewFirst = look(W, 'w1', 'A');
+// notAnswered: 축척 요청만 서버에 닿아 끝남
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi');
+D.both(W, { who: 'w1', kind: 'scale' }); D.both(W, { who: 'w1', kind: 'info' }); D.job(W, 'done'); D.end(W, 'w1', 'j1');
+D.both(W, { who: 'w1', kind: 'info' });
+out.notAnswered = look(W, 'w1', 'A');
+W = rck('scale'); D.user(W, 'w1', { t: 'change', change: { method: 'manual' } }, '[수동 값]만'); D.drain(W); out.changedAfter = look(W, 'w1', 'A');
+W = rck('scale'); D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T4' } }, wait: true }, '숫자');
+// drain 과 같되 0.5초 타이머는 일으키지 않음
+for (let guard = 0; guard < 100; guard += 1) {
+  const m = W.net.find((x) => x.phase === 'req' || x.phase === 'ans');
+  if (m) { if (m.phase === 'req') { D.srv(W, { who: m.who, kind: m.kind, id: m.id }); } else { D.rcv(W, { who: m.who, kind: m.kind, id: m.id }); } continue; }
+  if (W.S.queue.length) { D.job(W, 'done'); continue; }
+  const p = W.net.find((x) => x.phase === 'poll' && W.S.jobs[x.job].status !== 'queued');
+  if (p) { D.end(W, p.who, p.job); continue; }
+  break;
+}
+out.waiting = look(W, 'w1', 'A');
+W = D.world(); D.open(W, 'w1', 'A'); D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1'); D.drain(W);
+out.carried = look(W, 'w1', 'A');
+// carriedNumberOnly: 앞 요청(K1)의 작업만 끝나고 뒤 요청(T3)은 아직 서버에 닿지 않음
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T3' } } }, 'T3');
+D.both(W, { who: 'w1', kind: 'analyze', seq: 2 }); D.both(W, { who: 'w1', kind: 'info' }); D.job(W, 'done'); D.end(W, 'w1', 'j1');
+D.both(W, { who: 'w1', kind: 'info' });
+out.carriedNumberOnly = look(W, 'w1', 'A');
+// carriedThenChanged: K1 이 적용된 뒤 또 바꿔 보냄(아직 서버에 닿지 않음)
+W = D.world(); D.open(W, 'w1', 'A'); D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.both(W, { who: 'w1', kind: 'analyze' }); D.both(W, { who: 'w1', kind: 'info' }); D.job(W, 'done');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K5' } } }, 'K5');
+D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' });
+out.carriedThenChanged = look(W, 'w1', 'A');
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { method: 'manual' } }, '[수동 값]만'); D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi'); D.drain(W);
+out.neverSent = look(W, 'w1', 'A');
+W = D.world(); D.open(W, 'w1', 'A'); D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.both(W, { who: 'w1', kind: 'analyze' }); D.both(W, { who: 'w1', kind: 'info' }); D.job(W, 'done');
+D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T6' } }, wait: true }, '숫자');
+D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' });
+out.carriedWaiting = look(W, 'w1', 'A');
+// noNumber: 규칙 밖에서 받은 장(snap 사건)
+W = D.world(); D.open(W, 'w1', 'A'); D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.both(W, { who: 'w1', kind: 'analyze' }); D.job(W, 'done');
+S.step(W.clients.w1, { t: 'snap', snap: require(process.env.RULES_PATH).toWire(D.Server.info(W.S, 'A')) });
+out.noNumber = S.overlayOf(W.clients.w1, 'A');
+W = D.world(); D.open(W, 'w1', 'A'); D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi'); D.drain(W);
+out.noOverlay = look(W, 'w1', 'A');
+// chain(RCK-01 의 순서): 축척 답 먼저, 분석 답, j1 밀려남, j1 의 끝, 사진 정보, j2 끝남, j2 의 끝
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi');
+D.srv(W, { who: 'w1', kind: 'analyze' }); D.srv(W, { who: 'w1', kind: 'scale' });
+D.rcv(W, { who: 'w1', kind: 'scale' }); D.rcv(W, { who: 'w1', kind: 'analyze' });
+D.job(W, 'done');
+D.drain(W);
+out.chain = look(W, 'w1', 'A');
+""", extra_env={"RULES_PATH": os.path.join(ROOT, "tools", "sync_model", "rules.js")})
+    idle = {"ov": None, "running": False, "poll": None, "wait": None, "chain": False, "exports": 0, "current": "A"}
+    assert got["sent"] == idle
+    assert got["sentNewFirst"] == got["sent"]
+    assert got["notAnswered"] == dict(idle, ov={"k": "K1"}, running=True)
+    assert got["changedAfter"] == dict(idle, ov={"method": "manual"})
+    assert got["waiting"] == dict(idle, ov={"t": "T4"}, wait="A")
+    assert got["carried"] == idle
+    assert got["carriedNumberOnly"] == dict(idle, ov={"t": "T3"}, running=True)
+    assert got["carriedThenChanged"] == dict(idle, ov={"k": "K5"}, running=True)
+    assert got["neverSent"] == dict(idle, ov={"method": "manual"})
+    assert got["carriedWaiting"] == dict(idle, ov={"t": "T6"}, wait="A")
+    assert got["noNumber"] is None
+    assert got["noOverlay"] == idle
+    assert got["chain"] == idle
+
+
+def test_D7_D8_합류_검사가_찾은_순서의_규칙_쪽(tmp_path):
+    """모든 순서 탐색기의 합류 검사(D7)와 새 사건(D8)이 찾아 메운 규칙을 한 걸음씩 봅니다.
+      conflictView     409 판 번호 충돌의 state 가 더 새 rev 면 받아들이고 보입니다(view. R1·R10)
+      chainCovered     이어 내보내기를 누르기 전에 보낸 내 더 새 요청이 오류로 버려진 변경을 다시 실어 가는 중이면 그 요청의
+                       결과를 기다립니다(오류가 누르기 전에 닿든 뒤에 닿든 같게)
+      revertApplied    거절된 요청의 칸을 되돌린 값이 서버가 이미 적용한 번호의 것이면 보낼 설정으로 두지 않습니다
+      releaseReverts   0.5초 기다림 때문에 미뤄 둔 거절은, 기다리던 숫자를 보내지 않고 그만둘 때 그 칸을 되돌리며 띄웁니다
+      brokenLoad       사진 읽기 실패 답(state 'error')을 받으면 그 사진을 보는 사진으로 두지 않습니다(D8)"""
+    got = run_js(tmp_path, r"""
+const errs = (list) => pick(list, 'note', 'error').map((n) => [n.source, n.status === undefined ? null : n.status]);
+// conflictView
+let a = open({ rev: 2 });
+let r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+let c = reply(a.st, r, { http: 409, error: { code: 'version_conflict' }, state: snap({ rev: 3, version: 4 }) });
+out.conflictView = { views: pick(c, 'view').length, rev: S.revOf(a.st, 'p1') };
+// chainCovered
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+const r2 = only(change(a.st, { t: 'T3' }), 'http', 'analyze');
+step(a.st, { t: 'export', payload: { images: ['p1'] }, ids: null, draft: null });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [{ job_id: 'j1', rev: 4, error: { code: 'x' }, lost: { w1: r.body.seq }, by: ['w1'], since: 3, analyzed: true }] }) });
+out.chainCovered = { errs: errs(c), chain: Boolean(S.exportAfterOf(a.st)) };
+// revertApplied
+a = open({ rev: 2 });
+change(a.st, { t: 'T1' }, true);
+only(step(a.st, { t: 'timer', draft: null }), 'http', 'analyze');          // 번호 2: t=T1
+only(change(a.st, { k: 'K2' }), 'http', 'analyze');                        // 번호 4: t=T1 k=K2
+step(a.st, { t: 'snap', snap: snap({ rev: 3, applied: { w1: 2 }, settings: { method: 'otsu', value: null, resolved: { k: 'k0', t: 'T1' } } }) });
+const bad = only(change(a.st, { t: 'X3' }), 'http', 'analyze');            // 번호 6
+c = reply(a.st, bad, { http: 400, error: { code: 'bad_settings' } });
+out.revertApplied = { ov: ovOf(a.st), errs: errs(c) };
+// releaseReverts
+a = open({ rev: 2 });
+only(change(a.st, { t: 'X1' }), 'http', 'analyze');                        // 번호 2
+const k2 = only(change(a.st, { k: 'K2' }), 'http', 'analyze');             // 번호 4: t=X1 k=K2
+change(a.st, { t: 'T3' }, true);
+c = reply(a.st, k2, { http: 400, error: { code: 'bad_settings' } });
+out.deferred = { errs: errs(c), ov: ovOf(a.st) };
+c = step(a.st, { t: 'change', change: { method: 'manual' }, draft: null });  // [수동 값]만: 기다리던 숫자를 보내지 않음
+out.releaseReverts = { errs: errs(c), ov: S.overlayOf(a.st, 'p1') };
+// brokenLoad
+a = open({ rev: 2 });
+const ld = only(step(a.st, { t: 'select', id: 'p2' }), 'http', 'load');
+c = reply(a.st, ld, { http: 200, state: 'error', error: { code: 'unreadable' } });
+out.brokenLoad = { cmds: kinds(c), current: a.st.current, ready: S.viewReady(a.st) };
+""")
+    assert got["conflictView"] == {"views": 1, "rev": 3}
+    assert got["chainCovered"] == {"errs": [["analyze", None]], "chain": True}
+    assert got["revertApplied"] == {"ov": {"k": "K2"}, "errs": [["analyze-request", 400]]}
+    assert got["deferred"] == {"errs": [], "ov": {"t": "T3", "k": "K2"}}
+    assert got["releaseReverts"] == {"errs": [["analyze-request", 400]], "ov": {"settings": {"t": "T3"}, "method": "manual"}}
+    assert got["brokenLoad"] == {"cmds": [], "current": None, "ready": False}
