@@ -814,7 +814,8 @@ def test_V2_02_사진에_딸린_오류는_번호를_적어_두고_그_사진을_
     지우면 뺀 파일의 읽기 오류와 도구 막대의 '오류 N'이 남습니다. 사진에 딸린 오류는 그 사진 번호(imageId)를 적어 두고,
     빼면 그 번호의 오류를 모두 지웁니다. 이름이 아니라 번호로 가르므로 다른 폴더의 같은 이름 사진의 오류는 남습니다."""
     assert "imageId: (extra && extra.imageId) || null," in function_body(js, "setError")
-    select = function_body(js, "selectImage")
+    # 사진 읽기는 명령 http load 의 실행기(loadImage)가 합니다(순서와 무관한 구조. id 는 cmd.id 를 받은 지역 변수)
+    select = function_body(js, "loadImage")
     assert "reportError('load', e, {imageId: id});" in select and "setError('load', job.error, {imageId: id});" in select
     # 사진 정보 물음은 명령 http info 의 실행기(fetchInfo)가 보냅니다(순서와 무관한 구조. id 는 cmd.id 를 받은 지역 변수)
     assert "reportError('load', e, {imageId: id});" in function_body(js, "fetchInfo")

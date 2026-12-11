@@ -193,7 +193,6 @@
     sync: null,
     listAnswer: null,       // 규칙에 마지막으로 넣은 목록 답(GET /api/state). 명령 list 가 이것을 그립니다
     listDrawn: null,        // 목록을 마지막으로 그린 답의 목록 전체 rev
-    focusScaleId: null,     // 다 읽으면 축척 칩으로 초점을 옮길 사진 번호(키보드로 연 사진, 검증 U-05)
     doneSay: null,          // 분석이 끝났다고 읽어 줄 것 {id, n, notice}. 사진 정보와 결과를 받은 뒤 읽어 줍니다
     requesting: 0,          // 답을 기다리는 분석 요청 수(busy 'analyze-request' 는 이것이 0 이 될 때 풂)
   };
@@ -1151,7 +1150,11 @@
       return false;
     }
     if (info.analyzed) {
-      await loadResult(0);
+      // 같은 사진의 같은 판 결과가 이미 보이면 다시 받지 않습니다(결과가 바뀌면 판 번호가 오릅니다. 물체 빼기의 답처럼
+      // 화면이 이미 맞춰 둔 것을 표째로 다시 그리지 않게)
+      if (!state.result || state.result.image_id !== info.id || state.result.version !== info.version) {
+        await loadResult(0);
+      }
     } else {
       dropResult();
     }
@@ -1422,17 +1425,24 @@
       return;
     }
     clearError('remove');
-    if (id === state.currentId) {
-      cancelDebounce('settings');      // 기다리던 숫자 변경으로 다시 분석이 시작되어 빼기와 엇갈리지 않게 합니다
-    }
+    // 기다리던 숫자 변경은 그만 기다립니다(다시 분석이 시작되어 빼기와 엇갈리지 않게). 빼기가 거절되면 규칙이 다시
+    // 기다립니다(D4). 이어서 내보내려던 사진이면 규칙이 그만둡니다
+    const sent = runSync({t: 'remove', id: id}).find((cmd) => cmd.c === 'http' && cmd.kind === 'remove');
+    const chained = (PlantimgSync.exportAfterOf(state.sync) || {}).id === id;
     busyBegin('remove');
     let answer = null;
+    let res = null;
     try {
       answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/remove');
+      res = Object.assign({}, answer, {http: 200});
     } catch (e) {
+      res = replyOf(e);
       reportError('remove', e);
     } finally {
       busyEnd('remove');
+    }
+    if (sent) {
+      runSync({t: 'reply', req: sent, res: res});
     }
     if (!answer) {
       return;
@@ -1446,7 +1456,9 @@
     // 사진이 아니어서(currentId 가 비어 있음) 아래의 wasCurrent 갈래로는 지워지지 않습니다(검증 V2-02).
     state.errors = state.errors.filter((item) => item.imageId !== id
       && (item.source !== 'export' || item.names.indexOf(brief.name) < 0));
-    dropExportAfter(id, false);
+    if (chained) {
+      dropExportAfter(id, false);      // '…끝나면 이어서 내보냅니다.'라던 잠깐 알림만 거둡니다
+    }
     if (state.tilesFailed === id) {
       state.tilesFailed = null;
     }
@@ -1674,17 +1686,31 @@
     viewerCall('setSelection', []);
   }
 
-  /** 목록에서 사진을 골랐을 때: 읽기 작업을 돌리고 끝나면 정보와 결과를 받습니다. */
+  /** 목록에서 사진을 고름: 규칙에 알립니다(R17). 읽기를 시작할 때의 화면 일은 명령 http load 의 실행기(loadImage)가 합니다.
+      options.reload: [다시 읽기](파일도 새로 읽음, 검증 U-02). options.broken: 타일을 받지 못한 사진(다른 창이 다른 사진을
+      골라 서버가 이 사진을 내려놓았을 때)이라 지금 보는 사진이어도 새로 읽음(P-04). 기다리던 숫자 변경은 규칙이 사진을 바꾸기
+      전에 보냅니다. 돌려주는 값: 규칙이 낸 명령들(읽기와 그 뒤의 사진 정보 물음까지 끝난 뒤). */
   async function selectImage(id, options) {
-    const reload = Boolean(options && options.reload);
-    // 타일을 받지 못한 사진(다른 창이 다른 사진을 골라 서버가 이 사진을 내려놓았을 때)은 다시 누르면 새로 읽습니다(P-04).
-    const broken = state.tilesFailed === id;
-    if (!reload && !broken && id === state.currentId && state.info && state.info.loaded && !state.loadingId) {
-      return;
+    const o = options || {};
+    const cmds = runSync({t: 'select', id: id, draft: manualDraftValue(), reload: Boolean(o.reload),
+                          force: Boolean(o.broken) || state.tilesFailed === id});
+    await settled(cmds);
+    const loaded = cmds.some((cmd) => cmd.c === 'http' && cmd.kind === 'load');
+    if (loaded && o.focusScale && id === state.currentId && !$('scale-chip').hidden) {
+      const active = document.activeElement;
+      if (!active || active === document.body || active.classList.contains('path-input')) {
+        $('scale-chip').focus();
+      }
     }
+    return cmds;
+  }
+
+  /** 실행기 http load: 사진을 읽기 시작합니다(사용자가 골랐든 규칙이 스스로 다시 읽든 같은 길). 보이던 사진 정보를 비우고
+      읽기 작업을 끝까지 따라간 뒤 그 답을 규칙에 넣습니다. 다 읽으면 규칙이 사진 정보를 묻습니다. */
+  async function loadImage(cmd) {
+    const id = cmd.id;
     state.tilesFailed = null;
     clearError('tiles', true);
-    flushDebounce('settings');     // 기다리던 숫자 변경이 있으면 사진을 바꾸기 전에 보냅니다
     const seq = ++state.seq.load;
     leaveRuler();
     state.loadingId = id;
@@ -1700,48 +1726,52 @@
     setFileCursor(id);
     renderAll();
     let job = null;
+    let res = null;
     try {
       // reload: 지금 보는 사진이어도 파일을 다시 읽습니다(연 뒤에 바뀐 사진의 [다시 읽기], 검증 U-02).
-      const answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/load',
-        reload ? {reload: true} : undefined);
+      const answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/load', cmd.body || undefined);
       job = await followJob(answer.job_id, 'load');
+      // 읽기 작업의 끝은 오류가 아니면 다 읽은 것으로 봅니다(지금 동작)
+      res = {http: 200, state: job.status === 'error' ? 'error' : 'done', notice: (job.result && job.result.notice) || '',
+             error: job.error || null};
     } catch (e) {
-      if (seq !== state.seq.load) {
-        return;
+      res = replyOf(e);
+      if (seq === state.seq.load) {
+        reportError('load', e, {imageId: id});
       }
+    }
+    const mine = seq === state.seq.load;     // 그 사이에 다른 사진을 고르지 않았음
+    if (mine) {
       state.loadingId = null;
-      state.currentId = null;
-      reportError('load', e, {imageId: id});
-      renderAll();
+      if (res.http !== 200 || res.state !== 'done') {
+        state.currentId = null;
+      }
+      if (res.http === 200 && res.state === 'error') {
+        setError('load', job.error, {imageId: id});
+      }
+    }
+    const cmds = runSync({t: 'reply', req: cmd, res: res});
+    if (!mine) {
+      await settled(cmds);
       return;
     }
-    if (seq !== state.seq.load) {
-      return;              // 그 사이에 다른 사진을 골랐습니다
-    }
-    state.loadingId = null;
-    if (job.status === 'error') {
-      state.currentId = null;
-      setError('load', job.error, {imageId: id});
-      await refreshList();
+    if (res.http !== 200 || res.state !== 'done') {
+      if (res.http === 200) {
+        await refreshList();
+      }
       renderAll();
+      await settled(cmds);
       return;
     }
-    const notice = job.result && job.result.notice;
-    if (notice) {
-      toast(notice);
-      setNote('load', {imageId: id, message: notice});
+    if (res.notice) {
+      toast(res.notice);
+      setNote('load', {imageId: id, message: res.notice});
       dropRereadAction(id);    // 다른 길(경로 다시 붙여넣기 등)로 새로 읽었어도 그 사진의 [다시 읽기]는 지웁니다(검증 R1-06)
     } else {
       clearNote('load', true);
     }
-    await refreshCurrent();
+    await settled(cmds);
     await refreshList();
-    if (options && options.focusScale && !$('scale-chip').hidden) {
-      const active = document.activeElement;
-      if (!active || active === document.body || active.classList.contains('path-input')) {
-        $('scale-chip').focus();
-      }
-    }
   }
 
   /** 서버의 사진 정보를 화면 상태로 받아들입니다. 판 번호가 낮은(오래된) 답은 버립니다. */
@@ -3582,20 +3612,30 @@
     if (!id || !state.info || isBusy('edit') || exportLocked()) {
       return null;
     }
+    // 판 번호는 규칙이 채웁니다. 분석이 도는 중이거나 사진을 다 읽지 않았으면 규칙이 보내지 않습니다
+    const kind = path === '/undo' ? 'undo' : (path === '/redo' ? 'redo' : 'edit');
+    const sent = runSync(kind === 'edit' ? {t: 'edit', body: body || {}} : {t: kind})
+      .find((cmd) => cmd.c === 'http' && cmd.kind === kind);
+    if (!sent) {
+      return null;
+    }
     busyBegin('edit');
     updateActions();
     let answer = null;
+    let res = null;
     try {
-      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + path,
-        Object.assign({base_version: state.version}, body || {}));
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + path, sent.body);
+      res = Object.assign({}, answer, {http: 200});
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'version_conflict') {
-        await adoptConflict(e);
-      }
+      res = replyOf(e);        // 판 번호가 어긋났으면(409) 답에 든 사진 상태를 규칙이 받습니다
       reportError('edit', e, {imageId: id});
-      return null;
     } finally {
       busyEnd('edit');
+    }
+    const cmds = runSync({t: 'reply', req: sent, res: res});
+    if (!answer) {
+      await settled(cmds);
+      return null;
     }
     clearError('edit');
     if (id !== state.currentId) {
@@ -3608,7 +3648,7 @@
       // 분석이나 축척이 바뀌었습니다: 사진 정보와 결과를 다시 받습니다.
       // 앞 분석의 알림('뺀 물체가 풀렸습니다. Ctrl+Z로 …')은 되돌린 뒤에는 맞지 않으므로 지웁니다.
       clearNote('analysis', true);
-      await refreshCurrent();
+      await settled(cmds);
       await refreshList();
       return answer;
     }
@@ -3911,7 +3951,7 @@
       const name = brief ? brief.name : '';
       reportError('tiles', e, {imageId: id,
                                actions: [{label: TEXT.reread, name: name, aria: (name ? name + ' ' : '') + TEXT.reread,
-                                          run: () => selectImage(id)}]});
+                                          run: () => selectImage(id, {broken: true})}]});
       return;
     }
     // 이제는 받을 수 있습니다(잠깐의 장애였습니다). 표시를 지우고 사진을 다시 그립니다.
@@ -4378,7 +4418,7 @@
       // 새로 고침: 보던 사진과 결과를 서버 상태에서 되살립니다.
       state.currentId = st.current;
       setFileCursor(st.current);
-      await refreshCurrent();
+      await settled(runSync({t: 'select', id: st.current, resume: true}));
       renderAll();
     }
   }
