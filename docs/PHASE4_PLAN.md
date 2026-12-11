@@ -1059,7 +1059,7 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 - D1: 빼기 때 떠 있던 작업 오류 글을 `carry` 로 들고 있다가 다시 받아들일 때 `again` 으로 한 번 다시 띄웁니다. 다시 연 사진을 읽는 사이 다른 사진을 고르면 그 사진의 상태를 받아 둡니다(읽기 답의 `loadSeq` 가 다를 때).
 - D2: 가는 중이거나 202 를 받은 내 분석 요청마다 실은 칸을 `sent` 에 두고, 거절된 요청의 칸은 `revert` 가 '그 칸을 실은, 아직 받아들여졌을 수 있는 가장 새 내 값'(`aliveBefore`)으로 돌립니다. 그 값이 이미 적용된 번호의 것이면 ov 에서 뺍니다.
 - D3: 더 새 내 요청이 가는 중이면 거절을 `rej` 로 미루고(`releaseRej`), 0.5초 기다림도 '더 새 요청'으로 셉니다. 더 새 요청이 202 를 받으면 거절 글 없이 끝납니다.
-- D4: 빼기 때 그만 기다린 숫자를 기억해 두고(`ctx.hadWait`), 빼기가 409 로 거절되면 다시 기다렸다가 보냅니다.
+- D4: 빼기 때 그만 기다린 숫자를 기억해 두고(`ctx.hadWait`), 빼기가 409 로 거절되면 다시 기다렸다가 보냅니다. 빼기 답이 오기 전에 다른 사진으로 옮겼으면 옮길 때 기다리던 숫자를 먼저 보내는 것(R16)과 같게 그 숫자를 지금 보냅니다(`pushAnalysis`. 단계 8 의 깊은 묶음이 찾은 순서, 24.6).
 - D5: 분석·축척 본문에 그 사진의 열기 번호 `opened` 를 싣습니다(서버가 다른 열기의 요청을 409 `stale_request` 로 거절).
 - D6: 그 사진의 상태를 답에 실어 오는 요청마다 물은 차례(`ctx.ask`)를 매기고, 같은 rev 의 장은 지금 보이는 장보다 나중에 물은 것만 `view` 로 내보냅니다(`im.vask`).
 - D7: '줄곧 보고 있음'(`viewing`: 그 사진을 고른 뒤 받아들인 장이 있고 지금도 보고 있음)을 `watched` 에 더했습니다. 덮였던 오류를 되돌릴 때(`recheckCover`)와 미뤄 둔 거절을 [수동 값]이 풀 때 그 글을 다시 띄웁니다. [내보내기]를 누르기 전에 보낸 더 새 요청이 버려진 칸을 다시 실어 가는 중이면 이어 내보내기를 그 요청의 결과까지 기다립니다.
@@ -1147,20 +1147,22 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 - 화면 하나 21개(`QUICK`: k1-toggle-scale, k2t-toggle-other-tick, k3-toggle-scale-error, k5-toggle-toggle, k6-number-scale, k7-pick-scale, k8-toggle-number, c1-toggle-number-error, c1b-toggle2-error, c2-clear, c3-undo-error, c5-export-error, c7a-number-other-error-tick, c10-bad-value-error, s1-any2-error, s7-lost-connection, f2-unanalyzed-other-undo, f2b-other-undo-error, e1-edit-undo-redo, v1-undo-other, l3-list-late-reopen)와 화면 둘 4개(`QUICK2`: m3-noHint-ok, x9-lost-twice, y6-clear-error, y7-undo-then-change). 어김 0, 끝까지 돎, 상태 수 ≥ 하한.
 - 한도: 시나리오 하나 20초(c10-bad-value-error 만 40초), 묶음 90초. 하한은 단계 4 에서 처음 잰 상태 수의 90 % 입니다. 처음 잰 수: k1 1,014 · k2t 2,808 · k3 2,210 · k5 456 · k6 1,101 · k7 41 · k8 938 · c1 1,906 · c1b 925 · c2 6,025 · c3 37,965 · c5 9,392 · c7a 11,642 · c10 78,011 · s1 14,547 · s7 23,444 · f2 4,217 · f2b 23,822 · e1 16,476 · v1 663 · l3 9,350 / m3 48,856 · x9 35,990 · y6 17,921 · y7 48,856.
 - 단계 4 에서 혼자 차례로 돌린 시간: 화면 하나 21개 합 65.4초(c10 혼자 19.5~21.9초), 화면 둘 4개 합 35.2초. 시험은 시나리오마다 새 node 를 셋까지 함께 띄워 30.8초였습니다. c10 은 설계 모형(31,256 상태 6.8초)보다 상태가 많습니다(끝 상태 471 대 256. 진짜 서버 꼴의 사건이 늘어서). 상태 하나에 약 250 µs 이고 크게 줄일 길이 없어 c10 만 40초로 두었습니다.
+- 단계 8 에서 혼자 차례로(`node suite.js quick`·`quick2`, 3.13 과 같은 PC): 화면 하나 21개 38.8초(c10 13.6초), 화면 둘 4개 22.4초, 모두 끝까지·어김 0, 상태 수는 단계 4 와 하나도 다르지 않았습니다. 전체 시험 안의 빠른 묶음 시험은 24.63초(3.13)·33.87초(3.11)·24.79초(3.12)였습니다(c0c2889. 한도 90초. 0520178 때는 21.08·26.11·24.68초).
 - 어김이 나와야 하는 한도: 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 k2-toggle-other·x7-two-windows-notick 은 I3o 가 나와야 합니다.
 
 변종(늘 돎. 규칙 파일의 글자 한 군데를 바꾼 사본으로 돌려 탐색기가 잡는지 봄. 바꿀 글자가 규칙 파일에 꼭 한 번 있어야 하고, 없으면 변종을 만들지 않고 시험이 실패합니다)
-- 계획 18.3 의 17개(noRev, noAckDrop, dropAllOnDone, noMut, noStale(서버 모형), dropOnHeld, doneClearsAll, noCover, timerClears, rejectDropsAll, analyzedGate, unsureAny, noView, rejectNoCover, noListGuard, noRejectErr, noReload)와 D1~D8 을 되돌린 13개(D1-noReopenInfo, D2-dropOnReject, D3-rejectNow, D4-noRewait, D5-noOpened, D6-anyAsk, D7-noViewing, D7-chainDrop, D7-noAgain, D7-relNoRevert, D7-revertApplied, D8-poll404, D8-broken)가 모두 잡힙니다. D 변종은 시나리오와 이름 붙은 순서 두 쪽에서 잡혀야 합니다. 변종 하나 20초, 묶음 120초. 20초 한도로 멈추지 않고 돌려 잰 '걸린 검사'(`mutants.js` 의 `expect`)가 계획 18.3 의 표와 다른 것: noRev·noMut·rejectDropsAll·analyzedGate·noListGuard 는 CF 가 더 걸림, timerClears 는 I2 대신 I5k, rejectNoCover 는 ACC 가 더 걸림, noRejectErr 는 I5c 대신 I2.
+- 계획 18.3 의 17개(noRev, noAckDrop, dropAllOnDone, noMut, noStale(서버 모형), dropOnHeld, doneClearsAll, noCover, timerClears, rejectDropsAll, analyzedGate, unsureAny, noView, rejectNoCover, noListGuard, noRejectErr, noReload)와 D1~D8 을 되돌린 14개(D1-noReopenInfo, D2-dropOnReject, D3-rejectNow, D4-noRewait, D4-noAwaySend, D5-noOpened, D6-anyAsk, D7-noViewing, D7-chainDrop, D7-noAgain, D7-relNoRevert, D7-revertApplied, D8-poll404, D8-broken)가 모두 잡힙니다. D 변종은 시나리오와 이름 붙은 순서 두 쪽에서 잡혀야 합니다. 변종 하나 20초, 묶음 120초. 20초 한도로 멈추지 않고 돌려 잰 '걸린 검사'(`mutants.js` 의 `expect`)가 계획 18.3 의 표와 다른 것: noRev·noMut·rejectDropsAll·analyzedGate·noListGuard 는 CF 가 더 걸림, timerClears 는 I2 대신 I5k, rejectNoCover 는 ACC 가 더 걸림, noRejectErr 는 I5c 대신 I2.
 - 화면 둘 변종 다섯(m1-noRelevance I5x, m2-dropOnHeld ACC2, m3-noHint-ok 어김 0 이어야 함, m4-doneClearsAll, m5-noReload I3L)은 깊은 묶음에서 돕니다. m4 는 화면 둘 탐색기에 'I5k' 검사가 없어 잡히지 않는 것이 알려진 변종이라 알리기만 하고, 같은 글자 바꿈은 화면 하나 변종 doneClearsAll 이 늘 잡습니다.
 
 이름 붙은 순서와 걸음 도구(늘 돎. `tools/sync_model/replay.js`)
 - 옛 순서 15개(V-FUNC-01, RC-01, RC2-01, FUNC2-01 가·나, RCK-01, 01b85bf 검증의 다섯, 코드로만 읽은 순서 1·2, 새로 찾은 순서): 새 규칙에서 그 걸음과 그 뒤의 모든 순서에 어김 0, 옛 규칙 모형에서는 표대로 어김.
-- 메운 순서 13개(`D_ORDERS`: D1~D8): 새 규칙에서 어김 0.
+- 메운 순서 14개(`D_ORDERS`: D1~D8): 새 규칙에서 어김 0.
 - 걸음 도구 넷(`probes/a1_undo_before_seen.js`·`z4_unsure_cleared_by_old_info.js`·`c8_reject_error_not_cleared.js`·`w4_remove_reopen_error.js`): 새 규칙과 설계 1판 규칙에서 표대로.
 
 깊은 묶음(`PLANTIMG_SYNC_DEEP=1`)
-- 화면 하나 `DEEP` 49개(빠른 묶음과 어김이 나와야 하는 한도를 뺀 나머지 전부. D 시나리오 포함, 시나리오 하나 240초)와 화면 둘 `DEEP2` 27개(x·y·z, 110초), 화면 둘 변종 m1~m5. 상태 150만, node 둘. 한도에서 멈춘 것은 경고로 알리고 실패로 치지 않습니다.
+- 화면 하나 `DEEP` 50개(빠른 묶음과 어김이 나와야 하는 한도를 뺀 나머지 전부. D 시나리오 포함, 시나리오 하나 240초)와 화면 둘 `DEEP2` 27개(x·y·z, 110초), 화면 둘 변종 m1~m5. 상태 150만, node 둘. 한도에서 멈춘 것은 경고로 알리고 실패로 치지 않습니다.
 - 단계 4 에서 돌린 결과(df15aa8, 그 뒤 화면 둘만 고친 검사로 다시): 화면 하나 49개 어김 0(끝까지 35개, 240초 한도 14개: s8-away·s9-other-window-error·s8c-away-error·w1~w7·f3-lose-late-export·f5-reread-error·f13-bad-toggle-number2·l2-list-late-remove. 한도까지 71만~138만 상태), 화면 둘 27개 어김 0(끝까지 x1 하나, 한도 26개, 42만~84만 상태), m1 I5x 30 · m2 ACC2 3,043 · m3 0 · m4 0(알려진 것) · m5 I3L 100. 이 때 화면 둘 15개에서 헛어김(I5x)이 나와 탐색기를 D7 에 맞췄습니다(8af58f0).
+- 단계 8 에서 돌린 결과(3.13, `PLANTIMG_SYNC_DEEP=1`, node 둘). 1차(636a72b)는 화면 하나 `w4-remove-wide` 가 240초 한도 가까이(상태 1,492,874)에서 I4w 6곳을 찾아 실패했습니다(1 failed 8 passed, 4328.63초. 단계 4 의 한도 안에서는 닿지 못한 깊이). 걸음은 '모양 단추 → 세기 칸에 숫자(0.5초 기다림) → 목록에서 빼기 → 사진 B 고름 → 분석 202 → 빼기 409'였습니다. D4 가 지금 보는 사진일 때만 숫자를 다시 기다려서, 빼기 답 전에 다른 사진으로 옮기면 친 숫자가 보내지지 않은 채 남았습니다(빼기 답이 옮기기 앞에 오면 옮길 때 먼저 보내므로 차례에 따라 끝이 달랐음). 고친 뒤(0520178. 24.2 의 D4, 시나리오 `d4b-toggle-number-remove-switch`, 변종 `D4-noAwaySend`, 이름 붙은 순서 하나) 2차: 9 passed, 4246.19초. 화면 하나 50개 어김 0(끝까지 39개, 240초 한도 11개: s8-away·s8c-away-error·w1~w7·f13-bad-toggle-number2·l2-list-late-remove. 한도까지 102만~150만 상태. 끝까지 돈 가장 큰 것은 f3-lose-late-export 1,130,701 상태 221초이고, s9-other-window-error 는 236.5초로 한도에 가까웠습니다), 화면 둘 27개 어김 0(끝까지 x1 하나 61,294 상태, 한도 26개 43만~93만 상태), m1 I5x 34 · m2 ACC2 3,527 · m3 0(끝까지 46,097 상태) · m4 0(알려진 것) · m5 I3L 100. 기록: 작업 폴더의 `logs/step8_deep_313.*`(1차)·`logs/step8_deep2_313.*`(2차).
 
 배선 시험(늘 돎. `tools/sync_model/wiring.js`, 30초 한도)
 - app.js 에서 글 그대로 떼는 함수: `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`, `syncExec`, `syncNote`, `clearErrorOf`, `settled`, `replyOf`, `requestReply`, `syncError`, `syncState`, `fetchInfo`, `sendAnalysis`, `sendScale`, `followAnalysis`, `showView`, `sayDone`, `loadImage`, `selectImage`, `rereadImage`, `removeImage`, `editRequest`, `listTicket`, `onListAnswer`, `refreshList`, `pollList`, `connectionBack`, `adoptInfo`, `pendingScaleOf`, `rereadActions`, `setError`, `clearError`, `reportError`, `debounce`, `cancelDebounce`, `numberWaiting`, `dropExportAfter`, `unsentImages`, `imageBrief`, `isBusy`, `analysisRunning`, `renderWaiting`, `unsentKey`. 그리는 함수는 가짜로 불린 차례만 적습니다. **app.js 의 이 함수 이름을 바꾸면 `wiring.js` 의 `REAL` 과 시험을 함께 고쳐야 합니다.**
@@ -1169,7 +1171,14 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 흐름 시험(실제 서버·브라우저, 화면 시험)
 - 원칙: 답을 지어내지 않고 요청이 서버에 닿는 때와 진짜 답이 화면에 닿는 때만 바꿉니다(Playwright `page.route`). 보려는 순서가 만들어지지 않으면 세 번까지 다시 만들고 그래도 안 되면 실패합니다(말없이 통과하지 않음). 걸음 설명은 `tests/integration/README.md` '순서 흐름 시험'.
 - 단계 6 에서 세 번 잇달아(3.13): `test_app_sync_e2e.py` 14 passed 62.55·62.14·61.49초, `test_app_sync_e2e_orders.py` 16 passed 69.40·70.27·69.19초, 다시 만든 걸음 0. 고치기 전 판(01b85bf)에 같은 도구·시험을 넣으면 orders 10~11 실패(O5 는 다섯 번에 세 번), plan 7 실패였습니다.
+- 단계 8 의 전체 시험 안에서 잰 흐름 준비 시간(c0c2889, 3.13 / 3.11 / 3.12): `test_app_sync_e2e.py` 59.73 / 63.01 / 60.28초, `test_app_sync_e2e_orders.py` 70.76 / 71.86 / 70.16초, SG 흐름 34.93 / 36.59 / 35.99초, 기존 흐름 108.41 / 112.25 / 112.79초. 0520178 때는 plan 57.66 / 58.32 / 60.41초, orders 63.93 / 67.83 / 66.35초, SG 32.81 / 34.00 / 35.39초, 기존 102.71 / 102.55 / 108.44초였습니다.
 - SG 흐름 시험(`test_app_sg_e2e.py`)은 걸음 셋(`scale_pick_other_window`·`sent_other_window_done`·`scale_answer_first`)에서 사진 정보에 작업 번호를 끼워 넣거나 '같은 작업을 둘이 따라감'을 기다리던 것을 빼고 끝 상태 단언으로 바꿨습니다(기대값 그대로). 단계 6 에서 49 passed 38.68~39.54초(같은 때 01b85bf 39.15~39.35초. 90초 상한 그대로).
+
+전체 확인(단계 8, 0520178·c0c2889 + 이 장의 수를 적은 문서)
+- 전체 시험(`PLANTIMG_REQUIRE_BROWSER=1 python -m pytest -q`, 한 번에 한 판씩, c0c2889): 3.13 `3235 passed, 1 skipped, 3 xfailed in 623.30s`, 3.11 `3235 passed, 1 skipped, 3 xfailed in 680.55s`, 3.12 `3235 passed, 1 skipped, 3 xfailed in 625.96s`. 아래 경쟁을 고치기 전(0520178)에는 세 판 모두 `3234 passed, 1 skipped, 3 xfailed`(542.07 / 585.99 / 612.10초)였습니다. skipped 1 은 세 판 모두 깊은 묶음(`PLANTIMG_SYNC_DEEP=1` 일 때만 돎)이고 따로 돌렸습니다(위). 01b85bf 의 `3153 passed, 3 xfailed` 에서 시험이 83개 늘었습니다(새 시험 87개, `test_app_sg_ui.py` 에서 옛 장치를 떼어 돌리던 다섯을 규칙 시험으로 옮기고 하나를 더함).
+- `python -m pytest tests/golden -q` 는 그 폴더가 없어 끝 코드 4(`file or directory not found`)입니다. 대신 `tests/acceptance`·`tests/crosscheck` 를 따로 돌려 `138 passed, 3 xfailed`(3.13).
+- 문서를 읽는 단위 시험 19파일을 3.13 으로 돌린 한 판에서 `test_app_finish_fixes.py` 의 U09 가 분석 작업 `error` 로 한 번 깨졌습니다(같은 시험을 다시 돌린 69번은 모두 통과). `Session._submit_analysis` 가 `submit` 이 돌려준 작업 번호를 적기 전에 일꾼이 작업을 집으면, 작업이 그 번호를 잠금 밖에서 읽어 `internal`(`KeyError: 'id'`)로 끝나고 `pending` 이 그 번호를 쥔 채 남았습니다(사진이 `busy` 로 남고, 다음 분석 요청이 밀어낼 때까지 풀리지 않음). 01b85bf 에도 있던 길입니다. 틈을 넓힌 걸음 도구로 같은 꼴을 확인한 뒤, 작업 번호를 잠금을 쥔 뒤에 읽게 고쳤습니다(c0c2889). `test_app_sync_api.py` 의 `test_작업_번호를_적기_전에_일꾼이_분석을_집어도_분석은_끝나고_pending_이_남지_않는다` 가 이 차례를 늘 만들어 봅니다(고치기 전 코드에서는 같은 꼴로 실패).
+- 화면 캡처 도구(`node tools/phase4_screens.js`, 한 번): 끝 코드 0, 120장, 어긋난 캡처 0(checks.json 의 `summary.withProblems` 0), 채운 틸블루 버튼 하나 120/120, 토큰 밖 색 0곳, 서버 밖으로 나간 요청 0번, 156초.
 
 검사나 변종을 고칠 때
 - 탐색기 검사의 면제를 고치면 변종 전부를 다시 돌려 모두 잡히는지 봅니다(설계 때 ACC 면제를 넓게 고쳤더니 변종 rejectDropsAll 이 가려진 일이 있었습니다). 상태 수가 하한 아래로 줄면 검사·사건이 헐거워진 것인지 먼저 찾습니다.
@@ -1200,7 +1209,7 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 | D1 | 14장 13: 뺀 사진을 다시 연 뒤 빼기 전에 보낸 분석의 오류 글이 그 사진을 다시 고를 때에야 뜸 | 빼기 때 떠 있던 오류 글을 들고 있다가 다시 받아들일 때 한 번 다시 띄움, 다시 연 사진을 읽는 사이 다른 사진을 골라도 그 사진의 상태를 받아 둠 | 시나리오 d1-remove-reopen-switch-error(I5r), 변종 D1-noReopenInfo, 걸음 도구 w4, 흐름 `remove_reopen_error_switch` |
 | D2 | 14장 14: 거절 뒤 그 칸이 잠깐 바탕 값으로 보임 | 요청마다 실은 칸을 들고 있다가 '아직 받아들여졌을 수 있는 가장 새 내 값'으로 되돌림. 탐색기의 ACC 면제를 뺌 | f13-bad-toggle-number2(ACC), 변종 D2-dropOnReject, 이름 붙은 순서 D2 |
 | D3 | 14장 4: 옛 요청의 400 이 더 새 요청의 받아들임 뒤에 오면 오류 글·이어 내보내기 그만둠 | 더 새 요청(0.5초 기다림 포함)이 가는 중이면 거절을 미뤘다가 그 결과로 정함 | d3-bad-number-export(CF), 변종 D3-rejectNow, 흐름 `bad_value_reject_before_timer`·`_after_timer` |
-| D4 | 14장 7: 숫자를 치고 0.5초 안에 뺐는데 빼기가 409 면 친 값이 남음 | 빼기가 거절되면 그 숫자를 다시 0.5초 기다렸다 보냄 | d4-toggle-number-remove(I4w), 변종 D4-noRewait, 배선 D4, 흐름 `number_then_remove_busy` |
+| D4 | 14장 7: 숫자를 치고 0.5초 안에 뺐는데 빼기가 409 면 친 값이 남음 | 빼기가 거절되면 그 숫자를 다시 0.5초 기다렸다 보냄. 빼기 답이 오기 전에 다른 사진으로 옮겼으면 그 숫자를 지금 보냄(단계 8 에서 보탬) | d4-toggle-number-remove(I4w), d4b-toggle-number-remove-switch(I4w), 변종 D4-noRewait·D4-noAwaySend, 배선 D4, 흐름 `number_then_remove_busy` |
 | D5 | 14장 2: 빼기 전에 떠난 분석 요청이 다시 연 사진에 적용됨 | 본문에 열기 번호 `opened`, 서버가 다른 열기의 요청을 409 `stale_request`(보태기만) | 서버 시험 D5 셋, c9-remove-reopen-error(I7), 변종 D5-noOpened, 배선 D5, 흐름 `post_before_remove_reaches_reopened` |
 | D6 | 14장 15: 같은 rev 의 늦게 온 옛 장 때문에 `current`·`levels` 가 잠깐 옛 값 | 같은 rev 의 장은 더 나중에 물은 답만 보임 | f5c-steal(I3d), 변종 D6-anyAsk, 배선 D6 |
 | D7 | 합류 검사(답이 닿는 차례만 다른 길들의 조용한 끝 상태가 같은가) | 검사 CF 를 탐색기에 보탬. 찾은 것을 고침: 줄곧 보고 있던 사진의 남의 작업 오류, 누르기 전에 보낸 더 새 요청이 있을 때의 이어 내보내기, 덮였던 오류를 되돌릴 때 글을 다시 띄움, 미뤄 둔 거절을 [수동 값]이 풀 때 되돌림, 되돌린 값이 이미 적용된 번호면 보낼 설정으로 두지 않음 | 변종 D7-noViewing·D7-chainDrop·D7-noAgain·D7-relNoRevert·D7-revertApplied, 시나리오 d7·d7a·d7b, 이름 붙은 순서 D7 다섯 |
@@ -1222,7 +1231,7 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 8. 다른 창에서 축척을 바꾸는 중이면 가만히 있던 창의 축척 패널에도 '바뀌는 중'이 보입니다. 늦게 온 옛 사진 정보 때문에 끝난 축척 바꾸기가 다시 '바뀌는 중'으로 보이는 일은 없어졌습니다.
 9. 서버가 거절해 뜬 분석 오류 글은 [분석]을 다시 누르거나, 그 칸을 다시 실은 더 새 요청이 적용되면 지워집니다. 같은 칸을 고친 더 새 요청이 받아들여지면 옛 요청의 거절 글은 그 답이 먼저 오든 나중에 오든 뜨지 않습니다(D3).
 10. 다른 창이 다른 사진을 읽어 서버가 이 사진을 메모리에서 내렸으면 이 창이 스스로 다시 읽습니다(예전 `refreshCurrent` 와 같음). [다시 읽기] 단추, 끝남 알림의 글·물체 수, 도는 동안의 메모리 주의, 고른 사진만 막는 내보내기는 예전 그대로입니다.
-11. 숫자를 치고 0.5초 안에 그 사진을 뺐는데 빼기가 거절되면(분석이 도는 중), 친 값을 다시 0.5초 기다렸다 보냅니다(D4. 예전에는 보내지 않은 채 남음).
+11. 숫자를 치고 0.5초 안에 그 사진을 뺐는데 빼기가 거절되면(분석이 도는 중), 친 값을 다시 0.5초 기다렸다 보냅니다(D4. 예전에는 보내지 않은 채 남음). 빼기 답이 오기 전에 다른 사진으로 옮겼으면 그 값을 곧바로 보냅니다(사진을 옮길 때 기다리던 숫자를 먼저 보내는 것과 같음. 규칙과 서버 모형으로 확인. 실제 브라우저로는 보지 않음).
 12. 빼기 전에 떠난 분석·축척 요청이 다시 연 사진에 닿으면 서버가 409 `stale_request` 로 거절해 그 설정으로 분석하지 않습니다(D5. 예전에는 그 설정으로 분석함). 글은 뜨지 않습니다.
 13. 빼기 전에 보낸 분석의 오류 글은 다시 연 사진을 읽는 사이 다른 사진을 보고 있어도 한 번 뜹니다(D1. 예전에는 그 사진을 다시 고를 때 뜸). 그 사진을 다시 고르면 사진을 고를 때 오류 글을 지우는 예전 동작대로 지워지고 다시 뜨지 않습니다.
 14. 곁효과 둘(구현 단계 5 에서 확인): '보내지 않은 설정이 있어 내보내지 않았습니다' 글은 받지 않은 변경이 남은 사진이 하나도 없을 때만 지웁니다(축척 작업이 도는 동안에도 남음. 예전 동작을 지키려고 맞춘 것이고 배선 경우 F9라가 봄). 사진 목록은 5초 물음이나 다시 받기 뒤에 목록 전체 `rev` 가 지난번 그린 것과 다를 때만 다시 그립니다(보이는 내용은 같음).
@@ -1236,7 +1245,7 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 4. 한 사진에 서로 다른 화면 이름 17개가 분석 요청을 보내면 가장 오래 쓰지 않은 이름의 기록이 빠져, 그 창이 같은 값을 한 번 더 보낼 수 있습니다(잃는 것은 없음).
 5. 아무도 보기 전에 끝난 오류(창을 새로 고친 사이 작업이 오류로 끝남)는 새 창에 글이 뜨지 않습니다. 서버의 `fails` 에는 남습니다.
 6. 숨은 탭은 5초 물음을 쉬고 다시 보일 때 따라갑니다.
-7. 탐색기가 끝까지 돌지 못한 시나리오(24.6 의 깊은 묶음: 화면 하나 14개, 화면 둘 26개가 시간 한도에서 멈춤). 그 한도 안에서는 어김 0 이지만 모든 순서를 본 것은 아닙니다. 화면 둘 변종 m4(끝남이 오류 글을 늘 지움)는 화면 둘 탐색기로 잡히지 않습니다(같은 글자 바꿈은 화면 하나 변종이 잡음).
+7. 탐색기가 끝까지 돌지 못한 시나리오(24.6 의 깊은 묶음: 단계 8 에서 화면 하나 11개, 화면 둘 26개가 시간 한도에서 멈춤). 그 한도 안에서는 어김 0 이지만 모든 순서를 본 것은 아닙니다. 단계 8 의 1차에서 `w4-remove-wide` 가 한도 가까이에서야 어김을 찾은 것처럼(24.6), 한도 밖에 어김이 남아 있을 수 있습니다. 화면 둘 변종 m4(끝남이 오류 글을 늘 지움)는 화면 둘 탐색기로 잡히지 않습니다(같은 글자 바꿈은 화면 하나 변종이 잡음).
 8. 모형에 없는 사건: 서버가 다시 뜸(지금처럼 화면을 새로 엶), 숨은 탭, 도는 동안의 메모리 주의(보이는 값일 뿐 판정에 들지 않음).
 9. 실제 브라우저의 시간: 흐름 시험은 큰 합성 사진의 분석 시간에 기대는 걸음이 있어 느린 PC 에서는 '보려는 순서가 만들어지지 않음'으로 실패할 수 있습니다(말없이 통과하지 않음). 빠른 묶음의 시간 여유도 PC 에 따라 다릅니다(c10 혼자 약 20초, 한도 40초).
 10. 사진을 옮기면 화면의 분석 오류 글은 예전처럼 지워지고 규칙의 오류 기록은 남아, 그 사진의 다음 분석 때 지우라는 명령이 한 번 더 나옵니다(그 자리의 글이 그 사진 것일 때만 지우므로 해가 없음).
@@ -1250,6 +1259,7 @@ R2-01~R2-03과 확인을 부탁드렸던 D-03·D-10·U-09는 위 표의 끝 줄�
 - 깊은 묶음에서 한도에 걸린 시나리오의 나머지 순서(24.9 의 7).
 - 24.9 의 13 이 01b85bf 에서도 같았는지(옛 규칙 모형의 걸음 도구가 그 사건을 받지 않음).
 - 24.8 의 3(축척 작업 오류 뒤에도 [수동 값]이 남음)을 실제 브라우저로 보는 것.
+- 24.8 의 11 가운데 단계 8 에서 보탠 갈래(빼기 답 전에 다른 사진으로 옮김)를 실제 브라우저로 보는 것. 규칙 시험·탐색기·이름 붙은 순서로만 봤습니다(그 사진을 보지 않는 동안 보내는 분석 요청은 서버가 그 사진 파일을 다시 읽어 분석합니다. 다른 창이 다른 사진을 볼 때와 같은 서버 길).
 - 서버가 다시 뜬 뒤, 숨은 탭에서 돌아온 뒤의 순서.
 
 ### 24.11 되돌리는 법

@@ -15,7 +15,7 @@
 | `scenarios.js` | 화면 하나 시나리오(사용자 동작의 몫·서버 쪽 사건의 몫)와 묶음 이름: `QUICK`(21)·`QUICK2`(4)·`DEEP`·`DEEP2`·`MUST_VIOLATE`·`MUST_VIOLATE2` |
 | `suite.js` | 묶음을 돌려 시나리오마다 JSON 한 줄을 냄(시험이 읽음) |
 | `mutants.js` | 변종: 규칙 파일의 글자 한 군데를 바꾼 사본으로 돌려 탐색기가 잡는지 봄 |
-| `replay.js` | 이름 붙은 순서: 알려진 나쁜 순서 15개(`ORDERS`)와 이번에 메운 순서 13개(`D_ORDERS`)를 걸음대로 밟음 |
+| `replay.js` | 이름 붙은 순서: 알려진 나쁜 순서 15개(`ORDERS`)와 이번에 메운 순서 14개(`D_ORDERS`)를 걸음대로 밟음 |
 | `old_rules.js` | 01b85bf 와 그 앞 판의 app.js 규칙을 옮긴 모형(깃발 `OLD`·`PRE_RCK`·`PRE_FUNC2`·`PRE_RC2`·`PRE_RC1`·`PRE_VFUNC`). 탐색기가 알려진 순서를 잡는지 보는 데만 씀 |
 | `old_rules_v1.js` | 설계 1판의 규칙. 걸음 도구의 비교에만 씀 |
 | `probes/` | 걸음 도구. `drive.js`(손으로 한 걸음씩 밟는 틀) + `a1`(F2)·`z4`(F3)·`c8`(F9가)·`w4`(F13나·D1). `PROBE_RULES=new|v1|old` |
@@ -62,7 +62,7 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
 |---|---|---|
 | 빠른 묶음(늘) | `QUICK` 21개 + `QUICK2` 4개: 어김 0, 끝까지 돎, 상태 수 ≥ 하한(처음 잰 수의 90 %) | 시나리오 20초(c10 만 40초), 묶음 90초. node 를 셋까지 함께 띄움(`PLANTIMG_SYNC_JOBS`) |
 | 어김이 나와야 하는 한도(늘) | k2-toggle-other·x7-two-windows-notick → I3o | - |
-| 변종(늘) | PLAN 18.3 의 17개, D1~D8 을 되돌린 13개(시나리오와 이름 붙은 순서 모두에서) | 변종 하나 20초, 묶음마다 120초 |
+| 변종(늘) | PLAN 18.3 의 17개, D1~D8 을 되돌린 14개(시나리오와 이름 붙은 순서 모두에서) | 변종 하나 20초, 묶음마다 120초 |
 | 이름 붙은 순서·걸음 도구(늘) | 새 규칙 어김 0, 옛 규칙은 PLAN 16장 표대로 | - |
 | 깊은 묶음(`PLANTIMG_SYNC_DEEP=1`) | `DEEP`(화면 하나 나머지 전부)·`DEEP2`(화면 둘 x·y·z)·변종 m1~m5(m3 은 어김 0, m4 는 화면 둘로 잡히지 않는 것이 알려진 변종이라 알리기만) | 화면 하나 240초, 화면 둘 110초, 상태 150만. node 둘(`PLANTIMG_SYNC_JOBS`). 한도에서 멈춘 것은 경고로 알림. `PLANTIMG_SYNC_DEEP_LOG=파일` 로 결과를 JSON 줄로 |
 
@@ -107,7 +107,7 @@ I3o 어김이 나와야 합니다(`MUST_VIOLATE`·`MUST_VIOLATE2`. 검사가 실
 
 ## 변종(`mutants.js`)
 
-화면 하나(`ONE`, 30개: 설계 계획 18.3 의 17개 + D1~D8 을 되돌린 13개). '걸린 검사'는 20초 한도로 멈추지 않고 돌려 잰 것이고, D 항목은
+화면 하나(`ONE`, 31개: 설계 계획 18.3 의 17개 + D1~D8 을 되돌린 14개). '걸린 검사'는 20초 한도로 멈추지 않고 돌려 잰 것이고, D 항목은
 `/` 뒤에 이름 붙은 순서에서 걸린 검사(`expectOrder`)입니다. 'slow' 는 그렇게 돌리면 20초에 걸려 시험이 어김 하나에서 멈추게 돌리는 변종입니다.
 
 | 변종 | 출처 | 시나리오 | 걸린 검사 | slow | 바꾼 것 |
@@ -133,6 +133,7 @@ I3o 어김이 나와야 합니다(`MUST_VIOLATE`·`MUST_VIOLATE2`. 검사가 실
 | `D2-dropOnReject` | D2 | `f13-bad-toggle-number2` | ACC / ACC | 예 | 거절 때 앞 요청이 실은 내 값으로 돌리지 않고 지움 |
 | `D3-rejectNow` | D3 | `d3-bad-number-export` | CF / CF |  | 더 새 요청이 가는 중이어도 옛 요청의 거절 글을 바로 띄움 |
 | `D4-noRewait` | D4 | `d4-toggle-number-remove` | I4w / I4w |  | 빼기가 거절돼도 그만둔 숫자를 다시 기다리지 않음 |
+| `D4-noAwaySend` | D4 | `d4b-toggle-number-remove-switch` | I4w / I4w | 예 | 빼기 답이 오기 전에 다른 사진으로 옮겼으면 빼기가 거절돼도 그 숫자를 보내지 않음 |
 | `D5-noOpened` | D5 | `c9-remove-reopen-error` | I7 / I7 | 예 | 분석 요청에 열기 번호를 싣지 않음 |
 | `D6-anyAsk` | D6 | `f5c-steal` | I3d / I3d | 예 | 같은 rev 의 먼저 물은 답도 화면에 보임 |
 | `D7-noViewing` | D7 | `c7a-number-other-error-tick` | CF / CF |  | 줄곧 보고 있던 사진의 남의 작업 오류를 기다림을 본 때만 알림 |
