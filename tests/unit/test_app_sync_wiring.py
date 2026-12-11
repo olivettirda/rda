@@ -2,26 +2,63 @@
 
 app.js 는 규칙(sync.js)이 낸 명령을 실행만 합니다. 이 파일은 app.js 에서 해석기 함수(runSync·syncExec·syncNote·adoptInfo·
 pendingScaleOf·rereadActions·clearErrorOf·selectImage·onListAnswer·listTicket·fetchInfo·loadImage 등)를 글 그대로 떼어, 화면
-함수(setError·toast·announce·loadResult 등)는 불린 차례와 인자만 적는 가짜로 두고, 요청은 모형 서버(tools/sync_model/server_rules.js)로
-보내 걸음대로 돌립니다(tools/sync_model/wiring.js).
+함수(그리기·toast·announce·loadResult 등)는 불린 차례와 인자만 적는 가짜로 두고, 요청은 모형 서버
+(tools/sync_model/server_rules.js)로 보내 걸음대로 돌립니다(tools/sync_model/wiring.js).
 
-node 가 없으면 건너뜁니다. 환경 변수 PLANTIMG_REQUIRE_BROWSER=1 을 주면 건너뛰지 않고 실패합니다.
+- 경우: 설계 기록의 21경우(F1·F1b·F4·F4b·F5·F5d·F5s·F6 둘·F8·F9가·나·다·F11, 옛 배선 흉내·규칙 변종 포함)와 D4·D5·D6 의
+  배선 쪽(바꾸지 않은 규칙과 그 구멍을 되돌린 변종). 옛 배선 흉내(two-gates·dedupe)는 app.js 의 글을 바꿔 만들고(찾는 글이 꼭 한 번),
+  규칙 변종(noReload·reloadAny·noRejectErr·exportAll·D4-noRewait·D5-noOpened·D6-anyAsk)은 sync.js 의 글을 바꾼 사본입니다.
+  흉내·변종은 같은 걸음에서 다른 끝을 내야 맞음입니다(고침이 실제로 그 순서를 막는다는 증거).
+- 정적 단언: adoptInfo 를 부르는 곳은 view 실행기(showView) 하나, state.info 에 값을 넣는 곳은 adoptInfo 하나이고 그 밖은 비우기
+  (state.info = null)만 loadImage·removeImage 에, state.pendingScale·state.requestWarnings 가 없음, 옛 판정 함수가 없음.
+
+node 가 없으면 건너뜁니다. 환경 변수 PLANTIMG_REQUIRE_BROWSER=1 을 주면 건너뛰지 않고 실패합니다. 배선 시험의 시간 한도는 30초입니다.
 """
 
+import json
 import os
 import re
 import shutil
+import subprocess
+import time
 
 import pytest
 
+from tests.unit.test_app_static_ui import js_tokens
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP_JS = os.path.join(ROOT, "plantimg", "app", "static", "app.js")
+WIRING_JS = os.path.join(ROOT, "tools", "sync_model", "wiring.js")
 NODE = shutil.which("node")
 REQUIRE_BROWSER = "PLANTIMG_REQUIRE_BROWSER"
+TIME_LIMIT = 30
 
-# 배선 시험이 app.js 에서 글 그대로 떼어 쓰는 함수(PLAN 10장 (ㄷ))
+# 배선 시험이 app.js 에서 글 그대로 떼어 쓰는 함수(PLAN 10장 (ㄷ)에 적힌 것. wiring.js 는 이 밖에도 실행기 등을 뗌)
 WIRING_FUNCTIONS = ("runSync", "syncExec", "syncNote", "syncTimer", "adoptInfo", "pendingScaleOf", "rereadActions",
-                    "clearErrorOf", "makeClientName")
+                    "clearErrorOf", "selectImage", "onListAnswer", "listTicket", "fetchInfo", "loadImage", "makeClientName")
+
+# 경우 이름. 흉내·변종이 붙은 것은 이름 뒤 괄호에 적힘
+CASES = [
+    "F1 늦은 같은 판의 장(v2)", "F1 늦은 같은 판의 장(two-gates)",
+    "F1b 사진 정보 두 장의 앞뒤 바뀜(v2)", "F1b 사진 정보 두 장의 앞뒤 바뀜(two-gates)",
+    "F4 5초 물음(v2)", "F4 5초 물음(dedupe)", "F4b 빼기 전에 물은 목록 답",
+    "F5 다시 읽기·깨진 타일",
+    "F5d 읽히지 않은 사진을 스스로 다시 읽음", "F5d 읽히지 않은 사진을 스스로 다시 읽음(변종 noReload)",
+    "F5s 옛 답의 loaded", "F5s 옛 답의 loaded(변종 reloadAny)",
+    "F6 끝남 알림(작업 보기 먼저)", "F6 끝남 알림(사진 정보 먼저)",
+    "F8 오류 글의 [다시 읽기]",
+    "F9가 거절 오류 글", "F9가 거절 오류 글(변종 noRejectErr)", "F9나 분석 시작이 내보내기 막힘 글을 지움", "F9다 오류 글의 사진 범위",
+    "F11 고른 사진만 내보내기", "F11 고른 사진만 내보내기(변종 exportAll)",
+    "D4 빼기가 거절되면 숫자를 다시 기다려 보냄", "D4 빼기가 거절되면 숫자를 다시 기다려 보냄(변종 D4-noRewait)",
+    "D5 빼기 전에 떠난 분석 요청", "D5 빼기 전에 떠난 분석 요청(변종 D5-noOpened)",
+    "D6 같은 rev 의 먼저 물은 답", "D6 같은 rev 의 먼저 물은 답(변종 D6-anyAsk)",
+]
+
+# 순서와 무관한 구조(PHASE4_PLAN 24장)로 없앤 판정 장치(01b85bf 의 app.js 에 있던 함수와 보기용 사본). 다시 생기면 판정이 둘이 됩니다
+OLD_JUDGES = ("trackAnalysis", "settleSuperseded", "nothingToFollow", "analysisBody", "touchOverlay", "overlayGenOf",
+              "sentGenOf", "overlayChanged", "adoptManualDraft", "resync")
+OLD_STATE = ("state.pendingScale", "state.requestWarnings", "state.overlay", "state.overlayGen", "state.sentGen",
+             "state.analysisJobs", "state.exportAfter")
 
 
 def _need_node():
@@ -37,7 +74,102 @@ def js_text():
         return f.read()
 
 
+def _functions(js_text):
+    """app.js 의 두 칸 들여 쓴 함수마다 (이름, 시작, 끝). 끝은 두 칸 들여 쓴 닫는 괄호 뒤."""
+    out = []
+    for m in re.finditer(r"\n  (?:async )?function (\w+)\(", js_text):
+        start = m.start() + 1
+        out.append((m.group(1), start, js_text.index("\n  }\n", start) + len("\n  }\n")))
+    return out
+
+
+def _code_hits(js_text, pattern):
+    """주석과 문자열을 뺀 코드에서 pattern 이 나오는 곳마다 그곳을 품은 함수 이름(두 칸 들여 쓴 함수 밖이면 None)."""
+    hits = []
+    for name, start, end in _functions(js_text):
+        hits.extend([name] * len(re.findall(pattern, js_tokens(js_text[start:end])[2])))
+    total = len(re.findall(pattern, js_tokens(js_text)[2]))
+    return hits + [None] * (total - len(hits))
+
+
 def test_해석기_함수가_app_js_에_있다(js_text):
     for name in WIRING_FUNCTIONS:
         assert re.search(r"\n  (?:async )?function %s\(" % name, js_text), name
     assert "PlantimgSync.create(" in js_text
+
+
+def test_배선_시험_스물일곱_경우가_app_js_에서_뗀_함수로_모두_맞다():
+    """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종)이 app.js 에서 글 그대로 뗀 해석기로 모두 맞고, 흉내·변종은 같은
+    걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
+    _need_node()
+    began = time.monotonic()
+    done = subprocess.run([NODE, WIRING_JS, "--json"], capture_output=True, text=True, encoding="utf-8", timeout=TIME_LIMIT,
+                          cwd=ROOT)
+    took = time.monotonic() - began
+    lines = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+    summary = [x["summary"] for x in lines if "summary" in x]
+    rows = [x for x in lines if "case" in x]
+    assert summary, done.stdout[-2000:] + done.stderr[-2000:]
+    bad = [x for x in rows if not x["ok"]]
+    assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)[:4000]
+    assert [x["case"] for x in rows] == CASES
+    assert summary[0]["total"] == len(CASES) == 27 and summary[0]["ok"] == 27
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert took < TIME_LIMIT
+
+
+def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
+    """옛 배선 흉내(two-gates·dedupe)와 이 도구가 만드는 규칙 변종의 찾는 글이 app.js·sync.js 에 꼭 한 번 있어야 합니다(글이 바뀌어
+    흉내가 조용히 빠지지 않게). 배선 시험이 그 글로 흉내를 만들어 돌리므로 위 시험도 걸리지만, 까닭을 따로 알리려고 둡니다.
+    mutants.js 의 변종(noReload·D4·D5·D6)은 test_app_sync_orders.py 가 같은 것을 봅니다."""
+    _need_node()
+    script = ("const W = require(%s); const fs = require('fs'); const path = require('path');\n"
+              "const app = fs.readFileSync(%s, 'utf8');\n"
+              "const sync = fs.readFileSync(path.join(path.dirname(%s), 'sync.js'), 'utf8');\n"
+              "const count = (t, f) => t.split(f).length - 1;\n"
+              "const out = {};\n"
+              "for (const k of Object.keys(W.APP_VARIANTS)) { out['app:' + k] = W.APP_VARIANTS[k].map((e) => count(app, e.find)); }\n"
+              "for (const k of Object.keys(W.LOCAL_SYNC)) { out['sync:' + k] = W.LOCAL_SYNC[k].map((e) => count(sync, e.find)); }\n"
+              "console.log(JSON.stringify(out));\n") % (json.dumps(WIRING_JS), json.dumps(APP_JS), json.dumps(APP_JS))
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=TIME_LIMIT, cwd=ROOT)
+    assert done.returncode == 0, done.stderr
+    got = json.loads(done.stdout)
+    assert got == {"app:two-gates": [1], "app:dedupe": [1], "sync:reloadAny": [1], "sync:exportAll": [1], "sync:noRejectErr": [1]}
+
+
+def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):
+    """F1 의 문 하나: adoptInfo 를 부르는 곳은 view 실행기(showView) 하나, state.info 에 값을 넣는 곳은 adoptInfo 하나이고 그 밖은
+    비우기(state.info = null)만 읽기 시작(loadImage)과 지금 보던 사진을 뺄 때(removeImage)."""
+    assert sorted(_code_hits(js_text, r"\badoptInfo\(")) == ["adoptInfo", "showView"]     # 정의 하나와 부르는 곳 하나
+    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=(?!=)")) == ["adoptInfo", "loadImage", "removeImage"]
+    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=\s*null\b")) == ["loadImage", "removeImage"]
+    show = [js_text[s:e] for n, s, e in _functions(js_text) if n == "showView"][0]
+    assert "loaded: cmd.loaded" in show              # loaded 는 장에 든 값이 아니라 규칙이 믿는 값(R17)
+
+
+def test_옛_판정_장치와_보기용_사본이_없다(js_text):
+    code = js_tokens(js_text)[2]
+    for name in OLD_JUDGES:
+        assert not re.search(r"\b%s\b" % name, code), name
+    for name in OLD_STATE:
+        assert not re.search(r"%s\b" % re.escape(name), code), name
+    # 판정은 규칙 하나: app.js 는 사진 상태의 sync 장부(rev·applied·acks·seen·fails·since)와 목록 rev 를 읽어 견주지 않습니다
+    for field in ("rev", "applied", "acks", "seen", "fails", "since", "done", "vask"):
+        assert not re.search(r"\.sync\.%s\b" % field, code), field
+    assert not re.search(r"\b(?:listRev|lastListRev)\b", code)
+
+
+def test_목록과_다시_맞추기는_규칙의_사건으로(js_text):
+    """5초 물음(pollList)·목록 다시 받기(refreshList)는 성공한 답을 늘 onListAnswer 로 규칙에 넣고(tick{revs, rev, tag}), 연결이
+    돌아오면(connectionBack) 사건 online 을 넣습니다. 목록 다시 그리기는 명령 list, 다시 묻기는 relist 입니다(PLAN 6.2)."""
+    raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
+    code = {n: js_tokens(t)[2] for n, t in raw.items()}
+    assert "{t: 'tick', revs: revs, rev: answer.rev, tag: ticket}" in raw["onListAnswer"]
+    assert "PlantimgSync.listTag(state.sync)" in code["listTicket"]
+    for name in ("refreshList", "pollList"):
+        assert "listTicket()" in code[name] and "onListAnswer(answer, ticket)" in code[name], name
+        assert code[name].index("listTicket()") < code[name].index("request("), name    # 표는 묻기 전에 적음
+    assert "{t: 'online'}" in raw["connectionBack"] and "refreshList()" in code["connectionBack"]
+    assert "pollList()" in code["ping"]
+    assert "onListAnswer(st, listTicket())" in code["init"]
+    assert "cmd.c === 'list'" in raw["syncExec"] and "cmd.c === 'relist'" in raw["syncExec"]

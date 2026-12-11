@@ -20,6 +20,7 @@
 | `old_rules_v1.js` | 설계 1판의 규칙. 걸음 도구의 비교에만 씀 |
 | `probes/` | 걸음 도구. `drive.js`(손으로 한 걸음씩 밟는 틀) + `a1`(F2)·`z4`(F3)·`c8`(F9가)·`w4`(F13나·D1). `PROBE_RULES=new|v1|old` |
 | `diff_check.js`·`diff_trace.py` | 서버 모형과 진짜 Session 의 차등 시험 |
+| `wiring.js` | 배선 시험: `app.js` 의 해석기 함수(runSync·syncExec·실행기·selectImage·onListAnswer 등)를 글 그대로 떼어 가짜 화면·모형 서버와 함께 21경우 + D4·D5·D6 을 밟음. 옛 배선 흉내(two-gates·dedupe)는 `app.js` 의 글을, 규칙 변종은 `sync.js` 의 글을 바꿔 만듦(시험 `tests/unit/test_app_sync_wiring.py`) |
 
 ## 자주 쓰는 명령
 
@@ -31,6 +32,7 @@ node suite.js quick                                 # 빠른 묶음(화면 하�
 node mutants.js all --secs 20 --auto                # 변종 전부(slow 인 것만 어김 하나에서 멈춤). --json, --trace
 node replay.js [이름 일부] [--steps] [--json]       # 이름 붙은 순서(옛 규칙·새 규칙)와 D 순서
 PROBE_RULES=v1 node probes/a1_undo_before_seen.js -v
+node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js 에서 뗀 해석기). -v 로 그 경우의 걸음을 찍음
 ```
 
 ## 검사(불변식)
@@ -68,10 +70,12 @@ PROBE_RULES=v1 node probes/a1_undo_before_seen.js -v
 `expect`(20초 한도로 멈추지 않고 돌려 잰 걸린 검사), `slow`(그렇게 돌리면 20초에 걸림 → 시험은 어김 하나에서 멈추게 돌리고
 걸린 검사가 `expect` 안에 있는지 봄), D 항목은 `expectOrder`(이름 붙은 순서에서 걸린 검사).
 
+배선 시험(`tests/unit/test_app_sync_wiring.py`, 늘 돎): `wiring.js` 의 27경우가 모두 맞음(30초 한도), 흉내·변종의 찾는 글이 꼭 한 번, `adoptInfo` 를 부르는 곳은 view 실행기 하나 등 정적 단언.
+
 ## 규칙을 고친 뒤
 
 1. `node --check ../../plantimg/app/static/sync.js`
-2. `python -m pytest tests/unit/test_app_sync_rules.py tests/unit/test_app_sync_orders.py -q`(저장소 맨 위에서)
+2. `python -m pytest tests/unit/test_app_sync_rules.py tests/unit/test_app_sync_orders.py tests/unit/test_app_sync_wiring.py -q`(저장소 맨 위에서)
 3. 변종의 `find` 글자가 바뀌었으면 `mutants.js` 를 같이 고침(시험이 알려 줌). 걸린 검사가 바뀌었으면 `node mutants.js 이름 --secs 20
    --json` 으로 다시 재어 `expect` 를 고치고 까닭을 적음
 4. 상태 수가 하한 아래로 줄었으면 검사·사건이 헐거워진 것인지 먼저 찾음. 늘거나 줄어든 까닭이 맞으면 다시 재어 하한(90 %)을 고침

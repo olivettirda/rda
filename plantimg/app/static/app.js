@@ -426,7 +426,9 @@
     $('connection-alert').hidden = true;
     document.body.dataset.offline = 'false';
     schedulePing(PING_MS);
-    resync();
+    // 끊긴 사이에 바뀌었을 수 있는 사진 상태를 다시 물을지는 규칙이 정합니다(사건 online). 목록도 다시 받습니다
+    runSync({t: 'online'});
+    refreshList();
   }
 
   function schedulePing(ms) {
@@ -462,8 +464,13 @@
       }
       state.runId = data.run_id;
     }
+    const wasOffline = state.offline;
     connectionBack();
     schedulePing(PING_MS);
+    if (!wasOffline) {
+      // 5초 물음: 다른 창이 바꾼 사진 상태를 목록의 rev 로 알아챕니다(끊겼다 돌아온 때는 connectionBack 이 이미 목록을 받음)
+      pollList();
+    }
   }
 
   // -- 바쁨 표시와 진행 막대 --------------------------------------------------------
@@ -1217,6 +1224,30 @@
     return Object.assign({}, got.data || {}, {http: got.status});
   }
 
+  /** 시험(getState().sync)이 읽는 규칙의 상태입니다. 지금 보는 사진 기준이고, 화면에는 쓰지 않습니다.
+      running: 도는 중(서버가 기다리는 작업·가는 요청·모름), waiting: 분석 뒤 보내지 않은 변경, wait: 0.5초 기다림이 걸린 사진,
+      ready: 보이는 사진 정보가 지금 사진의 새 정보, overlay: 받지 않은 변경, rev: 받아들인 사진 상태의 번호, loaded: 서버가 사진을
+      메모리에 둔다고 믿는가, unsent: 보내지 않은 변경이 있는 사진들, error: 규칙이 든 오류, pendingJob: 보이는 사진 정보의 기다리는
+      작업, scaleChanging: 축척이 바뀌는 중. */
+  function syncState() {
+    const st = state.sync;
+    const id = state.currentId;
+    const pend = state.info && state.info.id === id && state.info.sync ? state.info.sync.pending : null;
+    return {
+      running: id ? PlantimgSync.running(st, id) : false,
+      waiting: id ? PlantimgSync.waiting(st, id) : false,
+      wait: PlantimgSync.waitOf(st),
+      ready: PlantimgSync.viewReady(st),
+      overlay: id ? PlantimgSync.overlayOf(st, id) : null,
+      rev: id ? PlantimgSync.revOf(st, id) : 0,
+      loaded: PlantimgSync.loadedOf(st),
+      unsent: PlantimgSync.unsent(st, null),
+      error: id ? PlantimgSync.errorOf(st, id) : null,
+      pendingJob: pend ? pend.job_id || null : null,
+      scaleChanging: id ? PlantimgSync.pendingView(st, id) !== null : false,
+    };
+  }
+
   /** 규칙의 오류 알림(cmd.status, cmd.error)을 reportError·setScaleError 가 받는 꼴로 바꿉니다. */
   function syncError(cmd) {
     if (!cmd.status) {
@@ -1238,20 +1269,46 @@
     updateActions();
   }
 
-  async function refreshList() {
-    try {
-      applyState(await request('GET', '/api/state'));
-    } catch (e) {
-      reportError('state', e);
-    }
+  /** 목록을 물을 때 적어 두는 표입니다. 답이 오면 onListAnswer 에 그대로 넘깁니다(그사이 이 창이 사진을 열거나 빼면 규칙이
+      그 답을 쓰지 않고 다시 묻게 합니다). */
+  function listTicket() {
+    return PlantimgSync.listTag(state.sync);
   }
 
-  /** 연결이 돌아왔을 때 서버 상태에 화면을 다시 맞춥니다. */
-  async function resync() {
-    await refreshList();
-    if (state.currentId && !state.loadingId) {
-      await refreshCurrent();
+  /** 목록 답(GET /api/state)을 받음: 성공한 답은 늘 규칙에 넣습니다(사건 tick). 목록을 다시 그릴지(명령 list)·다시 물을지
+      (relist)·어느 사진 상태를 다시 받을지(http info)는 규칙이 정합니다. */
+  function onListAnswer(answer, ticket) {
+    state.listAnswer = answer;
+    const revs = {};
+    for (const img of answer.images || []) {
+      revs[img.id] = img.rev;
     }
+    return runSync({t: 'tick', revs: revs, rev: answer.rev, tag: ticket});
+  }
+
+  /** 목록을 다시 받습니다. 그리는 일은 규칙의 명령 list 가 합니다(목록 전체 rev 가 지난번 그린 것과 다를 때만). */
+  async function refreshList() {
+    const ticket = listTicket();
+    let answer = null;
+    try {
+      answer = await request('GET', '/api/state');
+    } catch (e) {
+      reportError('state', e);
+      return;
+    }
+    onListAnswer(answer, ticket);
+  }
+
+  /** 5초 물음의 목록 받기: refreshList 와 같고, 실패는 글 없이 넘깁니다(연결 끊김은 ping 이 알립니다). */
+  async function pollList() {
+    const ticket = listTicket();
+    let answer = null;
+    try {
+      answer = await request('GET', '/api/state');
+    } catch (e) {
+      return;
+    }
+    onListAnswer(answer, ticket);
   }
 
   /** 빈 화면에 '프로그램이 다시 시작되어 목록이 비었습니다.'를 보이거나 지웁니다(사진을 열면 지웁니다). */
@@ -4375,6 +4432,7 @@
         columns: state.result ? tableColumns().map((spec) => spec.id) : [],
         definitions: Array.from($('definition-control').querySelectorAll('.seg')).map((item) => item.dataset.value),
         thin: thinState(),
+        sync: syncState(),
       };
     },
     /** viewer.js 가 만든 사진 보기(없으면 null). 시험에서 좌표를 물을 때 씁니다. */
@@ -4402,7 +4460,7 @@
     }
     // 레시피(기본값 쓰기의 바탕)를 받았으니 규칙을 그것으로 다시 만듭니다. 아직 넣은 사건이 없습니다
     state.sync = PlantimgSync.create(me, st.recipe || null);
-    applyState(st);
+    onListAnswer(st, listTicket());
     // 다시 뜬 프로그램에 붙어 새로 연 화면이면 목록이 비었다고 한 번 알립니다(검증 U-11).
     let restarted = false;
     try {
