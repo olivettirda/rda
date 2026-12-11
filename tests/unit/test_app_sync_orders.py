@@ -1,0 +1,419 @@
+"""모든 순서 탐색기를 상설 시험으로(순서와 무관한 설정 맞추기, PLAN 10장 (ㄱ)·9장 단계 4).
+
+tools/sync_model/ 의 탐색기(explore.js 화면 하나, explore2.js 화면 둘)가 규칙 파일 plantimg/app/static/sync.js 를 그대로 불러
+사용자 동작·서버 쪽 사건·답이 닿는 차례의 모든 순서를 돌리고, 조용한 상태·끝 상태마다 불변식과 합류(같은 사용자 동작이면 답의
+차례와 상관없이 끝 상태가 같음)를 봅니다. 이 파일이 보는 것:
+
+- 탐색기가 sync.js 를 사본 없이 그 경로에서 부른다.
+- 빠른 묶음(늘 돎): 화면 하나 21개·화면 둘 4개가 어김 0 으로 끝까지 돌고, 상태 수가 하한 이상이다. 시나리오 하나 20초 한도
+  (c10-bad-value-error 만 40초), 묶음 전체 90초 한도. 묶음은 node 를 몇 개 함께 띄워 나눠 돌립니다(PLANTIMG_SYNC_JOBS 로 개수).
+- 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(k2·x7)는 어김이 나온다(검사가 실제로 본다는 증거).
+- 변종(늘 돎): 규칙 파일의 글자 한 군데를 바꾼 사본으로 돌리면 어김이 나오고, 걸린 검사가 적어 둔 것과 같다. PLAN 18.3 의 17개와
+  이번에 메운 순서(D1~D8)를 되돌린 13개. 바꿀 글자가 규칙 파일에 꼭 한 번 있어야 한다.
+- 이름 붙은 순서(늘 돎): replay.js 의 15개는 새 규칙에서 어김 0, 옛 규칙 모형에서는 PLAN 16장의 표대로 어김. D 항목 13개는 새 규칙에서
+  어김 0. 걸음 도구(probes/) 넷의 결과가 새 규칙·1판 규칙에서 표와 같다.
+- 깊은 묶음(PLANTIMG_SYNC_DEEP=1 일 때만): 빠른 묶음에 없는 화면 하나 시나리오 전부(240초), 화면 둘 x·y·z(110초), 화면 둘 변종
+  m1~m5(110초). 한도에서 멈춘 것도 통과로 치되 이름과 상태 수를 경고로 알립니다.
+
+상태 수 하한은 이 파일을 쓸 때 시나리오마다 혼자 끝까지 돌려 잰 수의 90 % 입니다(끝까지 돈 탐색의 상태 수는 정해진 값이므로,
+검사·사건이 헐거워져 탐색이 줄면 실패하게).
+node 가 없으면 건너뜁니다. 환경 변수 PLANTIMG_REQUIRE_BROWSER=1 을 주면 건너뛰지 않고 실패합니다.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import warnings
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TOOLS = os.path.join(ROOT, "tools", "sync_model")
+SYNC_PATH = os.path.join(ROOT, "plantimg", "app", "static", "sync.js")
+SERVER_PATH = os.path.join(TOOLS, "server_rules.js")
+NODE = shutil.which("node")
+REQUIRE_BROWSER = "PLANTIMG_REQUIRE_BROWSER"
+DEEP = os.environ.get("PLANTIMG_SYNC_DEEP") == "1"
+
+QUICK_FILE_LIMIT_S = 90.0
+QUICK_SCENARIO_S = 20
+# 진짜 sync.js 로는 c10 의 상태가 78,011 개(설계 모형은 31,256 개)라 이 PC 에서 혼자 돌려도 19.5초쯤 걸립니다. 20초 한도에서는
+# 끝까지 돌지 못할 때가 있어 이것만 40초로 둡니다(보고의 deviations).
+QUICK_SCENARIO_OWN_S = {"c10-bad-value-error": 40}
+MUTANT_LIMIT_S = 120.0
+MUTANT_S = 20
+DEEP_ONE_S = 240
+DEEP_TWO_S = 110
+
+# 처음 잰 상태 수(혼자 끝까지 돌림)의 90 %. 괄호 안이 잰 수
+QUICK_MIN = {
+    "k1-toggle-scale": 912,               # 1,014
+    "k2t-toggle-other-tick": 2527,        # 2,808
+    "k3-toggle-scale-error": 1989,        # 2,210
+    "k5-toggle-toggle": 410,              # 456
+    "k6-number-scale": 990,               # 1,101
+    "k7-pick-scale": 36,                  # 41
+    "k8-toggle-number": 844,              # 938
+    "c1-toggle-number-error": 1715,       # 1,906
+    "c1b-toggle2-error": 832,             # 925
+    "c2-clear": 5422,                     # 6,025
+    "c3-undo-error": 34168,               # 37,965
+    "c5-export-error": 8452,              # 9,392
+    "c7a-number-other-error-tick": 10477,  # 11,642
+    "c10-bad-value-error": 70209,         # 78,011
+    "s1-any2-error": 13092,               # 14,547
+    "s7-lost-connection": 21099,          # 23,444
+    "f2-unanalyzed-other-undo": 3795,     # 4,217
+    "f2b-other-undo-error": 21439,        # 23,822
+    "e1-edit-undo-redo": 14828,           # 16,476
+    "v1-undo-other": 596,                 # 663
+    "l3-list-late-reopen": 8415,          # 9,350
+}
+QUICK2_MIN = {
+    "m3-noHint-ok": 43970,                # 48,856
+    "x9-lost-twice": 32391,               # 35,990
+    "y6-clear-error": 16128,              # 17,921
+    "y7-undo-then-change": 43970,         # 48,856
+}
+
+PLAN_MUTANTS = ("noRev", "noAckDrop", "dropAllOnDone", "noMut", "noStale", "dropOnHeld", "doneClearsAll", "noCover", "timerClears",
+                "rejectDropsAll", "analyzedGate", "unsureAny", "noView", "rejectNoCover", "noListGuard", "noRejectErr", "noReload")
+D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait", "D5-noOpened", "D6-anyAsk", "D7-noViewing",
+             "D7-chainDrop", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
+TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
+
+# PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
+# 않음. PLAN 18.8). 깃발이 PRE_* 인 순서는 01b85bf(OLD) 에서는 이미 고쳐져 있어 어김이 없어야 합니다.
+OLD_EXPECT = {
+    "V-FUNC-01": ("PRE_VFUNC", {"I2"}),
+    "RC-01": ("PRE_RC1", {"I2"}),
+    "RC2-01": ("PRE_RC2", {"I2"}),
+    "FUNC2-01 가": ("PRE_FUNC2", {"I1"}),
+    "FUNC2-01 나": ("PRE_FUNC2", {"I1"}),
+    "RCK-01": ("PRE_RCK", {"I1"}),
+    "D:error:tracked-then-put": ("OLD", {"I5", "I2"}),
+    "D:error:rck:put,post:hold-none": ("OLD", {"I5"}),
+    "F:two:answers-while-away:put,post": ("OLD", {"I1"}),
+    "F:two:answers-while-away:post,put": ("OLD", {"I1"}),
+    "F:two:followers-finish-while-away": ("OLD", set()),
+    "F:two:followers-finish-while-away (RCK-01 을 고치기 전 ab98a84 에서)": ("PRE_RCK", {"I1"}),
+    "코드로만 읽은 순서 1": ("OLD", {"I1"}),
+    "코드로만 읽은 순서 2": ("OLD", {"I5", "I2"}),
+    "새로 찾은 순서": ("OLD", {"I2"}),
+}
+
+# PLAN 16장·18.8 의 걸음 도구: (새 규칙의 결과, 1판 규칙의 결과)
+PROBES = {
+    "a1_undo_before_seen": ("same", True, False),                       # F2: 두 차례의 끝 상태가 같은가
+    "z4_unsure_cleared_by_old_info": ("exportedWhilePending", False, True),  # F3: 서버에 내 작업이 기다리는 중인데 내보냈는가
+    "c8_reject_error_not_cleared": ("clearedLater", True, False),       # F9가: 거절 오류 글이 뒤에 지워지는가
+}
+
+
+def _need_node():
+    if NODE is None:
+        if os.environ.get(REQUIRE_BROWSER) == "1":
+            pytest.fail("node 가 없어 탐색기를 돌릴 수 없습니다. %s=1 이므로 건너뛰지 않습니다." % REQUIRE_BROWSER)
+        pytest.skip("node 가 없습니다.")
+
+
+def _jobs(default):
+    try:
+        n = int(os.environ.get("PLANTIMG_SYNC_JOBS", "0"))
+    except ValueError:
+        n = 0
+    return max(1, n or min(default, os.cpu_count() or 1))
+
+
+def _lines(text):
+    return [json.loads(line) for line in text.splitlines() if line.strip().startswith("{")]
+
+
+def _node(args, timeout, env=None):
+    res = subprocess.run([NODE] + args, cwd=TOOLS, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
+                         env=dict(os.environ, **(env or {})))
+    assert res.returncode == 0, "node %s 실패\n%s\n%s" % (" ".join(args), res.stdout[-3000:], res.stderr[-3000:])
+    return res.stdout
+
+
+def _shards(items, weights, n):
+    """무거운 것부터 가장 가벼운 묶음에 넣어 n 묶음으로 나눔"""
+    bins = [[0, []] for _ in range(n)]
+    for item in sorted(items, key=lambda it: -weights.get(it, 1)):
+        b = min(bins, key=lambda x: x[0])
+        b[0] += weights.get(item, 1)
+        b[1].append(item)
+    return [b[1] for b in bins if b[1]]
+
+
+def _run_suite(names, jobs, limit_s, weights):
+    """suite.js 를 jobs 개 함께 띄워 names 를 나눠 돌림. 돌려주는 값: (시나리오 이름 → 한 줄, 걸린 초)"""
+    t0 = time.monotonic()
+    procs = []
+    for shard in _shards(names, weights, jobs):
+        procs.append(subprocess.Popen([NODE, "suite.js", ",".join(shard)], cwd=TOOLS, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True, encoding="utf-8"))
+    out = {}
+    errors = []
+    for p in procs:
+        try:
+            so, se = p.communicate(timeout=max(30.0, limit_s + 60.0 - (time.monotonic() - t0)))
+        except subprocess.TimeoutExpired:
+            p.kill()
+            so, se = p.communicate()
+            errors.append("시간 안에 끝나지 않음: " + se[-500:])
+        if p.returncode not in (0, None):
+            errors.append("실패(%s): %s" % (p.returncode, se[-2000:]))
+        for r in _lines(so):
+            out[("two:" if r["two"] else "") + r["name"]] = r
+    assert not errors, "\n".join(errors)
+    return out, time.monotonic() - t0
+
+
+def test_탐색기가_sync_js_를_사본_없이_그_경로에서_부른다():
+    _need_node()
+    probe = ("const R = require('./rules.js');"
+             "const C = R.load('new');"
+             "console.log(JSON.stringify({ sync: R.SYNC_PATH, file: C.file }));")
+    got = _lines(_node(["-e", probe], 60))[0]
+    assert os.path.realpath(got["sync"]) == os.path.realpath(SYNC_PATH)
+    assert os.path.realpath(got["file"]) == os.path.realpath(SYNC_PATH)
+    # tools/sync_model 아래에 sync.js 의 사본(같은 내용)이나 같은 이름의 파일이 없음
+    with open(SYNC_PATH, "rb") as f:
+        sync_bytes = f.read()
+    for base, _dirs, files in os.walk(TOOLS):
+        for name in files:
+            path = os.path.join(base, name)
+            assert name != "sync.js", "사본으로 보이는 파일: %s" % path
+            if name.endswith(".js") and os.path.getsize(path) == len(sync_bytes):
+                with open(path, "rb") as f:
+                    assert f.read() != sync_bytes, "sync.js 와 같은 내용의 사본: %s" % path
+    # 탐색기·걸음 도구는 규칙을 rules.js 로만 고릅니다
+    for rel in ("explore.js", "explore2.js", os.path.join("probes", "drive.js")):
+        with open(os.path.join(TOOLS, rel), encoding="utf-8") as f:
+            text = f.read()
+        assert re.search(r"require\(['\"]\.{1,2}/rules\.js['\"]\)", text), rel
+        assert not re.search(r"require\([^)]*(static|sync_core|sync\.js)", text), rel
+
+
+def test_변종의_바꿀_글자가_규칙_파일에_꼭_한_번_있고_아니면_변종을_만들지_않는다():
+    _need_node()
+    probe = ("const M = require('./mutants.js');"
+             "console.log(JSON.stringify(M.list().map((m) => ({ name: m.name, file: m.file || 'sync', edits: m.edits }))));"
+             "let threw = '';"
+             "try { M.apply({ name: 'x', edits: [{ find: '이 글자는 규칙 파일에 없습니다', replace: '' }] }); } catch (e) { threw = String(e.message); }"
+             "console.log(JSON.stringify({ threw: threw }));")
+    out = _node(["-e", probe], 60).splitlines()
+    mutants = json.loads(out[0])
+    assert json.loads(out[1])["threw"], "바꿀 글자가 없는데 변종을 만들었습니다"
+    with open(SYNC_PATH, encoding="utf-8") as f:
+        sync_text = f.read()
+    with open(SERVER_PATH, encoding="utf-8") as f:
+        server_text = f.read()
+    names = [m["name"] for m in mutants]
+    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS:
+        assert names.count(want) == 1, want
+    for m in mutants:
+        text = server_text if m["file"] == "server" else sync_text
+        for e in m["edits"]:
+            assert text.count(e["find"]) == 1, "변종 %s: 바꿀 글자가 %d번 있음" % (m["name"], text.count(e["find"]))
+            assert e["find"] != e["replace"], m["name"]
+
+
+def test_빠른_묶음이_어김_없이_끝까지_돌고_상태_수가_하한_이상이다():
+    _need_node()
+    names = [n + ("@%d" % QUICK_SCENARIO_OWN_S[n] if n in QUICK_SCENARIO_OWN_S else "") for n in QUICK_MIN]
+    names += ["two:" + n for n in QUICK2_MIN]
+    weights = dict({n + ("@%d" % QUICK_SCENARIO_OWN_S[n] if n in QUICK_SCENARIO_OWN_S else ""): v for n, v in QUICK_MIN.items()},
+                   **{"two:" + n: v for n, v in QUICK2_MIN.items()})
+    got, took = _run_suite(names, _jobs(3), QUICK_FILE_LIMIT_S, weights)
+    bad = []
+    for name, low in list(QUICK_MIN.items()) + [("two:" + n, v) for n, v in QUICK2_MIN.items()]:
+        r = got.get(name)
+        if r is None:
+            bad.append("%s: 결과가 없음" % name)
+            continue
+        want_s = QUICK_SCENARIO_OWN_S.get(r["name"], QUICK_SCENARIO_S)
+        if r["secs"] != want_s:
+            bad.append("%s: 한도 %s초로 돌림(%s초여야 함)" % (name, r["secs"], want_s))
+        if r["violations"]:
+            bad.append("%s: 어김 %s" % (name, r["violations"]))
+        if not r["finished"]:
+            bad.append("%s: %d초 한도에서 멈춤(상태 %d)" % (name, want_s, r["states"]))
+        if r["states"] < low:
+            bad.append("%s: 상태 %d < 하한 %d" % (name, r["states"], low))
+    assert not bad, "\n".join(bad)
+    assert took < QUICK_FILE_LIMIT_S, "빠른 묶음이 %.1f초 걸림(한도 %.0f초)" % (took, QUICK_FILE_LIMIT_S)
+
+
+def test_5초_물음이_없으면_다른_창의_변경을_모르는_한도는_어김이_나온다():
+    _need_node()
+    for which in ("must", "must2"):
+        for r in _lines(_node(["suite.js", which], 120)):
+            assert r["finished"], r["name"]
+            assert r["codes"] == ["I3o"], (r["name"], r["violations"])
+
+
+def _mutants(names, limit_s):
+    t0 = time.monotonic()
+    out = _node(["mutants.js", ",".join(names), "--secs", str(MUTANT_S), "--auto", "--json"], limit_s + 120)
+    took = time.monotonic() - t0
+    got = {r["mutant"]: r for r in _lines(out)}
+    probe = ("const M = require('./mutants.js');"
+             "console.log(JSON.stringify(M.list().map((m) => ({ name: m.name, expect: m.expect, slow: Boolean(m.slow),"
+             " ok: Boolean(m.ok), expectOrder: m.expectOrder || null }))));")
+    meta = {m["name"]: m for m in json.loads(_node(["-e", probe], 60).splitlines()[0])}
+    return got, meta, took
+
+
+def _check_mutant(name, r, m):
+    """어김 ≥ 1 이고 걸린 검사가 적어 둔 것과 같음(어김을 하나 찾으면 멈춘 변종은 적어 둔 것 안에 있음)"""
+    total = sum(r["violations"].values())
+    if total < 1:
+        return ["%s: 어김 0(%s 에서 잡히지 않음)" % (name, r["name"])]
+    codes = set(r["codes"])
+    want = set(m["expect"])
+    if r["stopped"] == "":
+        if codes != want:
+            return ["%s: 걸린 검사 %s(적어 둔 것 %s)" % (name, sorted(codes), sorted(want))]
+    elif not codes <= want:
+        return ["%s: 걸린 검사 %s 가 적어 둔 것 %s 밖임" % (name, sorted(codes), sorted(want))]
+    return []
+
+
+def test_PLAN_18_3_의_변종_17개가_모두_잡힌다():
+    _need_node()
+    got, meta, took = _mutants(PLAN_MUTANTS, MUTANT_LIMIT_S)
+    bad = []
+    for name in PLAN_MUTANTS:
+        if name not in got:
+            bad.append("%s: 결과가 없음" % name)
+            continue
+        bad += _check_mutant(name, got[name], meta[name])
+    assert not bad, "\n".join(bad)
+    assert took < MUTANT_LIMIT_S, "변종 17개가 %.1f초 걸림(한도 %.0f초)" % (took, MUTANT_LIMIT_S)
+
+
+def test_메운_순서_D1_D8_을_되돌린_변종이_시나리오와_이름_붙은_순서_모두에서_잡힌다():
+    _need_node()
+    got, meta, took = _mutants(D_MUTANTS, MUTANT_LIMIT_S)
+    bad = []
+    for name in D_MUTANTS:
+        if name not in got:
+            bad.append("%s: 결과가 없음" % name)
+            continue
+        r = got[name]
+        bad += _check_mutant(name, r, meta[name])
+        order = r.get("order")
+        if not order:
+            bad.append("%s: 이름 붙은 순서가 없음" % name)
+            continue
+        if order["stopped"]:
+            bad.append("%s: 이름 붙은 순서를 끝까지 밟지 못함: %s" % (name, order["stopped"]))
+        if order["total"] < 1 or order["codes"] != meta[name]["expectOrder"]:
+            bad.append("%s: 이름 붙은 순서의 어김 %d, 검사 %s(적어 둔 것 %s)"
+                       % (name, order["total"], order["codes"], meta[name]["expectOrder"]))
+    assert not bad, "\n".join(bad)
+    assert took < MUTANT_LIMIT_S, "D 변종 13개가 %.1f초 걸림(한도 %.0f초)" % (took, MUTANT_LIMIT_S)
+
+
+def _prefix_match(name, table):
+    keys = [k for k in table if name.startswith(k)]
+    return max(keys, key=len) if keys else None
+
+
+def test_이름_붙은_순서는_새_규칙에서_어김이_없고_옛_규칙에서는_표대로_어긴다():
+    _need_node()
+    rows = _lines(_node(["replay.js", "--json"], 300))
+    old_seen = set()
+    d_seen = 0
+    bad = []
+    for r in rows:
+        name = r["order"]
+        codes = {k.split(" ")[0] for k in r["kinds"]}
+        if r.get("mutant"):
+            d_seen += 1
+            if r["stopped"] or codes:
+                bad.append("D 순서 %s: 멈춤 %s, 어김 %s" % (name, r["stopped"], r["kinds"]))
+            continue
+        key = _prefix_match(name, OLD_EXPECT)
+        if key is None:
+            bad.append("표에 없는 순서: %s" % name)
+            continue
+        if r["stopped"]:
+            bad.append("%s(%s %s): 걸음을 다 밟지 못함: %s" % (name, r["client"], r["flags"], r["stopped"]))
+        if r["client"] == "new":
+            if codes:
+                bad.append("%s: 새 규칙에서 어김 %s" % (name, r["kinds"]))
+            continue
+        flag, want = OLD_EXPECT[key]
+        old_seen.add((key, r["flags"]))
+        expect = want if r["flags"] == flag else set()
+        if codes - {"I8"} != expect:
+            bad.append("%s(옛 규칙 %s): 검사 %s(16장 표는 %s)" % (name, r["flags"], sorted(codes), sorted(expect)))
+    assert d_seen == len(D_MUTANTS), d_seen
+    assert {k for k, _ in old_seen} == set(OLD_EXPECT), sorted(set(OLD_EXPECT) - {k for k, _ in old_seen})
+    assert not bad, "\n".join(bad)
+
+
+def test_걸음_도구가_새_규칙과_1판_규칙에서_표와_같다():
+    _need_node()
+    for probe, (key, new_value, v1_value) in PROBES.items():
+        for rules, want in (("new", new_value), ("v1", v1_value)):
+            out = _lines(_node([os.path.join("probes", probe + ".js")], 120, env={"PROBE_RULES": rules}))
+            assert out and out[-1][key] is want, (probe, rules, out[-1] if out else None)
+    # F13나(w4): 1판 규칙은 B 를 보는 동안 A 의 오류 글이 없고 A 를 다시 고를 때 늦게 뜸. 새 규칙은 다시 연 A 의 상태를 B 를 고른
+    # 사이에도 받아 두어 B 를 보는 동안 한 번 뜨고, A 를 다시 골라도 더 뜨지 않음(D1. 수는 again 이 아닌 오류 글을 모두 합친 것)
+    w4_new = _lines(_node([os.path.join("probes", "w4_remove_reopen_error.js")], 120, env={"PROBE_RULES": "new"}))[-1]
+    w4_v1 = _lines(_node([os.path.join("probes", "w4_remove_reopen_error.js")], 120, env={"PROBE_RULES": "v1"}))[-1]
+    assert (w4_v1["whileB"], w4_v1["afterA"]) == (0, 1), w4_v1
+    assert (w4_new["whileB"], w4_new["afterA"]) == (1, 1), w4_new
+
+
+@pytest.mark.skipif(not DEEP, reason="깊은 묶음은 PLANTIMG_SYNC_DEEP=1 일 때만 돕니다.")
+def test_깊은_묶음():
+    _need_node()
+    names = json.loads(_node(["-e", "const S = require('./scenarios.js'); console.log(JSON.stringify({ deep: S.DEEP, deep2: S.DEEP2 }))"], 60))
+    items = ["%s@%d" % (n, DEEP_ONE_S) for n in names["deep"]] + ["two:%s@%d" % (n, DEEP_TWO_S) for n in names["deep2"]]
+    # 화면 하나는 240초, 화면 둘은 110초까지 돌 수 있으므로 그 시간을 무게로 나눔. 한 node 가 상태를 수백만 개 들 수 있어 기본은 둘만 함께
+    weights = {it: (DEEP_ONE_S if not it.startswith("two:") else DEEP_TWO_S) for it in items}
+    jobs = _jobs(2)
+    total_s = sum(weights.values()) / jobs + 600
+    got, took = _run_suite(items, jobs, total_s, weights)
+    bad = []
+    capped = []
+    for it in items:
+        key = it.split("@")[0]
+        r = got.get(key)
+        if r is None:
+            bad.append("%s: 결과가 없음" % key)
+            continue
+        if r["violations"]:
+            bad.append("%s: 어김 %s" % (key, r["violations"]))
+        if not r["finished"]:
+            capped.append("%s(상태 %d, %d초)" % (key, r["states"], r["secs"]))
+    # 화면 둘 변종 m1~m5: m3 은 바꿔도 어김 0, 나머지는 어김 ≥ 1
+    mut = _lines(_node(["mutants.js", ",".join(TWO_MUTANTS), "--secs", str(DEEP_TWO_S), "--json"], DEEP_TWO_S * len(TWO_MUTANTS) + 300))
+    probe = "const M = require('./mutants.js'); console.log(JSON.stringify(M.TWO.map((m) => ({ name: m.name, ok: Boolean(m.ok), expect: m.expect }))))"
+    meta = {m["name"]: m for m in json.loads(_node(["-e", probe], 60))}
+    for r in mut:
+        m = meta[r["mutant"]]
+        total = sum(r["violations"].values())
+        if m["ok"]:
+            if total:
+                bad.append("%s: 괜찮은 변종인데 어김 %s" % (m["name"], r["violations"]))
+            if r["stopped"]:
+                capped.append("%s(상태 %d, 변종)" % (m["name"], r["states"]))
+        elif total < 1:
+            bad.append("%s: 어김 0" % m["name"])
+        elif not set(r["codes"]) <= set(m["expect"]):
+            bad.append("%s: 걸린 검사 %s 가 적어 둔 것 %s 밖임" % (m["name"], r["codes"], m["expect"]))
+    print("깊은 묶음: 시나리오 %d개, %.0f초, 한도에서 멈춤 %d개" % (len(items), took, len(capped)))
+    for c in capped:
+        print("  한도에서 멈춤: " + c)
+    if capped:
+        warnings.warn("깊은 묶음에서 한도에 걸려 멈춘 시나리오 %d개: %s" % (len(capped), ", ".join(capped)))
+    assert not bad, "\n".join(bad)

@@ -1,0 +1,166 @@
+'use strict';
+/* 탐색 한도 묶음. per 는 사용자 동작마다의 횟수 한도, maxActs 는 사용자 동작 전체 한도,
+   err 는 오류로 끝나는 작업 수, other 는 다른 창의 동작 수, lose 는 연결 끊김 수.
+   사진은 둘(A: 분석함, B: 분석 전)이고 화면은 A 를 보고 있는 데서 시작합니다. */
+// 옛 규칙 모형(old_rules.js)의 판을 고르는 값입니다. 새 규칙(sync.js)에는 이런 스위치가 없습니다
+const OLD = { rck: true, func2a: true, func2b: true };            // 01b85bf
+const PRE_RCK = { rck: false, func2a: true, func2b: true };       // ab98a84 (RCK-01 을 고치기 전)
+const PRE_FUNC2 = { rck: false, func2a: false, func2b: false };   // 648399c (FUNC2-01 을 고치기 전)
+// 아래 셋은 그때의 코드를 읽지 않고 문서(PHASE4_PLAN 23.11·23.12)의 설명대로 흉내 낸 규칙입니다
+const PRE_RC2 = Object.assign({ rc2: false }, PRE_FUNC2);         // RC2-01 을 고치기 전(23.11 의 규칙)
+const PRE_RC1 = Object.assign({ rc1: false }, PRE_RC2);           // RC-01 을 고치기 전
+const PRE_VFUNC = Object.assign({ vfunc: false }, PRE_RC1);       // V-FUNC-01 을 고치기 전
+
+const base = [
+  // 알려진 나쁜 순서가 들어 있는 가장 작은 한도들
+  { name: 'k1-toggle-scale', maxActs: 2, per: { toggle: 1, scale: 1 } },
+  { name: 'k2-toggle-other', maxActs: 1, per: { toggle: 1 }, other: 1 },
+  { name: 'k2t-toggle-other-tick', maxActs: 1, per: { toggle: 1 }, other: 1, tick: true },
+  { name: 'k3-toggle-scale-error', maxActs: 2, per: { toggle: 1, scale: 1 }, err: 1 },
+  { name: 'k4-toggle-scale-away', maxActs: 4, per: { toggle: 1, scale: 1, switch: 2 } },
+  { name: 'k5-toggle-toggle', maxActs: 2, per: { toggle: 2 } },
+  { name: 'k6-number-scale', maxActs: 2, per: { number: 1, scale: 1 } },
+  { name: 'k7-pick-scale', maxActs: 2, per: { pick: 1, scale: 1 } },
+  { name: 'k8-toggle-number', maxActs: 2, per: { toggle: 1, number: 1 } },
+];
+
+const sweep = [
+  // 넓게: 동작 종류를 섞어 2개·3개
+  { name: 's1-any2-error', maxActs: 2, per: { toggle: 2, number: 1, pick: 1, scale: 2, analyze: 1, export: 1, switch: 2, undo: 1 }, err: 1 },
+  { name: 's2-any3', maxActs: 3, per: { toggle: 2, number: 1, pick: 1, scale: 1, analyze: 1, export: 1, switch: 2 } },
+  { name: 's3-any3-error', maxActs: 3, per: { toggle: 2, scale: 1, export: 1, switch: 2 }, err: 1 },
+  { name: 's4-other-window', maxActs: 2, per: { toggle: 1, scale: 1, export: 1, switch: 2 }, other: 1, tick: true, checkSync: true },
+  { name: 's5-not-analyzed', startAnalyzed: false, maxActs: 3, per: { toggle: 1, number: 1, analyze: 2, scale: 1, export: 1 }, err: 1 },
+  { name: 's6-remove-reopen', maxActs: 3, per: { toggle: 1, scale: 1, remove: 1, analyze: 1 } },
+  { name: 's7-lost-connection', maxActs: 2, per: { toggle: 2, scale: 1, export: 1 }, lose: 1, err: 1 },
+  { name: 's8-away', maxActs: 4, per: { toggle: 1, number: 1, scale: 1, switch: 2 }, err: 1 },
+  { name: 's9-other-window-error', maxActs: 2, per: { toggle: 1, scale: 1 }, other: 1, err: 1, tick: true },
+];
+
+const out = [];
+for (const sc of base) {
+  out.push(Object.assign({ group: 'known-new', client: 'new' }, sc));
+  out.push(Object.assign({ group: 'known-old', client: 'old', flags: OLD }, sc, { name: sc.name + '@01b85bf' }));
+  out.push(Object.assign({ group: 'known-pre-rck', client: 'old', flags: PRE_RCK }, sc, { name: sc.name + '@ab98a84' }));
+  out.push(Object.assign({ group: 'known-pre-func2', client: 'old', flags: PRE_FUNC2 }, sc, { name: sc.name + '@648399c' }));
+  out.push(Object.assign({ group: 'known-pre-rc2', client: 'old', flags: PRE_RC2 }, sc, { name: sc.name + '@pre-RC2-01' }));
+  out.push(Object.assign({ group: 'known-pre-rc1', client: 'old', flags: PRE_RC1 }, sc, { name: sc.name + '@pre-RC-01' }));
+  out.push(Object.assign({ group: 'known-pre-vfunc', client: 'old', flags: PRE_VFUNC }, sc, { name: sc.name + '@pre-V-FUNC-01' }));
+}
+for (const sc of sweep) {
+  out.push(Object.assign({ group: 'sweep-new', client: 'new' }, sc));
+  out.push(Object.assign({ group: 'sweep-old', client: 'old', flags: OLD }, sc, { name: sc.name + '@01b85bf' }));
+}
+// 최종안에서 보탠 한도: C-1(받았으나 적용 전에 오류로 버려진 변경이 다음 요청에서 빠지는가), 숫자 칸 비우기, 되돌리기
+const final = [
+  { name: 'c1-toggle-number-error', maxActs: 2, per: { toggle: 1, number: 1 }, err: 1 },
+  { name: 'c1b-toggle2-error', maxActs: 2, per: { toggle: 2 }, err: 1 },
+  { name: 'c1c-toggle-number-pick-error2', maxActs: 3, per: { toggle: 2, number: 1, pick: 1 }, err: 2 },
+  { name: 'c1d-toggle-number-scale-error2', maxActs: 3, per: { toggle: 1, number: 1, scale: 1 }, err: 2 },
+  { name: 'c2-clear', maxActs: 3, per: { toggle: 1, number: 1, clear: 1 }, err: 1 },
+  { name: 'c3-undo-error', maxActs: 3, per: { toggle: 1, number: 1, undo: 1 }, err: 1 },
+  { name: 'c4-lost-error', maxActs: 2, per: { toggle: 1, number: 1, scale: 1 }, lose: 1, err: 1, tick: true },
+  { name: 'c5-export-error', maxActs: 3, per: { toggle: 1, number: 1, export: 1 }, err: 1 },
+  { name: 'c6-not-analyzed-error2', startAnalyzed: false, maxActs: 3, per: { toggle: 1, analyze: 2, number: 1 }, err: 2 },
+  { name: 'c7a-number-other-error-tick', maxActs: 1, per: { number: 1 }, other: 1, err: 1, tick: true },
+  { name: 'c7b-toggle-other2-error-tick', maxActs: 1, per: { toggle: 1 }, other: 2, err: 1, tick: true },
+  { name: 'c11-not-analyzed-undo-error', startAnalyzed: false, maxActs: 3, per: { toggle: 1, analyze: 2, undo: 1 }, err: 1 },
+  { name: 'c12-toggle2-number-error', maxActs: 3, per: { toggle: 2, number: 1 }, err: 1 },
+  { name: 'c10-bad-value-error', maxActs: 3, per: { toggle: 1, bad: 1, number: 1 }, err: 1 },
+  { name: 'c8-remove-reopen-tick', maxActs: 3, per: { toggle: 1, number: 1, remove: 1 }, tick: true },
+  { name: 'c9-remove-reopen-error', maxActs: 3, per: { toggle: 1, scale: 1, remove: 1 }, err: 1 },
+];
+for (const sc of final) { out.push(Object.assign({ group: 'final-new', client: 'new' }, sc)); }
+// 시간 한도(280초)에 걸린 s8-away 를 나눈 것
+const extra = [
+  { name: 's8a-away3-error', maxActs: 3, per: { toggle: 1, number: 1, scale: 1, switch: 2 }, err: 1 },
+  { name: 's8b-away-number', maxActs: 4, per: { number: 1, scale: 1, switch: 2 } },
+  { name: 's8c-away-error', maxActs: 4, per: { toggle: 1, scale: 1, switch: 2 }, err: 1 },
+];
+for (const sc of extra) { out.push(Object.assign({ group: 'extra-new', client: 'new' }, sc)); }
+// [검증자] 넓힌 한도(화면 하나)
+const wide = [
+  { name: 'w1-any3-error2-lose', maxActs: 3, per: { toggle: 2, number: 1, pick: 1, scale: 1, analyze: 1, export: 1, switch: 2, undo: 1 }, err: 2, lose: 1, tick: true },
+  { name: 'w2-other2-undo', maxActs: 2, per: { toggle: 1, number: 1, undo: 1, scale: 1 }, other: 2, err: 1, tick: true },
+  { name: 'w3-unanalyzed-wide', startAnalyzed: false, maxActs: 4, per: { toggle: 2, number: 1, analyze: 2, scale: 1, export: 1, undo: 1 }, err: 2 },
+  { name: 'w4-remove-wide', maxActs: 4, per: { toggle: 1, number: 1, scale: 1, remove: 1, analyze: 1, switch: 1 }, err: 1, tick: true },
+  { name: 'w5-export-wide', maxActs: 4, per: { toggle: 2, number: 1, export: 2, scale: 1 }, err: 1, lose: 1 },
+  { name: 'w6-clear-bad-wide', maxActs: 4, per: { toggle: 1, number: 2, clear: 1, bad: 1, pick: 1 }, err: 1 },
+  { name: 'w7-other-lose', maxActs: 2, per: { toggle: 1, number: 1, scale: 1, export: 1 }, other: 1, lose: 1, err: 1, tick: true },
+];
+for (const sc of wide) { out.push(Object.assign({ group: 'wide', client: 'new' }, sc)); }
+// [v2] 최종안 깨뜨리기(F1~F13) 뒤에 보탠 한도. otherUndo: 다른 창의 되돌리기, steal: 다른 창이 다른 사진을 읽음,
+// changed: 사진 파일이 바뀜, lateOnline: 끊긴 뒤 online 이 따로 옴, listLate: 목록 답이 늦게·뒤바뀌어 옴
+const v2 = [
+  { name: 'f2-unanalyzed-other-undo', startAnalyzed: false, maxActs: 2, per: { toggle: 1, analyze: 1 }, otherUndo: 1, tick: true },
+  { name: 'f2b-other-undo-error', maxActs: 2, per: { toggle: 1, number: 1 }, otherUndo: 1, err: 1, tick: true },
+  { name: 'f3-lose-late-export', maxActs: 3, per: { toggle: 1, scale: 1, export: 1 }, lose: 2, lateOnline: true, tick: true },
+  { name: 'f3b-other-lose-late', maxActs: 2, per: { toggle: 1, export: 1 }, other: 1, lose: 1, err: 1, lateOnline: true, tick: true },
+  { name: 'f5-reread-error', maxActs: 3, per: { toggle: 1, number: 1, reread: 1 }, err: 1, changed: 1, tick: true },
+  { name: 'f5b-reread-unanalyzed', startAnalyzed: false, maxActs: 3, per: { toggle: 1, analyze: 1, reread: 1, reselect: 1 }, err: 1 },
+  { name: 'f5c-steal', maxActs: 2, per: { toggle: 1, number: 1 }, steal: 1, tick: true },
+  { name: 'f13-bad-toggle-number2', maxActs: 4, per: { bad: 1, toggle: 1, number: 2 } },
+  { name: 'e1-edit-undo-redo', maxActs: 3, per: { toggle: 1, edit: 1, undo: 1, redo: 1 }, err: 1, tick: true },
+  { name: 'v1-undo-other', maxActs: 1, per: { undo: 1, edit: 1 }, other: 1, tick: true },
+  { name: 'l1-list-late-other', maxActs: 1, per: { toggle: 1 }, other: 1, otherUndo: 1, tick: true, listLate: true, lists: 1 },
+  { name: 'l2-list-late-remove', maxActs: 3, per: { toggle: 1, number: 1, remove: 1 }, tick: true, listLate: true, lists: 1 },
+  { name: 'l3-list-late-reopen', maxActs: 2, per: { number: 1, remove: 1 }, tick: true, listLate: true, lists: 1 },
+  { name: 'f3q-lose-late-export-notick', maxActs: 3, per: { toggle: 1, scale: 1, export: 1 }, lose: 2, lateOnline: true },
+  { name: 'f5d-away-loaded', maxActs: 3, per: { toggle: 1, number: 1, switch: 2 }, loaded: true, tick: true },
+  { name: 'f5e-steal-away', maxActs: 3, per: { toggle: 1, switch: 2 }, steal: 1, err: 1, tick: true },
+];
+for (const sc of v2) { out.push(Object.assign({ group: 'v2', client: 'new' }, sc)); }
+// [단계 4] 이번에 메운 구멍(D1~D8)의 순서를 담은 한도. 이 시나리오들은 바꾸지 않은 규칙에서 어김 0 이고, 그 구멍을 되돌린 변종
+// (mutants.js 의 D*)을 잡습니다
+const dset = [
+  // D1: 빼기 전에 보낸 분석이 오류로 끝나고, 다시 연 사진을 읽는 사이 다른 사진을 고름(다시 고를 때까지 오류가 미뤄지면 안 됨)
+  { name: 'd1-remove-reopen-switch-error', maxActs: 3, per: { toggle: 1, remove: 1, switch: 2 }, err: 1 },
+  // D3: 서버가 받지 않는 값 → 숫자 → 내보내기(옛 요청의 400 이 더 새 요청의 202 앞에 오든 뒤에 오든 끝이 같아야 함)
+  { name: 'd3-bad-number-export', maxActs: 3, per: { bad: 1, number: 1, export: 1 } },
+  // D4: 숫자를 치고 0.5초 안에 빼기, 빼기가 409(서버가 작업을 쥐고 있음) → 숫자를 다시 기다렸다가 보냄
+  { name: 'd4-toggle-number-remove', maxActs: 3, per: { toggle: 1, number: 1, remove: 1 } },
+  // D5: 빼기 전에 보낸 분석이 다시 연 뒤에 서버에 닿음(409 stale_request 로 조용히)
+  { name: 'd5-toggle-remove-reopen', maxActs: 2, per: { toggle: 1, remove: 1 }, err: 1 },
+  // D6: 다른 창이 다른 사진을 읽어 서버가 이 사진을 내려놓음(같은 rev 에서 loaded 만 바뀜)
+  { name: 'd6-steal-number', maxActs: 2, per: { toggle: 1, number: 1 }, steal: 1, tick: true },
+  // D8: 수동 값만 고침 + 작업 보기 404(5초 물음 없음: 404 뒤 다시 받지 않으면 도는 표시가 남음)
+  { name: 'd8a-pick-value-poll404', maxActs: 3, per: { pick: 1, value: 1, toggle: 1 }, poll404: 1 },
+  // D8: 사진을 옮길 때 서버가 그 사진을 읽지 못함
+  { name: 'd8b-switch-broken', maxActs: 3, per: { toggle: 1, switch: 2 }, broken: 1 },
+  // D8: 같은 폴더에 축척 적용(다른 사진의 판 번호가 오름) 뒤 그 사진으로 옮김
+  { name: 'd8c-folder-switch', maxActs: 3, per: { toggle: 1, folder: 1, switch: 1 }, tick: true },
+  // D7: 서버가 받지 않는 값 → 모양 단추 → 숫자(0.5초 기다림) → [수동 값]만 고름(기다리던 숫자를 보내지 않음). 거절 답이 [수동 값]
+  // 앞에 오든 뒤에 오든 거절된 요청이 실은 칸(모양 단추)이 같게 되돌아가야 함
+  { name: 'd7-bad-toggle-number-pick', maxActs: 4, per: { bad: 1, toggle: 1, number: 1, pick: 1 } },
+  // 위와 같은 동작을 차례를 정해 둔 것(변종을 빨리 잡음). a: 미뤄 둔 거절을 [수동 값]이 풀 때 되돌림. b: 되돌린 값이 서버가 이미
+  // 적용한 번호의 것이면 보낼 설정으로 두지 않음
+  { name: 'd7a-bad-toggle-number-pick', maxActs: 4, per: { bad: 1, toggle: 1, number: 1, pick: 1 }, order: ['bad', 'toggle', 'number', 'pick'] },
+  { name: 'd7b-number-toggle-bad-pick', maxActs: 4, per: { bad: 1, toggle: 1, number: 1, pick: 1 }, order: ['number', 'toggle', 'bad', 'pick'] },
+];
+for (const sc of dset) { out.push(Object.assign({ group: 'd-new', client: 'new' }, sc)); }
+
+/* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
+const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-error', 'k5-toggle-toggle', 'k6-number-scale', 'k7-pick-scale',
+  'k8-toggle-number', 'c1-toggle-number-error', 'c1b-toggle2-error', 'c2-clear', 'c3-undo-error', 'c5-export-error', 'c7a-number-other-error-tick',
+  'c10-bad-value-error', 's1-any2-error', 's7-lost-connection', 'f2-unanalyzed-other-undo', 'f2b-other-undo-error', 'e1-edit-undo-redo',
+  'v1-undo-other', 'l3-list-late-reopen'];
+const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
+// 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
+const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };
+// 깊은 묶음: 빠른 묶음에 없는 화면 하나 시나리오 전부(D 시나리오 포함), 화면 둘 x·y·z
+const DEEP = out.filter((s) => s.client === 'new' && QUICK.indexOf(s.name) < 0 && !MUST_VIOLATE[s.name]).map((s) => s.name);
+const DEEP2 = ['x1-redo-after-error', 'x2-undo-redo-error', 'x3-two-windows-unanalyzed', 'x4-two-windows-toggle', 'x5-two-windows-mixed',
+  'x6-two-windows-export', 'x8-two-windows-undo', 'x10-pick-number-scale', 'y1-c1-two-errors', 'y2-f5-error', 'y3-two-windows-remove',
+  'y4-two-windows-two-errors', 'y5-two-windows-scale-error', 'y8-two-windows-f5', 'z1-2w-unanalyzed-undo', 'z2-2w-undo-error', 'z3-2w-lose',
+  'z3b-2w-lose-late', 'z4-1w-lose-late', 'z5-2w-export-number', 'z6-1w-wide', 'z7-2w-unanalyzed-wide', 'z8-2w-remove-switch',
+  'z9-1w-unanalyzed-lose-late', 'z10-2w-f5-undo', 'z11-2w-steal', 'z12-2w-steal-both'];
+const MUST_VIOLATE2 = { 'x7-two-windows-notick': ['I3o'] };
+
+module.exports = out;
+module.exports.FLAGS = { OLD, PRE_RCK, PRE_FUNC2, PRE_RC2, PRE_RC1, PRE_VFUNC };
+module.exports.QUICK = QUICK;
+module.exports.QUICK2 = QUICK2;
+module.exports.DEEP = DEEP;
+module.exports.DEEP2 = DEEP2;
+module.exports.MUST_VIOLATE = MUST_VIOLATE;
+module.exports.MUST_VIOLATE2 = MUST_VIOLATE2;

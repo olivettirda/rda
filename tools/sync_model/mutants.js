@@ -1,0 +1,205 @@
+'use strict';
+/* 변종: 규칙 파일(plantimg/app/static/sync.js) 또는 서버 모형(server_rules.js)의 글자 한 군데를 바꾼 사본으로 탐색기를 돌려,
+   탐색기가 그 잘못을 어김으로 잡는지 봅니다(탐색기 자신의 시험). 설계 모형은 스위치(flags)로 변종을 만들었으나 진짜 규칙 파일에는
+   스위치가 없으므로 글자를 바꿉니다. 바꿀 글자(find)는 파일에 꼭 한 번 있어야 합니다(규칙 파일이 바뀌어 글자가 없어지거나 둘이
+   되면 변종을 만들지 않고 실패합니다. tests/unit/test_app_sync_orders.py 가 봄).
+
+   ONE: 화면 하나 탐색기(explore.js)로 돌리는 것. 앞 17개는 PLAN 18.3 의 표(1판 10개 + 2판 7개), 뒤의 D 는 이번에 메운 구멍을
+        되돌린 것입니다.
+        expect: 어김을 찾아도 멈추지 않고 20초 한도로 돌려 잰 '걸린 검사' 이름(이름의 앞 낱말).
+        slow: 그렇게 돌리면 20초 한도에 걸리는 변종. 시험은 이것만 어김을 하나 찾으면 멈추게 돌리고(--first), 걸린 검사가 expect
+              안에 있는지 봅니다. slow 가 아닌 변종은 끝까지 돌려 걸린 검사가 expect 와 같은지 봅니다.
+        expectOrder: D 항목의 이름 붙은 순서(replay.js 의 D_ORDERS)를 같은 사본으로 밟았을 때 걸린 검사.
+   TWO: 화면 둘 탐색기(explore2.js)로 돌리는 것(m1~m5). ok: true 는 바꿔도 어김이 없어야 하는 변종(m3: 판 번호 힌트는 409 를 줄이는
+        것일 뿐 끝 상태는 같음).
+   쓰는 법: node mutants.js [이름,이름…|all|one|two] [--secs 20] [--first | --auto] [--json]
+     --first: 어김을 하나 찾으면 멈춤. --auto: slow 인 변종만 --first 로 돌림(시험이 쓰는 꼴)
+   모듈로: apply(m) → {rules, server} (임시 파일 경로), list() */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const Rules = require('./rules.js');
+
+const ONE = [
+  // ---- PLAN 18.3 의 17개 ----
+  { name: 'noRev', expect: ['CF', 'I1', 'I1s', 'I3', 'I3b', 'I3v', 'I8'], scenario: 'k1-toggle-scale', why: '옛 사진 상태도 받아들임',
+    edits: [{ find: '    if (sy.rev < im.rev) { return false; }                         // 늦게 온 옛 답\n', replace: '' },
+      { find: '    const same = sy.rev === prev && im.snap !== null;\n', replace: '    const same = false;\n' }] },
+  { name: 'noAckDrop', expect: ['I1', 'I1s'], scenario: 'k1-toggle-scale', why: '적용된 변경을 지우지 않음',
+    edits: [{ find: '      dropUpTo(im, sy.applied[me] || 0);\n', replace: '' }] },
+  { name: 'dropAllOnDone', expect: ['I2'], scenario: 'k8-toggle-number', why: '끝나면 받지 않은 변경까지 지움',
+    edits: [{ find: '      dropUpTo(im, sy.applied[me] || 0);\n',
+      replace: '      dropUpTo(im, sy.applied[me] || 0);\n      if (snap.analyzed && evs.some((x) => x.t === \'done\')) { im.ov = {}; }\n' }] },
+  { name: 'noMut', expect: ['CF', 'I6'], scenario: 's1-any2-error', why: '가는 중인 요청을 도는 중으로 치지 않음',
+    edits: [{ find: 'return Boolean(im && (pendingOf(im) || (st.mut[id] || 0) > 0 || im.unsure));', replace: 'return Boolean(im && pendingOf(im));' }] },
+  { name: 'noStale', expect: ['I2'], scenario: 'k5-toggle-toggle', file: 'server', why: '서버가 옛 번호의 요청을 409 stale_request 로 거절하지 않음',
+    edits: [{ find: '  if (sync && body.seq < (img.seen[body.client] || 0)) {', replace: '  if (false) {' }] },
+  { name: 'dropOnHeld', expect: ['ACC', 'I2', 'I2n'], scenario: 'c1-toggle-number-error', why: '서버가 쥐면 바로 지움(C-1 이 다시 생김)',
+    edits: [{ find: '      dropUpTo(im, sy.applied[me] || 0);\n',
+      replace: '      dropUpTo(im, sy.applied[me] || 0);\n      if (snap.analyzed && sy.pending) { dropUpTo(im, (sy.pending.acks || {})[me] || 0); }\n' }] },
+  { name: 'doneClearsAll', expect: ['I2'], scenario: 'k3-toggle-scale-error', why: '끝남이 오류 글을 늘 지움',
+    edits: [{ find: '          const clear = Boolean(im.err) && gone(im.err);', replace: '          const clear = Boolean(im.err);' }] },
+  { name: 'noCover', expect: ['ACC', 'I2n'], slow: true, scenario: 'c12-toggle2-number-error', why: '더 새 요청이 실어 갔는지 보지 않고 되돌림',
+    edits: [{ find: '    return im.ok > L || im.flying.some((s) => s > L) || im.maybe.some((s) => s > L);', replace: '    return false;' }] },
+  { name: 'timerClears', expect: ['I5k'], scenario: 'c1-toggle-number-error', why: '0.5초 타이머의 보내기도 오류 글을 지움',
+    edits: [{ find: '    if (im.err && (byUser || im.err.user)) {', replace: '    if (im.err) {' }] },
+  { name: 'rejectDropsAll', expect: ['ACC', 'CF'], slow: true, scenario: 'c10-bad-value-error', why: '거절 때 그 번호까지의 칸을 모두 지움',
+    edits: [{ find: '              revert(im, lo, seq, appliedOf(st, im));', replace: '              dropUpTo(im, seq);' }] },
+  { name: 'analyzedGate', expect: ['CF', 'I1s'], scenario: 'f2-unanalyzed-other-undo', why: '분석한 사진일 때만 적용된 변경을 지움(F2 를 되돌림)',
+    edits: [{ find: '      dropUpTo(im, sy.applied[me] || 0);\n', replace: '      if (snap.analyzed) { dropUpTo(im, sy.applied[me] || 0); }\n' }] },
+  { name: 'unsureAny', expect: ['I6'], slow: true, scenario: 'f3-lose-late-export', why: '아무 사진 정보 답이나 끊김의 모름을 풂(F3 를 되돌림)',
+    edits: [{ find: '          if (im && ctx.ug === im.ug) {', replace: '          if (im && ctx.sure) {' }] },
+  { name: 'noView', expect: ['I3v'], scenario: 'v1-undo-other', why: '409 의 사진 상태를 받아들일 때 화면에 알리지 않음',
+    edits: [{ find: '  function adoptConflict(st, snap, out, ask) {\n    return adopt(st, snap, out, ask);',
+      replace: '  function adoptConflict(st, snap, out, ask) {\n    const o2 = []; const r = adopt(st, snap, o2, ask); for (const c of o2) { if (c.c !== \'view\') { out.push(c); } } return r;' }] },
+  { name: 'rejectNoCover', expect: ['ACC', 'I2n'], slow: true, scenario: 'f13-bad-toggle-number2', why: '거절된 요청의 칸을 더 새 요청이 실어 가도 되돌림(F13 을 되돌림)',
+    edits: [{ find: '            const newer = Boolean(im) && (covers(im, seq) || st.wait === id);', replace: '            const newer = false;' }] },
+  { name: 'noListGuard', expect: ['CF', 'I2'], scenario: 'l3-list-late-reopen', why: '옛 목록 답도 씀',
+    edits: [{ find: "      if (ev.tag !== undefined && ev.tag !== st.openGen) { out.push({ c: 'relist' }); return; }\n", replace: '' },
+      { find: '        if (ev.rev < st.listRev) { return; }\n', replace: '' }] },
+  { name: 'noRejectErr', expect: ['I2'], slow: true, scenario: 'c10-bad-value-error', why: '거절의 오류 글을 띄우지 않음',
+    edits: [{ find: '            } else if (im && !im.gone) {\n              const r = { seq: seq,', replace: '            } else if (false) {\n              const r = { seq: seq,' }] },
+  { name: 'noReload', expect: ['I3L'], scenario: 'f5c-steal', why: '읽혀 있지 않은 줄 알아도 다시 읽지 않음',
+    edits: [{ find: '          if (trusted && !st.loaded) {', replace: '          if (false) {' }] },
+  // ---- 이번에 메운 구멍(D1~D8)을 되돌린 것 ----
+  { name: 'D1-noReopenInfo', expect: ['CF', 'I5r'], expectOrder: ['I5r'], scenario: 'd1-remove-reopen-switch-error', d: 'D1', why: '다시 연 사진의 상태를 다른 사진을 고른 사이에 받아 두지 않음',
+    edits: [{ find: "          if (http === 200 && res.state !== 'error' && im && !im.gone && im.snap === null && im.rev > 0) {\n            out.push({ c: 'http', kind: 'info', id: id, ctx: {} });\n          }\n", replace: '' }] },
+  { name: 'D2-dropOnReject', expect: ['ACC'], slow: true, expectOrder: ['ACC'], scenario: 'f13-bad-toggle-number2', d: 'D2', why: '거절 때 앞 요청이 실은 내 값으로 돌리지 않고 지움',
+    edits: [{ find: '        if (e) { im.ov[slot] = clone(e.vals[slot]); } else { delete im.ov[slot]; }', replace: '        delete im.ov[slot];' }] },
+  { name: 'D3-rejectNow', expect: ['CF'], expectOrder: ['CF'], scenario: 'd3-bad-number-export', d: 'D3', why: '더 새 요청이 가는 중이어도 옛 요청의 거절 글을 바로 띄움',
+    edits: [{ find: '              if (newer) {\n', replace: '              if (false) {\n' }] },
+  { name: 'D4-noRewait', expect: ['I4w'], expectOrder: ['I4w'], scenario: 'd4-toggle-number-remove', d: 'D4', why: '빼기가 거절돼도 그만둔 숫자를 다시 기다리지 않음',
+    edits: [{ find: '          if (ctx.hadWait && !st.wait', replace: '          if (false && ctx.hadWait && !st.wait' }] },
+  { name: 'D5-noOpened', expect: ['I7'], slow: true, expectOrder: ['I7'], scenario: 'c9-remove-reopen-error', d: 'D5', why: '분석 요청에 열기 번호를 싣지 않음',
+    edits: [{ find: "    if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }\n", replace: '' }] },
+  { name: 'D6-anyAsk', expect: ['I3d'], slow: true, expectOrder: ['I3d'], scenario: 'f5c-steal', d: 'D6', why: '같은 rev 의 먼저 물은 답도 화면에 보임',
+    edits: [{ find: '      if (ask === undefined || ask <= im.vask) { return true; }    // 같은 rev 의 먼저 물은 답: 보이는 값을 바꾸지 않음(D6)\n      im.vask = ask;',
+      replace: '      im.vask = ask || 0;' }] },
+  { name: 'D7-noViewing', expect: ['CF'], expectOrder: ['CF'], scenario: 'c7a-number-other-error-tick', d: 'D7', why: '줄곧 보고 있던 사진의 남의 작업 오류를 기다림을 본 때만 알림',
+    edits: [{ find: '          const watched = prev > 0 && (prev >= f.since || viewing);', replace: '          const watched = prev > 0 && prev >= f.since;' }] },
+  { name: 'D7-chainDrop', expect: ['CF'], expectOrder: ['CF'], scenario: 'c5-export-error', d: 'D7', why: '누르기 전에 보낸 더 새 요청이 다시 실어 가도 이어 내보내기를 그만둠',
+    edits: [{ find: '          if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) { dropExportAfter(st, id, true, out); }', replace: '          dropExportAfter(st, id, true, out);' }] },
+  { name: 'D7-noAgain', expect: ['I2'], slow: true, expectOrder: ['I2'], scenario: 'c4-lost-error', d: 'D7', why: '덮였던 오류의 칸을 되돌릴 때 그 글을 다시 띄우지 않음',
+    edits: [{ find: '    if (out && lost.length && top && top === im.err', replace: '    if (false && out && lost.length && top && top === im.err' }] },
+  { name: 'D7-relNoRevert', expect: ['CF'], expectOrder: ['CF'], scenario: 'd7a-bad-toggle-number-pick', d: 'D7', why: '미뤄 둔 거절을 기다리던 숫자를 그만둘 때 띄우면서 그 칸을 되돌리지 않음',
+    edits: [{ find: '    if (im.snap && im.snap.analyzed && !covers(im, r.seq)) {', replace: '    if (false) {' }] },
+  { name: 'D7-revertApplied', expect: ['I1', 'I1s'], expectOrder: ['I1', 'I1s'], scenario: 'd7b-number-toggle-bad-pick', d: 'D7', why: '되돌린 값이 서버가 이미 적용한 번호의 것이어도 보낼 설정으로 둠',
+    edits: [{ find: '    for (const slot of back) { if (im.ov[slot] && im.ov[slot].seq <= (applied || 0)) { delete im.ov[slot]; } }', replace: '' }] },
+  { name: 'D8-poll404', expect: ['I1', 'I1s', 'I3b', 'I4'], expectOrder: ['I1', 'I1s', 'I3b', 'I4'], scenario: 'd8a-pick-value-poll404', d: 'D8', why: '작업 보기가 404 이면 사진 상태를 다시 받지 않음',
+    edits: [{ find: '      if (p && p.job_id === ev.job) {', replace: '      if (p && p.job_id === ev.job && !(ev.view && ev.view.status === 404)) {' }] },
+  { name: 'D8-broken', expect: ['I3e'], slow: true, expectOrder: ['I3e'], scenario: 'd8b-switch-broken', d: 'D8', why: '사진 읽기 실패(state error)를 읽힌 것으로 봄',
+    edits: [{ find: "        if (http !== 200 || res.state === 'error') { st.current = null; st.view = null; return; }", replace: "        if (http !== 200) { st.current = null; st.view = null; return; }" }] },
+];
+
+const TWO = [
+  { name: 'm1-noRelevance', expect: ['I5x'], slow: true, scenario: 'm1-noRelevance', why: '남의·옛 오류 글도 보임',
+    edits: [{ find: '          if (!mine && !watched) { continue; }', replace: '' },
+      { find: '          if (rel || clear) {', replace: '          if (true) {' }] },
+  { name: 'm2-dropOnHeld', expect: ['ACC2'], slow: true, scenario: 'm2-dropOnHeld', why: '서버가 쥐면 바로 지움',
+    edits: ONE.find((m) => m.name === 'dropOnHeld').edits },
+  { name: 'm3-noHint-ok', expect: [], scenario: 'm3-noHint-ok', ok: true, why: '답의 판 번호를 쓰지 않음(409 뒤 다시 보내기로 풀려 끝 상태는 같음)',
+    edits: [{ find: '    return Math.max(im.snap.version, im.hint || 0);', replace: '    return im.snap.version;' }] },
+  { name: 'm4-doneClearsAll', expect: ['I5x'], slow: true, scenario: 'm4-doneClearsAll', why: '끝남이 오류 글을 늘 지움',
+    edits: ONE.find((m) => m.name === 'doneClearsAll').edits },
+  { name: 'm5-noReload', expect: ['I3L'], scenario: 'm5-noReload', why: '읽혀 있지 않은 줄 알아도 다시 읽지 않음',
+    edits: ONE.find((m) => m.name === 'noReload').edits },
+];
+
+function list() { return ONE.map((m) => Object.assign({ explorer: 'one' }, m)).concat(TWO.map((m) => Object.assign({ explorer: 'two' }, m))); }
+
+/** 바꾼 사본을 임시 폴더에 씁니다. find 가 꼭 한 번 있지 않으면 던집니다 */
+function apply(m, dir) {
+  const target = m.file === 'server' ? Rules.SERVER_PATH : Rules.SYNC_PATH;
+  let text = fs.readFileSync(target, 'utf8');
+  for (const e of m.edits) {
+    const n = text.split(e.find).length - 1;
+    if (n !== 1) { throw new Error('변종 ' + m.name + ': 바꿀 글자가 ' + n + '번 있음(1번이어야 함): ' + JSON.stringify(e.find.slice(0, 80))); }
+    text = text.replace(e.find, () => e.replace);
+  }
+  const d = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'plantimg-mutant-'));
+  const out = path.join(d, m.file === 'server' ? 'server_rules.js' : 'sync.js');
+  fs.writeFileSync(out, text);
+  return m.file === 'server' ? { server: out, dir: d } : { rules: out, dir: d };
+}
+
+/** 변종 하나를 새 node 로 돌립니다(규칙 파일은 불러올 때 정해지므로).
+    first: 어김을 하나 찾으면 멈춤(시간 한도에 걸리는 변종을 빨리 끝내려고. 이때 걸린 검사는 expect 의 일부만 나올 수 있음) */
+function runOne(m, secs, first) {
+  const files = apply(m);
+  const env = Object.assign({}, process.env);
+  if (files.rules) { env.PLANTIMG_SYNC_RULES = files.rules; }
+  if (files.server) { env.PLANTIMG_SYNC_SERVER = files.server; }
+  const t0 = Date.now();
+  const r = spawnSync(process.execPath, [__filename, '--worker', m.explorer || (TWO.indexOf(m) >= 0 ? 'two' : 'one'), m.scenario, String(secs), first ? 'first' : ''],
+    { env: env, encoding: 'utf8', timeout: (secs + 60) * 1000, maxBuffer: 64 * 1024 * 1024 });
+  // D 항목의 변종은 이름 붙은 순서(replay.js 의 D_ORDERS)도 같은 사본으로 돌립니다
+  const order = require('./replay.js').D_ORDERS.find((o) => o.mutant === m.name);
+  const r2 = order ? spawnSync(process.execPath, [__filename, '--worker', 'replay', order.name, '0'],
+    { env: env, encoding: 'utf8', timeout: 120 * 1000, maxBuffer: 64 * 1024 * 1024 }) : null;
+  fs.rmSync(files.dir, { recursive: true, force: true });
+  if (r.status !== 0) { throw new Error('변종 ' + m.name + ' 실행 실패: ' + (r.stderr || r.error)); }
+  if (r2 && r2.status !== 0) { throw new Error('변종 ' + m.name + ' 의 이름 붙은 순서 실행 실패: ' + (r2.stderr || r2.error)); }
+  const res = JSON.parse(r.stdout.trim().split('\n').pop());
+  if (r2) { res.order = JSON.parse(r2.stdout.trim().split('\n').pop()); }
+  res.mutant = m.name;
+  res.wallMs = Date.now() - t0;
+  return res;
+}
+
+/* 일꾼: 환경 변수로 받은 사본으로 시나리오 하나를 돌려 JSON 한 줄을 냅니다 */
+function worker(kind, name, secs, first) {
+  if (kind === 'replay') {
+    const R = require('./replay.js');
+    const r = R.followD(R.D_ORDERS.find((o) => o.name === name));
+    const total = Object.values(r.kinds).reduce((a, b) => a + b, 0);
+    return { name: name, stopped: r.stopped, violations: r.kinds, codes: codes(r.kinds), total: total };
+  }
+  if (kind === 'two') {
+    const E2 = require('./explore2.js');
+    const sc = Object.assign({ name: name }, E2.SC[name]);
+    const r = E2.run(sc, { secs: secs, max: 1500000, traces: 1, stopAtFirst: first });
+    const v = {};
+    for (const k of Object.keys(r.violations)) { v[k] = r.violations[k].count; }
+    const one = Object.keys(r.violations).map((k) => r.violations[k].traces[0]).filter(Boolean)[0] || null;
+    return { name: name, states: r.states, ms: r.ms, stopped: r.stopped || '', violations: v, codes: codes(v), trace: one };
+  }
+  const E = require('./explore.js');
+  const sc = Object.assign({}, require('./scenarios.js').find((s) => s.name === name && s.client === 'new'));
+  if (!sc.name) { throw new Error('모르는 시나리오: ' + name); }
+  const r = E.run(sc, { secs: secs, max: 3000000, traces: 1, cfSecs: Math.max(2, Math.floor(secs / 4)), stopAtFirst: first });
+  const v = {};
+  for (const k of Object.keys(r.violations)) { v[k] = r.violations[k].count; }
+  const one = Object.keys(r.violations).map((k) => r.violations[k].traces[0]).filter(Boolean)[0] || null;
+  return { name: name, states: r.states, ms: r.ms, stopped: r.stoppedAtFirst ? '어김을 찾음' : r.capped ? '한도' : '', violations: v, codes: codes(v), trace: one };
+}
+
+/** 검사 이름의 앞 낱말(I3v, ACC, CF …)만 모음 */
+function codes(v) { return Array.from(new Set(Object.keys(v).map((k) => k.split(' ')[0]))).sort(); }
+
+module.exports = { ONE, TWO, list, apply, runOne, codes };
+
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  if (args[0] === '--worker') {
+    console.log(JSON.stringify(worker(args[1], args[2], Number(args[3]), args[4] === 'first')));
+    process.exit(0);
+  }
+  const arg = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
+  const want = args[0] && args[0][0] !== '-' ? args[0] : 'all';
+  const secs = Number(arg('--secs', 20));
+  const first = args.indexOf('--first') >= 0;
+  const auto = args.indexOf('--auto') >= 0;
+  const all = list();
+  const picked = want === 'all' ? all : want === 'one' ? all.filter((m) => m.explorer === 'one') : want === 'two' ? all.filter((m) => m.explorer === 'two')
+    : all.filter((m) => want.split(',').indexOf(m.name) >= 0);
+  for (const m of picked) {
+    const r = runOne(m, secs, first || (auto && Boolean(m.slow)));
+    if (args.indexOf('--json') >= 0) { console.log(JSON.stringify(r)); continue; }
+    const total = Object.values(r.violations).reduce((a, b) => a + b, 0);
+    console.log([m.name, m.scenario, '상태 ' + r.states, '어김 ' + total, '검사 ' + (r.codes.join(',') || '-'), r.ms + 'ms', r.stopped ? '멈춤: ' + r.stopped : '끝까지',
+      m.ok ? (total === 0 ? '괜찮은 변종: 맞음' : '괜찮은 변종인데 어김') : (total > 0 ? '잡힘' : '안 잡힘')].join(' | ')
+      + (r.order ? ' | 이름 붙은 순서: 어김 ' + r.order.total + ' 검사 ' + (r.order.codes.join(',') || '-') + (r.order.stopped ? ' [멈춤: ' + r.order.stopped + ']' : '') : ''));
+    if (args.indexOf('--trace') >= 0 && r.trace) { r.trace.forEach((s, i) => console.log('      ' + (i + 1) + '. ' + s)); }
+  }
+}
