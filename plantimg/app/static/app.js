@@ -200,6 +200,12 @@
     manualDraft: null,      // 수동 임계값 칸에 미리 채운 값(아직 서버에 보내지 않음, 검증 U-04)
     exportAfter: null,      // {id, imageIds}: 그 사진의 다시 분석이 끝나면 이어서 내보냅니다(검증 R1-02)
     unsentShown: '',        // 파일 목록을 마지막으로 그릴 때 '보내지 않은 설정'이 있던 사진 번호(검증 R2-02)
+    // 규칙(sync.js)의 상태. 무엇을 보내고 받고 지울지는 규칙이 정하고, 이 파일은 규칙이 낸 명령을 실행만 합니다(계획 6.2)
+    sync: null,
+    listAnswer: null,       // 규칙에 마지막으로 넣은 목록 답(GET /api/state). 명령 list 가 이것을 그립니다
+    listDrawn: null,        // 목록을 마지막으로 그린 답의 목록 전체 rev
+    focusScaleId: null,     // 다 읽으면 축척 칩으로 초점을 옮길 사진 번호(키보드로 연 사진, 검증 U-05)
+    doneSay: null,          // 분석이 끝났다고 읽어 줄 것 {id, n, notice}. 사진 정보와 결과를 받은 뒤 읽어 줍니다
   };
 
   let viewer = null;
@@ -401,6 +407,9 @@
     }
     if (!response.ok) {
       throw new ApiError(response.status, data);
+    }
+    if (options && options.status) {
+      return {status: response.status, data: data};     // 규칙은 202 와 200 을 가립니다(requestReply)
     }
     return data;
   }
@@ -891,6 +900,212 @@
   // ---------------------------------------------------------------------------
   // 처음 상태와 사진 목록(계획 5장 GET /api/state, 2.1 사이드바)
   // ---------------------------------------------------------------------------
+
+  // ---------------------------------------------------------------------------
+  // 규칙(sync.js)과 잇기(계획 6.2). 무엇을 보내고, 어느 답을 받아들이고, 무엇을 지울지는 모두 규칙이 정합니다.
+  // 여기서는 규칙에 사건을 넣고 규칙이 낸 명령을 실행하기만 합니다(요청을 보내고 답을 규칙에 넣기, 사진 정보를
+  // 보이기, 알림 띄우기). 판정을 여기에 두지 않습니다.
+  // ---------------------------------------------------------------------------
+
+  /** 이 화면의 이름입니다. 화면을 열 때마다 새로 만듭니다(서버가 어느 화면의 요청인지 가립니다). */
+  function makeClientName() {
+    try {
+      const bytes = new Uint8Array(8);
+      window.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => (b < 16 ? '0' : '') + b.toString(16)).join('');
+    } catch (e) {
+      return Date.now().toString(16) + Math.random().toString(16).slice(2, 10);
+    }
+  }
+
+  /** 지금 사진에 대해 규칙이 화면에 보이라는 값들을 이어 적은 글입니다. 사건 앞뒤로 견주어 바뀌었을 때만 다시 그립니다. */
+  function syncShape() {
+    const s = state.sync;
+    const id = state.currentId;
+    return JSON.stringify([id, id && PlantimgSync.shown(s, id), id && PlantimgSync.running(s, id),
+                           id && PlantimgSync.waiting(s, id), id && PlantimgSync.pendingView(s, id),
+                           PlantimgSync.unsent(s, null), PlantimgSync.waitOf(s)]);
+  }
+
+  /** 규칙에 사건 하나를 넣고, 규칙이 낸 명령을 차례로 실행합니다. 돌려주는 값: 명령 목록(http 명령의 done 은 그 답을
+      규칙에 넣고 뒤따른 명령까지 끝나면 풀리는 약속입니다). */
+  function runSync(ev) {
+    const before = syncShape();
+    const cmds = PlantimgSync.step(state.sync, ev);
+    for (const cmd of cmds) {
+      syncExec(cmd);
+    }
+    syncTimer();
+    if (syncShape() !== before) {
+      renderSync();
+    }
+    return cmds;
+  }
+
+  /** 규칙이 바꾼 값(보일 설정, 도는 중, 기다리는 중, 바뀌는 축척)을 화면에 다시 그립니다. */
+  function renderSync() {
+    renderView();
+    renderScale();
+    renderSettings();
+    renderWaiting();
+    restoreFocus();
+  }
+
+  /** 숫자 칸의 0.5초 기다림을 규칙에 맞춥니다: 규칙이 기다리는 사진이 없으면 그만두고, 있는데 재고 있지 않으면 잽니다.
+      숫자를 칠 때마다 0.5초를 다시 세는 것은 changeSetting 이 waitNumber 를 다시 불러 합니다. */
+  function syncTimer() {
+    const w = PlantimgSync.waitOf(state.sync);
+    if (!w) {
+      cancelDebounce('settings');
+    } else if (!numberWaiting(w)) {
+      waitNumber(w);
+    }
+  }
+
+  function waitNumber(id) {
+    debounce('settings', NUMBER_WAIT_MS, () => runSync({t: 'timer', draft: manualDraftValue()}), id);
+  }
+
+  /** 규칙이 낸 명령 하나를 실행합니다. 판정은 하지 않습니다. 빼기·편집 요청은 그 사건을 넣은 removeImage·editRequest 가
+      보내고 뒷일을 합니다(계획 6.2: 지금의 그 함수가 요청과 뒷일을 함). */
+  function syncExec(cmd) {
+    if (cmd.c === 'http') {
+      if (cmd.kind === 'info') {
+        cmd.done = fetchInfo(cmd);
+      } else if (cmd.kind === 'load') {
+        cmd.done = loadImage(cmd);
+      } else if (cmd.kind === 'analyze') {
+        cmd.done = sendAnalysis(cmd);
+      } else if (cmd.kind === 'scale') {
+        cmd.done = sendScale(cmd);
+      }
+    } else if (cmd.c === 'poll') {
+      followAnalysis(cmd);
+    } else if (cmd.c === 'view') {
+      cmd.done = showView(cmd);
+    } else if (cmd.c === 'loaded') {
+      // 규칙이 믿는 '서버가 이 사진을 메모리에 둠'이 바뀌었습니다(그 장이 rev 로 버려졌어도 옵니다). 보이는 정보의 그 값만 맞춥니다
+      if (state.info && state.info.id === cmd.id) {
+        state.info.loaded = cmd.loaded;
+        renderView();
+      }
+    } else if (cmd.c === 'list') {
+      if (state.listAnswer && cmd.rev !== state.listDrawn) {
+        state.listDrawn = cmd.rev;
+        applyState(state.listAnswer);
+      }
+    } else if (cmd.c === 'relist') {
+      refreshList();
+    } else if (cmd.c === 'note') {
+      syncNote(cmd);
+    } else if (cmd.c === 'export') {
+      sendExport(cmd.payload);
+    }
+  }
+
+  /** 명령 note: 규칙이 띄우거나 지우라는 글을 지금 그 자리에서 부르던 함수 그대로 띄웁니다(계획 6.2). */
+  function syncNote(cmd) {
+    if (cmd.what === 'error') {
+      if (cmd.source === 'analyze') {
+        setError('analyze', cmd.error || {}, {actions: rereadActions(cmd.error || {}), imageId: cmd.id});
+        refreshList();
+      } else if (cmd.source === 'analyze-request') {
+        reportError('analyze', syncError(cmd), {imageId: cmd.id});
+      } else if (cmd.source === 'scale') {
+        if (cmd.status) {
+          setScaleError(syncError(cmd));
+        }
+      } else if (cmd.source === 'export-unsent') {
+        const ids = cmd.ids || [];
+        const others = ids.some((id) => id !== state.currentId);
+        setError('export-unsent', {message: TEXT.unsentMessage,
+                                   advice: others ? TEXT.unsentAdviceOthers : TEXT.unsentAdvice,
+                                   names: others ? ids.map((id) => (imageBrief(id) || {name: id}).name) : []});
+      } else if (cmd.source === 'export-chain') {
+        dropExportAfter(cmd.id, true);
+      }
+      // 빼기(remove)·편집(edit)의 오류 글은 그 요청을 보낸 removeImage·editRequest 가 지금 자리에서 띄웁니다
+    } else if (cmd.what === 'clear') {
+      if (cmd.source === 'analyze') {
+        clearErrorOf('analyze', cmd.id);
+      } else if (cmd.source === 'export') {
+        clearError('export-unsent', true);      // 보내지 않은 설정 때문에 막혔던 내보내기의 글은 분석을 시작하면 지웁니다
+        clearError('export-chain');
+      }
+    } else if (cmd.what === 'done') {
+      if (cmd.clearError) {
+        clearErrorOf('analyze', cmd.id);
+      }
+      // 이 사진을 새로 읽었으니 '다시 분석해 주십시오'라던 알림은 분석이 끝나면 지웁니다(검증 R1-04).
+      state.notes = state.notes.filter((item) => !(item.source === 'load' && item.imageId === cmd.id));
+      if (cmd.notice) {
+        toast(cmd.notice);   // 테두리 물체가 다시 들어왔다는 알림 등(서버의 글)
+        setNote('analysis', {imageId: cmd.id, message: cmd.notice});
+      } else {
+        clearNote('analysis', true);
+      }
+      refreshList();
+      if (cmd.id === state.currentId) {
+        state.doneSay = {id: cmd.id, n: cmd.n_rows, notice: cmd.notice || ''};
+      }
+    } else if (cmd.what === 'toast') {
+      if (cmd.source === 'export-after-running') {
+        toast(TEXT.exportAfterRunning);
+        announce(TEXT.exportAfterRunning);
+      } else {
+        toast(TEXT.exportAfterAnalysis);
+        announce(TEXT.exportAfterAnalysis);
+      }
+    } else if (cmd.what === 'gone') {
+      refreshList();
+    }
+  }
+
+  /** 오류 글 자리는 source 마다 하나입니다. 지우라는 명령은 그 자리의 글이 그 사진의 것일 때만 지웁니다(계획 4장 R9). */
+  function clearErrorOf(source, id) {
+    if (state.errors.some((item) => item.source === source && item.imageId === id)) {
+      clearError(source);
+    }
+  }
+
+  /** 명령들이 낸 일(요청의 답을 규칙에 넣고 뒤따른 명령까지)이 끝나기를 기다립니다. 작업 묻기(poll)는 기다리지 않습니다. */
+  async function settled(cmds) {
+    for (const cmd of cmds) {
+      if (cmd.done) {
+        try {
+          await cmd.done;
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    }
+  }
+
+  /** 요청이 실패했을 때 규칙에 넣을 답: 서버의 오류 답은 {http: 상태 번호, …본문}, 연결 끊김은 {http: 0}. */
+  function replyOf(e) {
+    if (e instanceof ApiError) {
+      return Object.assign({}, e.body || {}, {http: e.status});
+    }
+    if (e instanceof NetworkError) {
+      return {http: 0};
+    }
+    console.error(e);
+    return {http: 500, error: {code: 'internal'}};
+  }
+
+  /** 규칙의 요청을 보냅니다. 돌려주는 값: 규칙의 꼴 {http: 상태 번호, …본문}. 실패하면 던집니다(replyOf 로 바꿈). */
+  async function requestReply(method, url, body) {
+    const got = await request(method, url, body, {status: true});
+    return Object.assign({}, got.data || {}, {http: got.status});
+  }
+
+  /** 규칙의 오류 알림(cmd.status, cmd.error)을 reportError·setScaleError 가 받는 꼴로 바꿉니다. */
+  function syncError(cmd) {
+    if (!cmd.status) {
+      return new NetworkError(TEXT.disconnected);
+    }
+    return new ApiError(cmd.status, {error: cmd.error || {}});
+  }
 
   function applyState(st) {
     state.recipe = st.recipe || state.recipe;
@@ -4406,6 +4621,8 @@
   async function init() {
     const meta = document.querySelector('meta[name="plantimg-token"]');
     state.token = meta ? meta.getAttribute('content') || '' : '';
+    const me = makeClientName();
+    state.sync = PlantimgSync.create(me, null);
     wire();
     createViewer();
     restoreTableHeight();
@@ -4418,6 +4635,8 @@
       schedulePing(PING_LOST_MS);
       return;
     }
+    // 레시피(기본값 쓰기의 바탕)를 받았으니 규칙을 그것으로 다시 만듭니다. 아직 넣은 사건이 없습니다
+    state.sync = PlantimgSync.create(me, st.recipe || null);
     applyState(st);
     // 다시 뜬 프로그램에 붙어 새로 연 화면이면 목록이 비었다고 한 번 알립니다(검증 U-11).
     let restarted = false;

@@ -284,12 +284,13 @@ def test_document_language_title_and_charset(html_text, page):
 
 
 def test_stylesheets_and_scripts_order(page):
-    # tokens.css → app.css, viewer.js → app.js 순서(계획 10장 파일 구조, viewer.js 와 app.js 의 약속).
+    # tokens.css → app.css, viewer.js → sync.js → app.js 순서(계획 10장 파일 구조, viewer.js 와 app.js 의 약속.
+    # sync.js 는 app.js 가 부르는 규칙 파일이라 app.js 앞에 둡니다. 순서와 무관한 구조 계획 6.1)
     links = [e["attrs"].get("href") for e in page.elements
              if e["tag"] == "link" and e["attrs"].get("rel") == "stylesheet"]
     assert links == ["/static/tokens.css", "/static/app.css"]
     scripts = [e for e in page.elements if e["tag"] == "script"]
-    assert [s["attrs"].get("src") for s in scripts] == ["/static/viewer.js", "/static/app.js"]
+    assert [s["attrs"].get("src") for s in scripts] == ["/static/viewer.js", "/static/sync.js", "/static/app.js"]
     for s in scripts:
         assert "defer" in s["attrs"], s["attrs"]
         assert s["path"] == ["html", "head"]
@@ -1016,8 +1017,10 @@ def test_script_syntax_with_node(tmp_path):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node 가 없습니다.")
-    out = subprocess.run([node, "--check", APP_JS], capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0, out.stderr
+    # 규칙 파일 sync.js 도 함께 봅니다(app.js 가 부름. 순서와 무관한 구조 계획 11장)
+    for path in (APP_JS, os.path.join(STATIC_DIR, "sync.js")):
+        out = subprocess.run([node, "--check", path], capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, (path, out.stderr)
 
 
 # ---------------------------------------------------------------------------
