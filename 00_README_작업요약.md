@@ -743,7 +743,8 @@ RC2-01 고침(648399c)까지를 독립 검증한 결과로 받은 지적 6건(�
 - 흐름 `--group refix3`: 고치기 전(c0c98e1 에 새 도구·시험) 9 failed, 6 passed → 15 passed 61.08초.
 - 규칙 시험: 고치기 전 실패 → 통과. 단위 `tests/unit/test_app_sync_*.py` 70 passed, 1 skipped(깊은 묶음) 123.13초.
 - 빠른 묶음(혼자 차례로, f36a795): 화면 하나 38개 48.9초, 화면 둘 4개 31.4초, 어김 0.
-- 순서 흐름 refix·refix3 32 passed 156.63초(R1-04 를 좁힌 뒤). 전체 시험은 아래 줄에 적습니다.
+- 순서 흐름 refix·refix3 32 passed 156.63초(R1-04 를 좁힌 뒤).
+- 마지막 전체 시험: 02f3fd9(코드는 f36a795 와 같음), 3.13, `PLANTIMG_REQUIRE_BROWSER=1 python -m pytest -q`: `3297 passed, 1 skipped, 3 xfailed in 867.45s`(건너뛴 하나는 깊은 묶음 `PLANTIMG_SYNC_DEEP=1` 이 없어서).
 
 확인하지 못한 것
 - Windows, 3.11·3.12(재수정 1차·2차 뒤로 돌리지 않음), 깊은 묶음 전체(`PLANTIMG_SYNC_DEEP=1`).

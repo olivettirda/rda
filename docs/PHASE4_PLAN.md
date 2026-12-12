@@ -1386,3 +1386,5 @@ c0c98e1(재수정 1차 문서) 뒤의 독립 재검증이 확인한 지적 다�
 - 순서 흐름 다섯 파일을 따로(R1-04 를 좁히기 전): 1 failed(func-10), 77 passed(refix2_flows_after.log) → 좁힌 뒤 refix·refix3 32 passed 156.63초(refix2_flows_after2.log).
 - 단위 `tests/unit/test_app_sync_*.py`: 70 passed, 1 skipped(깊은 묶음) 123.13초(refix2_units_final.log). R 변종 시험 33.20초(묶음 한도 120초), 빠른 묶음 시험 29.88초(한도 90초).
 - `node --check` sync.js·app.js·phase4_sync_e2e.js 통과.
+
+마지막 전체 시험: 02f3fd9(코드는 f36a795 와 같음), 3.13, `PLANTIMG_REQUIRE_BROWSER=1 python -m pytest -q`: `3297 passed, 1 skipped, 3 xfailed in 867.45s`(재수정 1차 끝의 3281 에서 16 늚: 규칙 시험 하나 + refix3 흐름 15. 건너뛴 하나는 깊은 묶음 `PLANTIMG_SYNC_DEEP=1` 이 없어서. refix2_full_313.log). 3.11·3.12, 깊은 묶음, Windows 는 재수정 2차 뒤에 돌리지 않았습니다(24.10).
