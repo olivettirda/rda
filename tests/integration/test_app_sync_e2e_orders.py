@@ -110,9 +110,11 @@ def test_O4_떠나_있는_동안_답_분석_먼저(run):
 
 
 def test_O5_따르던_작업이_떠나_있는_동안_끝남(run):
-    """hunt3 F:two:followers-finish-while-away."""
+    """hunt3 F:two:followers-finish-while-away. 일꾼을 붙잡아 분석 답 뒤의 사진 정보에 S 가 기다리는 작업으로 온 판만 봅니다
+    (보려는 끼어듦. 재수정 1차 review-01: 그 전에는 끼어듦 없이도 '만들었음'으로 통과한 판이 있었습니다)."""
     s = step(run, "two_followers_finish_while_away")
-    assert s["sEnd"] == "done"
+    assert s["seenAfterPost"]["pending"] == s["order"]["S"], s["seenAfterPost"]
+    assert s["sEnd"] == "done" and s["blockerEnd"] == "done", (s["sEnd"], s["blockerEnd"])
     _away_end(s)
 
 

@@ -1350,14 +1350,19 @@ STEPS.push({ name: 'two_answers_while_away_post_put', group: 'orders',
 
 /* O5. two_followers_finish_while_away(hunt3 F:two:followers-finish-while-away): 사진 둘. A 에서 모양 단추 + dpi 300(두 답 모두 붙잡음)
        → 축척 답을 먼저 주고(그 작업 S 를 묻는 것은 붙잡음) 분석 답을 줌 → S 가 서버에서 끝남 → B 로 옮김 → S 의 물음을 풂 → 1.2초
-       뒤 A 로 돌아옴. 조건: K 202, S 200(작업), S done. */
+       뒤 A 로 돌아옴. 조건: K 202, S 200(작업), 분석 답을 준 뒤 화면이 받은 A 의 사진 정보에 S 가 기다리는 작업으로 있음, S done.
+       (재수정 1차 review-01) 누르기 전에 큰 사진 C 의 다른 창 분석으로 일꾼을 붙잡아(O1·C2 와 같음) S 가 서버 줄에 남게 합니다.
+       그래야 분석 답 뒤에 화면이 S 를 기다리는 작업으로 받아 따라가기 시작하는 끼어듦이 생깁니다. 그 사진 정보가 4초 안에 오지
+       않으면 '만들어지지 않음'으로 다시 만듭니다(고치기 전에는 이 끼어듦 없이 통과한 판이 있었습니다). */
 STEPS.push({ name: 'two_followers_finish_while_away', group: 'orders', fn: async (ctx) => {
   const w = ctx.w;
   const out = {};
+  const c = await prep(ctx, 'big', 'C', false);
   const two = await prepTwo(ctx, 'base');
-  out.ids = { A: two.a.id, B: two.b.id };
+  out.ids = { A: two.a.id, B: two.b.id, C: c.id };
   const post = w.rig.plan('analyze', { holdScreen: true });
   const put = w.rig.plan('scale', { holdScreen: true });
+  out.blocker = await occupyWorker(w, c.id);
   await act.kernel(w, 'rect');
   const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
   await act.dpi(w, 300);
@@ -1372,8 +1377,14 @@ STEPS.push({ name: 'two_followers_finish_while_away', group: 'orders', fn: async
   await scaleIdle(w);
   await sleep(60);
   post.toScreen.open();
-  await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
-  out.sEnd = await serverJobEnd(w, out.order.S);
+  const deliveredAt = (await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌')) - w.rec.t0;
+  // 보려는 끼어듦: 분석 답을 준 뒤 화면이 받은 A 의 사진 정보에 S 가 아직 기다리는 작업으로 있음(일꾼을 붙잡아 둔 동안)
+  const aPath = '/api/images/' + encodeURIComponent(two.a.id);
+  const seen = await waitInfoAnswer(w, (ans) => ans.path === aPath && ans.pending === out.order.S && ans.t >= deliveredAt - 5,
+    4000, '분석 답 뒤의 사진 정보에 S 가 기다리는 작업으로 오지 않았습니다', true);
+  out.seenAfterPost = { t: seen.t, pending: seen.pending };
+  out.blockerEnd = await serverJobEnd(w, out.blocker, 20000);
+  out.sEnd = await serverJobEnd(w, out.order.S, 20000);
   out.kEnd = await serverJobEnd(w, out.order.K);
   if (out.sEnd !== 'done') {
     throw new NotMade('S 가 서버에서 끝나지 않았습니다: ' + out.sEnd);
