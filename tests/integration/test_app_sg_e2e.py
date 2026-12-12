@@ -783,9 +783,15 @@ def test_축척_요청의_답이_늦게_와도_그사이_보낸_변경이_보내
     scaleJobAsked 는 화면이 옛 축척 작업을 물은 횟수입니다. 0 이어야 새 분석 작업을 따라가던 쪽이 끝까지 따라가 그 작업의
     끝(화면 읽기용 알림 '분석이 끝났습니다.', 알림·오류 글, 이어 내보내기)을 받아 줍니다. 옛 작업을 따라간 뒤 뒤처리만 해도
     기다리는 표시는 지워지지만 그 끝은 받지 못합니다. (순서와 무관한 설정 맞추기, PHASE4_PLAN 24장 뒤에는 화면이 사진 상태의
-    기다리는 작업 하나만 묻습니다. 이 순서에서 그 작업은 나중에 닿은 분석 작업이므로 단언은 그대로입니다.)"""
+    기다리는 작업 하나만 묻습니다. 이 순서에서 그 작업은 나중에 닿은 분석 작업이므로 단언은 그대로입니다.)
+    [재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 섭니다(docs/PHASE4_PLAN.md 24.8 의 40). 그래서 축척 답을 붙잡은
+    동안 모양 단추의 분석 요청은 나가지 않고(postSentWhileHeld == 0) 축척 답을 준 뒤에 나가며(postSentAt > putDeliveredAt),
+    '분석 요청의 답보다 축척 답을 늦게 받는' 차례는 이제 생기지 않습니다(scale_answer_first 의 재수정 3차와 같은 맞춤).
+    그 밖의 단언(옛 축척 작업을 묻지 않음, 보낸 분석 작업을 따라감, 끝)은 그대로입니다."""
     s = step(run, "scale_put_late")
     race = s["race"]
+    assert race["postSentWhileHeld"] == 0, "축척 답을 붙잡은 동안 분석 요청이 나갔습니다(분석 요청의 줄)"
+    assert race["postSentAt"] > race["putDeliveredAt"], "분석 요청은 축척 답 뒤에 나갑니다"
     assert race["put"] == {"status": 200, "version": race["put"]["version"], "job": True}, race["put"]
     assert race["sent"]["job"] is True
     assert len(race["bodies"]) == 1, race["bodies"]

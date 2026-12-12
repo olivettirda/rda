@@ -230,22 +230,36 @@ def _toggle_scale_end(s):
     assert_one_asker(s)
 
 
-def test_1_축척_뒤_모양_서버에는_분석_요청_먼저(run):
-    """RCK-01 의 순서: 서버에 분석 요청 먼저(202 A), 축척 요청 나중(200 S, A 를 밀어냄). 화면에는 축척 답 먼저."""
-    s = step(run, "scale_then_toggle_post_first")
+def _scale_line_waited(s):
+    """[재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 섭니다(PHASE4_PLAN 24.8 의 40). 축척 답을 화면에 주기 전에는
+    분석 요청이 나가지 않고(postSentWhileHeld == 0), 축척 답을 준 뒤에 나갑니다. 그래서 예전의 '서버에 분석 요청 먼저'(1)와
+    '화면에 분석 답 먼저'(2)는 더 생기지 않습니다(같은 맞춤: test_app_sync_e2e_orders 의 O2). 서버에서 S 는 A 가 닿을 때 아직
+    돌면 밀리고 끝났으면 done 이며(서버 쪽 시간), 화면은 나중 작업 A 를 따라 끝을 받습니다."""
+    assert s["postSentWhileHeld"] == 0, "축척 답을 화면에 주기 전에 분석 요청이 나갔습니다"
+    assert s["postArrivedAt"] > s["putDeliveredAt"], (s["postArrivedAt"], s["putDeliveredAt"])
     assert s["order"]["post"] == 202 and s["order"]["put"] == 200
-    assert s["ends"]["A"]["state"] == "superseded" and s["ends"]["S"]["state"] == "done"
+    assert s["ends"]["A"]["state"] == "done" and s["ends"]["S"]["state"] in ("superseded", "done"), s["ends"]
+    assert s["asks"].get(s["order"]["A"], {}).get("asked", 0) >= 1
+
+
+def test_1_축척_뒤_모양_서버에는_분석_요청_먼저(run):
+    """RCK-01 의 순서였던 걸음: 예전에는 서버에 분석 요청 먼저(202 A), 축척 요청 나중(200 S, A 를 밀어냄), 화면에는 축척 답 먼저.
+    재수정 4차부터는 축척 요청이 서버에 닿기 전에 [정사각형]을 누르고, 분석 요청은 축척 답을 화면에 준 뒤에 나갑니다
+    (_scale_line_waited). 끝은 예전 기대값 그대로입니다."""
+    s = step(run, "scale_then_toggle_post_first")
+    assert s["order"]["pressWhen"] == "post"
+    _scale_line_waited(s)
     _toggle_scale_end(s)
-    assert s["asks"].get(s["order"]["S"], {}).get("asked", 0) >= 1
 
 
 def test_2_축척_뒤_모양_서버에는_축척_요청_먼저(run):
-    """FUNC2-01 가: 서버에 축척 요청 먼저(200 S), 분석 요청 나중(202 A, S 를 밀어냄). 화면에는 분석 답 먼저. 끝은 1 과 같음."""
+    """FUNC2-01 가 였던 걸음: 예전에는 서버에 축척 요청 먼저(200 S), 분석 요청 나중(202 A, S 를 밀어냄), 화면에는 분석 답 먼저.
+    재수정 4차부터는 서버가 축척 요청에 답한 뒤(화면에는 주기 전) [정사각형]을 누르고, 분석 요청은 축척 답을 화면에 준 뒤에
+    나갑니다(_scale_line_waited). 끝은 1 과 같습니다."""
     s = step(run, "scale_then_toggle_put_first")
-    assert s["order"]["put"] == 200 and s["order"]["post"] == 202
-    assert s["ends"]["S"]["state"] == "superseded" and s["ends"]["A"]["state"] == "done"
+    assert s["order"]["pressWhen"] == "put"
+    _scale_line_waited(s)
     _toggle_scale_end(s)
-    assert s["asks"].get(s["order"]["A"], {}).get("asked", 0) >= 1
 
 
 def test_3_분석_요청_둘이_서버에_뒤바뀌어_닿음(run):

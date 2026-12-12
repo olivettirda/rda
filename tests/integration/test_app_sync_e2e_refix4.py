@@ -148,10 +148,14 @@ def _undo_end(s):
 
 def test_R2_03_늦은_빼기_답_뒤의_Ctrl_Z_가_409_없이_받아들여짐(run):
     """지적의 최소 재현(R2s): 빼기 답을 붙잡은 채 모양 단추로 다시 분석해 더 새 판을 받아들인 뒤 옛 판의 빼기 답이 닿음 → Ctrl+Z 가
-    다시 분석을 되돌립니다(서버 판 +3: 빼기·분석·되돌리기). 다시 분석의 요청이 옛 판이라 409 뒤 다시 가는 것은 지금과 같습니다."""
+    다시 분석을 되돌립니다(서버 판 +3: 빼기·분석·되돌리기). 다시 분석의 요청이 옛 판이라 409 뒤 다시 가는 것은 지금과 같습니다.
+    [재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 서므로 'held' 에서 빼기 답을 붙잡은 동안 분석 요청이 나가지 않고
+    (analyzeSentWhileHeld == 0), 빼기 답 뒤에 409 없이 한 번 나갑니다. 끝의 기대값은 그대로입니다."""
     for order in ("held", "normal"):
         s = step(run, "late_edit_then_undo_" + order)
         assert s["editStatus"] == 200, (order, s["editStatus"])
+        if order == "held":
+            assert s["analyzeSentWhileHeld"] == 0, "빼기 답을 붙잡은 동안 분석 요청이 나갔습니다(분석 요청의 줄)"
         assert s["analyzeStatuses"] and s["analyzeStatuses"][-1] == 202, (order, s["analyzeStatuses"])
         end = _undo_end(s)
         assert end["undoSent"] == 1 and end["undoStatuses"] == [200], (order, end)

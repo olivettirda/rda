@@ -772,8 +772,15 @@ async function scaleAfterSentStep(page, watch, config, value, dpi) {
     설정을 지우지 않았습니다(표가 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막힘). 응답을 주는 순서를 이 도구가
     정하므로 시간에 기대지 않습니다. 화면 읽기용 알림 칸은 이 단계의 알림만 보려고 시작할 때 비웁니다(화면은 이 칸에
     쓰기만 합니다).
-    돌려주는 값: {put: 축척 답, sent: 분석 요청의 답, bodies: 분석 요청의 본문들, scaleJobAsked: 화면이 작업 1 을 물은 횟수,
-    sentJobAsked: 작업 2 를 물은 횟수, after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
+    [재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 서므로(PHASE4_PLAN 24.8 의 40) 축척 답을 붙잡은 동안 누른
+    모양 단추의 분석 요청은 서버에 가지 않고, 축척 답과 그 뒤 사진 상태를 받은 뒤에 나갑니다. 그래서 '분석 요청의 답보다 축척
+    답을 늦게 받는' 차례는 이제 생기지 않습니다(같은 맞춤: scale_answer_first 의 재수정 3차). 이 걸음은 축척 답을 붙잡은 채
+    0.4초 동안 분석 요청이 나가지 않는지(postSentWhileHeld), 축척 답을 준 뒤에 분석 요청이 나가는지를 적고, 그 뒤는 예전처럼
+    서버에서 분석 작업이 끝난 뒤에 작업을 묻는 응답을 풉니다. 축척 답을 먼저 받으므로 화면이 축척 작업을 묻는 것은 맞는 일이라
+    scaleJobAsked·sentJobAsked 는 적기만 합니다. 끝(모양·축척·보내지 않은 설정 없음·'분석이 끝났습니다' 알림)의 기대값은 그대로입니다.
+    돌려주는 값: {put: 축척 답, sent: 분석 요청의 답, bodies: 분석 요청의 본문들, postSentWhileHeld: 축척 답을 붙잡은 동안 나간
+    분석 요청 수, putDeliveredAt·postSentAt(ms), scaleJobAsked: 화면이 작업 1 을 물은 횟수, sentJobAsked: 작업 2 를 물은 횟수,
+    after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
 async function scalePutLateStep(page, watch, config, dpi, kernel) {
   const seen = watchRequests(page);
   const out = { bodies: seen.bodies };
@@ -798,10 +805,17 @@ async function scalePutLateStep(page, watch, config, dpi, kernel) {
     putAnswer = { status: response.status(), body: await response.json() };
     putReached();
     await putGate;
+    out.putDeliveredAt = Date.now();
     await route.fulfill({ response: response });
+  };
+  const onPost = (request) => {
+    if (isAnalyzePost(request) && out.postSentAt === undefined) {
+      out.postSentAt = Date.now();
+    }
   };
   await page.route('**/api/jobs/**', holdJobs);
   await page.route(scaleUrl, holdPut);
+  page.on('request', onPost);
   try {
     await page.evaluate(() => { document.getElementById('live-status').textContent = ''; });
     await fillField(page, 'dpi-input', dpi);
@@ -813,16 +827,12 @@ async function scalePutLateStep(page, watch, config, dpi, kernel) {
     }
     const post = page.waitForResponse((r) => isAnalyzePost(r.request()), { timeout: lib.WAIT_MS });
     await page.click(seg('thin-kernel-control', kernel));
+    // [재수정 4차 (나)] 축척 답을 붙잡은 동안 분석 요청은 그 사진의 줄에 섭니다(서버에 가지 않음)
+    await page.waitForTimeout(400);
+    out.postSentWhileHeld = seen.bodies.length;
+    releasePut();
     const sent = await (await post).json();
     out.sent = { version: sent.version, job: Boolean(sent.job_id) };
-    // 화면이 분석 요청의 답을 받아 작업 2 를 묻기 시작한 뒤에 축척 답을 줍니다(늦게 온 답이 되게)
-    for (let i = 0; seen.counts.jobs.indexOf(sent.job_id) < 0; i += 1) {
-      if (i > 400) {
-        throw new Error('화면이 보낸 분석 작업을 묻지 않았습니다');
-      }
-      await page.waitForTimeout(25);
-    }
-    releasePut();
     // 화면이 축척 답을 다 받아들일 때까지(busy 의 'scale' 이 풀리는 때와 그 답의 작업을 따라갈지 정하는 때가 같은 차례입니다)
     await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('scale') < 0, null,
       { timeout: lib.WAIT_MS });
@@ -842,6 +852,7 @@ async function scalePutLateStep(page, watch, config, dpi, kernel) {
   } finally {
     releasePut();
     releaseJobs();
+    page.off('request', onPost);
     await page.unroute('**/api/jobs/**', holdJobs);
     await page.unroute(scaleUrl, holdPut);
     seen.stop();
@@ -1291,6 +1302,7 @@ async function flowSg(page, watch, report, config) {
   await flow.record('scale_sent_before', { race: await scaleAfterSentStep(page, watch, config, '2', '300') }, { api: true });
   // 12e) 축척 요청(dpi 600)의 답이 늦게 오는 동안 모양 단추 [정사각형]을 누릅니다(마지막 검증 FUNC2-01). 서버가 받아
   //      분석까지 끝낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다. 앞 단계의 설정(수동 값, 세기 2)은 그대로 둡니다
+  //      (재수정 4차: 분석 요청은 축척 답 뒤에 나갑니다. scalePutLateStep 의 풀이)
   await flow.record('scale_put_late', { race: await scalePutLateStep(page, watch, config, '600', 'rect') }, { api: true });
   // 12f) 모양 단추 [원형]을 누른 바로 뒤, 다른 창이 dpi 450 을 넣은 작업이 이 화면이 알기 전에 끝납니다(FUNC2-01 의
   //      둘째 길). 밀려난 작업을 따라가던 쪽이 정리해, 보낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다
