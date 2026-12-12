@@ -731,7 +731,8 @@ def test_R2_01_분석이_도는_동안의_내보내기는_버리지_않고_이�
 
 def test_R2_03_이어_내보내기를_그만둘_때_그_잠깐_알림만_거둔다(js):
     drop = function_body(js, "dropExportAfter")
-    assert "hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning])" in drop
+    # 재수정 3차 (ㅂ) R2-05: 앞 요청의 답만 기다릴 때의 알림 글(TEXT.exportAfterLine)도 같은 '…끝나면 이어서 내보냅니다.' 알림이라 함께 거둡니다
+    assert "hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning, TEXT.exportAfterLine])" in drop
     # 걸어 둔 것을 비우는 일(exportAfter = null)은 규칙이 알림 명령보다 먼저 합니다(test_app_sync_rules.py 의
     # test_이어_내보내기는_도는_중을_먼저_보고_…). 실행기는 잠깐 알림을 거둔 뒤에 그만뒀다는 글을 띄웁니다
     assert drop.index("hideToast(") < drop.index("setError('export-chain'")
@@ -803,7 +804,9 @@ def test_U09_목록에서_빼기_버튼은_올리거나_초점이_갈_때만_보
     assert "class: 'file-remove'" in listing and "type: 'button'" in listing and "icon icon-close" in listing
     assert "tabindex: img.id === tabTarget ? '0' : '-1'" in listing, "Tab 자리는 하나만 둡니다"
     remove = function_body(js, "removeImage")
-    assert "'/api/images/' + encodeURIComponent(id) + '/remove'" in remove
+    # 재수정 3차 (ㄹ): 빼기도 규칙의 줄 명령입니다. removeImage 는 규칙에 넣기만 하고, 요청은 실행기 sendRemove 가 보냅니다
+    assert "runSync({t: 'remove', id: id});" in remove
+    assert "'/api/images/' + encodeURIComponent(id) + '/remove'" in function_body(js, "sendRemove")
     assert "confirm(" not in js, "확인 창을 띄우지 않습니다(다시 열면 돌아옵니다)"
     assert "exportLocked()" in remove, "내보내는 동안에는 받지 않습니다"
     assert os.path.isfile(os.path.join(STATIC, "icons", "close.svg"))
@@ -833,7 +836,8 @@ def test_V2_02_사진에_딸린_오류는_번호를_적어_두고_그_사진을_
     assert "reportError('edit', e, {imageId: id});" in function_body(js, "applyEdit")
     assert "const id = cmd.id;" in function_body(js, "applyEdit")
     assert "reportError('tiles', e, {imageId: id," in function_body(js, "onViewerTileError")
-    remove = function_body(js, "removeImage")
+    # 재수정 3차 (ㄹ): 빼기의 답을 받은 뒤의 일은 실행기 sendRemove 가 합니다(removeImage 는 규칙에 넣기만)
+    remove = function_body(js, "sendRemove")
     keep = remove.index("state.errors = state.errors.filter((item) => item.imageId !== id")
     assert keep < remove.index("if (wasCurrent) {"), "지금 보던 사진이 아니어도(wasCurrent 갈래 밖에서) 지웁니다"
 

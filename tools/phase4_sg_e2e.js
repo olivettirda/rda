@@ -920,9 +920,15 @@ async function otherWindowDoneStep(page, watch, config, kernel, otherDpi) {
     보냅니다(rebased. 서버의 끝 상태는 두 경우에 같습니다: 모양도 축척도 씀).
     순서가 실제로 만들어졌는지는 order 에 적습니다: 작업 번호(서버가 만든 차례. 축척 작업이 분석 작업보다 뒤여야 함),
     S 의 끝을 풀 때 줄에 서 있던 물음 수. 화면 읽기용 알림 칸은 이 단계의 알림만 보려고 시작할 때 비웁니다.
+    [재수정 3차 (ㄱ), 2026-12-12] 축척은 그 사진의 분석 요청의 답과 그 작업의 끝(판이 오른 사진 상태)을 기다린 뒤 나가므로
+    (사진마다 한 줄, PHASE4_PLAN 24.8 의 29) 2)~3)의 차례('분석 답보다 축척 답을 먼저 받음')는 이제 생기지 않습니다. 그래서
+    2) 에서 dpi 를 친 뒤 0.4초 동안 축척 요청이 서버에 가지 않는지(scaleSentWhileHeld), 분석 답을 준 뒤에 축척 요청이 서버에
+    닿는지(scaleArrivedAt > postDeliveredAt)를 적고, 그 뒤는 3)·5) 그대로 축척 답을 주고 S 를 묻는 물음을 붙잡았다 풉니다.
+    A 는 밀리지 않고 끝납니다(sentEnd 'done'. 축척 요청은 새 판 번호로 나가 409 가 없으므로 rebased false).
+    끝(모양·축척·보내지 않은 설정 없음)의 기대값은 그대로입니다(같은 뜻. orders 묶음의 error_then_scale_answer_first 와 같은 맞춤).
     돌려주는 값: {sent: 분석 요청의 답, put: 축척 답, order: {sentJob, scaleJob, heldAsks}, sentEnd: 서버에서 A 의 끝 상태,
-    rebased, bodies: 분석 요청의 본문들, scaleJobAsked·sentJobAsked: 화면이 물은 횟수(적기만 함),
-    after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
+    rebased, scaleSentWhileHeld, postDeliveredAt·scaleArrivedAt(ms), bodies: 분석 요청의 본문들, scaleJobAsked·sentJobAsked:
+    화면이 물은 횟수(적기만 함), after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
 async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
   const seen = watchRequests(page);
   const out = { bodies: seen.bodies, rebased: false };
@@ -954,6 +960,7 @@ async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
       await route.continue();
       return;
     }
+    out.scaleArrivedAt = Date.now();
     let response = await route.fetch();
     if (response.status() === 409) {
       const body = Object.assign({}, request.postDataJSON(), { base_version: await serverVersion(page, config) });
@@ -999,17 +1006,25 @@ async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
     }
     await fillField(page, 'dpi-input', dpi);
     await page.keyboard.press('Enter');
-    await put.reached;
+    // [재수정 3차] 분석 답을 붙잡은 동안 축척은 그 사진의 줄에 섭니다(서버에 가지 않음)
+    await page.waitForTimeout(400);
+    out.scaleSentWhileHeld = put.answer ? 1 : 0;
+    // 분석 답을 줍니다(화면에 닿을 때까지 기다림). 화면은 그 작업 A 를 묻고, A 가 끝나 판이 오른 사진 상태를 받은 뒤 축척을 보냅니다
+    const delivered = page.waitForEvent('requestfinished', { predicate: (r) => isAnalyzePost(r), timeout: lib.WAIT_MS });
+    post.open();
+    await delivered;
+    out.postDeliveredAt = Date.now();
+    let timer = null;
+    await Promise.race([put.reached, new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('분석 답을 준 뒤에도 축척 요청이 서버에 가지 않았습니다')), lib.WAIT_MS);
+    })]);
+    clearTimeout(timer);
     out.put = { status: put.answer.status, version: put.answer.body.version, job: Boolean(scaleJob) };
     if (!scaleJob) {
       throw new Error('축척을 바꿨는데 다시 분석 작업이 없습니다: ' + JSON.stringify(put.answer).slice(0, 200));
     }
     put.open();
     await waitAsks(1, '화면이 축척 작업을 묻지 않았습니다');
-    // 분석 답이 화면에 닿을 때까지 기다립니다(그 뒤에 같은 작업을 또 묻는지 봅니다)
-    const delivered = page.waitForEvent('requestfinished', { predicate: (r) => isAnalyzePost(r), timeout: lib.WAIT_MS });
-    post.open();
-    await delivered;
     await waitServerJob(page, config, scaleJob);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const sentUrl = new URL('/api/jobs/' + encodeURIComponent(sentJob), config.url).toString();

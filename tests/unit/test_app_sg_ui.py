@@ -446,7 +446,8 @@ def test_refresh_current_tells_whether_fresh_info_was_adopted(tmp_path, js_text)
 const PlantimgSync = require(input.sync);
 const TEXT = {disconnected: '끊김', fallbackMessage: '모름', fallbackAdvice: '다시'};
 const state = {currentId: 'p1', info: null, version: 0, history: null, sync: null, result: null, doneSay: null,
-               listAnswer: null, listDrawn: null, errors: [], notes: [], focusTableAfterAnalysis: false};
+               listAnswer: null, listDrawn: null, errors: [], notes: [], focusTableAfterAnalysis: false, scaleWaiters: [],
+               selection: new Set()};
 const timers = new Map();
 let calls = [];
 let polls = [];
@@ -475,7 +476,9 @@ function refreshList() {}
 """
     names = ("runSync", "syncShape", "renderSync", "syncTimer", "waitNumber", "syncExec", "syncNote", "clearErrorOf",
              "settled", "replyOf", "requestReply", "syncError", "fetchInfo", "showView", "sayDone", "adoptInfo",
-             "refreshCurrent", "analysisRunning", "debounce", "cancelDebounce", "numberWaiting")
+             "refreshCurrent", "analysisRunning", "debounce", "cancelDebounce", "numberWaiting",
+             # 재수정 3차 (ㄱ): runSync 는 줄에서 없어진 축척을 기다리던 곳을 풉니다(이 시험에서는 기다리는 곳이 없음)
+             "takeScaleWaiter", "settleScaleWaiters")
     body = js_class(js_text, "ApiError") + js_class(js_text, "NetworkError") \
         + "\n".join(js_any_function(js_text, n) for n in names)
     run = """

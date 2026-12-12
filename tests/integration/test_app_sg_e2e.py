@@ -855,7 +855,13 @@ def test_분석_요청의_답보다_축척_답을_먼저_받아도_보낸_변경
                                       작업을 묻지 않습니다
       sentEnd                         서버에서 분석 작업의 끝 상태. 보통 'superseded'(밀림)입니다. 축척 요청이 닿기 전에
                                       끝나 버렸으면 'done' 이고, 그때는 흐름 도구가 축척 요청의 판 번호를 서버 값으로 바꿔
-                                      다시 보냅니다(rebased). 서버의 끝 상태는 두 경우에 같습니다"""
+                                      다시 보냅니다(rebased). 서버의 끝 상태는 두 경우에 같습니다
+
+    [재수정 3차, 2026-12-12] 축척은 그 사진의 분석 요청의 답과 그 작업의 끝(판이 오른 사진 상태)을 기다린 뒤 나갑니다(사진마다
+    한 줄, docs/PHASE4_PLAN.md 24.8 의 29). 그래서 '화면이 축척 답을 먼저 받는' 차례는 이제 생기지 않습니다. 이 걸음은 분석 답을
+    붙잡은 동안 축척 요청이 서버에 가지 않고(scaleSentWhileHeld == 0) 분석 답 뒤에 닿으며(scaleArrivedAt > postDeliveredAt),
+    분석 작업은 밀리지 않고 끝나 축척 요청이 409 없이 받아들여지는지(sentEnd 'done', rebased False)를 봅니다. 끝(모양·축척·
+    보내지 않은 설정 없음·같은 작업을 둘이 묻지 않음)의 기대값은 그대로입니다."""
     s = step(run, "scale_answer_first")
     race = s["race"]
     assert race["sent"] == {"status": 202, "version": race["sent"]["version"], "job": True}, race["sent"]
@@ -865,7 +871,9 @@ def test_분석_요청의_답보다_축척_답을_먼저_받아도_보낸_변경
     assert order["heldAsks"] == 1, "같은 축척 작업을 둘이 동시에 물었습니다(사진마다 한 작업만 묻습니다)"
     assert race["scaleJobAsked"] >= 1, race
     assert isinstance(race["sentJobAsked"], int)
-    assert (race["sentEnd"], race["rebased"]) in (("superseded", False), ("done", True)), race
+    assert race["scaleSentWhileHeld"] == 0, "분석 답을 붙잡은 동안 축척 요청이 나갔습니다(사진마다 한 줄)"
+    assert race["scaleArrivedAt"] > race["postDeliveredAt"], "축척 요청은 분석 답 뒤에 서버에 닿습니다"
+    assert (race["sentEnd"], race["rebased"]) == ("done", False), race
     assert len(race["bodies"]) == 1, race["bodies"]
     body = race["bodies"][0]
     assert body.get("settings") == {"thin_kernel": "rect"} and "method" not in body and "value" not in body, body

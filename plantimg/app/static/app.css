@@ -628,6 +628,7 @@ button, input, textarea {
 .file-note {
   flex: none;
   font-size: 13px;
+  line-height: 20px;
   color: var(--text-secondary);
 }
 /* 목록에서 빼기(검증 U-09): 항목마다 작은 X 버튼. 마우스를 올리거나 초점이 갔을 때만 보입니다.
