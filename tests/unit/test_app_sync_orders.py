@@ -73,7 +73,9 @@ QUICK_MIN = {
     "s7-lost-connection": 21099,          # 23,444(재수정 1차 func-2 뒤 23,402)
     "f2-unanalyzed-other-undo": 3795,     # 4,217
     "f2b-other-undo-error": 21439,        # 23,822
-    "e1-edit-undo-redo": 14828,           # 16,476
+    # e1: 재수정 2차 R1-06 으로 앞 빼기의 사진 상태를 받기 전의 둘째 빼기를 줄에 두어(서버에 둘이 함께 가는 차례가 없어짐) 상태가
+    # 16,002 → 7,732 로 줄었습니다(같은 탐색기). 하한은 줄어든 수의 90 %(끝까지 다 도는 것은 그대로이고, 하한은 탐색이 잘리지 않았는지 보는 값)
+    "e1-edit-undo-redo": 6958,            # 7,732(처음 잰 16,476)
     "v1-undo-other": 596,                 # 663
     "l3-list-late-reopen": 8415,          # 9,350
     # 재수정 1차(2026-12-12)에서 보탠 것(고친 sync.js 로 잰 수의 90 %)
@@ -93,6 +95,15 @@ QUICK_MIN = {
     # func-3 뒤따름(줄에 둔 명령을 다른 사진으로 옮겨도 그 사진에 보냄)
     "q3d-toggle-undo-switch": 1352,       # 1,503
     "q3e-scale-twice-switch": 1746,       # 1,941
+    # 재수정 2차(2026-12-12): R1-06(빼기 두 번)·R1-02(다른 사진의 줄을 두고 내보내기, 그 사진의 오류와 함께). 고친 sync.js 로 잰 수의 90 %.
+    # 같은 탐색기(I3k·I6u 를 더한 판)로 잰 고치기 전 → 뒤: k1 1,030→1,308, k3 2,226→2,699, k6 1,117→1,395(축척 409 를 한 번
+    # 다시 보내는 길), c3 42,308→42,695, c5 9,393→10,165, s1 14,774→16,190, s7 23,452→26,783, v1 763→793, q3a 189→314,
+    # q3b 703→728, q3c 2,474→2,563, q3d 1,503→1,515, q3e 2,045→3,487, r1·r3 523→529, e1 16,002→7,732, 화면 둘 m3·y7
+    # 55,320→58,118, x9 35,862→54,309. 그 밖은 그대로. e1 말고는 모두 하한 이상이라 하한을 두었습니다
+    "q4a-edit-twice": 15,                 # 17
+    "q4b-edit-twice-toggle": 951,         # 1,057
+    "q4c-toggle-undo-switch-export": 5341,  # 5,935
+    "q4d-toggle-undo-switch-export-error": 10171,  # 11,302(다른 사진의 줄을 기다리는 내보내기와 그 사진의 오류)
 }
 QUICK2_MIN = {
     "m3-noHint-ok": 43970,                # 48,856
@@ -108,10 +119,13 @@ D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait"
 TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
 # 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 변종. 시나리오(와 있으면 이름 붙은 순서)에서 잡혀야 합니다
 R_MUTANTS = ("R-editNoSettle", "R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
-             "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop")
+             "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop",
+             # 재수정 2차(2026-12-12): R1-06·R1-02·R1-04 를 고친 줄을 되돌린 변종
+             "R-editNoQueue", "R-exportIgnoresQueue", "R-otherDropsOnError", "R-scaleNoResend")
 # 그 가운데 이름 붙은 순서(replay.js 의 R_ORDERS)가 있는 것
 R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
-                   "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop")
+                   "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop", "R-editNoQueue", "R-exportIgnoresQueue", "R-otherDropsOnError",
+                   "R-scaleNoResend")
 R_MUTANT_LIMIT_S = 120.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지

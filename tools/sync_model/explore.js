@@ -33,8 +33,9 @@ function slotsOf(Client) { return Client.kind === 'old' ? ['method', 'k', 't'] :
 function flatSettings(s) { const g = s.given || s.resolved || {}; return { method: s.method, value: s.value === undefined ? null : s.value, k: g.k, t: g.t }; }
 function isNew(Client) { return Boolean(Client) && Client.kind === 'new'; }
 
-// 앞 요청이 도는 동안 눌러도 규칙이 줄에 두는 사용자 명령(재수정 1차 func-3. 검사 I3q)
-const QUEUED_T = { undo: '되돌리기', redo: '다시 하기', scale: '축척' };
+// 앞 요청이 도는 동안 눌러도 규칙이 줄에 두는 사용자 명령(재수정 1차 func-3. 검사 I3q). 물체 빼기(edit)는 재수정 2차 R1-06 에서
+// 보탬: 앞 빼기·되돌리기·다시 하기의 답을 기다리는 동안 누른 것은 줄에 둠(분석·축척이 도는 동안은 예전 그대로 받지 않음)
+const QUEUED_T = { undo: '되돌리기', redo: '다시 하기', scale: '축척', edit: '물체 빼기' };
 
 function initialWorld(sc, Client) {
   const S = Server.newServer({ sync: true, trackLoaded: Boolean(sc.loaded || sc.steal || sc.broken) });
@@ -58,6 +59,9 @@ function initialWorld(sc, Client) {
   // 12.8만 → 16.9만 상태). 적지 않는 시나리오에서 거절 글을 띄우지 않은 되돌림이 생기면 I2 로 드러납니다(말없이 지나가지 않음)
   const per = sc.per || {};
   W.G.trackAway = Boolean(per.switch && (per.bad || per.scale || per.undo || per.redo || per.edit || sc.other || sc.otherUndo || sc.steal));
+  // I3k(재수정 2차 R1-04·R1-06): 다른 창이 없는 시나리오에서는 이 화면의 축척·편집·되돌리기·다시 하기가 판 번호 충돌(409
+  // version_conflict)로 거절되어 글이 뜨면 안 됩니다(판 번호를 바꾼 것은 이 화면의 앞 요청뿐이므로, 그 답이 늦게 닿은 탓)
+  W.G.solo = !(sc.other || sc.otherUndo || sc.steal);
   ACTIVE = Client;
   // 처음 상태: 화면이 A 를 골라 읽고 사진 상태를 받은 뒤(가는 요청 없음)
   deliverAll(W, Client, Client.step(W.C, { t: 'select', id: 'A', draft: DRAFT, list: listOf(W.S) }));
@@ -80,6 +84,10 @@ function enqueue(W, cmds, viol) {
     if (cmd.c === 'http') {
       const m = { phase: 'req', kind: cmd.kind, id: cmd.id, body: cmd.body || null, ctx: cmd.ctx || {} };
       if ((cmd.kind === 'analyze' || cmd.kind === 'scale') && W.S.images[cmd.id]) { m.openedAtSend = W.S.images[cmd.id].opened; }
+      // I3k(재수정 2차): 보낼 때 이미 서버의 판 번호가 앞서 있었음(화면이 앞 요청의 결과를 아직 받지 못함). 보낸 뒤 서버에 닿기 전에
+      // 다른 요청이 먼저 닿아 판 번호가 오른 것(서버 쪽 차례가 다름)은 여기에 들지 않습니다
+      if (QUEUED_T[cmd.kind] && W.S.images[cmd.id] && m.body && typeof m.body.base_version === 'number'
+          && m.body.base_version < W.S.images[cmd.id].version) { m.staleAtSend = true; }
       if (cmd.kind === 'analyze' && m.body && typeof m.body.seq === 'number') { W.G.sentMax[cmd.id] = Math.max(W.G.sentMax[cmd.id] || 0, m.body.seq); }
       if (W.G.trackAway && cmd.kind === 'analyze' && W.C.current !== cmd.id) { m.awaySent = true; }   // 그 사진을 보지 않을 때 보냄(I5a, 재수정 1차 func-6)
       if (cmd.kind === 'analyze' && isNew(ACTIVE)) {
@@ -121,6 +129,11 @@ function enqueue(W, cmds, viol) {
         // I5a(재수정 1차 func-6): 다른 사진을 보는 동안 이 사진의 요청 거절 글을 띄우지 않습니다
         if (isNew(ACTIVE) && cmd.source === 'analyze-request' && cmd.status && W.C.current !== cmd.id) { viol('I5a 다른 사진을 보는 동안 요청 거절 글을 띄움'); }
         if (cmd.source === 'scale' && cmd.id) { W.G.scaleErr = Object.assign({}, W.G.scaleErr, { [cmd.id]: true }); }
+        // I3k(재수정 2차 R1-04·R1-06): 이 화면만 바꾸는 사진에서 내 축척·편집 요청이 판 번호 충돌로 거절됨(앞 요청의 답이 늦게 닿아 옛 판 번호를 실음)
+        if (isNew(ACTIVE) && W.G.solo && W.G.replyStale && (cmd.source === 'scale' || cmd.source === 'edit') && cmd.status === 409 && cmd.error
+            && cmd.error.code === 'version_conflict' && !W.G.touchedByOther[cmd.id]) {
+          viol('I3k 이 화면만 바꾸는 사진에서 ' + (cmd.source === 'scale' ? '축척' : '편집') + ' 요청이 판 번호 충돌로 거절됨(앞 답이 늦게 닿은 탓)');
+        }
         if (cmd.source === 'export-unsent') { W.G.outcomes += 1; }
         if (cmd.source === 'export-chain') { W.G.chainNoted = true; }   // I6q: 이 걸음에서 이어 내보내기를 글과 함께 그만둠(applyEvent 가 지움)
         if (cmd.source === 'export-chain' && cmd.refused) { W.G.outcomes += 1; }   // 누른 [내보내기]를 오류 때문에 한 번 막음(func-7)
@@ -170,6 +183,8 @@ function enqueue(W, cmds, viol) {
       if (isNew(ACTIVE) && W.G.pressing && ec && W.G.errText[ec] && (W.G.refusedFor || {})[ec] !== W.G.errText[ec]) {
         viol('I6e 오류 글이 보이는 채로 처음 누른 내보내기가 나감(이어 내보내기가 그 오류로 그만둘 때와 끝이 다름)');
       }
+      // I6u(재수정 2차 R1-02): 줄에 둔 사용자 명령(되돌리기 등)이 남았는데 내보내면, 그 명령이 누르기 전에 보내졌을 때와 내보낸 설정이 다름
+      if (isNew(ACTIVE) && W.C.queue && W.C.queue.length) { viol('I6u 줄에 둔 사용자 명령이 남았는데 내보냄'); }
       W.G.outcomes += 1;
       W.G.exports = (W.G.exports || 0) + 1;
       const cur = W.C.current;
@@ -566,8 +581,10 @@ function checkQueue(W, cmds, viol) {
     const removed = !im || im.gone || !im.snap || (was && was.epoch !== im.epoch);
     // 되돌릴(다시 할) 것이 없어 버림: 막힘이 풀린 때여야 합니다. 같은 걸음에 그 사진의 줄 명령을 보냈으면 버림은 그 앞(막힘이 풀린 때)입니다
     const free = sentFor[id] || (!ACTIVE.indicators(W.C, id).running && !((W.C.edits || {})[id] > 0));
-    const nothing = t !== 'scale' && !removed && free && im.snap.history && !im.snap.history[t === 'undo' ? 'can_undo' : 'can_redo'];
-    if (!removed && !nothing) { viol('I3q 줄에 둔 ' + QUEUED_T[t] + '을(를) 말없이 버림'); }
+    const nothing = (t === 'undo' || t === 'redo') && !removed && free && im.snap.history && !im.snap.history[t === 'undo' ? 'can_undo' : 'can_redo'];
+    // 물체 빼기는 보내기 전에 그 사진의 분석이 바뀌었으면 버리되 알림을 띄웁니다(재수정 2차 R1-06: 물체 번호가 다른 결과)
+    const told = t === 'edit' && !removed && cmds.some((c) => c.c === 'note' && c.source === 'edit-stale' && c.id === id);
+    if (!removed && !nothing && !told) { viol('I3q 줄에 둔 ' + QUEUED_T[t] + '을(를) 말없이 버림'); }
   }
   W.G.qPrev = now;
 }
@@ -599,7 +616,9 @@ function events(W, Client, sc) {
       if (!cmds.length && JSON.stringify(X.C) === c0) {
         // I3q(재수정 1차 func-3): 사진을 다 읽은 뒤 누른 되돌리기·다시 하기·축척은 앞 요청이 도는 중이어도 말없이 버리지 않습니다(보내거나
         // 줄에 둠). 화면은 도는 동안에도 이 셋을 규칙에 넣습니다(app.js undo·redo·putScale)
-        if (isNew(Client) && QUEUED_T[ev.t] && Client.viewReady(X.C)) {
+        // 물체 빼기는 분석·축척이 도는 동안이면 받지 않는 것이 맞습니다(단추가 잠기고 표가 곧 바뀜. 재수정 2차 R1-06)
+        const lockedEdit = ev.t === 'edit' && X.C.current && Client.indicators(X.C, X.C.current).running;
+        if (isNew(Client) && QUEUED_T[ev.t] && Client.viewReady(X.C) && !lockedEdit) {
           if (after) { after(X); }
           viol('I3q 앞 요청이 도는 동안 누른 ' + QUEUED_T[ev.t] + '을(를) 말없이 버림');
           return true;
@@ -878,7 +897,9 @@ function events(W, Client, sc) {
         if (done.by === 'w1') { X.G.failedMine.push(done.id); }
         // I6: [내보내기]를 누른 뒤 내 작업이 오류로 끝났으면 이어 내보내면 안 됩니다. 다만 누르기 전에 보낸 내 더 새 요청(번호 > L)이
         // 그 작업의 변경을 다시 실어 가는 중이면(그 작업은 그 요청이 서버에 닿기 전에 끝났을 뿐) 그 요청의 결과를 기다립니다(D7)
-        if (X.C.exportAfter && X.C.exportAfter.id === done.image && done.by === 'w1' && (L === 0 || L >= X.G.clickSent)) { X.G.failSinceClick = true; }
+        // 다른 사진(B)에서 누른 [내보내기]가 이 사진(A)의 줄에 둔 명령을 기다리는 것(other. 재수정 2차 R1-02)은 A 의 분석을 기다린
+        // 이어 내보내기가 아닙니다: A 가 오류로 끝난 뒤 B 에서 누르면 내보내므로, 그와 끝이 같게 내보내야 맞습니다(합류 CF 가 봄. q4d)
+        if (X.C.exportAfter && X.C.exportAfter.id === done.image && !X.C.exportAfter.other && done.by === 'w1' && (L === 0 || L >= X.G.clickSent)) { X.G.failSinceClick = true; }
         return true;
       } });
     }
@@ -932,7 +953,9 @@ function clientStep(X, Client, ev, viol, lost, late) {
     viol('I5a 보낸 뒤 떠났던 사진의 요청 거절 글을 띄움');
   }
   if (ev.t === 'reply') { noteAnswer(X, ev.req, ev.res); }
+  if (ev.t === 'reply' && ev.req.staleAtSend) { X.G.replyStale = true; }     // I3k: 이 답의 요청은 보낼 때 이미 옛 판 번호였음
   const shownErr = enqueue(X, cmds, viol);
+  delete X.G.replyStale;
   checkSilentDrop(X, before, Client, null, shownErr, viol);
   if (isNew(Client) && ev.t === 'reply' && ev.req.kind === 'analyze' && ev.res.http >= 400) {
     const after = Client.overlayTokens(X.C, ev.req.id);

@@ -34,18 +34,26 @@ const REAL = ['syncShape', 'runSync', 'renderSync', 'syncTimer', 'waitNumber', '
   'loadImage', 'selectImage', 'rereadImage', 'removeImage', 'editRequest', 'sendEdit', 'applyEdit', 'listTicket', 'onListAnswer', 'refreshList', 'pollList',
   'connectionBack', 'adoptInfo', 'pendingScaleOf', 'rereadActions', 'setError', 'clearError', 'reportError', 'debounce',
   'cancelDebounce', 'numberWaiting', 'dropExportAfter', 'unsentImages', 'imageBrief', 'isBusy', 'analysisRunning', 'renderWaiting',
-  'unsentKey'];
+  'unsentKey',
+  // 재수정 2차(2026-12-12): 보던 사진을 빼는 중의 '빠짐'(R1-01), dpi 칸 맞추기(R1-03)
+  'goneCurrent', 'renderDpiField', 'takeDpiSync'];
 const CONSTS = ['POLL_MS', 'NUMBER_WAIT_MS', 'PING_MS', 'PING_LOST_MS'];
 
 /* 화면 함수의 가짜. 창의 state 를 쓰는 것이 있어 묶음 안에 글로 둡니다 */
 const FAKES = `
   function $(id) { return env.el(id); }
   function renderView() {}
-  function renderScale() {}
+  function renderScale() {
+    const info = state.info;
+    if (!info) { return; }
+    const pending = pendingScaleOf(info);
+    renderDpiField(info.id, pending ? pending.scale : info.scale);   // 진짜 renderScale 이 dpi 칸에 하는 일(R1-03)
+  }
+  function dpiText(scale) { return scale === null || scale === undefined ? '' : String(scale); }   // 모형의 축척은 낱말
   function renderSettings() {}
   function renderFileList() { state.unsentShown = unsentKey(); }
   function restoreFocus() {}
-  function renderAll() {}
+  function renderAll() { renderScale(); }
   function renderNotices() {}
   function openInspectorForNotice() {}
   function updateActions() {}
@@ -78,6 +86,7 @@ const FAKES = `
   function dropResult() { state.result = null; }
   async function loadResult() {
     const id = state.currentId;
+    if (env.holdResult) { await new Promise((ok) => env.held.push(ok)); }   // 결과 받기를 붙잡음(R1-03 경우)
     state.result = {image_id: id, version: state.info ? state.info.version : 0, rows: new Array(env.rowsOf(id)).fill(0)};
   }
   function followJob(jobId, key) { return env.followJob(jobId, key); }
@@ -162,6 +171,19 @@ const APP_VARIANTS = {
     replace: '    if (!unsentImages().length) {' }],
   // dropNoHide(재수정 1차 func-8 의 A07): 이어 내보내기를 그만둬도 '끝나면 이어서 내보냅니다' 알림을 거두지 않음
   dropNoHide: [{ find: '    hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning]);\n', replace: '' }],
+  // 재수정 2차(2026-12-12)에서 고친 줄을 되돌린 흉내
+  // goneFirstClears(R1-01): 내가 빼는 중인 보던 사진의 '빠짐'이 빼기의 답보다 먼저 닿으면 그 자리에서 화면을 비우고 '다른 창에서 뺐을 수
+  // 있습니다' 글을 띄움(빼기의 답에서는 보던 사진이 아니었던 것이 되어 다음 사진으로 옮기지 않음)
+  goneFirstClears: [{ find: '      if (cmd.id === state.currentId && state.removing === cmd.id) {',
+    replace: '      if (false) {' }],
+  // editDrop(R1-06 의 화면 쪽): 앞 편집의 답을 기다리는 동안의 물체 빼기·되살리기를 말없이 버림
+  editDrop: [{ find: "    const kind = path === '/undo' ? 'undo' : (path === '/redo' ? 'redo' : 'edit');\n",
+    replace: "    const kind = path === '/undo' ? 'undo' : (path === '/redo' ? 'redo' : 'edit');\n"
+      + "    if (kind === 'edit' && isBusy('edit')) {\n      return null;\n    }\n" }],
+  // dpiSyncAny(R1-03): 방금 적용한 값의 표시를 값에 묶지 않음(예전의 참·거짓처럼 그 사진의 어느 값을 그리든 한 번 칸을 맞춤)
+  dpiSyncAny: [{ find: '    if (sync.text !== text) {\n      return false;\n    }\n', replace: '' }],
+  // scaleFirstAnswer(R1-04 의 화면 쪽): 판 번호 충돌로 규칙이 다시 보낸 축척의 답을 보지 않고 첫 답(409)으로 끝냄
+  scaleFirstAnswer: [{ find: '    if (again && again.done) {\n', replace: '    if (false) {\n' }],
 };
 
 /* 규칙 변종 가운데 mutants.js 에 없는 것(설계 기록 sync_core.js 의 깃발과 같은 뜻으로 글을 바꿈).
@@ -243,6 +265,7 @@ function addUi(W, who) {
   const Sync = W.Sync;
   const el = { hidden: false, disabled: false, textContent: '', dataset: {}, focus() {}, scrollIntoView() {},
     querySelector() { return null; }, querySelectorAll() { return []; }, classList: { contains() { return false; } } };
+  const dpiEl = Object.assign({}, el, { value: '' });                // dpi 칸만 따로(R1-03 경우가 그 값을 봄)
   const env = {
     Sync: Object.assign({}, Sync, { step(st, ev) { const out = Sync.step(st, ev); steps.push({ ev: ev, out: out }); return out; } }),
     document: { hidden: false, activeElement: null, body: { dataset: {} } },
@@ -250,7 +273,9 @@ function addUi(W, who) {
       log() {}, warn() {} },
     setTimeout(fn) { const id = nextTimer; nextTimer += 1; pending.set(id, fn); return id; },
     clearTimeout(id) { pending.delete(id); },
-    el() { return el; },
+    el(id) { return id === 'dpi-input' ? dpiEl : el; },
+    dpiEl: dpiEl, holdResult: false, held: [],
+    release() { const h = this.held.splice(0); for (const ok of h) { ok(); } },
     calls: [], toasts: [], said: [], scaleErrors: [], exports: [], listDraws: 0, draft: 'V',
     rowsOf(id) { const img = W.S.images[id]; return img && img.done && img.done.n_rows ? img.done.n_rows : 0; },
     request(method, url, body, options) {
@@ -335,7 +360,10 @@ function serve(W, m) {
   }
   else if (m.kind === 'info') { r = Server.info(S, m.id); }
   else if (m.kind === 'load') { r = Server.load(S, m.id, m.body); }
-  else if (m.kind === 'remove') { r = Server.removeImage(S, m.id); }
+  else if (m.kind === 'remove') {
+    r = Server.removeImage(S, m.id);
+    if (r.status === 200 && W.nextOnRemove) { r.next_id = W.nextOnRemove; }   // 진짜 서버처럼 다음 사진을 알려 줌(R1-01 경우만)
+  }
   else if (m.kind === 'undo') { r = Server.undo(S, m.id, m.body.base_version); }
   else if (m.kind === 'redo') { r = Server.redo(S, m.id, m.body.base_version); }
   else if (m.kind === 'edit') { r = Server.edit(S, m.id, m.body.base_version); }
@@ -924,6 +952,107 @@ async function f12(mode) {
     ok: toasted.length === 1 && chainErr && u.env.exports.length === 0 && (mode ? !hidden : hidden) };
 }
 
+/* R1-01(재수정 2차): 보던 사진 A 를 내가 뺌. 앞서 떠난 A 의 사진 정보 물음이 빼기 뒤에 서버에 닿아 404 가 빼기의 답보다 먼저 화면에 닿음.
+   빼기의 답이 먼저 닿은 때와 같게 다음 사진(B)으로 옮기고 '사진 1장을 목록에서 뺐습니다' 알림만 띄움. 흉내 goneFirstClears 는 404 에서
+   화면을 비우고 '다른 창에서 뺐을 수 있습니다' 글을 띄우며 B 로 옮기지 않음 */
+async function r101(mode) {
+  const W = world({ mode: mode });
+  W.nextOnRemove = 'B';
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
+  await both(W, { who: 'w1', kind: 'analyze' });                     // 202 → A 의 사진 정보 물음이 가는 중(서버 앞에 붙잡힘)
+  job(W, 'done');
+  await removeImage(W, 'w1', 'A');
+  srv(W, { who: 'w1', kind: 'remove' });                              // 서버가 A 를 뺌
+  await both(W, { who: 'w1', kind: 'info', id: 'A' });               // 붙잡혔던 물음 → 404 가 빼기의 답보다 먼저 닿음
+  const mid = u.state.currentId;
+  await rcv(W, { who: 'w1', kind: 'remove' });
+  await drain(W);
+  const s = screen(W, 'w1');
+  const gone = s.toasts.filter((t) => t.indexOf('보던 사진이 목록에서 빠졌습니다') === 0).length;
+  const removed = s.toasts.filter((t) => t.indexOf('사진 1장을 목록에서 뺐습니다') === 0).length;
+  return { W: W, name: 'R1-01 빼는 중인 보던 사진의 404 가 빼기의 답보다 먼저 닿음' + (mode ? '(' + mode + ')' : ''),
+    obs: { midCurrent: mid, current: s.id, goneToasts: gone, removedToasts: removed },
+    ok: mode ? (s.id === null && gone === 1) : (mid === 'A' && s.id === 'B' && gone === 0 && removed === 1) };
+}
+
+/* R1-06(재수정 2차) 화면 쪽: 첫 물체 빼기의 답을 기다리는 동안 둘째 빼기를 누름. 규칙이 줄에 두었다가 첫 빼기 뒤의 사진 상태를 받은 뒤
+   보내므로 서버에 빼기가 둘 닿고(판 번호 둘 오름) 판 충돌이 없음. 흉내 editDrop 은 둘째를 말없이 버림(서버에 하나만 닿음) */
+async function r106(mode) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  const v0 = W.S.images.A.version;
+  say(W, 'w1 사용자: 물체 빼기(2)');
+  u.editRequest('/edit', { action: 'exclude', labels: [2] });
+  await flush(W);
+  srv(W, { who: 'w1', kind: 'edit' });
+  say(W, 'w1 사용자: 물체 빼기(4)(첫 빼기의 답 전)');
+  u.editRequest('/edit', { action: 'exclude', labels: [4] });
+  await flush(W);
+  const queued = u.state.sync.queue.length;
+  await drain(W);
+  const s = screen(W, 'w1');
+  const edits = W.S.images.A.version - v0;
+  return { W: W, name: 'R1-06 첫 빼기의 답 전에 누른 둘째 빼기' + (mode ? '(' + mode + ')' : ''),
+    obs: { queued: queued, editsAtServer: edits, errors: Object.keys(s.errors) },
+    ok: mode ? (queued === 0 && edits === 1) : (queued === 1 && edits === 2 && !s.errors.edit) };
+}
+
+/* R1-03(재수정 2차): dpi 칸에 초점을 둔 채 300 Enter, 그 답 전에 450 Enter(줄에 둠). 300 의 작업이 끝난 사진 정보를 그리는 일이 결과
+   받기에 붙잡힌 사이 450 이 받아들여지고, 붙잡혔던 그리기가 늦게 300 을 그림. 칸은 끝에 450 이어야 함. 흉내 dpiSyncAny 는 그 늦은 300
+   그리기(또는 450 답 바로 뒤의 300 그리기)가 표시를 써 버려 칸이 300 에 남음 */
+async function r103(mode) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  u.env.document.activeElement = u.env.dpiEl;
+  await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 300 } }, 'dpi 300 Enter(칸에 초점)');
+  srv(W, { who: 'w1', kind: 'scale' });
+  await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 450 } }, 'dpi 450 Enter(앞 답 전이라 줄에 둠)');
+  await rcv(W, { who: 'w1', kind: 'scale' });
+  await both(W, { who: 'w1', kind: 'info' });
+  const at300 = u.env.dpiEl.value;
+  job(W, 'done');
+  u.env.holdResult = true;
+  await end(W, 'w1', 'j1');
+  await both(W, { who: 'w1', kind: 'info' });                        // 300 끝남: 결과 받기가 붙잡힘, 규칙은 줄의 450 을 보냄
+  await both(W, { who: 'w1', kind: 'scale' });                       // 450 받아들여짐
+  u.env.holdResult = false;
+  u.env.release();                                                    // 붙잡혔던 그리기가 늦게 300 을 그림
+  await flush(W);
+  await drain(W);
+  const s = screen(W, 'w1');
+  const field = u.env.dpiEl.value;
+  return { W: W, name: 'R1-03 늦은 300 그리기 뒤의 dpi 칸' + (mode ? '(' + mode + ')' : ''),
+    obs: { at300: at300, field: field, serverScale: s.server.scale },
+    ok: s.server.scale === 'dpi:450' && at300 === 'dpi:300' && (mode ? field === 'dpi:300' : field === 'dpi:450') };
+}
+
+/* R1-04(재수정 2차) 화면 쪽: 300 의 답을 받고 그 작업이 서버에서 끝났는데 뒤따른 사진 정보가 닿기 전에 450 을 침. 450 은 옛 판 번호로
+   가서 409 를 받고 규칙이 한 번 다시 보냄. 그 축척 명령의 약속은 다시 보낸 것의 답(받아들여짐 true)으로 풀리고 축척 오류 글이 없음.
+   흉내 scaleFirstAnswer 는 첫 답(409)으로 false 를 돌려줌(자로 정하기라면 자가 닫히지 않음) */
+async function r104(mode) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 300 } }, 'dpi 300 Enter');
+  await both(W, { who: 'w1', kind: 'scale' });                       // 200 j1 → 사진 정보 물음이 가는 중
+  job(W, 'done');                                                     // 서버에서 j1 이 끝남(판 번호 오름)
+  const cmds = await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 450 } }, 'dpi 450 Enter');
+  const sent = cmds.find((c) => c.c === 'http' && c.kind === 'scale');
+  let answer = null;
+  if (sent && sent.done) { sent.done.then((v) => { answer = v; }); }
+  await both(W, { who: 'w1', kind: 'scale' });                       // 옛 판 번호 → 409 version_conflict → 규칙이 다시 보냄
+  await drain(W);
+  await flush(W);
+  const s = screen(W, 'w1');
+  return { W: W, name: 'R1-04 판 충돌로 다시 보낸 축척의 답' + (mode ? '(' + mode + ')' : ''),
+    obs: { answer: answer, serverScale: s.server.scale, scaleErrors: u.env.scaleErrors.filter((e) => e) },
+    ok: s.server.scale === 'dpi:450' && u.env.scaleErrors.filter((e) => e).length === 0 && (mode ? answer === false : answer === true) };
+}
+
 const CASES = [
   () => f1(''), () => f1('two-gates'), () => f1b(''), () => f1b('two-gates'),
   () => f4(''), () => f4('dedupe'), () => f4b(),
@@ -933,6 +1062,8 @@ const CASES = [
   () => f11(''), () => f11('exportAll'),
   () => d4(''), () => d4('D4-noRewait'), () => d5(''), () => d5('D5-noOpened'), () => d6(''), () => d6('D6-anyAsk'),
   () => f12(''), () => f12('dropNoHide'),
+  () => r101(''), () => r101('goneFirstClears'), () => r106(''), () => r106('editDrop'),
+  () => r103(''), () => r103('dpiSyncAny'), () => r104(''), () => r104('scaleFirstAnswer'),
 ];
 
 const UNHANDLED = [];

@@ -57,6 +57,11 @@ CASES = [
     "D6 같은 rev 의 먼저 물은 답", "D6 같은 rev 의 먼저 물은 답(변종 D6-anyAsk)",
     # 재수정 1차 func-8(A07): 이어 내보내기를 그만두면 '끝나면 내보냅니다' 알림을 거둠. 흉내 dropNoHide 는 거두지 않음
     "F12 이어 내보내기를 그만두면 알림을 거둠", "F12 이어 내보내기를 그만두면 알림을 거둠(dropNoHide)",
+    # 재수정 2차(2026-12-12): 독립 검증(recheck1)이 찾은 순서의 화면 쪽. 괄호 안은 고친 줄을 되돌린 흉내(같은 걸음에서 다른 끝)
+    "R1-01 빼는 중인 보던 사진의 404 가 빼기의 답보다 먼저 닿음", "R1-01 빼는 중인 보던 사진의 404 가 빼기의 답보다 먼저 닿음(goneFirstClears)",
+    "R1-06 첫 빼기의 답 전에 누른 둘째 빼기", "R1-06 첫 빼기의 답 전에 누른 둘째 빼기(editDrop)",
+    "R1-03 늦은 300 그리기 뒤의 dpi 칸", "R1-03 늦은 300 그리기 뒤의 dpi 칸(dpiSyncAny)",
+    "R1-04 판 충돌로 다시 보낸 축척의 답", "R1-04 판 충돌로 다시 보낸 축척의 답(scaleFirstAnswer)",
 ]
 
 # 순서와 무관한 구조(PHASE4_PLAN 24장)로 없앤 판정 장치(01b85bf 의 app.js 에 있던 함수와 보기용 사본). 다시 생기면 판정이 둘이 됩니다
@@ -103,10 +108,11 @@ def test_해석기_함수가_app_js_에_있다(js_text):
     assert "PlantimgSync.create(" in js_text
 
 
-def test_배선_시험_서른한_경우가_app_js_에서_뗀_함수로_모두_맞다():
+def test_배선_시험_서른아홉_경우가_app_js_에서_뗀_함수로_모두_맞다():
     """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종), F9라(흐름 scale_pick_other_window 가 찾은 것: [수동 값]만 골라
     막힌 내보내기의 글이 축척 작업이 도는 동안 지워지면 안 됨. 흉내 unsentOnly 포함), F12(재수정 1차 func-8: 이어 내보내기를 그만두면
-    '끝나면 이어서 내보냅니다' 알림을 거둠. 흉내 dropNoHide 포함)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
+    '끝나면 이어서 내보냅니다' 알림을 거둠. 흉내 dropNoHide 포함), 재수정 2차의 R1-01·R1-06·R1-03·R1-04(각각 고친 줄을 되돌린
+    흉내 goneFirstClears·editDrop·dpiSyncAny·scaleFirstAnswer 포함)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
     흉내·변종은 같은 걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
     _need_node()
     began = time.monotonic()
@@ -120,7 +126,7 @@ def test_배선_시험_서른한_경우가_app_js_에서_뗀_함수로_모두_�
     bad = [x for x in rows if not x["ok"]]
     assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)[:4000]
     assert [x["case"] for x in rows] == CASES
-    assert summary[0]["total"] == len(CASES) == 31 and summary[0]["ok"] == 31
+    assert summary[0]["total"] == len(CASES) == 39 and summary[0]["ok"] == 39
     assert done.returncode == 0, done.stderr[-2000:]
     assert took < TIME_LIMIT
 
@@ -142,19 +148,25 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
     assert done.returncode == 0, done.stderr
     got = json.loads(done.stdout)
     assert got == {"app:two-gates": [1], "app:dedupe": [1], "app:unsentOnly": [1], "app:dropNoHide": [1], "sync:reloadAny": [1], "sync:exportAll": [1],
-                   "sync:noRejectErr": [1]}
+                   "sync:noRejectErr": [1], "app:goneFirstClears": [1], "app:editDrop": [1], "app:dpiSyncAny": [1],
+                   "app:scaleFirstAnswer": [1]}
 
 
 def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):
     """F1 의 문 하나: adoptInfo 를 부르는 곳은 view 실행기(showView) 하나, state.info 에 값을 넣는 곳은 adoptInfo 하나이고 그 밖은
     비우기(state.info = null)만 읽기 시작(loadImage)과 지금 보던 사진을 뺄 때(removeImage), 보던 사진이 목록에서 빠졌다는 규칙의
-    글(syncNote 의 'gone' 갈래. 재수정 1차 func-4)."""
+    글(syncNote 의 'gone' 갈래. 재수정 1차 func-4). 재수정 2차(R1-01)부터 'gone' 갈래의 비우기는 goneCurrent 로 옮겼고, 그 함수를
+    부르는 곳은 'gone' 갈래와 removeImage(빼는 중에 먼저 닿은 '빠짐'을 빼기가 거절된 뒤에 마저 함) 둘뿐입니다."""
     assert sorted(_code_hits(js_text, r"\badoptInfo\(")) == ["adoptInfo", "showView"]     # 정의 하나와 부르는 곳 하나
-    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=(?!=)")) == ["adoptInfo", "loadImage", "removeImage", "syncNote"]
-    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=\s*null\b")) == ["loadImage", "removeImage", "syncNote"]
+    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=(?!=)")) == ["adoptInfo", "goneCurrent", "loadImage", "removeImage"]
+    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=\s*null\b")) == ["goneCurrent", "loadImage", "removeImage"]
+    assert sorted(_code_hits(js_text, r"\bgoneCurrent\(")) == ["goneCurrent", "removeImage", "syncNote"]   # 정의 하나와 부르는 곳 둘
     note = [js_text[s:e] for n, s, e in _functions(js_text) if n == "syncNote"][0]
     gone = note.index("cmd.what === 'gone'")
-    assert note.count("state.info = null") == 1 and note.index("state.info = null") > gone   # 'gone' 갈래 안에서만 비움
+    assert note.count("goneCurrent(cmd.id)") == 1 and note.index("goneCurrent(cmd.id)") > gone   # 'gone' 갈래 안에서만 비움
+    assert "state.info = null" not in js_tokens(note)[2]
+    clear = [js_text[s:e] for n, s, e in _functions(js_text) if n == "goneCurrent"][0]
+    assert js_tokens(clear)[2].count("state.info = null") == 1
     show = [js_text[s:e] for n, s, e in _functions(js_text) if n == "showView"][0]
     assert "loaded: cmd.loaded" in show              # loaded 는 장에 든 값이 아니라 규칙이 믿는 값(R17)
 
@@ -203,7 +215,9 @@ def test_분석_오류_글을_닫으면_규칙에_알린다(js_text):
 def test_되돌리기_다시_하기는_실행기가_보내고_도는_동안에도_규칙에_넣는다(js_text):
     """재수정 1차 func-3: 앞 요청이 도는 동안 누른 되돌리기·다시 하기·축척을 규칙이 줄에 두었다가 나중에 보내므로, 편집 요청은
     실행기(syncExec → sendEdit)가 보내고 알림을 띄웁니다. 화면은 도는 중이라 단추가 잠겨 있어도 이 셋을 규칙에 넣습니다
-    (예전에는 undo·redo 가 잠긴 단추에서, editRequest·putScale 이 isBusy 에서 말없이 버림). 빼기·되살리기는 예전 그대로입니다."""
+    (예전에는 undo·redo 가 잠긴 단추에서, editRequest·putScale 이 isBusy 에서 말없이 버림). 재수정 2차(R1-06)부터 빼기·되살리기도
+    앞 편집의 답을 기다리는 동안이면 규칙에 넣어 줄에 둡니다(editRequest 가 isBusy('edit') 로 버리지 않음). 줄에서 보낸 빼기의
+    done_text 는 실행기 sendEdit 가 알립니다."""
     raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
     code = {n: js_tokens(t)[2] for n, t in raw.items()}
     assert "cmd.kind === 'undo' || cmd.kind === 'redo' || cmd.kind === 'edit'" in raw["syncExec"]
@@ -215,4 +229,5 @@ def test_되돌리기_다시_하기는_실행기가_보내고_도는_동안에�
     assert "toast(text)" in code["sendEdit"]
     assert "analysisRunning()" in code["historyBusy"] and "isBusy('edit')" in raw["historyBusy"]
     assert "isBusy('scale')" not in raw["putScale"]
-    assert "kind === 'edit' && isBusy('edit')" in raw["editRequest"]
+    assert "isBusy(" not in code["editRequest"]
+    assert "cmd.ctx.queued" in code["sendEdit"] and "announce(answer.done_text)" in code["sendEdit"]

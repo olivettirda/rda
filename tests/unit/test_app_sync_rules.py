@@ -1769,3 +1769,148 @@ def test_func3_줄에_둔_명령은_사진을_옮겨도_버리지_않고_그_사
     assert got["scaleSwitch"]["log"] == ['scale@p1:{"method":"dpi","dpi":450,"base_version":3,"client":"w1","opened":1}'], got["scaleSwitch"]
     assert got["scaleSwitch"]["queue"] == 0
     assert got["gone"]["log"] == [] and got["gone"]["queue"] == 0, got["gone"]
+
+
+# ---------------------------------------------------------------------------
+# 재수정 2차(2026-12-12): 독립 검증(recheck1)이 찾은 순서 R1-02·R1-04·R1-06(func-3 의 남은 것)
+# ---------------------------------------------------------------------------
+
+REFIX2_JS = r"""
+function open1(id, o, hist) {
+  const st = S.create(ME, RECIPE);
+  const load = only(step(st, { t: 'select', id: id || 'p1' }), 'http', 'load');
+  const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+  reply(st, ask, Object.assign(info(Object.assign({ id: id || 'p1', rev: 2 }, o || {})), { history: hist || { can_undo: true, can_redo: false } }));
+  return st;
+}
+const sentOf = (list) => pick(list, 'http').filter((c) => c.kind !== 'info').map((c) => c.kind + ':' + JSON.stringify(c.body));
+const notes = (list, what) => pick(list, 'note').filter((c) => c.what === what).map((c) => c.source + ':' + c.id);
+const res = {};
+const DONE9 = { job_id: 'j9', rev: 4, since: 3, by: ['w1'] };
+// R1-06: 물체 빼기 두 번. 첫 빼기의 답이 닿기 전에 누른 둘째 빼기는 줄에 두었다가 첫 빼기 뒤의 사진 상태를 받은 뒤 보냄(판 번호는 그때의 것)
+let st = open1();
+const e1 = only(step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } }), 'http', 'edit');
+res.editFirst = e1.body;
+res.editSecondNow = sentOf(step(st, { t: 'edit', body: { action: 'exclude', labels: [4] } }));
+const afterE1 = reply(st, e1, { http: 200, version: 2, changed: ['exclusions'] });
+res.editAfterAnswer = sentOf(afterE1);
+res.editAfterInfo = sentOf(reply(st, only(afterE1, 'http', 'info'), info({ rev: 3, version: 2 })));
+// 줄에 둔 빼기를 보내기 전에 그 사진의 분석이 바뀌었으면(다른 결과의 물체 번호) 보내지 않고 알림
+st = open1();
+const e2 = only(step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } }), 'http', 'edit');
+step(st, { t: 'edit', body: { action: 'exclude', labels: [4] } });
+const afterE2 = reply(st, e2, { http: 200, version: 2, changed: ['exclusions'] });
+const staleOut = reply(st, only(afterE2, 'http', 'info'), info({ rev: 4, version: 3, done: DONE9,
+  settings: { method: 'otsu', value: null, resolved: { k: 'K9', t: 't0' } } }));
+res.editStale = { sent: sentOf(staleOut), toasts: notes(staleOut, 'toast'), queue: st.queue.length };
+// 분석·축척이 도는 동안의 빼기는 예전 그대로 받지 않음(표가 곧 바뀌므로)
+st = open1();
+only(change(st, { k: 'K1' }), 'http', 'analyze');
+const whileRunning = step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } });
+res.editWhileRunning = { sent: sentOf(whileRunning), queue: st.queue.length };
+// R1-02: A 에 되돌리기를 줄에 둔 채 B 로 옮겨 [내보내기]: 줄의 되돌리기를 보내고 그 사진 상태를 받은 뒤에 내보냄
+st = open1('p1');
+const r = only(change(st, { k: 'K1' }), 'http', 'analyze');
+step(st, { t: 'undo' });                                                      // 도는 중이라 줄에 둠
+const loadB = only(step(st, { t: 'select', id: 'p2' }), 'http', 'load');
+const askB = only(reply(st, loadB, { http: 200, state: 'done' }), 'http', 'info');
+reply(st, askB, info({ id: 'p2', rev: 1 }));
+const ex = step(st, { t: 'export', payload: { imageIds: null }, ids: null, draft: null });
+res.exportPress = { exports: pick(ex, 'export').length, toasts: notes(ex, 'toast'), after: (S.exportAfterOf(st) || {}).id || null };
+const fol = only(reply(st, r, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info');
+const jobDone = reply(st, fol, Object.assign(info({ id: 'p1', rev: 4, version: 2, settings: { method: 'otsu', value: null,
+  resolved: { k: 'K1', t: 't0' } }, applied: { w1: r.body.seq }, seen: { w1: r.body.seq },
+  done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }), { history: { can_undo: true, can_redo: false } }));
+const u = only(jobDone, 'http', 'undo');
+res.exportAfterJob = { exports: pick(jobDone, 'export').length, undo: u.body };
+const afterU = reply(st, u, { http: 200, version: 3, changed: ['analysis'] });
+res.exportAfterUndoAnswer = pick(afterU, 'export').length;
+const lastInfo = reply(st, only(afterU, 'http', 'info'), Object.assign(info({ id: 'p1', rev: 5, version: 3 }), { history: { can_undo: false, can_redo: true } }));
+res.exportAfterUndoInfo = pick(lastInfo, 'export').length;
+// 줄에 명령을 둔 A 를 기다리던 내보내기: 그사이 A 가 목록에서 빠지면(다른 창이 뺌 등) 기다릴 것이 없으므로 내보냄(말없이 거두지 않음.
+// A 가 빠진 뒤에 누른 [내보내기]와 같은 끝)
+st = open1('p1');
+const r2 = only(change(st, { k: 'K1' }), 'http', 'analyze');
+step(st, { t: 'undo' });
+const loadB2 = only(step(st, { t: 'select', id: 'p2' }), 'http', 'load');
+reply(st, only(reply(st, loadB2, { http: 200, state: 'done' }), 'http', 'info'), info({ id: 'p2', rev: 1 }));
+step(st, { t: 'export', payload: { imageIds: null }, ids: null, draft: null });
+const fol2 = only(reply(st, r2, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info');
+const goneOut = reply(st, fol2, { http: 404, error: { code: 'not_found' } });
+res.exportOtherGone = { exports: pick(goneOut, 'export').length, after: Boolean(S.exportAfterOf(st)), queue: st.queue.length,
+  gone: pick(goneOut, 'note').filter((c) => c.what === 'gone').map((c) => c.id) };
+// 줄에 명령을 둔 A 를 기다리던 내보내기(B 에서 누름): 그사이 A 의 분석이 오류로 끝나도 그만두지 않고, A 가 조용해지면 내보냄(A 가 오류로
+// 끝난 뒤 B 에서 누른 [내보내기]도 내보내므로 끝이 같게). A 의 오류 글은 그대로이고, 막은 것으로 적지 않음(A 에서 다시 누르면 한 번 막힘)
+st = open1('p1');
+const r3 = only(change(st, { k: 'K1' }), 'http', 'analyze');
+step(st, { t: 'undo' });
+const loadB3 = only(step(st, { t: 'select', id: 'p2' }), 'http', 'load');
+reply(st, only(reply(st, loadB3, { http: 200, state: 'done' }), 'http', 'info'), info({ id: 'p2', rev: 1 }));
+step(st, { t: 'export', payload: { imageIds: null }, ids: null, draft: null });
+const fol3 = only(reply(st, r3, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info');
+const ERR = { code: 'engine_error', message: '분석하지 못했습니다.', advice: '다시 해 주십시오.' };
+const errOut = reply(st, fol3, Object.assign(info({ id: 'p1', rev: 4, version: 1, seen: { w1: r3.body.seq },
+  fails: [{ job_id: 'j1', rev: 4, error: ERR, lost: { w1: r3.body.seq }, by: ['w1'], since: 3, analyzed: true }] }),
+  { history: { can_undo: false, can_redo: false } }));
+res.exportOtherError = { exports: pick(errOut, 'export').length, chain: pick(errOut, 'note', 'error').map((c) => c.source),
+  after: Boolean(S.exportAfterOf(st)), queue: st.queue.length, refused: Boolean((S.errorOf(st, 'p1') || {}).refused) };
+// R1-04: 축척 300 의 답을 받고 그 작업이 서버에서 끝났는데 뒤따른 사진 상태가 아직 닿기 전에 친 450 이 판 번호 충돌(409)이면,
+// 받은 사진 상태의 판 번호로 한 번 다시 보냄(글을 띄우지 않음). 다시 보낸 것도 충돌이면 글을 띄움(끝없이 보내지 않음)
+st = open1();
+const s1 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
+reply(st, s1, { http: 200, version: 1, job_id: 'j1' });                       // 뒤따르는 사진 정보는 아직 닿지 않음
+const s2 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } }), 'http', 'scale');
+res.scaleSecondBase = s2.body.base_version;
+const conflict = reply(st, s2, { http: 409, error: { code: 'version_conflict' }, state: info({ rev: 4, version: 2,
+  done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }) });
+const again = pick(conflict, 'http', 'scale');
+res.scaleResend = { sent: sentOf(conflict), errors: notes(conflict, 'error'), attempt: again.length ? again[0].ctx.attempt : null };
+if (again.length) {
+  const twice = reply(st, again[0], { http: 409, error: { code: 'version_conflict' }, state: info({ rev: 6, version: 3 }) });
+  res.scaleResendTwice = { sent: sentOf(twice), errors: notes(twice, 'error') };
+}
+// 다른 창의 편집처럼 끝난 작업 없이 판 번호가 오른 충돌은 예전 그대로 글을 띄우고 다시 보내지 않음(두 창의 서버 차례는 순서 문제가 아님)
+st = open1();
+const s3 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } }), 'http', 'scale');
+const other = reply(st, s3, { http: 409, error: { code: 'version_conflict' }, state: info({ rev: 4, version: 2 }) });
+res.scaleOtherWindow = { sent: sentOf(other), errors: notes(other, 'error') };
+// 다른 창이 넣은 분석이 끝나 판 번호가 하나 오른 충돌도(끝난 작업의 by 에 이 화면이 없음, 또는 다른 창과 함께 실은 작업) 다시 보내지 않음
+for (const by of [['w2'], ['w1', 'w2']]) {
+  st = open1();
+  const s4 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } }), 'http', 'scale');
+  const theirs = reply(st, s4, { http: 409, error: { code: 'version_conflict' }, state: info({ rev: 4, version: 2,
+    done: { job_id: 'j9', rev: 4, since: 3, by: by } }) });
+  res['scaleOtherJob_' + by.join('_')] = { sent: sentOf(theirs), errors: notes(theirs, 'error') };
+}
+Object.assign(out, res);
+"""
+
+
+def test_refix2_앞_답을_기다리는_동안_누른_빼기_축척_내보내기는_답이_닿는_때와_상관없이_같은_끝(tmp_path):
+    """재수정 2차. R1-06(func-3 의 남은 것): 첫 물체 빼기의 답이 닿기 전에 누른 둘째 빼기를 화면이 말없이 버렸습니다(빼진 물체
+    수가 답의 차례에 달림). 이제 규칙이 줄에 두었다가 첫 빼기 뒤의 사진 상태를 받은 뒤 보냅니다. 그사이 그 사진의 분석이 바뀌었으면
+    (물체 번호가 다른 결과) 보내지 않고 알립니다. 분석·축척이 도는 동안의 빼기는 예전 그대로 받지 않습니다.
+    R1-02: 다른 사진(A)에 줄에 둔 되돌리기가 있으면 B 에서 누른 [내보내기]도 그 되돌리기를 보내고 그 사진 상태를 받은 뒤에 냅니다
+    (예전에는 바로 내보내 A 가 되돌리기 전 설정으로 나감).
+    R1-04: 축척 작업이 서버에서 끝났는데 그 사진 상태가 닿기 전에 친 둘째 축척이 판 번호 충돌(409)이면 한 번 다시 보냅니다(예전에는
+    '사진 상태가 바뀌어…' 글을 띄우고 첫 축척으로 끝남)."""
+    got = run_js(tmp_path, REFIX2_JS)
+    assert got["editFirst"] == {"action": "exclude", "labels": [2], "base_version": 1}, got["editFirst"]
+    assert got["editSecondNow"] == [] and got["editAfterAnswer"] == [], "첫 빼기 뒤의 사진 상태를 받기 전에는 보내지 않습니다"
+    assert got["editAfterInfo"] == ['edit:{"action":"exclude","labels":[4],"base_version":2}'], got["editAfterInfo"]
+    assert got["editStale"] == {"sent": [], "toasts": ["edit-stale:p1"], "queue": 0}, got["editStale"]
+    assert got["editWhileRunning"] == {"sent": [], "queue": 0}, got["editWhileRunning"]
+    assert got["exportPress"] == {"exports": 0, "toasts": ["export-after-running:p1"], "after": "p1"}, got["exportPress"]
+    assert got["exportAfterJob"] == {"exports": 0, "undo": {"base_version": 2}}, got["exportAfterJob"]
+    assert got["exportAfterUndoAnswer"] == 0 and got["exportAfterUndoInfo"] == 1, got
+    assert got["exportOtherGone"] == {"exports": 1, "after": False, "queue": 0, "gone": ["p1"]}, got["exportOtherGone"]
+    assert got["exportOtherError"] == {"exports": 1, "chain": ["analyze"], "after": False, "queue": 0, "refused": False}, \
+        got["exportOtherError"]
+    assert got["scaleSecondBase"] == 1
+    assert got["scaleResend"] == {"sent": ['scale:{"method":"dpi","dpi":450,"base_version":2,"client":"w1","opened":1}'],
+                                  "errors": [], "attempt": 1}, got["scaleResend"]
+    assert got["scaleResendTwice"] == {"sent": [], "errors": ["scale:p1"]}, got["scaleResendTwice"]
+    assert got["scaleOtherWindow"] == {"sent": [], "errors": ["scale:p1"]}, got["scaleOtherWindow"]
+    # 다른 창이 넣은(또는 함께 실은) 작업이 끝난 충돌은 다시 보내지 않음(흐름 scale_held_ctrl_s_conflict 와 같은 꼴)
+    assert got["scaleOtherJob_w2"] == {"sent": [], "errors": ["scale:p1"]}, got["scaleOtherJob_w2"]
+    assert got["scaleOtherJob_w1_w2"] == {"sent": [], "errors": ["scale:p1"]}, got["scaleOtherJob_w1_w2"]

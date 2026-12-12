@@ -43,9 +43,11 @@
       wait: null,             // 숫자 칸의 0.5초 기다림이 걸린 사진 번호
       scaleBusy: false,
       edits: {},              // 사진 번호 → 보낸 되돌리기·다시 하기·편집 가운데 뒤따르는 사진 상태까지 아직 받지 못한 수(재수정 1차 func-3)
-      queue: [],              // [{ev, id, epoch}]: 앞 요청이 도는 동안 받지 못한 사용자 명령(되돌리기·다시 하기·축척). 막던 것이 풀리면 사진마다 차례로 보냄(func-3)
+      queue: [],              // [{ev, id, epoch, ana}]: 앞 요청이 도는 동안 받지 못한 사용자 명령(되돌리기·다시 하기·축척, 재수정 2차부터 물체 빼기·
+                              // 되살리기). 막던 것이 풀리면 사진마다 차례로 보냄(func-3). ana: 물체 빼기를 누를 때 본 분석(anaKey)
       reloadOnOnline: null,   // 끊김에 답을 잃은 읽기의 사진: 연결이 돌아오면 다시 읽음(재수정 1차 func-5)
-      exportAfter: null,      // {id, payload, ids, sent}: 그 사진이 조용해지면 이어서 내보냄(R12)
+      exportAfter: null,      // {id, payload, ids, sent, other}: 그 사진이 조용해지면 이어서 내보냄(R12). other: 보는 사진이 아니라 줄에 명령을 둔
+                              // 다른 사진을 기다림(재수정 2차 R1-02)
       view: null,             // {id, rev}: 지금 보는 사진을 고른 뒤 처음 받아들인 장의 rev(그 뒤로 계속 보고 있음. R8 의 watched)
       listRev: 0,             // 받아들인 목록 답 가운데 가장 큰 rev
       openGen: 0,             // 내가 사진을 처음 열거나 빼거나 다시 열 때마다 +1(그 앞에 물은 목록 답은 쓰지 않음)
@@ -252,6 +254,9 @@
 
   function dropExportAfter(st, id, failed, out) {
     if (!st.exportAfter || st.exportAfter.id !== id) { return; }
+    // [재수정 2차] 다른 사진에서 누른 [내보내기]가 이 사진의 줄을 기다리는 중(other): 이 사진의 오류·거절로 그만두지 않고, 이 사진이
+    // 조용해지면 냅니다(settle). 그 오류·거절이 닿은 뒤 그 사진에서 누른 [내보내기]는 이 사진의 오류를 보지 않고 내보내므로 끝이 같게
+    if (failed && st.exportAfter.other) { return; }
     st.exportAfter = null;
     if (failed) { out.push({ c: 'note', what: 'error', source: 'export-chain', id: id }); }
   }
@@ -314,7 +319,9 @@
           // 가는 중이면 그 요청의 결과를 기다립니다(그 요청도 오류·거절이면 그때 그만둠). 오류가 화면에 닿는 때가 누르기 전이든
           // 뒤든 같게 하려는 것입니다(D7)
           const ea = st.exportAfter;
-          if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) {
+          if (ea && ea.id === id && ea.other) {
+            // 다른 사진에서 누른 [내보내기]가 이 사진의 줄을 기다림: 그만두지 않고 막은 것으로도 적지 않음(재수정 2차. dropExportAfter 참고)
+          } else if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) {
             if (ea && ea.id === id) { im.err.refused = true; }       // 이 오류로 [내보내기]를 막았음: 다시 누르면 보냄(func-7)
             dropExportAfter(st, id, true, out);
           }
@@ -397,17 +404,31 @@
     return st.queue.some((q) => q.id === id);
   }
 
+  /** [재수정 2차 R1-06] 물체 빼기·되살리기가 가리키는 분석: 물체 번호는 분석 결과마다 매기므로, 눌렀을 때와 보낼 때 이 값이 다르면
+      (새 분석이 끝났거나 되돌리기가 다른 설정·축척의 분석으로 돌림) 그 번호는 다른 물체일 수 있습니다 */
+  function anaKey(im) {
+    const s = im && im.snap;
+    if (!s) { return null; }
+    const done = s.sync && s.sync.done ? s.sync.done.job_id : null;
+    return JSON.stringify([Boolean(s.analyzed), s.settings || null, s.scale === undefined ? null : s.scale, done]);
+  }
+
   /** 사용자 명령 하나: 지금 보낼 수 있으면 보내고, 막혀 있으면 줄에 둠 */
   function userCmd(st, ev, out) {
     if (!viewReady(st)) { return; }
     if (queuedFor(st, st.current) || blockedCmd(st, ev.t, st.current)) {
-      st.queue.push({ ev: clone(ev), id: st.current, epoch: st.images[st.current].epoch });
+      const im = st.images[st.current];
+      const q = { ev: clone(ev), id: st.current, epoch: im.epoch };
+      if (ev.t === 'edit') { q.ana = anaKey(im); }
+      st.queue.push(q);
       return;
     }
     sendCmd(st, st.current, ev, out);
   }
 
-  function sendCmd(st, id, ev, out) {
+  /** queued: 줄에 두었다가 보내는 명령(실행기가 그 답의 알림을 띄움). attempt: 판 번호 충돌로 다시 보낸 축척(R1-04, 한 번만) */
+  function sendCmd(st, id, ev, out, queued, attempt) {
+    const ctx = queued ? { queued: true } : {};
     if (ev.t === 'scale') {
       st.scaleBusy = true;
       st.mut[id] = (st.mut[id] || 0) + 1;
@@ -416,11 +437,19 @@
       const b = Object.assign({}, given, { base_version: version(st, id), client: st.me });
       const sy = st.images[id].snap.sync;
       if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }   // D5
-      out.push({ c: 'http', kind: 'scale', id: id, body: b, ctx: {} });
+      if (attempt) { ctx.attempt = attempt; }
+      // 판 번호 충돌 때 다시 보낼지 가르는 값(R1-04): 보낸 축척, 실은 판 번호, 그때 알던 마지막 끝난 작업, 그 사진의 열기 차례
+      ctx.scale = clone(ev.scale);
+      ctx.base = b.base_version;
+      ctx.done = sy && sy.done ? sy.done.job_id : null;
+      ctx.epoch = st.images[id].epoch;
+      out.push({ c: 'http', kind: 'scale', id: id, body: b, ctx: ctx });
       return;
     }
     st.edits[id] = (st.edits[id] || 0) + 1;
-    out.push({ c: 'http', kind: ev.t, id: id, body: { base_version: version(st, id) }, ctx: {} });
+    // 물체 빼기·되살리기는 누를 때 정한 본문(뺄·되살릴 물체 번호)에 보낼 때의 판 번호를 싣습니다
+    const b = Object.assign({}, ev.t === 'edit' ? clone(ev.body || {}) : {}, { base_version: version(st, id) });
+    out.push({ c: 'http', kind: ev.t, id: id, body: b, ctx: ctx });
   }
 
   /** 줄의 명령을 막던 것이 풀렸으면 보냅니다(사건마다 끝에 부름). 사진마다 누른 차례를 지키고, 막힌 사진의 명령은 다른 사진의
@@ -448,7 +477,13 @@
           continue;
         }
       }
-      sendCmd(st, q.id, q.ev, out);
+      if (q.ev.t === 'edit' && anaKey(im) !== q.ana) {
+        // [재수정 2차 R1-06] 누른 뒤 그 사진의 분석이 바뀜(고른 물체 번호가 다른 물체일 수 있음): 보내지 않고 알립니다(말없이 버리지 않음)
+        out.push({ c: 'note', what: 'toast', source: 'edit-stale', id: q.id });
+        if (left.indexOf(q.id) < 0) { left.push(q.id); }
+        continue;
+      }
+      sendCmd(st, q.id, q.ev, out, true);
       // 보낸 뒤로 이 사진은 그 답의 사진 상태를 받을 때까지 막힙니다(blockedCmd). 같은 사진의 다음 명령은 다음 사건에서 봅니다
       stuck.push(q.id);
     }
@@ -532,13 +567,26 @@
     });
   }
 
+  /** [재수정 2차 R1-02] 내보낼 사진(ids, 없으면 전부) 가운데 줄에 사용자 명령을 둔 사진(목록에서 빠진 사진의 명령은 곧 버리므로 뺌) */
+  function queuedOther(st, ids) {
+    for (const q of st.queue) {
+      const im = st.images[q.id];
+      if (!im || im.gone || im.epoch !== q.epoch || (ids && ids.indexOf(q.id) < 0)) { continue; }
+      return q.id;
+    }
+    return null;
+  }
+
   /** payload: 내보내기 요청에 그대로 실을 것(규칙은 들여다보지 않음). ids: 내보내려는 사진들(없으면 전부) */
   function startExport(st, draft, out, payload, ids) {
     const cur = st.current;
-    if (cur && (running(st, cur) || queuedFor(st, cur))) {          // 줄에 둔 명령도 보낸 뒤에 내보냄(func-3)
+    // 줄에 둔 명령도 보낸 뒤에 내보냄(func-3). 보는 사진이 아니어도, 내보낼 사진의 줄에 명령이 있으면 그 명령을 보내고 그 사진이
+    // 조용해진 뒤에 냅니다(재수정 2차 R1-02: 그 명령을 누르기 전에 앞 답이 닿았으면 이미 보내졌을 것과 같게)
+    const hold = cur && (running(st, cur) || queuedFor(st, cur)) ? cur : queuedOther(st, ids || null);
+    if (hold) {
       // sent: 누를 때까지 이 사진에 보낸 내 가장 새 분석 요청 번호(R8 의 이어 내보내기 참고)
-      st.exportAfter = { id: cur, payload: payload, ids: ids || null, sent: st.images[cur].lastSent };
-      out.push({ c: 'note', what: 'toast', source: 'export-after-running', id: cur });
+      st.exportAfter = { id: hold, payload: payload, ids: ids || null, sent: st.images[hold].lastSent, other: hold !== cur };
+      out.push({ c: 'note', what: 'toast', source: 'export-after-running', id: hold });
       return;
     }
     if (st.wait) {
@@ -590,8 +638,14 @@
       st.openGen += 1;
     }
     if (st.wait === id) { st.wait = null; }
-    dropExportAfter(st, id, false, out);
+    const ea = st.exportAfter;
+    if (!(ea && ea.id === id && ea.other)) { dropExportAfter(st, id, false, out); }
     if (id === st.current) { st.loadSeq += 1; st.current = null; st.view = null; st.loading = null; st.fresh = false; st.loaded = false; }
+    if (ea && ea.id === id && ea.other) {
+      // [재수정 2차 R1-02] 줄에 명령을 둔 다른 사진을 기다리던 내보내기: 그 사진이 빠졌으면 기다릴 것이 없으므로 다시 봅니다(거두지 않음)
+      st.exportAfter = null;
+      startExport(st, null, out, ea.payload, ea.ids);
+    }
   }
 
   /** 분석 요청 거절의 오류 글을 띄웁니다(R10, F9: 사진의 오류 글로 적어 다음 사용자 분석이 지우게) */
@@ -610,7 +664,7 @@
     }
     pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost },
       { c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error }, out);
-    if (st.exportAfter && st.exportAfter.id === id) { im.err.refused = true; }   // 이 거절로 [내보내기]를 막았음(func-7)
+    if (st.exportAfter && st.exportAfter.id === id && !st.exportAfter.other) { im.err.refused = true; }   // 이 거절로 [내보내기]를 막았음(func-7)
     dropExportAfter(st, id, true, out);
   }
 
@@ -731,13 +785,13 @@
 
     redo(st, ev, out) { userCmd(st, { t: 'redo' }, out); },
 
-    /** 내 창의 물체 편집(빼기·되살리기). ev.body: 편집 본문(뺄·되살릴 물체). 판 번호는 규칙이 채웁니다 */
+    /** 내 창의 물체 편집(빼기·되살리기). ev.body: 편집 본문(뺄·되살릴 물체). 판 번호는 규칙이 보낼 때 채웁니다.
+        분석·축척이 도는 동안에는 예전 그대로 받지 않습니다(표가 곧 새 결과로 바뀌어 고른 번호가 다른 물체일 수 있음. 화면은 단추를 잠금).
+        앞 빼기·되돌리기·다시 하기의 사진 상태를 받기 전이면 줄에 두었다가 그 뒤에 보냅니다(재수정 2차 R1-06: 예전에는 화면이 말없이
+        버려, 앞 답이 둘째 누름 전에 닿았는지에 따라 빠진 물체 수가 달랐음). 뒤에 누른 되돌리기·다시 하기는 이 편집 뒤에 섭니다(func-3) */
     edit(st, ev, out) {
-      const id = st.current;
-      if (!viewReady(st) || running(st, id)) { return; }
-      const b = Object.assign({}, ev.body || {}, { base_version: version(st, id) });
-      st.edits[id] = (st.edits[id] || 0) + 1;                        // 뒤에 누른 되돌리기·다시 하기는 이 편집 뒤에 섬(func-3)
-      out.push({ c: 'http', kind: 'edit', id: id, body: b, ctx: {} });
+      if (!viewReady(st) || running(st, st.current)) { return; }
+      userCmd(st, { t: 'edit', body: clone(ev.body || {}) }, out);
     },
 
     /** 목록 답(R13): 사진마다의 rev 가 화면이 아는 것보다 새 것이면 그 사진 상태를 다시 받습니다 */
@@ -908,6 +962,23 @@
           follow(st, id, out);
         } else {
           if (http === 409 && res.state) { adoptConflict(st, res.state, out, ctx.ask); }
+          im = st.images[id];
+          const now = res.state;
+          const done = now && now.sync && now.sync.done ? now.sync.done : null;
+          const ended = done ? done.job_id : null;
+          // 그 작업을 이 화면만 넣었는지(다른 창이 넣었거나 함께 실은 작업이면 다른 창이 바꾼 것이 섞임)
+          const onlyMine = Boolean(done) && Array.isArray(done.by) && done.by.length > 0 && done.by.every((c) => c === st.me);
+          if (http === 409 && res.error && res.error.code === 'version_conflict' && !ctx.attempt && now && ctx.scale !== undefined
+              && now.version === ctx.base + 1 && ended !== null && ended !== ctx.done && onlyMine
+              && im && !im.gone && im.snap && im.epoch === ctx.epoch) {
+            // [재수정 2차 R1-04] 보낸 뒤 서버에서 바뀐 것이 이 화면이 넣은 작업 하나가 끝난 것뿐임(판 번호가 하나 오르고, 새로 끝난 작업을
+            // 이 화면만 넣음): 앞 축척 작업이 끝났는데 그 사진 상태가 아직 닿지 않은 채 친 경우 등. 그 사진 상태를 받고 친 차례와 끝이 같게,
+            // 받은 판 번호로 한 번만 다시 보냅니다. 다른 창의 편집·분석처럼 그 밖의 것이 바뀌었으면 예전 그대로 '사진 상태가 바뀌어…' 글을
+            // 띄웁니다(두 창의 서버 차례가 다른 것은 순서 문제가 아님)
+            sendCmd(st, id, { t: 'scale', scale: ctx.scale }, out, false, 1);
+            settle(st, id, out);
+            return;
+          }
           if (!(http === 409 && res.error && res.error.code === 'stale_request')) {   // D5: 다른 열기의 사진에 보낸 축척은 조용히
             if (http === 0 && im && !im.gone) { markUnsure(im); }
             out.push({ c: 'note', what: 'error', source: 'scale', id: id, status: http, error: res.error || null });

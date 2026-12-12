@@ -169,6 +169,14 @@ refix.push({ name: 'q3c-scale-undo-redo-export', maxActs: 4, per: { scale: 1, un
 // func-3 뒤따름: 줄에 둔 명령을 둔 채 다른 사진으로 옮김(앞 작업의 끝이 옮기기 앞에 닿든 뒤에 닿든 그 사진에 보냄). I3q(줄에서 말없이 버림)
 refix.push({ name: 'q3d-toggle-undo-switch', maxActs: 3, per: { toggle: 1, undo: 1, switch: 1 } });
 refix.push({ name: 'q3e-scale-twice-switch', maxActs: 3, per: { scale: 2, switch: 1 } });
+// [재수정 2차] recheck1 이 찾은 순서. R1-06: 첫 물체 빼기의 답 전에 누른 둘째 빼기(I3q·I3k), 그 사이 분석이 바뀜(줄의 빼기를 알림과 함께
+// 버림). R1-02: A 에 되돌리기를 줄에 둔 채 B 로 옮겨 [내보내기](I6u). R1-04 는 q3a(앞 축척 작업 끝의 사진 상태 전에 친 둘째 축척, I3k)
+refix.push({ name: 'q4a-edit-twice', maxActs: 2, per: { edit: 2 } });
+refix.push({ name: 'q4b-edit-twice-toggle', maxActs: 3, per: { edit: 2, toggle: 1 } });
+refix.push({ name: 'q4c-toggle-undo-switch-export', maxActs: 4, per: { toggle: 1, undo: 1, switch: 1, export: 1 } });
+// q4d: q4c 에 작업 오류 하나(A 의 분석이 오류로 끝남). 다른 사진(A)의 줄을 기다리는 내보내기가 A 의 오류로 그만두면, A 가 조용해진 뒤 B 에서
+// 누른 [내보내기](내보냄)와 끝이 달라짐(재수정 2차 R1-02 를 고치며 함께 봄)
+refix.push({ name: 'q4d-toggle-undo-switch-export-error', maxActs: 4, per: { toggle: 1, undo: 1, switch: 1, export: 1 }, err: 1 });
 for (const sc of refix) { out.push(Object.assign({ group: 'refix-new', client: 'new' }, sc)); }
 
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
@@ -177,7 +185,8 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   'c10-bad-value-error', 's1-any2-error', 's7-lost-connection', 'f2-unanalyzed-other-undo', 'f2b-other-undo-error', 'e1-edit-undo-redo',
   'v1-undo-other', 'l3-list-late-reopen', 'r1-undo-toggle-export', 'r2-edit-toggle-export', 'r3-undo-analyze-export-unanalyzed', 'r5-switch-lose-load', 'r5b-switch-lose-load-late',
   'r6-bad-switch-back', 'r7-error-export-twice', 'r7b-bad-export-twice', 'q3a-scale-twice', 'q3b-toggle-undo-redo',
-  'q3c-scale-undo-redo-export', 'q3d-toggle-undo-switch', 'q3e-scale-twice-switch'];
+  'q3c-scale-undo-redo-export', 'q3d-toggle-undo-switch', 'q3e-scale-twice-switch', 'q4a-edit-twice', 'q4b-edit-twice-toggle',
+  'q4c-toggle-undo-switch-export', 'q4d-toggle-undo-switch-export-error'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };

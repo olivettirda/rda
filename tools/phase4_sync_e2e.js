@@ -18,8 +18,9 @@
 
    쓰는 법
      NODE_PATH=$(npm root -g) node tools/phase4_sync_e2e.js --config <설정.json> --report <보고.json>
-       [--group plan|orders|refix|refix2] [--only 이름,이름] [--deadline 초]
+       [--group plan|orders|refix|refix2|refix3] [--only 이름,이름] [--deadline 초]
      --group plan 은 계획 10장 ㄴ 의 아홉 걸음(test_app_sync_e2e.py), orders 는 그 밖의 순서(test_app_sync_e2e_orders.py)입니다.
+     refix·refix2 는 재수정 1차, refix3 은 재수정 2차에서 찾은 순서입니다(test_app_sync_e2e_refix*.py).
    설정(JSON)
      url     서버 주소(python -m plantimg.app --no-browser --port 0 --results <폴더>)
      scenes  {base: 합성 정조 사진(600 dpi, 1800 × 1200), big: 같은 장면을 3 × 3 으로 붙인 큰 사진(분석이 1초 넘게 걸림)}
@@ -122,6 +123,9 @@ function kindOf(request) {
   if (m === 'GET' && /^\/api\/images\/[^/]+$/.test(p)) {
     return 'info';
   }
+  if (m === 'GET' && /^\/api\/images\/[^/]+\/result$/.test(p)) {
+    return 'result';                  // 분석 결과 받기(재수정 2차 R1-03 에서 붙잡음)
+  }
   if (m === 'GET' && /^\/api\/jobs\/[^/]+$/.test(p)) {
     return 'job';
   }
@@ -153,7 +157,7 @@ function bodyOf(request) {
 class Rig {
   constructor(page) {
     this.page = page;
-    this.slots = { analyze: [], scale: [], remove: [], load: [], info: [], list: [], export: [], edit: [] };
+    this.slots = { analyze: [], scale: [], remove: [], load: [], info: [], list: [], export: [], edit: [], result: [] };
     this.jobHold = null;
     this.jobQueue = [];
     this.handler = null;
@@ -2239,6 +2243,347 @@ async function secondCommandSwitch(ctx, order) {
 
 for (const order of ['held', 'normal']) {
   STEPS.push({ name: 'second_command_toggle_undo_switch_' + order, group: 'refix2', fn: (ctx) => secondCommandSwitch(ctx, order) });
+}
+
+// ---------------------------------------------------------------------------
+// 재수정 2차(2026-12-11): 재검증이 찾은 순서 R1-01·R1-02·R1-03·R1-04·R1-06(group 'refix3', tests/integration/test_app_sync_e2e_refix3.py).
+// 걸음마다 두 갈래(답을 붙잡은 차례 / 보통 차례)를 돌리고, 파이썬 쪽에서 두 갈래의 끝이 같고 기대한 값인지 봅니다. 서버 쪽 차례(요청이
+// 서버에 닿는 차례와 작업이 끝나는 때)는 두 갈래가 같고, 답이 화면에 닿는 때만 다릅니다.
+// ---------------------------------------------------------------------------
+
+/** 잠깐 알림(#toast-box)에 나타난 글을 차례대로 적습니다(DOM 만 봄). */
+async function installToastLog(page) {
+  await page.evaluate(() => {
+    const box = document.getElementById('toast-box');
+    const log = window.__syncE2eToasts = [];
+    const scan = () => {
+      const text = box.hidden ? '' : box.textContent.replace(/\s+/g, ' ').trim();
+      if (text && log[log.length - 1] !== text) {
+        log.push(text);
+      }
+      if (!text && log.length && log[log.length - 1] !== '') {
+        log.push('');
+      }
+    };
+    new MutationObserver(scan).observe(box, { childList: true, subtree: true, attributes: true, characterData: true });
+  });
+}
+
+async function toastsOf(page) {
+  return page.evaluate(() => (window.__syncE2eToasts || []).filter((t) => t));
+}
+
+/** 마지막 내보내기 작업의 결과 폴더에서 분석조건.json 을 읽어 사진마다 내보낸 모양 단추(thin_kernel)를 돌려줍니다. */
+async function exportedKernels(w) {
+  await w.rec.flush();
+  const exp = w.rec.answers.filter((r) => r.kind === 'export').pop();
+  if (!exp || !exp.job) {
+    return null;
+  }
+  await serverJobEnd(w, exp.job, 20000);
+  const job = await (await w.page.request.get(new URL('/api/jobs/' + encodeURIComponent(exp.job), w.url).toString())).json();
+  const folder = (job.result || {}).folder;
+  if (job.status !== 'done' || !folder) {
+    return { status: job.status, kernels: null };
+  }
+  const cond = JSON.parse(fs.readFileSync(path.join(folder, '분석조건.json'), 'utf8'));
+  const kernels = {};
+  for (const im of cond.images || []) {
+    kernels[im.name] = (im.settings || {}).thin_kernel;
+  }
+  return { status: job.status, kernels: kernels };
+}
+
+/** 화면이 가라앉을 때까지 기다리되 초점은 그대로 둡니다(calm 은 초점을 거둠). 숫자 칸의 0.5초 기다림도 지나게 합니다. */
+async function quiet(w) {
+  await lib.settle(w.page, w.watch, WAIT_MS);
+  await sleep(700);
+  await lib.settle(w.page, w.watch, WAIT_MS);
+  await sleep(150);
+  await lib.settle(w.page, w.watch, WAIT_MS);
+}
+
+/** 서버에서 그 사진의 기다리는 작업이 없어질 때까지 */
+async function serverIdle(w, id) {
+  const t0 = Date.now();
+  let srv = await serverInfo(w, id);
+  while (srv.http === 200 && srv.pending && Date.now() - t0 < WAIT_MS) {
+    await sleep(80);
+    srv = await serverInfo(w, id);
+  }
+  return srv;
+}
+
+const infoPath = (id) => '/api/images/' + encodeURIComponent(id);
+
+/* S1. remove_current_404_*(R1-01): 사진 B·A(분석함, A 를 봄). A 에서 모양 단추 [정사각형](202) → 그 뒤따르는 A 의 사진 정보 물음을 서버
+       앞에서 붙잡음 → 서버에서 작업이 끝남 → 목록에서 A 를 뺌(서버가 뺌) → 붙잡은 물음을 서버에 보냄(404).
+       'first': 빼기의 답을 화면 앞에서 붙잡고 404 를 먼저 화면에 준 뒤 빼기의 답을 줌 / 'normal': 빼기의 답을 먼저 주고 404 를 줌.
+       단언(파이썬): 두 갈래 모두 B 를 보고 끝나고, '보던 사진이 목록에서 빠졌습니다' 알림이 없고 '뺐습니다' 알림이 있음.
+       고치기 전(c0c98e1)에는 'first' 에서 404 가 화면을 비우고 '빠졌습니다' 알림을 띄워, 빼기의 답이 와도 B 로 옮기지 않았습니다. */
+async function removeCurrent404(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  w.watch.allow(404, 'GET', /^\/api\/images\/[^/]+$/);
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  await installToastLog(w.page);
+  const an = w.rig.plan('analyze', {});
+  const held = w.rig.plan('info', { holdServer: true, when: (r) => pathOf(r) === infoPath(two.a.id) && an.answered.fired });
+  await act.kernel(w, 'rect');
+  const r = await within(an.answered.p, WAIT_MS, '분석 요청의 답');
+  if (r.status !== 202 || !r.json || !r.json.job_id) {
+    throw new NotMade('분석 요청이 202 가 아닙니다: ' + r.status);
+  }
+  await within(held.arrived.p, WAIT_MS, 'A 의 사진 정보 물음이 오지 않았습니다', true);
+  out.kEnd = await serverJobEnd(w, r.json.job_id);
+  const rm = w.rig.plan('remove', { holdScreen: order === 'first' });
+  await act.remove(w, two.a.id);
+  const rr = await within(rm.answered.p, WAIT_MS, '빼기 요청의 답');
+  out.removeStatus = rr.status;
+  if (order === 'first') {
+    held.toServer.open();
+    const got = await within(held.delivered.p.then(() => held.answered.value), WAIT_MS, '붙잡은 물음의 답');
+    out.infoStatus = got.status;
+    await sleep(250);
+    out.beforeRemoveAnswer = await look(w.page);
+    rm.toScreen.open();
+    await within(rm.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+  } else {
+    await within(rm.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+    await sleep(250);
+    held.toServer.open();
+    const got = await within(held.delivered.p.then(() => held.answered.value), WAIT_MS, '붙잡은 물음의 답');
+    out.infoStatus = got.status;
+  }
+  await calm(w);
+  out.toasts = await toastsOf(w.page);
+  out.end = await endOf(w);
+  out.serverA = await serverInfo(w, two.a.id);
+  return out;
+}
+
+for (const order of ['first', 'normal']) {
+  STEPS.push({ name: 'remove_current_404_' + order, group: 'refix3', fn: (ctx) => removeCurrent404(ctx, order) });
+}
+
+/* S2. undo_queued_export_*(R1-02): 사진 B·A(분석함, A 를 봄). A 에서 모양 단추 [정사각형](202) → Ctrl+Z(도는 중이라 규칙이 줄에 둠).
+       'held': 분석 답을 화면 앞에서 붙잡은 채 B 로 옮기고, 서버에서 작업이 끝난 뒤 Ctrl+S, 그다음 답을 줌 / 'normal': 답을 주고 A 의
+       되돌리기와 다시 분석까지 조용해진 뒤 B 로 옮겨 Ctrl+S. 서버 쪽 차례는 같습니다(분석 → 작업 끝 → 되돌리기 → 다시 분석 → 내보내기).
+       단언(파이썬): 두 갈래 모두 내보내기가 한 번이고, 내보낸 A 의 모양 단추가 처음 값(되돌린 값)이며 서버의 A 와 같음.
+       고치기 전(c0c98e1)에는 'held' 의 Ctrl+S 가 A 의 줄을 기다리지 않고 곧바로 내보내 A 를 [정사각형]으로 내보냈습니다. */
+async function undoQueuedExport(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  out.names = { A: path.basename(two.a.file), B: path.basename(two.b.file) };
+  out.kernelBefore = (await look(w.page)).kernel;
+  await installToastLog(w.page);
+  const undoPath = infoPath(two.a.id) + '/undo';
+  const undos = async () => { await w.rec.flush(); return w.rec.requests.filter((q) => q.path === undoPath).length; };
+  const before = await undos();
+  const hold = w.rig.plan('analyze', { holdScreen: order === 'held' });
+  await act.kernel(w, 'rect');
+  const r = await within(hold.answered.p, WAIT_MS, '분석 요청의 답');
+  if (r.status !== 202 || !r.json || !r.json.job_id) {
+    throw new NotMade('분석 요청이 202 가 아닙니다: ' + r.status);
+  }
+  await w.page.focus(sel('object-table'));
+  await w.page.keyboard.press('Control+z');
+  await sleep(150);
+  out.undoAtPress = (await undos()) - before;
+  if (order === 'held') {
+    await goTo(w, two.b.id, false);
+    await w.page.waitForFunction((want) => window.PlantimgApp.getState().currentId === want
+      && !window.PlantimgApp.getState().loading && ['ready', 'analyzed', 'stale'].indexOf(document.body.dataset.status) >= 0, two.b.id,
+    { timeout: WAIT_MS });
+    out.kEnd = await serverJobEnd(w, r.json.job_id);
+    await w.page.keyboard.press('Control+s');
+    out.exportedAtPress = await exportAnswered(w, 800);
+    out.undoBeforeDeliver = (await undos()) - before;
+    out.afterPress = await look(w.page);
+    out.toastsAtPress = await toastsOf(w.page);
+    hold.toScreen.open();
+    await within(hold.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+  } else {
+    out.kEnd = await serverJobEnd(w, r.json.job_id);
+    await calm(w);
+    await serverIdle(w, two.a.id);
+    await calm(w);
+    await goTo(w, two.b.id);
+    await w.page.keyboard.press('Control+s');
+  }
+  out.exported = await exportAnswered(w, 15000);
+  await calm(w);
+  out.undoSent = (await undos()) - before;
+  out.exports = w.rec.requests.filter((q) => q.kind === 'export').length;
+  out.export = await exportedKernels(w);
+  out.serverA = await serverIdle(w, two.a.id);
+  out.toasts = await toastsOf(w.page).catch(() => null);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'undo_queued_export_' + order, group: 'refix3', fn: (ctx) => undoQueuedExport(ctx, order) });
+}
+
+/* S3. scale_twice_late_result_*(R1-03): 큰 사진 A(분석함). dpi 칸에 초점을 둔 채 300 Enter(답을 붙잡음) → 450 Enter(줄에 둠) → 300 의 답을
+       줌(작업 묻기는 붙잡아 끝을 늦춤) → 서버에서 300 의 작업이 끝남 → 작업 묻기를 풂. 'held': 그 끝 뒤의 결과 받기를 화면 앞에서 붙잡고,
+       줄의 450 이 받아들여진 뒤의 사진 정보 물음도 붙잡음 → 결과를 먼저 주고(300 을 늦게 그림) 사진 정보를 줌 / 'normal': 붙잡지 않음.
+       칸의 값은 초점을 둔 채 읽습니다(calm 은 초점을 거두므로 쓰지 않음).
+       단언(파이썬): 두 갈래 모두 초점이 칸에 있고 칸이 '450', 서버도 450 dpi.
+       고치기 전(c0c98e1)에는 'held' 에서 늦은 300 그리기가 '방금 받아들여짐' 표시(참·거짓)를 써 버려 칸이 '300' 에 남았습니다. */
+async function scaleTwiceLateResult(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const a = await prep(ctx, 'big', 'A');           // 큰 사진: 300 의 작업이 화면이 그 답을 받은 뒤에도 돌고 있게(작업 묻기를 붙잡으려고)
+  out.id = a.id;
+  w.rig.jobHold = () => true;
+  const s1 = w.rig.plan('scale', { holdScreen: true });
+  await act.dpi(w, 300);
+  const r1 = await within(s1.answered.p, WAIT_MS, '첫 축척 요청의 답');
+  if (r1.status !== 200 || !r1.json || !r1.json.job_id) {
+    throw new NotMade('첫 축척 요청이 작업 있는 200 이 아닙니다: ' + r1.status);
+  }
+  const j1 = r1.json.job_id;
+  const s2 = w.rig.plan('scale', {});
+  await act.dpi(w, 450);
+  await sleep(150);
+  out.secondAtPress = s2.arrived.fired;
+  s1.toScreen.open();
+  await within(s1.delivered.p, WAIT_MS, '첫 축척 답을 화면에 줌');
+  await waitHeld(w, j1);
+  out.j1End = await serverJobEnd(w, j1);
+  const res = order === 'held' ? w.rig.plan('result', { holdScreen: true, when: (q) => pathOf(q) === infoPath(a.id) + '/result' }) : null;
+  const inf = order === 'held' ? w.rig.plan('info', { holdScreen: true, when: (q) => pathOf(q) === infoPath(a.id) && s2.answered.fired }) : null;
+  w.rig.releaseJobs();
+  const r2 = await within(s2.answered.p, WAIT_MS, '둘째 축척 요청의 답');
+  out.secondStatus = r2.status;
+  if (order === 'held') {
+    await within(res.answered.p, WAIT_MS, '300 끝 뒤의 결과 받기', true);
+    await within(inf.answered.p, WAIT_MS, '450 뒤의 사진 정보 물음', true);
+    out.secondBeforeResult = Boolean(s2.answered.fired && !res.delivered.fired);
+    res.toScreen.open();
+    await within(res.delivered.p, WAIT_MS, '결과를 화면에 줌');
+    await sleep(300);
+    out.fieldAfterLateResult = await w.page.$eval(sel('dpi-input'), (n) => n.value);
+    inf.toScreen.open();
+    await within(inf.delivered.p, WAIT_MS, '사진 정보를 화면에 줌');
+  }
+  await quiet(w);
+  await serverIdle(w, a.id);
+  await quiet(w);
+  out.focused = await w.page.evaluate(() => document.activeElement && document.activeElement.id);
+  out.field = await w.page.$eval(sel('dpi-input'), (n) => n.value);
+  out.server = await serverInfo(w, a.id);
+  out.scaleError = (await look(w.page)).scaleError;
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'scale_twice_late_result_' + order, group: 'refix3', fn: (ctx) => scaleTwiceLateResult(ctx, order) });
+}
+
+/* S4. scale_twice_info_held_*(R1-04): 사진 A(분석함). dpi 300 Enter(200, 작업 있음) → 서버에서 그 작업이 끝남 → dpi 450 Enter.
+       'held': 300 의 뒤따르는 사진 정보 물음을 화면 앞에서 붙잡고 작업 묻기도 붙잡아, 화면이 작업 끝을 모른 채 450 을 보냄(옛 판 번호라 409,
+       규칙이 한 번 다시 보냄) / 'normal': 붙잡지 않고 화면이 끝을 받아 조용해진 뒤 450 을 보냄. 서버 쪽 차례(300 → 작업 끝 → 450)는 같습니다.
+       단언(파이썬): 두 갈래 모두 서버가 450 dpi 이고 축척 오류 글이 없으며 화면의 dpi 칸이 450.
+       고치기 전(c0c98e1)에는 'held' 에서 409 를 그대로 축척 오류로 띄우고 서버는 300 dpi 로 남았습니다. */
+async function scaleTwiceInfoHeld(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  w.watch.allow(409, 'PUT', /\/scale$/);
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const s1 = w.rig.plan('scale', {});
+  const held = order === 'held';
+  if (held) {
+    w.rig.jobHold = () => true;
+  }
+  const inf = held ? w.rig.plan('info', { holdScreen: true, when: (q) => pathOf(q) === infoPath(a.id) && s1.answered.fired }) : null;
+  await act.dpi(w, 300);
+  const r1 = await within(s1.answered.p, WAIT_MS, '첫 축척 요청의 답');
+  if (r1.status !== 200 || !r1.json || !r1.json.job_id) {
+    throw new NotMade('첫 축척 요청이 작업 있는 200 이 아닙니다: ' + r1.status);
+  }
+  await within(s1.delivered.p, WAIT_MS, '첫 축척 답을 화면에 줌');
+  out.j1End = await serverJobEnd(w, r1.json.job_id);
+  if (held) {
+    await within(inf.answered.p, WAIT_MS, '300 뒤의 사진 정보 물음', true);
+  } else {
+    await calm(w);
+  }
+  const s2 = w.rig.plan('scale', {});
+  const s3 = w.rig.plan('scale', {});
+  await act.dpi(w, 450);
+  const r2 = await within(s2.answered.p, WAIT_MS, '둘째 축척 요청의 답');
+  out.secondStatus = r2.status;
+  out.secondCode = r2.json && r2.json.error ? r2.json.error.code : null;
+  if (held) {
+    await sleep(400);
+    inf.toScreen.open();
+    w.rig.releaseJobs();
+  }
+  await calm(w);
+  out.resent = s3.arrived.fired;
+  out.resentStatus = s3.answered.fired ? s3.answered.value.status : null;
+  out.server = await serverIdle(w, a.id);
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'scale_twice_info_held_' + order, group: 'refix3', fn: (ctx) => scaleTwiceInfoHeld(ctx, order) });
+}
+
+/* S5. delete_twice_*(R1-06): 사진 A(분석함). 표의 물체 2 를 누르고 Delete(빼기) → 물체 4 를 누르고 Delete.
+       'held': 첫 빼기의 답을 화면 앞에서 붙잡은 채 둘째 Delete 를 누른 뒤 답을 줌 / 'normal': 첫 답을 받고 조용해진 뒤 둘째를 누름.
+       단언(파이썬): 두 갈래 모두 빼기 요청이 서버에 둘 가고(판 충돌 없음) 표에 빠진 물체가 둘, 오류 글이 없음.
+       고치기 전(c0c98e1)에는 'held' 의 둘째 Delete 를 말없이 버려 빠진 물체가 하나였습니다. */
+async function deleteTwice(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const editPath = infoPath(a.id) + '/edit';
+  const edits = async () => { await w.rec.flush(); return w.rec.requests.filter((q) => q.path === editPath).length; };
+  const before = await edits();
+  const row = (label) => '[id="object-table-body"] tr[data-label="' + label + '"]';
+  const excluded = () => w.page.evaluate(() => Array.from(document.querySelectorAll('[id="object-table-body"] tr.is-excluded'))
+    .map((n) => Number(n.dataset.label)).sort((x, y) => x - y));
+  const e1 = w.rig.plan('edit', { holdScreen: order === 'held' });
+  await w.page.click(row(2));
+  await w.page.keyboard.press('Delete');
+  const r1 = await within(e1.answered.p, WAIT_MS, '첫 빼기 요청의 답');
+  out.firstStatus = r1.status;
+  if (order === 'held') {
+    await w.page.click(row(4));
+    await w.page.keyboard.press('Delete');
+    await sleep(250);
+    out.sentWhileHeld = (await edits()) - before;
+    e1.toScreen.open();
+    await within(e1.delivered.p, WAIT_MS, '첫 빼기 답을 화면에 줌');
+  } else {
+    await within(e1.delivered.p, WAIT_MS, '첫 빼기 답을 화면에 줌');
+    await calm(w);
+    await w.page.click(row(4));
+    await w.page.keyboard.press('Delete');
+  }
+  await sleep(300);
+  await calm(w);
+  out.sent = (await edits()) - before;
+  out.excluded = await excluded();
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'delete_twice_' + order, group: 'refix3', fn: (ctx) => deleteTwice(ctx, order) });
 }
 
 module.exports = { STEPS: STEPS };

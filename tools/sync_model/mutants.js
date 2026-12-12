@@ -33,7 +33,9 @@ const ONE = [
   { name: 'dropAllOnDone', expect: ['I2'], scenario: 'k8-toggle-number', why: '끝나면 받지 않은 변경까지 지움',
     edits: [{ find: '      dropUpTo(im, sy.applied[me] || 0);\n',
       replace: '      dropUpTo(im, sy.applied[me] || 0);\n      if (snap.analyzed && evs.some((x) => x.t === \'done\')) { im.ov = {}; }\n' }] },
-  { name: 'noMut', expect: ['CF', 'I6'], scenario: 's1-any2-error', why: '가는 중인 요청을 도는 중으로 치지 않음',
+  // noMut: 재수정 2차에서 더한 검사 I3k(이 화면만 바꾸는 사진의 요청이 앞 답이 늦은 탓에 판 충돌)도 이 변종을 잡습니다(가는 중인 분석
+  // 요청을 도는 중으로 치지 않아, 그동안 누른 편집이 줄에 서지 않고 옛 판 번호로 나감)
+  { name: 'noMut', expect: ['CF', 'I3k', 'I6'], scenario: 's1-any2-error', why: '가는 중인 요청을 도는 중으로 치지 않음',
     edits: [{ find: 'return Boolean(im && (pendingOf(im) || (st.mut[id] || 0) > 0 || im.unsure));', replace: 'return Boolean(im && pendingOf(im));' }] },
   { name: 'noStale', expect: ['I2'], scenario: 'k5-toggle-toggle', file: 'server', why: '서버가 옛 번호의 요청을 409 stale_request 로 거절하지 않음',
     edits: [{ find: '  if (sync && body.seq < (img.seen[body.client] || 0)) {', replace: '  if (false) {' }] },
@@ -83,7 +85,7 @@ const ONE = [
   { name: 'D7-noViewing', expect: ['CF'], expectOrder: ['CF'], scenario: 'c7a-number-other-error-tick', d: 'D7', why: '줄곧 보고 있던 사진의 남의 작업 오류를 기다림을 본 때만 알림',
     edits: [{ find: '          const watched = prev > 0 && (prev >= f.since || viewing);', replace: '          const watched = prev > 0 && prev >= f.since;' }] },
   { name: 'D7-chainDrop', expect: ['CF'], expectOrder: ['CF'], scenario: 'c5-export-error', d: 'D7', why: '누르기 전에 보낸 더 새 요청이 다시 실어 가도 이어 내보내기를 그만둠',
-    edits: [{ find: '          if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) {', replace: '          if (true) {' }] },
+    edits: [{ find: '          } else if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) {', replace: '          } else if (true) {' }] },
   { name: 'D7-noAgain', expect: ['I2'], slow: true, expectOrder: ['I2'], scenario: 'c4-lost-error', d: 'D7', why: '덮였던 오류의 칸을 되돌릴 때 그 글을 다시 띄우지 않음',
     edits: [{ find: '    if (out && lost.length && top && top === im.err', replace: '    if (false && out && lost.length && top && top === im.err' }] },
   { name: 'D7-relNoRevert', expect: ['CF'], expectOrder: ['CF'], scenario: 'd7a-bad-toggle-number-pick', d: 'D7', why: '미뤄 둔 거절을 기다리던 숫자를 그만둘 때 띄우면서 그 칸을 되돌리지 않음',
@@ -114,13 +116,32 @@ const ONE = [
     edits: [{ find: '    if (im && !im.gone && im.err && !im.err.refused) {', replace: '    if (false) {' }] },
   { name: 'R-queueDrop', expect: ['I3q'], expectOrder: ['I3q'], scenario: 'q3a-scale-twice', r: 'func-3',
     why: '앞 요청이 도는 동안 누른 되돌리기·다시 하기·축척을 줄에 두지 않고 버림(고치기 전과 같음)',
-    edits: [{ find: '      st.queue.push({ ev: clone(ev), id: st.current, epoch: st.images[st.current].epoch });\n', replace: '' }] },
+    edits: [{ find: '      st.queue.push(q);\n', replace: '' }] },
   { name: 'R-queueNoDrain', expect: ['I3q'], expectOrder: ['I3q'], scenario: 'q3a-scale-twice', r: 'func-3',
     why: '줄에 둔 명령을 막던 것이 풀려도 보내지 않음',
     edits: [{ find: '    drain(st, out);                                                  // 줄에 둔 사용자 명령(func-3)\n', replace: '' }] },
   { name: 'R-queueSwitchDrop', expect: ['I3q'], expectOrder: ['I3q'], scenario: 'q3d-toggle-undo-switch', r: 'func-3',
     why: '줄에 둔 명령을 다른 사진으로 옮길 때 버림(func-3 첫 고침과 같음: 앞 작업의 끝이 옮기기 뒤에 닿으면 보내지 않음)',
     edits: [{ find: '      if (!im || im.gone || im.epoch !== q.epoch) {', replace: '      if (!im || im.gone || im.epoch !== q.epoch || q.id !== st.current) {' }] },
+  // 재수정 2차(2026-12-12): 독립 검증(recheck1)이 찾은 순서를 고친 줄을 되돌린 변종
+  { name: 'R-editNoQueue', expect: ['I3k'], expectOrder: ['I3k'], scenario: 'q4a-edit-twice', r: 'R1-06',
+    why: '앞 빼기의 사진 상태를 받기 전에 누른 둘째 빼기를 줄에 두지 않고 그때의 판 번호로 바로 보냄(고치기 전과 같음: 앞 답이 늦으면 409)',
+    edits: [{ find: "      userCmd(st, { t: 'edit', body: clone(ev.body || {}) }, out);\n",
+      replace: "      const b = Object.assign({}, ev.body || {}, { base_version: version(st, st.current) });\n"
+        + '      st.edits[st.current] = (st.edits[st.current] || 0) + 1;\n'
+        + "      out.push({ c: 'http', kind: 'edit', id: st.current, body: b, ctx: {} });\n" }] },
+  { name: 'R-exportIgnoresQueue', expect: ['I6u'], expectOrder: ['I6u'], scenario: 'q4c-toggle-undo-switch-export', r: 'R1-02',
+    why: '[내보내기]가 보는 사진의 줄만 보고, 다른 사진(A)의 줄에 둔 되돌리기를 기다리지 않음(고치기 전과 같음)',
+    edits: [{ find: '    const hold = cur && (running(st, cur) || queuedFor(st, cur)) ? cur : queuedOther(st, ids || null);',
+      replace: '    const hold = cur && (running(st, cur) || queuedFor(st, cur)) ? cur : null;' }] },
+  { name: 'R-otherDropsOnError', expect: ['CF'], expectOrder: ['CF'], scenario: 'q4d-toggle-undo-switch-export-error', r: 'R1-02',
+    why: '다른 사진(A)의 줄을 기다리는 내보내기를 A 의 분석 오류로 그만둠(A 가 오류로 끝난 뒤 B 에서 누르면 내보내는 것과 끝이 다름)',
+    edits: [{ find: '    if (failed && st.exportAfter.other) { return; }\n', replace: '' },
+      { find: '          if (ea && ea.id === id && ea.other) {\n', replace: '          if (false) {\n' }] },
+  { name: 'R-scaleNoResend', expect: ['I3k'], expectOrder: ['I3k'], scenario: 'q3a-scale-twice', r: 'R1-04',
+    why: '앞 축척 작업이 서버에서 끝났는데 그 사진 상태가 닿기 전에 친 축척이 판 번호 충돌(409)이면 다시 보내지 않고 글을 띄움(고치기 전과 같음)',
+    edits: [{ find: "          if (http === 409 && res.error && res.error.code === 'version_conflict' && !ctx.attempt && now && ctx.scale !== undefined",
+      replace: "          if (false && http === 409 && res.error && res.error.code === 'version_conflict' && !ctx.attempt && now && ctx.scale !== undefined" }] },
 ];
 
 const TWO = [

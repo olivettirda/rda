@@ -73,6 +73,8 @@
     sourceKept: '원본 파일은 그대로입니다.',                                 // 목록에서 뺀 뒤의 알림(U-09)
     reopenRestores: '다시 열면 분석과 뺀 물체가 돌아옵니다.',                   // 분석한 사진을 뺐을 때 덧붙임(U-09)
     goneCurrent: '보던 사진이 목록에서 빠졌습니다(다른 창에서 뺐을 수 있습니다).',  // 보던 사진이 목록에 없어 화면을 비울 때(재수정 1차 func-4)
+    // 줄에 둔 물체 빼기·되살리기를 보내기 전에 그 사진의 분석 결과가 바뀜(물체 번호가 다른 물체일 수 있음. 재수정 2차 R1-06)
+    editStale: '앞 요청이 끝나며 분석 결과가 바뀌어, 고른 물체를 빼거나 되살리지 않았습니다. 표를 확인한 뒤 다시 골라 주십시오.',
     restored: '분석과 뺀 물체를 되살렸습니다.',                               // 뺐던 사진을 다시 열었을 때(U-09)
     // 아래는 SG 화면 단계 B(2026-12-10, 사용자 결정 '헷갈리지 않게')에서 더한 글입니다.
     sgTitle: 'SmartGrain 논문 정의(Tanabata 등 2012)',                      // [SG] 단추와 고른 물체의 'SG' 소제목 풍선 글
@@ -185,6 +187,9 @@
     progress: new Map(),    // 열쇠 → {text, fraction, since}
     seq: {load: 0, info: 0, result: 0},
     dpiShown: '',
+    dpiSync: null,          // {id, text}: 방금 받아들여진 축척의 dpi 칸 글. 칸에 초점이 있어도 그 값이 보일 때 한 번 칸을 맞춤(재수정 2차 R1-03)
+    removing: null,         // 빼기 요청을 보내고 답을 기다리는 사진 번호(재수정 2차 R1-01)
+    goneWhileRemoving: null,  // 그 답보다 먼저 규칙이 그 사진이 빠졌다고 알린 사진 번호(removeImage 가 뒷일을 함)
     focusTableAfterAnalysis: false,
     tilesFailed: null,      // 타일을 끝내 받지 못한 사진 번호(다른 창이 다른 사진을 골랐을 때 등, 검증 P-04)
     restarted: false,       // 다시 뜬 프로그램에 붙어 새로 연 화면(목록이 비었다고 한 번 알립니다, 검증 U-11)
@@ -267,6 +272,41 @@
 
   function fmtDpi(dpi) {
     return isNumber(dpi) ? trimZeros(dpi.toFixed(1)) : '–';
+  }
+
+  /** dpi 칸에 보일 글: 축척이 있으면 그 dpi, 없으면(px) 빈칸 */
+  function dpiText(scale) {
+    return scale && isNumber(scale.mm_per_px) ? fmtDpi(scale.dpi) : '';
+  }
+
+  /** 방금 받아들여진 축척의 dpi 칸 글(state.dpiSync)이 지금 그릴 값과 같으면 한 번 쓰고 true. 다른 사진을 그리면 버립니다
+      (재수정 2차 R1-03: 예전에는 참·거짓 하나라, 앞 요청의 값을 늦게 그린 것이 이 표시를 써 버려 초점이 있는 칸에 옛 값이 남았음) */
+  function takeDpiSync(id, text) {
+    const sync = state.dpiSync;
+    if (!sync) {
+      return false;
+    }
+    if (sync.id !== id) {
+      state.dpiSync = null;
+      return false;
+    }
+    if (sync.text !== text) {
+      return false;
+    }
+    state.dpiSync = null;
+    return true;
+  }
+
+  /** dpi 칸: 초점이 없으면 보이는 축척으로 맞춥니다. 초점이 있으면 사용자가 쓰는 글을 두되, 방금 적용한 값이 보일 때는 서버가 받은
+      꼴로 맞춥니다(초점은 그대로 둡니다, 검증 U-05). 앞 요청의 값이 늦게 그려져도 칸을 그 값으로 바꾸지 않습니다(재수정 2차 R1-03) */
+  function renderDpiField(id, scale) {
+    const input = $('dpi-input');
+    const dpiNow = dpiText(scale);
+    const synced = takeDpiSync(id, dpiNow);
+    if (document.activeElement !== input || synced) {
+      input.value = dpiNow;
+      state.dpiShown = input.value;
+    }
   }
 
   function fmtDpiFile(dpi) {
@@ -1054,7 +1094,10 @@
         state.doneSay = {id: cmd.id, n: cmd.n_rows, notice: cmd.notice || ''};
       }
     } else if (cmd.what === 'toast') {
-      if (cmd.source === 'export-after-running') {
+      if (cmd.source === 'edit-stale') {
+        toast(TEXT.editStale);
+        announce(TEXT.editStale);
+      } else if (cmd.source === 'export-after-running') {
         toast(TEXT.exportAfterRunning);
         announce(TEXT.exportAfterRunning);
       } else {
@@ -1063,32 +1106,40 @@
       }
     } else if (cmd.what === 'gone') {
       clearErrorOf('load', cmd.id);       // 빠진 사진을 읽거나 묻다가 생긴 글은 남기지 않습니다(재수정 1차 func-4)
-      if (cmd.id === state.currentId) {
-        // 보던 사진이 목록에서 빠짐(다른 창이 뺌 등). 규칙은 그 사진을 이미 잊어 보는 사진이 없으므로 화면도 내가 뺄 때(removeImage)와
-        // 같이 비웁니다. 빠진 사진의 표·설정이 남으면, 그 사진의 마지막 답이 빠지기 전에 닿았는지에 따라 다르게 보입니다(재수정 1차 func-4)
-        state.seq.load += 1;
-        leaveRuler();
-        state.currentId = null;
-        state.loadingId = null;
-        state.info = null;
-        state.version = 0;
-        state.history = null;
-        state.scaleError = null;
-        dropResult();
-        viewerCall('setImage', null);
-        state.notes = state.notes.filter((item) => item.imageId !== cmd.id);
-        state.errors = state.errors.filter((item) => item.imageId !== cmd.id);
-        dropRereadAction(cmd.id);
-        if (state.tilesFailed === cmd.id) {
-          state.tilesFailed = null;
-        }
-        clearError('tiles', true);
-        renderAll();
-        toast(TEXT.goneCurrent + ' ' + TEXT.sourceKept);
-        announce(TEXT.goneCurrent + ' ' + TEXT.sourceKept);
+      if (cmd.id === state.currentId && state.removing === cmd.id) {
+        // 내가 빼는 중인 사진: 서버가 이미 뺀 뒤의 물음(404)이 빼기의 답보다 먼저 닿음. 화면은 빼기의 답을 받은 removeImage 가 비우고
+        // 다음 사진으로 옮깁니다('다른 창에서 뺐을 수 있습니다' 글을 띄우지 않음. 빼기의 답이 먼저 닿은 차례와 같게. 재수정 2차 R1-01)
+        state.goneWhileRemoving = cmd.id;
+      } else if (cmd.id === state.currentId) {
+        goneCurrent(cmd.id);
       }
       refreshList();
     }
+  }
+
+  /** 보던 사진이 목록에서 빠짐(다른 창이 뺌 등). 규칙은 그 사진을 이미 잊어 보는 사진이 없으므로 화면도 내가 뺄 때(removeImage)와
+      같이 비웁니다. 빠진 사진의 표·설정이 남으면, 그 사진의 마지막 답이 빠지기 전에 닿았는지에 따라 다르게 보입니다(재수정 1차 func-4) */
+  function goneCurrent(id) {
+    state.seq.load += 1;
+    leaveRuler();
+    state.currentId = null;
+    state.loadingId = null;
+    state.info = null;
+    state.version = 0;
+    state.history = null;
+    state.scaleError = null;
+    dropResult();
+    viewerCall('setImage', null);
+    state.notes = state.notes.filter((item) => item.imageId !== id);
+    state.errors = state.errors.filter((item) => item.imageId !== id);
+    dropRereadAction(id);
+    if (state.tilesFailed === id) {
+      state.tilesFailed = null;
+    }
+    clearError('tiles', true);
+    renderAll();
+    toast(TEXT.goneCurrent + ' ' + TEXT.sourceKept);
+    announce(TEXT.goneCurrent + ' ' + TEXT.sourceKept);
   }
 
   /** 오류 글 자리는 source 마다 하나입니다. 지우라는 명령은 그 자리의 글이 그 사진의 것일 때만 지웁니다(계획 4장 R9). */
@@ -1160,10 +1211,23 @@
     }
     const ok = res.http === 200;
     if (ok && id === state.currentId) {
-      state.dpiSync = true;
+      // 받아들여진 값이 화면에 보일 때 dpi 칸을 맞춥니다(값에 묶음: 그보다 앞의 값이 늦게 그려져도 칸을 바꾸지 않음. 재수정 2차 R1-03)
+      state.dpiSync = {id: id, text: dpiText(res.scale)};
       state.history = res.history || state.history;
     }
-    await settled(runSync({t: 'reply', req: cmd, res: res}));
+    const cmds = runSync({t: 'reply', req: cmd, res: res});
+    await settled(cmds);
+    // 판 번호 충돌로 규칙이 한 번 다시 보낸 축척(재수정 2차 R1-04): 그 답이 이 요청의 결과입니다(자로 정하기가 받아들여지면 자를 닫음)
+    const again = cmds.find((next) => next.c === 'http' && next.kind === 'scale' && next.ctx && next.ctx.attempt);
+    if (again && again.done) {
+      let okAgain = false;
+      try {
+        okAgain = await again.done;
+      } catch (e) {
+        console.error(e);
+      }
+      return okAgain;
+    }
     if (ok && !res.job_id) {
       await refreshList();      // 분석 전 사진: 다시 분석하지 않고 바로 바뀜
     }
@@ -1524,6 +1588,8 @@
     const sent = runSync({t: 'remove', id: id}).find((cmd) => cmd.c === 'http' && cmd.kind === 'remove');
     const chained = (PlantimgSync.exportAfterOf(state.sync) || {}).id === id;
     busyBegin('remove');
+    state.removing = id;               // 이 답보다 먼저 '빠짐'이 닿아도 화면을 비우는 일은 이 답에서 합니다(재수정 2차 R1-01)
+    state.goneWhileRemoving = null;
     let answer = null;
     let res = null;
     try {
@@ -1538,7 +1604,14 @@
     if (sent) {
       runSync({t: 'reply', req: sent, res: res});
     }
+    // 빼기의 답보다 먼저 '빠짐'이 닿아 미뤄 둔 사진인지(그때 보던 사진이었음)
+    const goneFirst = state.goneWhileRemoving === id;
+    state.removing = null;
+    state.goneWhileRemoving = null;
     if (!answer) {
+      if (goneFirst && id === state.currentId) {
+        goneCurrent(id);               // 빼기는 거절됐지만 사진은 빠졌음(다른 창이 뺌 등): 미뤄 둔 뒷일을 지금 합니다
+      }
       return;
     }
     const wasCurrent = id === state.currentId;
@@ -2987,13 +3060,7 @@
       warnings.append(warningNode(w));
     }
 
-    const input = $('dpi-input');
-    if (document.activeElement !== input || state.dpiSync) {
-      // dpiSync: 방금 적용한 값은 칸에 초점이 있어도 서버가 받은 꼴로 맞춥니다(초점은 그대로 둡니다, 검증 U-05).
-      input.value = has ? fmtDpi(scale.dpi) : '';
-      state.dpiShown = input.value;
-      state.dpiSync = false;
-    }
+    renderDpiField(info.id, scale);
     updateDpiApply();
     // 누르면 스스로 잠기는 버튼들입니다([파일 값 쓰기]는 파일 값을 쓰는 동안, [축척 없이 쓰기(px)]는 축척이 없는 동안).
     // 초점을 가진 채 잠기면 dpi 칸으로 돌려줍니다(검증 U-05).
@@ -3714,11 +3781,10 @@
       return null;
     }
     const kind = path === '/undo' ? 'undo' : (path === '/redo' ? 'redo' : 'edit');
-    if (kind === 'edit' && isBusy('edit')) {
-      return null;           // 물체 빼기·되살리기는 앞 편집의 답을 기다리는 동안 받지 않습니다(예전 그대로)
-    }
     // 판 번호는 규칙이 채웁니다. 사진을 다 읽지 않았으면 보내지 않습니다. 되돌리기·다시 하기는 분석·축척·앞 편집이 도는 동안이면
-    // 규칙이 줄에 두었다가 막던 것이 풀리면 보냅니다(그때 실행기 sendEdit 가 보내고 알림을 띄움. 재수정 1차 func-3)
+    // 규칙이 줄에 두었다가 막던 것이 풀리면 보냅니다(그때 실행기 sendEdit 가 보내고 알림을 띄움. 재수정 1차 func-3).
+    // 물체 빼기·되살리기도 앞 편집의 답을 기다리는 동안이면 규칙이 줄에 둡니다(예전에는 여기서 말없이 버려, 앞 답이 둘째 누름 전에
+    // 닿았는지에 따라 빠진 물체 수가 달랐음. 재수정 2차 R1-06). 분석·축척이 도는 동안의 빼기는 규칙이 예전 그대로 받지 않습니다
     const sent = runSync(kind === 'edit' ? {t: 'edit', body: body || {}} : {t: kind})
       .find((cmd) => cmd.c === 'http' && cmd.kind === kind);
     return sent && sent.done ? sent.done : null;
@@ -3727,6 +3793,9 @@
   /** 실행기 undo·redo·edit: 편집 요청을 보내고 뒷일을 합니다. 되돌리기·다시 하기가 받아들여지면 알립니다. 돌려주는 값: 서버의 답 또는 null */
   async function sendEdit(cmd) {
     const answer = await applyEdit(cmd);
+    if (answer && cmd.kind === 'edit' && cmd.ctx && cmd.ctx.queued && answer.done_text) {
+      announce(answer.done_text);        // 줄에 두었다가 보낸 빼기·되살리기: 누른 excludeSelected 는 이 답을 기다리지 않음(R1-06)
+    }
     if (answer && cmd.kind !== 'edit') {
       const done = cmd.kind === 'undo' ? '되돌렸습니다' : '다시 했습니다';
       const text = answer.done_text ? done + '(' + answer.done_text + ').' : done + '.';
@@ -4386,6 +4455,7 @@
     // 축척
     on('dpi-input', 'input', () => {
       clearScaleError();          // 값을 고쳐 쓰기 시작하면 앞 오류 글은 지웁니다(검증 D-02)
+      state.dpiSync = null;       // 고쳐 쓰는 글은 앞서 적용한 값이 늦게 보여도 덮지 않습니다(재수정 2차 R1-03)
       updateDpiApply();
     });
     onEnter('dpi-input', applyDpi);
