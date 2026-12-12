@@ -5,7 +5,7 @@ tools/sync_model/ 의 탐색기(explore.js 화면 하나, explore2.js 화면 둘
 차례와 상관없이 끝 상태가 같음)를 봅니다. 이 파일이 보는 것:
 
 - 탐색기가 sync.js 를 사본 없이 그 경로에서 부른다.
-- 빠른 묶음(늘 돎): 화면 하나 34개(재수정 1차의 r·q 시나리오 13개 포함)·화면 둘 4개가 어김 0 으로 끝까지 돌고, 상태 수가 하한 이상이다. 시나리오 하나 20초 한도
+- 빠른 묶음(늘 돎): 화면 하나 63개(재수정 1차의 r·q, 3차의 t, 4차의 u 시나리오 포함)·화면 둘 4개가 어김 0 으로 끝까지 돌고, 상태 수가 하한 이상이다. 시나리오 하나 20초 한도
   (c10-bad-value-error 와 화면 둘 m3-noHint-ok·y7-undo-then-change 는 40초), 묶음 전체 90초 한도. 묶음은 node 를 몇 개 함께 띄워 나눠 돌립니다(PLANTIMG_SYNC_JOBS 로 개수).
 - 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(k2·x7)는 어김이 나온다(검사가 실제로 본다는 증거).
 - 변종(늘 돎): 규칙 파일의 글자 한 군데를 바꾼 사본으로 돌리면 어김이 나오고, 걸린 검사가 적어 둔 것과 같다. PLAN 18.3 의 17개와
@@ -54,36 +54,40 @@ DEEP_TWO_S = 110
 DEEP_MAX_STATES = 1500000
 
 # 처음 잰 상태 수(혼자 끝까지 돌림)의 90 %. 괄호 안이 잰 수
+# 재수정 4차(2026-12-12): [내보내기]를 누른 뒤의 바꾸는 입력을 내보내기 요청의 답 뒤로 미루고(울타리), 분석 요청도 그 사진의 줄 뒤에
+# 서게 되어(줄 명령의 답 전에는 나가지 않음) 서버에 함께 가는 차례가 더 줄었습니다. 줄어든 시나리오는 같은 탐색기(I9e·I9s·I3f·I4r·I6r 를
+# 더하고 내보내기는 예전처럼 나가는 걸음에 닿는 판)로 고치기 전 sync.js(dfa2867)를 돌린 수를 '고치기 전'에 적고 하한을 고친 뒤 수의 90 %로
+# 낮췄습니다(끝까지 다 도는 것은 그대로). 고치기 전 규칙은 그 시나리오 대부분에서 새 검사에 걸립니다(PLAN 24.15)
 # 재수정 3차(2026-12-12): 축척·편집·되돌리기·다시 하기·빼기가 그 사진의 분석과 앞 명령의 답·사진 상태를 기다리게 되어(사진마다 한 줄)
 # 그 요청들이 서버에 함께 가는 차례가 없어졌고, 그만큼 상태가 줄었습니다. 줄어든 시나리오는 같은 탐색기로 고치기 전 sync.js(163a0ad)를
 # 돌린 수를 '고치기 전'에 적고(모두 예전 하한 이상), 하한을 고친 뒤 수의 90 % 로 낮췄습니다(끝까지 다 도는 것은 그대로)
 QUICK_MIN = {
-    "k1-toggle-scale": 721,               # 1,014 → 재수정 3차 802(고치기 전 1,308)
+    "k1-toggle-scale": 411,               # 1,014 → 재수정 3차 802(고치기 전 1,308) → 재수정 4차 457(고치기 전 802)
     "k2t-toggle-other-tick": 2527,        # 2,808
-    "k3-toggle-scale-error": 1514,        # 2,210 → 재수정 3차 1,683(고치기 전 2,699)
+    "k3-toggle-scale-error": 886,         # 2,210 → 재수정 3차 1,683(고치기 전 2,699) → 재수정 4차 985(고치기 전 1,683)
     "k5-toggle-toggle": 410,              # 456
-    "k6-number-scale": 990,               # 1,101
+    "k6-number-scale": 810,               # 1,101 → 재수정 4차 900(고치기 전 1,580)
     "k7-pick-scale": 36,                  # 41
     "k8-toggle-number": 844,              # 938
     "c1-toggle-number-error": 1715,       # 1,906
     "c1b-toggle2-error": 832,             # 925
     "c2-clear": 5422,                     # 6,025
-    "c3-undo-error": 7751,               # 37,965 → 재수정 3차 8,613(고치기 전 42,695)
+    "c3-undo-error": 5782,               # 37,965 → 재수정 3차 8,613(고치기 전 42,695) → 재수정 4차 6,425(고치기 전 10,794)
     "c5-export-error": 8452,              # 9,392
     "c7a-number-other-error-tick": 10477,  # 11,642
     "c10-bad-value-error": 70209,         # 78,011
-    "s1-any2-error": 13092,               # 14,547
-    "s7-lost-connection": 16598,          # 23,444(재수정 1차 func-2 뒤 23,402) → 재수정 3차 18,443(고치기 전 26,873)
+    "s1-any2-error": 10586,               # 14,547 → 재수정 4차 11,763(고치기 전 14,495)
+    "s7-lost-connection": 14532,          # 23,444(재수정 1차 func-2 뒤 23,402) → 재수정 3차 18,443(고치기 전 26,873) → 재수정 4차 16,147(고치기 전 19,719)
     "f2-unanalyzed-other-undo": 3795,     # 4,217
     "f2b-other-undo-error": 21439,        # 23,822
     # e1: 재수정 2차 R1-06 으로 앞 빼기의 사진 상태를 받기 전의 둘째 빼기를 줄에 두어(서버에 둘이 함께 가는 차례가 없어짐) 상태가
     # 16,002 → 7,732 로 줄었습니다(같은 탐색기). 하한은 줄어든 수의 90 %(끝까지 다 도는 것은 그대로이고, 하한은 탐색이 잘리지 않았는지 보는 값)
-    "e1-edit-undo-redo": 4254,            # 7,732(처음 잰 16,476) → 재수정 3차 4,727(고치기 전 8,028)
+    "e1-edit-undo-redo": 2925,            # 7,732(처음 잰 16,476) → 재수정 3차 4,727(고치기 전 8,028) → 재수정 4차 3,250(고치기 전 7,057)
     "v1-undo-other": 532,                 # 663 → 재수정 3차 592(고치기 전 825)
     "l3-list-late-reopen": 3464,          # 9,350 → 재수정 3차 3,849(고치기 전 9,350)
     # 재수정 1차(2026-12-12)에서 보탠 것(고친 sync.js 로 잰 수의 90 %)
     "r1-undo-toggle-export": 108,         # 482 → 재수정 3차 120(고치기 전 545)
-    "r2-edit-toggle-export": 875,         # 973
+    "r2-edit-toggle-export": 315,         # 973 → 재수정 4차 351(고치기 전 1,597)
     "r3-undo-analyze-export-unanalyzed": 108,  # 482 → 재수정 3차 120(고치기 전 545)
     "r5-switch-lose-load": 1681,          # 1,868
     "r5b-switch-lose-load-late": 14,      # 16
@@ -104,7 +108,7 @@ QUICK_MIN = {
     # q3b 703→728, q3c 2,474→2,563, q3d 1,503→1,515, q3e 2,045→3,487, r1·r3 523→529, e1 16,002→7,732, 화면 둘 m3·y7
     # 55,320→58,118, x9 35,862→54,309. 그 밖은 그대로. e1 말고는 모두 하한 이상이라 하한을 두었습니다
     "q4a-edit-twice": 15,                 # 17
-    "q4b-edit-twice-toggle": 951,         # 1,057
+    "q4b-edit-twice-toggle": 250,         # 1,057 → 재수정 4차 278(고치기 전 1,615)
     "q4c-toggle-undo-switch-export": 1108,  # 5,935 → 재수정 3차 1,232(고치기 전 6,086)
     "q4d-toggle-undo-switch-export-error": 1920,  # 11,302(다른 사진의 줄을 기다리는 내보내기와 그 사진의 오류) → 재수정 3차 2,134(고치기 전 11,609)
     # 재수정 3차(2026-12-12): 짝 생성기가 고치기 전 규칙에서 찾은 순서(R2-01~R2-05, R3-01~R3-03). 고친 sync.js 로 잰 수의 90 %(t4b 는 상태 하나라 1)
@@ -120,13 +124,28 @@ QUICK_MIN = {
     "t5-scale-export": 24,               # 27
     "t6-toggle-edit": 28,                # 32
     "t7-toggle-pick-switch-export": 204, # 227
-    "t8-toggle-export-switch-export": 214, # 238
+    "t8-toggle-export-switch-export": 214, # 238 → 재수정 4차 257(고치기 전 293)
+    # 재수정 4차(2026-12-12): 지적 R3-01~R3-06 의 꼴(refix4-new, 내보내기 요청이 가는 동안의 차례도 봄). 고친 sync.js 로 잰 수의 90 %.
+    # 괄호 안은 같은 탐색기로 고치기 전 sync.js(dfa2867)를 돌린 수와 그때 걸린 검사(고친 뒤에는 모두 어김 0)
+    "u1-edit-export-edit": 36,           # 40(고치기 전 68, I9e)
+    "u2-toggle-export-toggle": 81,       # 91(고치기 전 617, I9e)
+    "u2b-toggle-export-number": 107,     # 119(고치기 전 707, I9e)
+    "u3-toggle-number-remove": 1423,     # 1,582(고치기 전 1,582, I4r)
+    "u4-edit-number-undo": 288,          # 321(고치기 전 2,008, I9s)
+    "u5-edit-undo-toggle": 85,           # 95(고치기 전 859, I9s)
+    "u6-edit-undo-other": 1827,          # 2,031(고치기 전 2,029, I3f)
+    "u7-toggle-export-remove-b": 363,    # 404(고치기 전 404. R3-05 는 화면 쪽 거절이라 배선·흐름 시험이 봄)
+    "u8-edit-export-undo": 48,           # 54(고치기 전 82, I9e)
+    # 넓힌 짝 시험이 고친 규칙에서 찾은 꼴(재수정 4차 4판): u9 내가 건 분석이 도는 다른 사진, u10 줄에 선 분석이 실을 칸
+    "u9-scale-switch-export": 209,       # 233(고치기 전 271, CF)
+    "u10-edit-analyze-number": 2611,     # 2,902(고치기 전 31,358, I9s)
+    "u11-other-pick-switch-export": 1816,  # 2,018(고치기 전 2,018, 어김 0. R3-unsentNoFresh 변종을 잡는 자리)
 }
 QUICK2_MIN = {
-    "m3-noHint-ok": 24012,                # 48,856 → 재수정 3차 26,680(고치기 전 58,118)
-    "x9-lost-twice": 32391,               # 35,990
+    "m3-noHint-ok": 16290,                # 48,856 → 재수정 3차 26,680(고치기 전 58,118) → 재수정 4차 18,100(고치기 전 26,680)
+    "x9-lost-twice": 27715,               # 35,990 → 재수정 4차 30,795(고치기 전 33,215)
     "y6-clear-error": 16128,              # 17,921
-    "y7-undo-then-change": 24012,         # 48,856 → 재수정 3차 26,680(고치기 전 58,118)
+    "y7-undo-then-change": 16290,         # 48,856 → 재수정 3차 26,680(고치기 전 58,118) → 재수정 4차 18,100(고치기 전 26,680)
 }
 
 PLAN_MUTANTS = ("noRev", "noAckDrop", "dropAllOnDone", "noMut", "noStale", "dropOnHeld", "doneClearsAll", "noCover", "timerClears",
@@ -149,6 +168,10 @@ R_MUTANT_LIMIT_S = 120.0
 R3_MUTANTS = ("R3-lineIgnored", "R3-removeNoDefer", "R3-noPre", "R3-noClone", "R3-noNothingCheck", "R3-toastRunning", "R3-editIgnored",
               "R3-unsentNoFresh", "R3-exportNoReplace")
 R3_MUTANT_LIMIT_S = 90.0
+# 재수정 4차(2026-12-12): R3-01~R3-06·R3-08 을 고친 줄을 되돌린 변종(울타리·설정 분석 미룸·분석 요청의 줄·빼기 때 기다림 지움·누를 때의
+# 판·다시 누른 [내보내기] 받지 않음). 시나리오는 refix4-new(u1~u8)와 r7 이고 빠른 묶음에도 듭니다
+R4_MUTANTS = ("R4-noFence", "R4-noFenceChange", "R4-anaNoLine", "R4-removeKeepsWait", "R4-baseNow", "R4-exportReplace", "R4-otherMine")
+R4_MUTANT_LIMIT_S = 90.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
 # 않음. PLAN 18.8). 깃발이 PRE_* 인 순서는 01b85bf(OLD) 에서는 이미 고쳐져 있어 어김이 없어야 합니다.
@@ -273,7 +296,7 @@ def test_변종의_바꿀_글자가_규칙_파일에_꼭_한_번_있고_아니�
     with open(SERVER_PATH, encoding="utf-8") as f:
         server_text = f.read()
     names = [m["name"] for m in mutants]
-    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS + R3_MUTANTS:
+    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS + R3_MUTANTS + R4_MUTANTS:
         assert names.count(want) == 1, want
     for m in mutants:
         text = server_text if m["file"] == "server" else sync_text
@@ -420,6 +443,22 @@ def test_재수정_3차에서_고친_줄을_되돌린_변종이_짝의_시나리
         bad += _check_mutant(name, got[name], meta[name])
     assert not bad, "\n".join(bad)
     assert took < R3_MUTANT_LIMIT_S, "R3 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R3_MUTANTS), took, R3_MUTANT_LIMIT_S)
+
+
+def test_재수정_4차에서_고친_줄을_되돌린_변종이_그_지적의_시나리오에서_잡힌다():
+    """R4 변종: [내보내기] 울타리(누른 뒤의 입력을 내보내기 요청의 답 뒤로), 설정 분석도 미룸, 분석 요청이 그 사진의 줄 뒤에 섬, 빼기를
+    누를 때 0.5초 기다림을 지움, 줄에 섰던 명령은 누를 때의 판(+ 그 뒤 내 것)으로 보냄, 다시 누른 [내보내기]는 받지 않음을 되돌리면 그
+    지적의 시나리오에서 적어 둔 검사(I9e·I9s·I4r·I3f·I6r)로 잡힙니다. 같은 검사가 고치기 전 sync.js(dfa2867)에서도 나왔습니다(PLAN 24.15)."""
+    _need_node()
+    got, meta, took = _mutants(R4_MUTANTS, R4_MUTANT_LIMIT_S)
+    bad = []
+    for name in R4_MUTANTS:
+        if name not in got:
+            bad.append("%s: 결과가 없음" % name)
+            continue
+        bad += _check_mutant(name, got[name], meta[name])
+    assert not bad, "\n".join(bad)
+    assert took < R4_MUTANT_LIMIT_S, "R4 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R4_MUTANTS), took, R4_MUTANT_LIMIT_S)
 
 
 def _prefix_match(name, table):

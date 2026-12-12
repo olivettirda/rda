@@ -249,10 +249,13 @@ def test_sg_texts_in_script(js, js_text):
 
 
 def test_export_locks_and_state_keys(js_text):
-    ids = re.search(r"const EXPORT_LOCK_IDS = \[([^\]]+)\];", js_text).group(1)
-    assert "'thin-input'" in ids and "'min-area-input'" in ids and "'settings-reset-button'" in ids
-    groups = re.search(r"const EXPORT_LOCK_GROUPS = \[([^\]]+)\];", js_text).group(1)
-    assert re.findall(r"'([a-z-]+)'", groups) == ["method-control", "thin-kernel-control"]
+    # [재수정 4차 R3-05] 설정 칸(얇은 부분 지우기·최소 면적·설정 되돌리기·방법·커널)은 내보내는 동안에도 잠그지 않습니다. 규칙이
+    # 내보내기 요청의 답 뒤로 미룹니다(누른 때가 POST 앞이냐 뒤냐에 따라 거절·미룸으로 갈리지 않게). 규칙을 거치지 않고 서버를 바로 바꾸는
+    # 폴더 전체 축척 단추만 잠급니다
+    ids = re.search(r"const EXPORT_LOCK_IDS = \[([^\]]*)\];", js_text).group(1)
+    assert re.findall(r"'([a-z-]+)'", ids) == ["scale-folder-button"]
+    groups = re.search(r"const EXPORT_LOCK_GROUPS = \[([^\]]*)\];", js_text).group(1)
+    assert re.findall(r"'([a-z-]+)'", groups) == []
     # PlantimgApp.getState 에 더한 열쇠(흐름·캡처 도구가 읽습니다). 열쇠가 있는지만 봅니다(값을 만드는 식은 고쳐 쓸 수 있게.
     # SG 화면 재수정 VT-04)
     start = js_text.index("getState: function () {")
@@ -447,7 +450,7 @@ const PlantimgSync = require(input.sync);
 const TEXT = {disconnected: '끊김', fallbackMessage: '모름', fallbackAdvice: '다시'};
 const state = {currentId: 'p1', info: null, version: 0, history: null, sync: null, result: null, doneSay: null,
                listAnswer: null, listDrawn: null, errors: [], notes: [], focusTableAfterAnalysis: false, scaleWaiters: [],
-               selection: new Set()};
+               fenceWaiters: [], selection: new Set()};
 const timers = new Map();
 let calls = [];
 let polls = [];
@@ -478,7 +481,9 @@ function refreshList() {}
              "settled", "replyOf", "requestReply", "syncError", "fetchInfo", "showView", "sayDone", "adoptInfo",
              "refreshCurrent", "analysisRunning", "debounce", "cancelDebounce", "numberWaiting",
              # 재수정 3차 (ㄱ): runSync 는 줄에서 없어진 축척을 기다리던 곳을 풉니다(이 시험에서는 기다리는 곳이 없음)
-             "takeScaleWaiter", "settleScaleWaiters")
+             "takeScaleWaiter", "settleScaleWaiters",
+             # 재수정 4차: runSync 는 내보내기 울타리가 내려가면 그것을 기다리던 파일 열기를 풉니다(이 시험에서는 기다리는 곳이 없음)
+             "settleFenceWaiters")
     body = js_class(js_text, "ApiError") + js_class(js_text, "NetworkError") \
         + "\n".join(js_any_function(js_text, n) for n in names)
     run = """

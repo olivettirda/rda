@@ -46,7 +46,7 @@ const ONE = [
   { name: 'doneClearsAll', expect: ['I2'], scenario: 'k3-toggle-scale-error', why: '끝남이 오류 글을 늘 지움',
     edits: [{ find: '          const clear = Boolean(im.err) && gone(im.err);', replace: '          const clear = Boolean(im.err);' }] },
   { name: 'noCover', expect: ['ACC', 'I2n'], slow: true, scenario: 'c12-toggle2-number-error', why: '더 새 요청이 실어 갔는지 보지 않고 되돌림',
-    edits: [{ find: '    return im.ok > L || im.flying.some((s) => s > L) || im.maybe.some((s) => s > L);', replace: '    return false;' }] },
+    edits: [{ find: '    return im.ok > L || im.flying.some((s) => s > L) || im.maybe.some((s) => s > L) || Boolean(im.qana);', replace: '    return false;' }] },
   { name: 'timerClears', expect: ['I5k'], scenario: 'c1-toggle-number-error', why: '0.5초 타이머의 보내기도 오류 글을 지움',
     edits: [{ find: '    if (im.err && (byUser || im.err.user)) {', replace: '    if (im.err) {' }] },
   { name: 'rejectDropsAll', expect: ['ACC', 'CF'], slow: true, scenario: 'c10-bad-value-error', why: '거절 때 그 번호까지의 칸을 모두 지움',
@@ -119,7 +119,8 @@ const ONE = [
     edits: [{ find: '    if (im && !im.gone && im.err && !im.err.refused) {', replace: '    if (false) {' }] },
   { name: 'R-queueDrop', expect: ['I3q'], expectOrder: ['I3q'], scenario: 'q3a-scale-twice', r: 'func-3',
     why: '앞 요청이 도는 동안 누른 되돌리기·다시 하기·축척을 줄에 두지 않고 버림(고치기 전과 같음)',
-    edits: [{ find: "      if (ev.t === 'edit') { q.ana = anaKey(im); }\n      st.queue.push(q);\n", replace: "      if (ev.t === 'edit') { q.ana = anaKey(im); }\n" }] },
+    // 재수정 4차: 줄에 둘 때 누른 때의 판(도장)을 함께 적게 바뀌어 바꿀 글자를 그 줄로 옮김(뜻은 같음: 줄에 두지 않고 버림)
+    edits: [{ find: "      st.queue.push(stamp(st, q));\n      return;\n    }\n    if (nothingToDo(im, ev.t))", replace: "      return;\n    }\n    if (nothingToDo(im, ev.t))" }] },
   { name: 'R-queueNoDrain', expect: ['I3q'], expectOrder: ['I3q'], scenario: 'q3a-scale-twice', r: 'func-3',
     why: '줄에 둔 명령을 막던 것이 풀려도 보내지 않음',
     edits: [{ find: '    drain(st, out);                                                  // 줄에 둔 사용자 명령(func-3)\n', replace: '' }] },
@@ -127,7 +128,8 @@ const ONE = [
     why: '줄에 둔 명령을 다른 사진으로 옮길 때 버림(func-3 첫 고침과 같음: 앞 작업의 끝이 옮기기 뒤에 닿으면 보내지 않음)',
     edits: [{ find: '(!im || im.gone || im.epoch !== q.epoch)) {\n        if (left', replace: '(!im || im.gone || im.epoch !== q.epoch || q.id !== st.current)) {\n        if (left' }] },
   // 재수정 2차(2026-12-12): 독립 검증(recheck1)이 찾은 순서를 고친 줄을 되돌린 변종
-  { name: 'R-editNoQueue', expect: ['I3k'], expectOrder: ['I3k'], scenario: 'q4a-edit-twice', r: 'R1-06',
+  // 재수정 4차: 넓힌 탐색기의 I9s(앞서 누른 줄 명령보다 뒤에 누른 변경이 먼저 서버에 닿음)도 함께 잡습니다
+  { name: 'R-editNoQueue', expect: ['I3k', 'I9s'], expectOrder: ['I3k'], scenario: 'q4a-edit-twice', r: 'R1-06',
     why: '앞 빼기의 사진 상태를 받기 전에 누른 둘째 빼기를 줄에 두지 않고 그때의 판 번호로 바로 보냄(고치기 전과 같음: 앞 답이 늦으면 409)',
     edits: [{ find: "      userCmd(st, { t: 'edit', body: clone(ev.body || {}) }, out);\n",
       replace: "      sendCmd(st, st.current, { t: 'edit', body: clone(ev.body || {}) }, out);\n" }] },
@@ -150,16 +152,21 @@ const ONE = [
       replace: "          if (false && http === 409 && res.error && res.error.code === 'version_conflict' && !ctx.attempt && now && ctx.scale !== undefined" }] },
   // 재수정 3차(2026-12-12): 짝 생성기가 고치기 전 규칙에서 찾은 순서(R2-01~R2-05, R3-01~R3-03)를 고친 줄을 되돌린 변종.
   // 시나리오는 scenarios.js 의 refix3(짝 시험의 같은 한도)
-  { name: 'R3-lineIgnored', expect: ['I3k'], scenario: 't1-edit-scale', r: 'R2-01',
+  // 재수정 4차: 넓힌 탐색기의 I9s(앞서 누른 줄 명령보다 뒤에 누른 변경이 먼저 서버에 닿음)도 함께 잡습니다
+  { name: 'R3-lineIgnored', expect: ['I3k', 'I9s'], scenario: 't1-edit-scale', r: 'R2-01',
     why: '앞 편집(Delete)·되돌리기의 답과 사진 상태를 받기 전에 친 축척을 줄에 세우지 않고 그때 판 번호로 바로 보냄(고치기 전과 같음: 앞 답이 늦으면 409. t1b 에서도 잡힘)',
     edits: [{ find: '    if ((st.line[id] || 0) > 0 || Boolean(im && im.ended) || running(st, id)) { return true; }',
       replace: '    if (Boolean(im && im.ended) || running(st, id)) { return true; }' }] },
   // (im.ended 를 보지 않게 한 변종은 넣지 않습니다: 작업 끝을 받은 뒤 판이 오른 사진 상태가 닿기 전에는 받아들인 사진 상태에 그 작업이
   // 기다리는 중으로 남아 있어 running 이 같은 때를 막습니다. 짝 묶음 540 시나리오를 그 변종으로 돌려 상태 수 1,430,340·차례 수까지 같고
   // 어김 0 이었습니다(같은 뜻의 변종). im.ended 는 규칙 (ㄱ)을 글로 드러내려고 둡니다)
-  { name: 'R3-removeNoDefer', expect: ['I6s'], scenario: 't2d-switch-analyze-export-remove', r: 'R2-02',
+  // 재수정 4차: [내보내기]를 누른 뒤의 빼기는 이제 울타리(fenced)가 먼저 내보내기 요청의 답 뒤로 미룹니다(재수정 3차의 줄 막음 lineBusy 의
+  // '!q.pre' 갈래는 그 뒤에 남은 겹 막음). 그래서 두 줄을 함께 되돌립니다(뜻은 같음: 누른 뒤의 빼기를 미루지 않음. 하나만 되돌리면 다른
+  // 하나가 막아 어김 0)
+  { name: 'R3-removeNoDefer', expect: ['CF', 'I6s', 'I9e'], scenario: 't2d-switch-analyze-export-remove', r: 'R2-02',
     why: '[내보내기]를 누른 뒤에 누른 빼기를 이어 내보내기 뒤로 미루지 않음(답의 차례에 따라 내보낸 사진 묶음이 다름)',
-    edits: [{ find: "    if (q.ev.t === 'remove' && !q.pre) {", replace: "    if (false && q.ev.t === 'remove' && !q.pre) {" }] },
+    edits: [{ find: "      if (fenced(st)) { defer(st, { t: 'remove', id: id }, id, out, { hadWait: hadWait }); return; }", replace: '' },
+      { find: "    if (q.ev.t === 'remove' && !q.pre) {", replace: "    if (false && q.ev.t === 'remove' && !q.pre) {" }] },
   { name: 'R3-noPre', expect: ['CF'], scenario: 't2c-toggle-remove-export', r: 'R2-02',
     why: '[내보내기]를 누르기 전에 줄에 선 빼기를 내보내기가 기다리지 않음(그 빼기가 내보내기 뒤로 밀려, 분석 끝이 누름 앞에 닿으면 뺀 뒤 내보내고 뒤에 닿으면 넣고 내보냄)',
     edits: [{ find: "      for (const q of st.queue) { if (q.ev.t === 'remove') { q.pre = true; } }\n", replace: '' }] },
@@ -175,12 +182,43 @@ const ONE = [
   { name: 'R3-editIgnored', expect: ['I3q'], scenario: 't6-toggle-edit', r: 'R3-01',
     why: '분석이 도는 동안 누른 물체 빼기를 말없이 버림(고치기 전과 같음)',
     edits: [{ find: "      if (!viewReady(st)) { return; }\n      userCmd(st, { t: 'edit'", replace: "      if (!viewReady(st) || running(st, st.current)) { return; }\n      userCmd(st, { t: 'edit'" }] },
-  { name: 'R3-unsentNoFresh', expect: ['CF'], scenario: 't7-toggle-pick-switch-export', r: 'R3-02',
+  // [재수정 4차] 시나리오를 t7 에서 u11 로 옮김: 내보내기가 내가 건 분석이 도는 다른 사진을 기다리게 되어(mineRunning) t7 에서는 그 분석
+  // 끝 뒤에 다시 막혀 갈래가 같아짐. 다른 창이 건 분석이 도는 사진(기다리지 않음)에서는 fresh 가 여전히 차례를 가름
+  { name: 'R3-unsentNoFresh', expect: ['CF'], scenario: 'u11-other-pick-switch-export', r: 'R3-02',
     why: '내보낼 때 도는 사진의 보내지 않은 칸([수동 값]만 고름)을 세지 않음(그 작업 끝이 화면에 닿은 뒤에 누르면 막히고 앞이면 내보냄)',
     edits: [{ find: '      const fresh = forExport && Object.keys(im.ov).some((slot) => im.ov[slot].seq > im.lastSent);', replace: '      const fresh = false;' }] },
-  { name: 'R3-exportNoReplace', expect: ['I6'], scenario: 't8-toggle-export-switch-export', r: 'R3-03',
-    why: '다시 누른 [내보내기]가 걸어 둔 이어 내보내기를 바꾸지 않음(둘째가 바로 나가면 첫째도 나중에 나가 한 번 누른 끝이 둘)',
-    edits: [{ find: '      st.exportAfter = null;\n      // (ㄹ)', replace: '      // (ㄹ)' }] },
+  // 재수정 4차: 다시 누른 [내보내기]는 바꾸지 않고 받지 않습니다(글 'export-again'). 이 변종은 그 막음을 빼서 둘째를 따로 처리하게 합니다
+  // (재수정 3차 고치기 전과 같음: 둘째가 바로 나가면 첫째도 나중에 나가 한 번 누른 끝이 둘)
+  // [재수정 4차 짝 시험 뒤] 내보내기가 내가 건 분석이 도는 다른 사진도 기다리게 되어(mineRunning) 둘째 [내보내기]도 A 를 기다리므로
+  // 서버에서 기다리는 분석을 두고 내보내는 I6 갈래는 없어지고 I6r 로만 잡힙니다(고치기 전 기대 ['I6', 'I6r'])
+  { name: 'R3-exportNoReplace', expect: ['I6r'], scenario: 't8-toggle-export-switch-export', r: 'R3-03',
+    why: '앞 [내보내기]가 이어 내보내기를 기다리는 동안 다시 누른 [내보내기]를 따로 처리함(둘째가 바로 나가면 첫째도 나중에 나가 한 번 누른 끝이 둘)',
+    edits: [{ find: "      if (fenced(st)) {\n        out.push({ c: 'note', what: 'toast', source: 'export-again'", replace: "      if (false) {\n        out.push({ c: 'note', what: 'toast', source: 'export-again'" }] },
+  // ---- 재수정 4차(2026-12-12): R3-01~R3-06·R2-02 를 고친 줄을 되돌린 것. 시나리오는 scenarios.js 의 refix4-new(u1~u8, 내보내기 요청이
+  // 가는 동안의 차례도 봄)와 r7. 고치기 전 규칙(PLANTIMG_SYNC_RULES)으로 돌린 것과 같은 검사로 잡혀야 합니다 ----
+  { name: 'R4-noFence', expect: ['I9e'], scenario: 'u1-edit-export-edit', r: 'R3-01',
+    why: '[내보내기]를 누른 뒤(그 요청의 답 전) 누른 바꾸는 입력을 내보내기 뒤로 미루지 않음(앞 답이 늦으면 누른 뒤의 빼기가 먼저 나가 내보낸 파일에 들어감)',
+    edits: [{ find: '  function fenced(st) { return Boolean(st.exportAfter) || st.exporting > 0; }', replace: '  function fenced(st) { return false; }' }] },
+  { name: 'R4-noFenceChange', expect: ['I9e'], scenario: 'u2-toggle-export-toggle', r: 'R3-02',
+    why: '[내보내기]를 누른 뒤의 설정 분석만 미루지 않음(이어 내보내기가 기다리는 분석을 밀어내 누른 뒤의 설정이 실림)',
+    edits: [{ find: '      if (fenced(st)) { defer(st, ev, id, out); return; }\n      applyChange(st, id, ev, out, false);', replace: '      applyChange(st, id, ev, out, false);' }] },
+  { name: 'R4-anaNoLine', expect: ['I9s'], scenario: 'u5-edit-undo-toggle', r: 'R3-03',
+    why: '분석 요청이 그 사진의 줄을 보지 않고 바로 나감(줄에 선 되돌리기보다 먼저 서버에 닿아 되돌리기가 그 설정을 되돌림)',
+    edits: [{ find: '    return (st.line[id] || 0) > 0 || st.queue.some((q) => q.id === id && !q.after);', replace: '    return false;' }] },
+  { name: 'R4-removeKeepsWait', expect: ['I4r'], scenario: 'u3-toggle-number-remove', r: 'R3-04',
+    why: '목록 빼기를 누를 때 기다리던 숫자를 그만 기다리지 않음(빼기가 줄에 선 동안 0.5초가 지나 그 숫자가 나감)',
+    edits: [{ find: '      if (hadWait) { st.wait = null; }\n      if (fenced(st)) { defer(st, { t: \'remove\'', replace: '      if (fenced(st)) { defer(st, { t: \'remove\'' }] },
+  { name: 'R4-baseNow', expect: ['I3f'], scenario: 'u6-edit-undo-other', r: 'R3-06',
+    why: '줄에 섰던 명령을 보내는 때의 판으로 보냄(누를 때 보지 못한 다른 창의 변경을 되돌림)',
+    edits: [{ find: '    const base = q && typeof q.v0 === \'number\' ? q.v0 + ((im0.mine || 0) - (q.m0 || 0)) : version(st, id);', replace: '    const base = version(st, id);' }] },
+  { name: 'R4-exportReplace', expect: ['I6r'], scenario: 'r7-error-export-twice', r: 'R3-08',
+    why: '이어 내보내기를 기다리는 동안 다시 누른 [내보내기]가 그것을 대신함(재수정 3차와 같음: 앞 내보내기가 누름 앞에 나갔으면 두 번, 아니면 한 번)',
+    edits: [{ find: "      if (fenced(st)) {\n        out.push({ c: 'note', what: 'toast', source: 'export-again', id: st.current });\n        return;\n      }\n",
+      replace: "      st.exportAfter = null;\n      if (!fenced(st)) { release(st, out); drain(st, out); }\n" }] },
+  { name: 'R4-otherMine', expect: ['CF'], scenario: 'u9-scale-switch-export', r: '짝 시험',
+    why: '내가 건 분석이 도는 다른 사진을 [내보내기]가 기다리지 않음(그 사진의 축척 뒤따름 답이 누름 앞에 닿으면 바로, 뒤에 닿으면 분석 뒤에 내보냄)',
+    edits: [{ find: '    return Object.keys(st.images).find((id) => id !== st.current && want(id) && mineRunning(st, id)) || null;',
+      replace: '    return null;' }] },
 ];
 
 const TWO = [

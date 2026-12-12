@@ -103,6 +103,7 @@ CELLS = {
 DISCONNECTED = "프로그램과 연결이 끊겼습니다. 실행.bat을 두 번 눌러 다시 열어 주십시오."
 DISCONNECTED_LOSS = "내보내지 않은 작업은 다시 열면 남아 있지 않습니다."
 EXPORT_BUSY = "내보내는 중에는 바꿀 수 없습니다. 내보내기가 끝난 뒤에 다시 해 주십시오."
+EXPORT_DEFER = "내보내기 요청을 보낸 뒤에 적용합니다. 지금 내보내는 파일에는 들어가지 않습니다."
 EXPORT_UNSENT = "아직 분석하지 않은 설정이 있어 내보내지 않았습니다."
 EXPORT_AFTER_ANALYSIS = "고친 값으로 먼저 다시 분석합니다. 끝나면 이어서 내보냅니다."
 # 다섯째 흐름(마무리 수정)의 화면 글. 구현의 상수를 쓰지 않고 여기에 따로 적습니다(docs/PHASE4_PLAN.md 22장).
@@ -1328,31 +1329,34 @@ def test_최소_면적으로_지운_조각_수를_설정_칸에_보인다(run, e
         assert step(run, name)["minAreaRemoved"] == "최소 면적보다 작아 지운 조각 %d개" % removed, name
 
 
-def test_내보내는_동안에는_편집을_받지_않고_CtrlS_로_내보낸다(run):
-    """P-03·U-12: 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내는 동안 Delete 를 누릅니다.
-    빼기는 받지 않고 까닭을 알립니다. 내보낸 표에는 5번이 그대로 있습니다."""
+def test_내보내는_동안에도_편집을_받고_CtrlS_로_누른_때의_표를_내보낸다(run):
+    """U-12·재수정 4차 R3-05(P-03 을 바꿈): 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내는 동안 Delete 를 누릅니다. 거절하지 않습니다:
+    내보내기 요청의 답 앞에 눌렀으면 규칙이 내보낸 뒤로 미루고('내보내기 요청을 보낸 뒤에 적용합니다…'), 답 뒤에 눌렀으면 바로
+    보냅니다. 어느 쪽이든 내보낸 표에는 5번이 그대로 있고(서버는 요청을 받을 때 내보낼 내용을 떠 둠), 끝에는 5번이 빠져 있습니다.
+    예전(P-03)에는 답 앞이면 미뤄지고 답 뒤면 '내보내는 중에는 바꿀 수 없습니다' 로 거절되어 누른 때에 따라 목록이 달랐습니다."""
     s = step(run, "export_lock")
-    # Delete 를 받지 않는다는 알림은 바뀔 때마다 적은 기록에서 봅니다(2026-12-10)
     pressed, after = texts_after(s, "Delete")
     assert "export" in pressed["busy"], "내보내는 동안 Delete 를 눌렀습니다: %s" % pressed
-    refused = first_change(pressed, after, "toast")
-    assert refused["live"] == EXPORT_BUSY and "export" in refused["busy"]
-    during = dict(s["during"], toast=refused["toast"])
+    assert all(e["toast"] != EXPORT_BUSY and e["live"] != EXPORT_BUSY for e in after), "거절하지 않습니다: %s" % after
+    deferred = [e for e in after if e["live"] == EXPORT_DEFER]
+    assert all(e["toast"] == EXPORT_DEFER for e in deferred)
+    during = s["during"]
     assert "export" in during["busy"]
-    for name in ("analyze-button", "export-button", "undo-button", "exclude-button", "split-toggle", "min-area-input",
-                 "dpi-input", "settings-reset-button"):
-        assert name in during["disabled"], name
-    assert during["toast"] == EXPORT_BUSY
-    assert s["toast"] == "사진 1장, 물체 36개를 내보냈습니다." and s["exportCount"] == "사진 1장 · 물체 36개 · 파일 5개"
-    assert s["excludedRows"] == [] and s["selectedRows"] == [5]
-    for name in ("analyze-button", "export-button", "undo-button", "exclude-button", "split-toggle", "min-area-input",
-                 "dpi-input", "settings-reset-button"):
+    for name in ("analyze-button", "undo-button", "exclude-button", "split-toggle", "min-area-input", "dpi-input",
+                 "settings-reset-button"):
+        assert name not in during["disabled"], "내보내는 동안에도 잠그지 않습니다: %s" % name
+    assert "export-button" in during["disabled"], "내보내는 동안 [내보내기]는 잠깁니다"
+    assert any(e["toast"] == "사진 1장, 물체 36개를 내보냈습니다." for e in after), after
+    assert s["exportCount"] == "사진 1장 · 물체 36개 · 파일 5개"
+    assert s["excludedRows"] == [5] and s["selectedRows"] == [5], "누른 Delete 는 내보낸 뒤 받아들여졌습니다"
+    for name in ("analyze-button", "export-button", "undo-button", "split-toggle", "min-area-input", "dpi-input",
+                 "settings-reset-button"):
         assert name not in s["disabled"], "내보낸 뒤에는 다시 쓸 수 있습니다: %s" % name
     assert s["focus"] == "object-table", "표에서 Ctrl+S 를 눌렀으면 초점은 표에 남습니다"
     assert os.path.dirname(s["exportPath"]) == run["results_detail"]
     with open(os.path.join(s["exportPath"], "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
         table = list(csv.reader(f))
-    assert [int(line[1]) for line in table[1:]] == list(range(1, 37))
+    assert [int(line[1]) for line in table[1:]] == list(range(1, 37)), "내보낸 표는 누른 때의 것(5번이 있음)"
 
 
 def test_낮은_창에서_표가_사진을_밀어내지_않고_좁은_창에서_도구_막대가_넘치지_않는다(run):

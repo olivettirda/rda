@@ -689,12 +689,14 @@ rm = only(step(a.st, { t: 'remove', id: 'p1' }), 'http', 'remove');
 out.d4AwaySwitch = pick(step(a.st, { t: 'select', id: 'p2' }), 'http', 'analyze').length;
 c = reply(a.st, rm, { http: 409, error: { code: 'busy' } });
 out.d4Away = { errs: errs(c), sent: pick(c, 'http', 'analyze').map((x) => [x.id, x.body.settings]), wait: S.waitOf(a.st) };
-// D5 ([재수정 3차 (ㄱ)] 축척은 분석 요청이 답을 기다리는 동안 줄에 서므로 축척을 먼저 보냄)
+// D5 ([재수정 3차 (ㄱ)] 축척은 분석 요청이 답을 기다리는 동안 줄에 섬. [재수정 4차 (나)] 분석 요청도 보낸 축척의 답·사진 상태를
+// 기다리므로, 분석 본문과 축척 본문은 같은 열기 번호의 두 화면에서 따로 봅니다)
 a = open({ rev: 2, opened: 7 });
-const sc = only(step(a.st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
 r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+const a5 = open({ rev: 2, opened: 7 });
+const sc = only(step(a5.st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
 out.d5 = { analyze: r.body.opened, scale: sc.body.opened };
-c = reply(a.st, sc, { http: 409, error: { code: 'stale_request' }, state: snap({ rev: 9, opened: 8 }) });
+c = reply(a5.st, sc, { http: 409, error: { code: 'stale_request' }, state: snap({ rev: 9, opened: 8 }) });
 out.d5Stale = errs(c);
 // D6
 a = open({ rev: 2 });
@@ -788,7 +790,9 @@ def test_밀려난_작업을_따라가던_화면이_사진_상태를_다시_받�
       trackedOnly 그사이 내가 또 보낸 요청이 가는 중 → 적용된 K1 만 지우고 그 요청의 변경은 남김, 도는 중
       failed      사진 정보를 받지 못함(끊김) → 지우지 않음(전에 받아 둔 장으로 판단하지 않음)
       chained     이어 내보내기 → 조용해지면 내보냄(누를 때의 payload)
-      chainedBusy 그런데 내 분석 요청이 가는 중 → 아직 내보내지 않음
+      chainedBusy 그런데 [내보내기]를 누른 뒤에 바꿈 → [재수정 4차 R3-02] 바꾼 것은 내보내기 요청의 답(exported) 뒤로 미루므로 j1 이
+                  끝나면 누른 때의 것으로 내보내고(바꾼 값은 칸에 보이고 아직 보내지 않음), 그 답을 받으면 바꾼 것을 보냄(chainedAfter).
+                  예전에는 바꾼 것을 바로 보내고 내보내기가 그 분석을 기다려, 앞 답이 늦으면 누른 뒤의 값이 내보낸 파일에 들어갔음
       chainedNew  그런데 사진 정보에 새 작업이 들어 있음 → 아직 내보내지 않고 그 작업을 따라감
       otherImage  끝을 받기 전에 다른 사진(B)을 고름 → A 는 A 대로 정리하고 B 는 건드리지 않음
       switched    사진 정보를 받는 동안 B 를 고름 → 그 답은 A 에만 씀
@@ -831,6 +835,8 @@ out.chainedPayload = W.notes.filter((n) => n.c === 'export').length ? true : fal
 W = base(); D.user(W, 'w1', { t: 'export', payload: PAY }, '[내보내기]'); D.job(W, 'done'); D.job(W, 'done');
 D.user(W, 'w1', { t: 'change', change: { settings: { x: 'X3' } } }, 'x');
 D.end(W, 'w1', 'j1'); D.both(W, { who: 'w1', kind: 'info' }); out.chainedBusy = look(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'exported' }, '내보내기 요청의 답'); out.chainedAfter = look(W, 'w1', 'A');
+out.chainedAfterSent = W.net.filter((m) => m.who === 'w1' && m.phase === 'req' && m.kind === 'analyze').length;
 W = base(); D.user(W, 'w1', { t: 'export', payload: PAY }, '[내보내기]'); D.job(W, 'done'); D.job(W, 'done');
 D.both(W, { who: 'w2', kind: 'info' });
 D.user(W, 'w2', { t: 'change', change: { settings: { k: 'K8' } } }, 'K8'); D.both(W, { who: 'w2', kind: 'analyze' });   // j3
@@ -857,7 +863,8 @@ out.displaced = { asked: W.net.filter((m) => m.who === 'w1' && m.phase === 'req'
     assert got["trackedOnly"] == dict(idle, ov={"x": "X3"}, running=True)
     assert got["failed"]["ov"] == {"k": "K1"}
     assert got["chained"] == dict(idle, ov=None, exports=1) and got["chainedPayload"] is True
-    assert got["chainedBusy"] == dict(idle, ov={"x": "X3"}, running=True, chain=True)
+    assert got["chainedBusy"] == dict(idle, ov={"x": "X3"}, exports=1)
+    assert got["chainedAfter"] == dict(idle, ov={"x": "X3"}, running=True, exports=1) and got["chainedAfterSent"] == 1
     assert got["chainedNew"] == dict(idle, ov=None, running=True, poll="j3", chain=True)
     assert got["otherImage"]["A"] == dict(idle, ov=None, current="B")
     assert got["otherImage"]["B"]["ov"] is None and got["otherImage"]["B"]["current"] == "B"
@@ -1124,26 +1131,32 @@ out.removed = { ov: S.overlayOf(r.W.clients.w1, 'A'), unsent: S.unsent(r.W.clien
 
 def test_축척_답과_분석_답의_차례가_바뀌어도_묻는_작업은_사진_상태의_기다리는_작업_하나다(tmp_path):
     """옛 시험 test_late_scale_answer_does_not_take_over_a_newer_job(FUNC2-01)은 putScale 의 jobBefore/jobNow 를 떼어 돌렸습니다.
-    축척 요청의 답을 기다리는 동안 누른 분석 요청을 서버가 뒤에 받아 축척 작업(j1)을 밀어내면(j2), 늦게 온 축척 답의 작업
+    축척 요청의 답을 기다리는 동안 서버가 뒤에 받은 분석 요청이 축척 작업(j1)을 밀어내면(j2), 늦게 온 축척 답의 작업
     번호로 묻기 시작하면 안 됩니다. 새 규칙은 답에 든 작업 번호로 묻지 않고, 답마다 사진 상태를 받아 그 기다리는 작업 하나만
-    묻습니다(R7). 축척 답이 늦게 오든(analyze 먼저) 먼저 오든(scale 먼저) 묻기 시작한 작업은 j2 하나이고 끝 상태가 같습니다."""
+    묻습니다(R7). 축척 답이 늦게 오든(analyze: 목록 물음으로 j2 를 먼저 앎) 먼저 오든(scale 먼저) 묻기 시작한 작업은 j2 하나이고 끝 상태가 같습니다.
+    [재수정 4차 (나)] 내 분석 요청은 보낸 축척의 답·사진 상태를 받은 뒤에 나가므로(사진마다 한 줄), 축척 작업을 밀어내는 분석은
+    다른 창(w2)이 보냅니다(예전에는 같은 화면이 축척 답을 받기 전에 분석을 보냈음)."""
     got = run_js(tmp_path, DRIVE + SETTLE + r"""
 function run(first) {
-  const W = D.world(); D.open(W, 'w1', 'A');
+  const W = D.world(); D.open(W, 'w1', 'A'); D.open(W, 'w2', 'A');
   const polls = trackPolls(W);
   D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi');
-  D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+  D.user(W, 'w2', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
   D.srv(W, { who: 'w1', kind: 'scale' });
-  D.srv(W, { who: 'w1', kind: 'analyze' });
-  const pending = W.S.images.A.pending.job_id;
   const after = [];
-  for (const kind of first === 'analyze' ? ['analyze', 'scale'] : ['scale', 'analyze']) {
-    D.rcv(W, { who: 'w1', kind: kind });
-    D.both(W, { who: 'w1', kind: 'info' });
-    after.push(W.clients.w1.images.A.poll);
+  if (first === 'analyze') {                     // 축척 답이 다른 창의 분석이 서버에 닿은 뒤에 화면에 닿음(늦은 축척 답)
+    D.srv(W, { who: 'w2', kind: 'analyze' });
+    D.rcv(W, { who: 'w1', kind: 'scale' });
+  } else {                                       // 축척 답이 먼저 닿고, 뒤따르는 사진 정보 물음보다 다른 창의 분석이 먼저 서버에 닿음
+    D.rcv(W, { who: 'w1', kind: 'scale' });
+    D.srv(W, { who: 'w2', kind: 'analyze' });
   }
+  const pending = W.S.images.A.pending.job_id;
+  D.both(W, { who: 'w1', kind: 'info' });
+  after.push(W.clients.w1.images.A.poll);
   D.drain(W);
-  return { pending: pending, polls: polls, after: after, end: look(W, 'w1', 'A'), shown: S.shown(W.clients.w1, 'A') };
+  return { pending: pending, polls: polls.filter((p) => p.indexOf('w1:') === 0), after: after, end: look(W, 'w1', 'A'),
+    shown: S.shown(W.clients.w1, 'A') };
 }
 out.late = run('analyze');
 out.early = run('scale');
@@ -1152,7 +1165,7 @@ out.early = run('scale');
     for name in ("late", "early"):
         assert got[name]["pending"] == "j2", name
         assert got[name]["polls"] == ["w1:j2"], name
-        assert got[name]["after"] == ["j2", "j2"], name
+        assert got[name]["after"] == ["j2"], name
         assert got[name]["end"] == idle, name
     assert got["late"]["shown"] == got["early"]["shown"]
 
@@ -1209,7 +1222,9 @@ def test_이어_내보내기는_도는_중을_먼저_보고_두_갈래_모두_�
                지금 보내지 않음(검증 R2-01)
       running  도는 중 → 끝나면 누를 때의 payload 로 내보냄
       waiting  숫자 기다림 → 그 숫자를 보내고, 그 분석이 끝나면 누를 때의 payload 로 내보냄
-      again    숫자 기다림 → P1 로 누름 → 도는 사이 P2 로 다시 누름 → 나중에 누른 P2 로 한 번만 내보냄(검증 review-02)
+      again    숫자 기다림 → P1 로 누름 → 도는 사이 P2 로 다시 누름 → [재수정 4차] 다시 누른 것은 받지 않고(알림 export-again) 앞서
+               누른 P1 로 한 번만 내보냄. 예전(검증 review-02)에는 나중 것(P2)이 걸어 둔 것을 바꿨으나, 앞 내보내기가 이미 나갔으면
+               두 번 내보내 답이 닿는 차례에 따라 내보낸 수·내용이 달랐음(PHASE4_PLAN 24.8)
       dropped  걸어 둔 사진의 분석이 오류로 끝남 → 그 걸음이 끝났을 때 걸어 둔 것이 비고 알림(export-chain)이 그 사진 번호와
                함께 나옴(검증 R2-03. 실행기는 그 알림으로 잠깐 알림을 거둠)"""
     got = run_js(tmp_path, DRIVE + r"""
@@ -1245,15 +1260,18 @@ const toast = W.notes.filter((n) => n.what === 'toast').map((n) => n.source);
 const sent = W.net.filter((m) => m.kind === 'analyze').map((m) => m.body.settings);
 D.drain(W);
 out.waiting = { toast: toast, sent: sent, payloads: payloads, after: S.exportAfterOf(W.clients.w1) };
-// again: 숫자를 기다리는 중에 P1 로 누르고, 그 분석이 도는 사이 정의를 바꿔 P2 로 다시 누름 → 나중에 누른 것(P2) 하나만 내보냄
-// (01b85bf 도 걸어 둔 것을 덮어써 나중 것이 이김. 검증 review-02)
+// again: 숫자를 기다리는 중에 P1 로 누르고, 그 분석이 도는 사이 정의를 바꿔 P2 로 다시 누름 → [재수정 4차] 다시 누른 것은 받지 않고
+// 알림(export-again)을 띄움. 앞서 누른 P1 하나만 내보냄(예전 review-02 의 '나중 것이 이김'은 앞 것이 이미 나갔는지에 따라 갈렸음)
 W = D.world(); D.open(W, 'w1', 'A');
 D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T2' } }, wait: true }, '숫자');
 payloads = [];
 D.user(W, 'w1', { t: 'export', payload: P1, ids: null }, '내보내기(P1)');
+const againFrom = W.notes.length;
 D.user(W, 'w1', { t: 'export', payload: P2, ids: null }, '다시 내보내기(P2)');
+const againNotes = W.notes.slice(againFrom).map((n) => n.c + ':' + (n.source || ''));
 D.drain(W);
-out.again = { payloads: payloads, exports: W.notes.filter((n) => n.c === 'export').length, after: S.exportAfterOf(W.clients.w1) };
+out.again = { payloads: payloads, exports: W.notes.filter((n) => n.c === 'export').length, after: S.exportAfterOf(W.clients.w1),
+  notes: againNotes };
 // dropped
 W = D.world(); D.open(W, 'w1', 'A');
 D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
@@ -1270,7 +1288,8 @@ out.dropped = { notes: W.notes.slice(before).filter((n) => n.what === 'error').m
     assert got["waiting"] == {"toast": ["export-after-analysis"], "sent": [{"t": "T2"}],
                               "payloads": [{"imageIds": None, "definition": "sg"}], "after": None}
     assert got["dropped"] == {"notes": [["analyze", "A"], ["export-chain", "A"]], "after": None, "exports": 0}
-    assert got["again"] == {"payloads": [{"imageIds": None, "definition": "feret"}], "exports": 1, "after": None}, got["again"]
+    assert got["again"] == {"payloads": [{"imageIds": None, "definition": "sg"}], "exports": 1, "after": None,
+                            "notes": ["note:export-again"]}, got["again"]
 
 
 def test_축척_요청의_본문은_서버가_읽는_꼴로_맨_위에_싣는다(tmp_path):
@@ -1303,25 +1322,32 @@ def test_SUITE01_편집_되돌리기의_409_가_작업_끝보다_먼저_닿아�
     [재수정 3차 (ㄷ)] 되돌릴(다시 할) 것이 없으면 되돌리기·다시 하기를 보내지 않으므로, 먼저 분석 전 사진의 축척을 바꿔(기록 한 칸)
     되돌릴 것을, 그것을 되돌려 다시 할 것을 만듭니다. 서버는 판 번호가 오른 뒤에 받은 옛 판의 요청을 409(version_conflict)로 거절합니다."""
     got = run_js(tmp_path, DRIVE + r"""
+function catchUp(W, who) {
+  D.tick(W, who);
+  if (W.net.some((m) => m.who === who && m.phase === 'req' && m.kind === 'info')) { D.both(W, { who: who, kind: 'info' }); }
+}
 function run(kind, first) {
-  const W = D.world({ analyzedA: false }); D.open(W, 'w1', 'A');
+  const W = D.world({ analyzedA: false }); D.open(W, 'w1', 'A'); D.open(W, 'w2', 'A');
   if (kind !== 'edit') { D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi'); D.drain(W); }
   if (kind === 'redo') { D.user(W, 'w1', { t: 'undo' }, 'undo'); D.drain(W); }
+  catchUp(W, 'w2');
   D.user(W, 'w1', kind === 'undo' ? { t: 'undo' } : kind === 'redo' ? { t: 'redo' } : { t: 'edit', body: {} }, kind);
-  D.user(W, 'w1', { t: 'analyze' }, '분석');
   D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, '내보내기');
-  D.both(W, { who: 'w1', kind: 'analyze' });
-  D.both(W, { who: 'w1', kind: 'info' });
-  D.job(W, 'done');
+  // [재수정 4차 (나)] 내 [분석]은 보낸 되돌리기의 답 뒤에 나가므로, 되돌리기보다 먼저 서버에 닿는 분석은 다른 창(w2)이 보냅니다(j1).
+  // busy: 되돌리기가 j1 이 도는 중에 닿아 409 busy(그 장으로 w1 이 j1 을 따라감, 409 가 작업 끝보다 먼저). job: j1 이 끝난 뒤에 닿아
+  // 409 version_conflict(작업 끝이 409 보다 먼저)
+  D.user(W, 'w2', { t: 'analyze' }, '다른 창 분석');
+  D.both(W, { who: 'w2', kind: 'analyze' });
+  if (first === 'job') { D.job(W, 'done'); }
   const r = D.srv(W, { who: 'w1', kind: kind });
-  if (first === 'edit') { D.rcv(W, { who: 'w1', kind: kind }); D.end(W, 'w1', 'j1'); }
-  else { D.end(W, 'w1', 'j1'); D.rcv(W, { who: 'w1', kind: kind }); }
+  D.rcv(W, { who: 'w1', kind: kind });
+  if (first !== 'job') { D.job(W, 'done'); }
   D.drain(W);
   const l = look(W, 'w1', 'A');
   return { http: r.http, exports: l.exports, chain: l.chain, running: l.running };
 }
 for (const kind of ['undo', 'redo', 'edit']) {
-  for (const first of ['edit', 'job']) { out[kind + '-' + first] = run(kind, first); }
+  for (const first of ['busy', 'job']) { out[kind + '-' + first] = run(kind, first); }
 }
 """)
     for key, r in got.items():
@@ -2097,15 +2123,18 @@ for (const early of [true, false]) {
 // 한 번. 예전에는 B 에서 바로 내보낸 뒤 걸어 둔 A 의 것도 나가 첫 누름의 끝이 둘). 짝 시험이 고치기 전 규칙에서 찾은
 // p-running-toggle-export-switch-export 의 차례. A 의 분석 답이 둘째 누름 앞에 닿으면 첫 내보내기가 이미 나갔으므로 둘(탐색기는 이어
 // 내보내기가 걸려 있는지를 사용자가 본 것으로 적어 두 길을 다른 동작으로 봄)
+// [재수정 4차] 걸어 둔 것을 바꿔 걸던 것을 없앰: 앞 [내보내기]의 요청의 답을 받기 전에 또 누른 것은 받지 않고 알림(export-again)을 띄움.
+// 앞 내보내기가 나가 그 답을 받은 뒤(early)에 누르면 새로 내보냄(둘). 받지 않은 누름의 알림 수도 적습니다
 for (const early of [true, false]) {
   const W = D.world({ analyzedB: true }); D.open(W, 'w1', 'A');
   D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
   D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S');
   D.user(W, 'w1', { t: 'select', id: 'B' }, 'B 고름');
-  if (early) { D.drain(W); }
+  if (early) { D.drain(W); D.user(W, 'w1', { t: 'exported' }, '내보내기 요청의 답'); }
   D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S 또');
   D.drain(W);
   res['r303_' + early] = exportsOf(W);
+  res['r303again_' + early] = W.notes.filter((n) => n.source === 'export-again').length;
 }
 Object.assign(out, res);
 """
@@ -2122,7 +2151,8 @@ def test_refix3_사진마다_한_줄_규칙과_내보낼_묶음은_누를_때_�
       R2-05  편집의 답만 기다리면 export-after-line, 분석이면 export-after-running
       R2-07  되돌리기가 분석을 바꾸면 줄의 빼기를 보내지 않고 알림, 기록만 바꾸면 보냄
       R3-02  작업 끝을 받고 사진 상태를 기다리는 사진에서 [수동 값]만 고르고 다른 사진에서 Ctrl+S: 두 차례 모두 막음
-      R3-03  이어 내보내기를 걸어 둔 채 다른 사진에서 또 누른 Ctrl+S 는 걸어 둔 것을 바꿔 걸어 그 누름의 끝이 한 번"""
+      R3-03  이어 내보내기를 걸어 둔 채 다른 사진에서 또 누른 Ctrl+S 는 [재수정 4차] 받지 않고 알림(export-again), 첫 누름의 끝이 한 번.
+             앞 내보내기 요청의 답을 받은 뒤에 누르면 새로 내보냄"""
     got = run_js(tmp_path, DRIVE + REFIX3_JS)
     for kind in ("edit", "undo"):
         assert got["r201_" + kind] == {"press": [], "line": True, "afterAnswer": [], "last": [2]}, (kind, got["r201_" + kind])
@@ -2142,3 +2172,142 @@ def test_refix3_사진마다_한_줄_규칙과_내보낼_묶음은_누를_때_�
     assert got["r207_false"] == {"press": [], "sent": ["edit:p1"], "toasts": [], "queue": 0}, got["r207_false"]
     assert got["r302_true"] == got["r302_false"] == {"exports": 0, "unsent": [["A"]]}, (got["r302_true"], got["r302_false"])
     assert (got["r303_true"], got["r303_false"]) == (2, 1)
+    assert (got["r303again_true"], got["r303again_false"]) == (0, 1)
+
+
+REFIX4_JS = r"""
+// [재수정 4차] 지적마다 같은 걸음을 고친 규칙과 고치기 전 규칙(PLANTIMG_SYNC_RULES·SYNC_PATH 로 바꿈)에 돌려 견줍니다
+const servedKinds = (W) => W.log.filter((l) => l.indexOf('서버가 받음: ') >= 0).map((l) => l.replace(/^.*서버가 받음: \w+ 의 (\w+)\(.*$/, '$1'));
+const errSources = (W) => W.notes.filter((n) => n.what === 'error').map((n) => n.source);
+const toastSources = (W) => W.notes.filter((n) => n.what === 'toast').map((n) => n.source);
+// 내보내기 명령이 나가는 걸음의 서버 상태(모형에서 내보내기는 나가는 걸음에 서버에 닿음): 그때 A 의 판 번호·설정 t·빼기 여부
+let atExport = [];
+let curW = null;
+const realStep = D.Client.step;
+D.Client.step = (st, ev) => {
+  const c = realStep(st, ev);
+  for (const x of c) {
+    if (x.c === 'export' && curW) {
+      const a = curW.S.images.A;
+      atExport.push({ version: a.version, t: (a.pending ? a.pending.settings : a.settings).given.t, removedB: Boolean(curW.S.images.B.removed) });
+    }
+  }
+  return c;
+};
+const fresh = (o) => { atExport = []; curW = D.world(o); return curW; };
+const r4 = {};
+
+// R3-01(흐름 X1 꼴): A 에서 물체 빼기(2번)의 답을 기다리는 동안 Ctrl+S(앞서 누른 작업이 끝나면…) 뒤 물체 빼기(4번). 내보내기는 누를 때까지
+// 누른 것(2번)만 싣고, 4번 빼기는 내보내기 요청의 답 뒤에 나가야 함
+{
+  const W = fresh(); D.open(W, 'w1', 'A');
+  const v0 = W.S.images.A.version;
+  D.user(W, 'w1', { t: 'edit', body: { exclude: [2] } }, 'Delete(2번)');
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S');
+  D.user(W, 'w1', { t: 'edit', body: { exclude: [4] } }, 'Delete(4번)');
+  D.drain(W);
+  const editsAtExport = atExport.length ? atExport[0].version - v0 : null;
+  D.user(W, 'w1', { t: 'exported' }, '내보내기 요청의 답'); D.drain(W);
+  r4.r301 = { exports: atExport.length, editsAtExport: editsAtExport, editsAtEnd: W.S.images.A.version - v0,
+    toasts: toastSources(W).filter((s) => s === 'export-defer') };
+}
+// R3-02: A 의 분석이 도는 동안 Ctrl+S 뒤 세기 칸에 T2(바로 보내는 칸). 내보낸 내용에 T2 가 들지 않아야 함(답이 언제 닿든)
+for (const early of [false, true]) {
+  const W = fresh(); D.open(W, 'w1', 'A');
+  D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S');
+  if (early) { D.both(W, { who: 'w1', kind: 'analyze' }); }
+  D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T2' } } }, 'T2');
+  D.drain(W);
+  const at = atExport.length ? atExport[0].t : null;
+  D.user(W, 'w1', { t: 'exported' }, '내보내기 요청의 답'); D.drain(W);
+  r4['r302_' + early] = { exports: atExport.length, tAtExport: at, tAtEnd: W.S.images.A.settings.given.t };
+}
+// R3-03: 물체 빼기의 답을 기다리는 동안 Ctrl+Z 를 누르고(줄에 섬) 설정을 바꿈. 설정의 분석 요청은 되돌리기 뒤에 서버에 닿아야 함
+{
+  const W = fresh(); D.open(W, 'w1', 'A');
+  D.user(W, 'w1', { t: 'edit', body: { exclude: [5] } }, 'Delete');
+  D.user(W, 'w1', { t: 'undo' }, 'Ctrl+Z');
+  D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K2' } } }, 'K2');
+  D.drain(W);
+  r4.r303 = { served: servedKinds(W).filter((k) => k === 'edit' || k === 'undo' || k === 'analyze'), k: W.S.images.A.settings.given.k };
+}
+// R3-04: 물체 빼기의 답을 기다리는 동안 숫자 칸에 T1(0.5초 기다림)을 치고 목록에서 A 를 뺌(줄에 섬). 빼기를 누를 때 기다림을 지워, 빼기가
+// 줄에 있는 동안 0.5초가 지나도 숫자를 보내지 않아야 함(보통 차례처럼 버림)
+{
+  const W = fresh(); D.open(W, 'w1', 'A');
+  D.user(W, 'w1', { t: 'edit', body: { exclude: [5] } }, 'Delete');
+  D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T1' } }, wait: true }, 'T1(0.5초)');
+  D.user(W, 'w1', { t: 'remove', id: 'A' }, '목록에서 빼기');
+  const waitAfterRemove = S.waitOf(W.clients.w1);
+  if (waitAfterRemove) { D.timer(W, 'w1'); }
+  D.drain(W);
+  r4.r304 = { waitAfterRemove: waitAfterRemove, analyzeSent: servedKinds(W).indexOf('analyze') >= 0, removed: Boolean(W.S.images.A.removed) };
+}
+// R3-06(흐름 X9b 꼴): w1 의 물체 빼기(2번)가 서버에 닿고 답을 기다리는 동안 다른 창 w2 가 5번을 뺌. 그 뒤 w1 이 Ctrl+Z(줄에 섬). w1 의
+// 되돌리기는 누를 때 보지 못한 w2 의 변경 위에서 받아들여지면 안 됨 → 판 충돌로 받지 않고 글이 남음(보통 차례와 같은 끝)
+{
+  const W = fresh(); D.open(W, 'w1', 'A'); D.open(W, 'w2', 'A');
+  D.user(W, 'w1', { t: 'edit', body: { exclude: [2] } }, 'w1 Delete(2번)');
+  D.srv(W, { who: 'w1', kind: 'edit' });
+  D.tick(W, 'w2'); D.both(W, { who: 'w2', kind: 'info' });
+  D.user(W, 'w2', { t: 'edit', body: { exclude: [5] } }, 'w2 Delete(5번)'); D.both(W, { who: 'w2', kind: 'edit' });
+  D.both(W, { who: 'w2', kind: 'info' });
+  const vOther = W.S.images.A.version;
+  D.user(W, 'w1', { t: 'undo' }, 'w1 Ctrl+Z');
+  D.drain(W);
+  r4.r306 = { otherKept: W.S.images.A.version === vOther, undoAccepted: W.log.some((l) => /w1 의 undo.*→ 200/.test(l)),
+    errors: W.notes.filter((n) => n.who === 'w1' && n.what === 'error').map((n) => n.source + ':' + n.status) };
+}
+// 짝 시험이 찾은 것: A 에 축척을 넣고(분석이 돎) B 로 옮겨 Ctrl+S. A 의 축척 뒤따름 답이 Ctrl+S 앞에 닿든 뒤에 닿든 A 의 분석이 끝난 뒤 내보냄
+for (const early of [false, true]) {
+  const W = fresh(); D.open(W, 'w1', 'A');
+  D.user(W, 'w1', { t: 'scale', scale: 's1' }, 'dpi s1');
+  D.both(W, { who: 'w1', kind: 'scale' });
+  if (early) { D.both(W, { who: 'w1', kind: 'info', id: 'A' }); }
+  D.user(W, 'w1', { t: 'select', id: 'B' }, 'B 고름');
+  D.both(W, { who: 'w1', kind: 'load', id: 'B' }); D.both(W, { who: 'w1', kind: 'info', id: 'B' });
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S');
+  const chained = Boolean(S.exportAfterOf(W.clients.w1));
+  D.drain(W);
+  r4['pairScale_' + early] = { chained: chained, exports: atExport.length, versionAtExport: atExport.length ? atExport[0].version : null };
+}
+// 울타리 동안 또 누른 [내보내기]는 받지 않고 알림(export-again). 요청의 답을 받은 뒤 누른 것은 받음
+{
+  const W = fresh(); D.open(W, 'w1', 'A');
+  D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S');
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S 또(이어 내보내기 기다림)');
+  D.drain(W);
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S 또(요청이 감)');
+  const during = atExport.length;
+  D.user(W, 'w1', { t: 'exported' }, '내보내기 요청의 답');
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, 'Ctrl+S 또(답 뒤)');
+  D.drain(W);
+  r4.again = { during: during, exports: atExport.length, again: toastSources(W).filter((s) => s === 'export-again').length };
+}
+Object.assign(out, r4);
+"""
+
+
+def test_refix4_내보내기_울타리와_줄에_선_분석과_누를_때의_판(tmp_path):
+    """재수정 4차(2026-12-12) 규칙 쪽. 지적마다 흐름 걸음(X1·X2·x16·X3·X9b)과 같은 꼴을 걸음 도구로 돌립니다. 고치기 전 규칙(dfa2867 의
+    sync.js)으로 같은 걸음을 돌리면 아래 값이 모두 다릅니다(r301 editsAtExport 2, r302 tAtExport 'T2', r303 분석이 되돌리기 앞,
+    r304 waitAfterRemove 'A'·analyzeSent, r306 되돌리기가 받아들여짐, pairScale_true 걸지 않고 판 1 로 내보냄, again 세 번 내보냄).
+      R3-01  [내보내기]를 누른 뒤의 물체 빼기는 내보내기 요청의 답 뒤에 나감(내보낸 판에 들지 않음). 미룰 때 알림 export-defer 한 번
+      R3-02  누른 뒤 친 설정은 답이 언제 닿든 내보낸 내용에 들지 않고, 답 뒤에 나감
+      R3-03  줄에 선 되돌리기 뒤에 바꾼 설정의 분석 요청은 되돌리기 뒤에 서버에 닿음(분석이 되돌리기를 앞지르지 않음)
+      R3-04  목록 빼기를 누를 때 0.5초 기다림을 지움(줄에 선 동안 숫자가 나가지 않음)
+      R3-06  줄에 선 되돌리기는 누를 때 판 + 그 뒤 내 것으로 오른 수로 나가, 그 사이 다른 창의 변경이 있으면 409 로 받지 않음(글이 남음)
+      짝 시험  다른 사진에 내가 건 분석이 돌면 Ctrl+S 는 그 분석 뒤에 내보냄(축척 뒤따름 답이 Ctrl+S 앞에 닿든 뒤에 닿든)
+      again  내보내기 요청의 답 전에 또 누른 [내보내기]는 받지 않고 알림(export-again), 답 뒤에 누른 것은 받음"""
+    got = run_js(tmp_path, DRIVE + REFIX4_JS, extra_env={"RULES_PATH": os.path.join(ROOT, "tools", "sync_model", "rules.js")})
+    assert got["r301"] == {"exports": 1, "editsAtExport": 1, "editsAtEnd": 2, "toasts": ["export-defer"]}, got["r301"]
+    for early in ("false", "true"):
+        assert got["r302_" + early] == {"exports": 1, "tAtExport": "t0", "tAtEnd": "T2"}, (early, got["r302_" + early])
+    assert got["r303"] == {"served": ["edit", "undo", "analyze"], "k": "K2"}, got["r303"]
+    assert got["r304"] == {"waitAfterRemove": None, "analyzeSent": False, "removed": True}, got["r304"]
+    assert got["r306"] == {"otherKept": True, "undoAccepted": False, "errors": ["edit:409"]}, got["r306"]
+    for early in ("false", "true"):
+        assert got["pairScale_" + early] == {"chained": True, "exports": 1, "versionAtExport": 2}, (early, got["pairScale_" + early])
+    assert got["again"] == {"during": 1, "exports": 2, "again": 2}, got["again"]

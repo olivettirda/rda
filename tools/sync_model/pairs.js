@@ -39,22 +39,32 @@ const ACTIONS = [
   { key: 'lose', name: '끊김·다시 이어짐', env: 'lose' },
   { key: 'error', name: '작업 오류', env: 'err' },
 ];
-const STARTS = ['quiet', 'running'];
+// [재수정 4차 R3-08] 시작 상태 'line': A 의 물체를 하나 빼 그 편집 요청(줄 명령)이 가는 중인 데서. 지적 R3-01·R3-03·R3-06 의 꼴(편집의 답을
+// 쥔 채 Ctrl+S·숫자·되돌리기·다른 창)이 이 시작에서 생깁니다(예전 두 시작으로는 줄 명령 뒤의 짝이 없었음)
+const STARTS = ['quiet', 'running', 'line'];
 const MODES = ['same', 'other'];
 
-/** 짝 하나의 시나리오(탐색기의 꼴). 다른 사진 갈래가 뜻이 없는 짝(한쪽이 사건이거나 앞 동작이 사진 빼기)이면 null */
+/** 짝 하나의 시나리오(탐색기의 꼴). 다른 사진 갈래가 뜻이 없는 짝(앞 동작이 사진 빼기이거나 둘 다 사건)이면 null.
+    [재수정 4차 R3-08] 다른 사진 갈래에도 사건 짝을 둡니다: 사용자 동작을 A 에서 한 뒤 B 를 고르고, 사건은 아무 때나 일어남(예전에는 사건 짝이
+    모두 같은 사진 갈래였음) */
 function scenarioOf(a, b, mode, start) {
   const per = {};
   const order = [];
   const env = {};
   const add = (name) => { per[name] = (per[name] || 0) + 1; order.push(name); };
   if (start === 'running') { add('toggle'); }
+  if (start === 'line') { add('edit'); }
   const users = [a, b].filter((x) => x.per);
   if (mode === 'other') {
-    if (users.length < 2 || a.per === 'remove') { return null; }
-    add(a.per);
-    add('switch');
-    add(b.per);
+    if (!users.length || users[0].per === 'remove') { return null; }
+    if (users.length === 2) {
+      add(a.per);
+      add('switch');
+      add(b.per);
+    } else {
+      add(users[0].per);
+      add('switch');
+    }
   } else {
     for (const x of users) { add(x.per); }
   }
@@ -64,6 +74,13 @@ function scenarioOf(a, b, mode, start) {
   if (env.other) { sc.tick = true; }          // 다른 창의 변경은 5초 물음으로 압니다(없으면 모르는 것이 정상: must 묶음)
   sc.name = 'p-' + start + '-' + order.join('-') + (Object.keys(env).length ? '+' + Object.keys(env).sort().map((k) => k + env[k]).join('+') : '');
   return sc;
+}
+
+/** [재수정 4차 R3-08] Ctrl+S 가 든 시나리오는 내보내기 요청이 가는 동안의 차례도 보는 판(exportFlight)을 하나 더 돌립니다. 예전 판(내보내기가
+    나가는 걸음에 서버에 닿음)은 합류(CF)가 '내보냄/그만둠' 길을 견주고, 이 판은 POST 가 가는 동안 누른 것(R3-05)의 차례를 봅니다 */
+function flightOf(sc) {
+  if (!sc.per.export) { return null; }
+  return Object.assign({}, sc, { per: Object.assign({}, sc.per), order: sc.order.slice(), exportFlight: true, name: sc.name + '+flight' });
 }
 
 /** 짝 전부와 돌릴 시나리오(같은 것은 하나로) */
@@ -77,8 +94,11 @@ function build() {
           const sc = scenarioOf(a, b, mode, start);
           if (!sc) { continue; }
           pairs.push({ a: a.key, b: b.key, mode: mode, start: start, scenario: sc.name });
-          if (!byName.has(sc.name)) { byName.set(sc.name, Object.assign(sc, { pairs: [] })); }
-          byName.get(sc.name).pairs.push(a.key + '>' + b.key + '@' + mode);
+          for (const one of [sc, flightOf(sc)]) {
+            if (!one) { continue; }
+            if (!byName.has(one.name)) { byName.set(one.name, Object.assign(one, { pairs: [] })); }
+            byName.get(one.name).pairs.push(a.key + '>' + b.key + '@' + mode);
+          }
         }
       }
     }
@@ -169,4 +189,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { ACTIONS, STARTS, MODES, scenarioOf, build, runOne };
+module.exports = { ACTIONS, STARTS, MODES, scenarioOf, flightOf, build, runOne };

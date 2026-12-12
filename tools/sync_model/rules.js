@@ -76,24 +76,56 @@ function toModel(res) {
   return o;
 }
 
+/** 규칙이 화면에 보이는 받지 않은 변경(칸 표). 고치기 전 규칙(overlayOf 가 ov 만 봄)에서도 같은 값입니다 */
+function viewOv(Sync, st, id) {
+  const im = st.images[id];
+  if (!im) { return {}; }
+  const o = Sync.overlayOf(st, id);
+  if (!o) { return {}; }
+  const out = {};
+  const seq = (slot) => (im.ov[slot] ? im.ov[slot].seq : Infinity);
+  for (const k of ['reset', 'method', 'value']) { if (o[k] !== undefined) { out[k] = { v: o[k], seq: seq(k) }; } }
+  for (const k of Object.keys(o.settings || {})) { out['s:' + k] = { v: o.settings[k], seq: seq('s:' + k) }; }
+  return out;
+}
+
 /** 새 규칙(sync.js)을 탐색기의 꼴로 감쌉니다. 탐색기가 보는 값(overlayTokens 등)은 규칙의 상태를 읽기만 합니다 */
 function wrapNew(Sync, file) {
   const slotKey = (slot) => (slot === 'method' || slot === 'value' ? slot : 's:' + slot);
   const C = {
     name: 'new', kind: 'new', file: file, raw: Sync,
     create: (me) => Sync.create(me, clone(RECIPE)),
-    step: Sync.step,
+    // [재수정 4차] 걸음 도장: 탐색기가 사용자 사건에 붙인 누른 차례(ev._s)를 줄 항목(q._s)에 적고, 줄에서 나가거나 바로 보낸 요청에
+    // 그 차례(_o)를 붙입니다(규칙은 이 값을 읽지 않음. 고치기 전 규칙에서도 같게 돕니다). 탐색기의 I9e·I9s·I3f 가 씁니다
+    step(st, ev) {
+      const before = (st.queue || []).slice();
+      const out = Sync.step(st, ev);
+      for (const q of st.queue || []) { if (q._s === undefined && ev._s !== undefined && before.indexOf(q) < 0) { q._s = ev._s; } }
+      const gone = before.filter((q) => (st.queue || []).indexOf(q) < 0);
+      for (const c of out) {
+        if (c.c === 'http' && c.kind === 'analyze') {               // 줄에 섰던 분석 요청('ana')을 보냄: 탐색기의 I3q 가 그 걸음에 줄이 풀렸음을 앎
+          const j = gone.findIndex((q) => q.id === c.id && q.ev.t === 'ana');
+          if (j >= 0) { c._q = true; gone.splice(j, 1); }
+          continue;
+        }
+        if (c.c !== 'http' || ['undo', 'redo', 'edit', 'scale', 'remove'].indexOf(c.kind) < 0) { continue; }
+        const i = gone.findIndex((q) => q.id === c.id && q.ev.t === c.kind);
+        if (i >= 0) { c._o = gone[i]._s; gone.splice(i, 1); continue; }
+        if (ev._s !== undefined) { c._o = ev._s; } else if (ev.t === 'reply' && ev.req && ev.req._o !== undefined && ev.req.kind === c.kind) { c._o = ev.req._o; }
+      }
+      return out;
+    },
     viewReady: Sync.viewReady,
     revOf: Sync.revOf,
     listTag: Sync.listTag,
     loadedOf: Sync.loadedOf,
+    // 받지 않은 변경: ov 위에 내보내기 울타리 동안 미뤄 둔 설정 바꾸기·칸 비우기(재수정 4차. 화면 칸에 보이는 값과 같은 것)
     overlayTokens(st, id) {
-      const im = st.images[id];
-      return im ? Object.keys(im.ov).filter((s) => s !== 'reset').map((s) => im.ov[s].v) : [];
+      const ov = viewOv(Sync, st, id);
+      return Object.keys(ov).filter((s) => s !== 'reset').map((s) => ov[s].v);
     },
     overlaySlot(st, id, slot) {
-      const im = st.images[id];
-      const o = im ? im.ov[slotKey(slot)] : undefined;
+      const o = viewOv(Sync, st, id)[slotKey(slot)];
       return o ? o.v : undefined;
     },
     shownFlat(st, id) {

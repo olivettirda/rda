@@ -38,7 +38,9 @@ const REAL = ['syncShape', 'runSync', 'renderSync', 'syncTimer', 'waitNumber', '
   // 재수정 2차(2026-12-12): 보던 사진을 빼는 중의 '빠짐'(R1-01), dpi 칸 맞추기(R1-03)
   'goneCurrent', 'renderDpiField', 'takeDpiSync',
   // 재수정 3차(2026-12-12): 빼기도 규칙의 줄 명령(실행기 sendRemove). 내보내기 요청의 답을 규칙에 알림(exported)
-  'sendRemove', 'putScale', 'takeScaleWaiter', 'settleScaleWaiters'];
+  'sendRemove', 'putScale', 'takeScaleWaiter', 'settleScaleWaiters',
+  // 재수정 4차(2026-12-12): 내보내기 울타리(규칙의 fencedOf)를 보는 잠금·기다림(R3-05: 목록 빼기는 잠그지 않고 규칙이 미룸)
+  'settleFenceWaiters', 'afterFence', 'exportFenceOn', 'exportLocked'];
 const CONSTS = ['POLL_MS', 'NUMBER_WAIT_MS', 'PING_MS', 'PING_LOST_MS'];
 
 /* 화면 함수의 가짜. 창의 state 를 쓰는 것이 있어 묶음 안에 글로 둡니다 */
@@ -73,7 +75,6 @@ const FAKES = `
   function focusPathInput() {}
   function schedulePing() {}
   function viewerCall(name, arg) { env.calls.push(['viewerCall', name, arg && arg.id ? arg.id : null]); }
-  function exportLocked() { return false; }
   function busyBegin(key) { state.busy.add(key); }
   function busyEnd(key) { state.busy.delete(key); }
   function toast(text) { env.toasts.push(text); }
@@ -99,10 +100,17 @@ const FAKES = `
   function followJob(jobId, key) { return env.followJob(jobId, key); }
   function request(method, url, body, options) { return env.request(method, url, body, options); }
   function sendExport(payload, sent) {
-    // sent: 내보내기 요청의 답을 받았을 때 부름(진짜 sendExport 의 finally). holdExport 면 release 때까지 답을 붙잡음
+    // sent: 내보내기 요청의 답을 받았을 때 부름(진짜 sendExport 의 finally). holdExport 면 release 때까지 답을 붙잡음.
+    // [재수정 4차 R3-05] 진짜 sendExport 처럼 요청이 가는 동안(과 그 작업을 따라가는 동안) 'export' 바쁨을 켭니다(잠금이 이것을 봄)
     env.exports.push(clone(payload));
-    if (env.holdExport) { return new Promise((ok) => env.held.push(() => { if (sent) { sent(); } ok(); })); }
-    if (sent) { sent(); }
+    busyBegin('export');
+    // holdExportJob: 요청의 답(sent) 뒤에도 내보내기 작업을 따라가는 동안의 바쁨을 다음 release 까지 붙잡음
+    const fin = () => {
+      if (sent) { sent(); }
+      if (env.holdExportJob) { env.held.push(() => busyEnd('export')); } else { busyEnd('export'); }
+    };
+    if (env.holdExport) { return new Promise((ok) => env.held.push(() => { fin(); ok(); })); }
+    fin();
     return undefined;
   }
   function clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
@@ -207,6 +215,10 @@ const APP_VARIANTS = {
     replace: '    state.version = Math.max(state.version, answer.version);\n    state.info.version = answer.version;\n' }],
   // keepSelection(R2-07): 그 장이 가리키는 분석이 바뀌어도 표에서 고른 물체를 비우지 않음
   keepSelection: [{ find: '      if (changed && state.selection.size) {\n', replace: '      if (false) {\n' }],
+  // 재수정 4차(2026-12-12)에서 고친 줄을 되돌린 흉내
+  // removeLocked(R3-05): 내보내기 요청이 가는 동안의 목록 빼기를 화면이 거절함(예전 removeImage 의 exportLocked())
+  removeLocked: [{ find: '    if (!imageBrief(id)) {\n      return;\n    }\n    clearError(\'remove\');\n',
+    replace: '    if (!imageBrief(id) || exportLocked()) {\n      return;\n    }\n    clearError(\'remove\');\n' }],
 };
 
 /* 규칙 변종 가운데 mutants.js 에 없는 것(설계 기록 sync_core.js 의 깃발과 같은 뜻으로 글을 바꿈).
@@ -249,7 +261,7 @@ function loadSync(name) {
 const APP_TEXT = fs.readFileSync(APP_PATH, 'utf8');
 /** app.js 의 TEXT 가운데 경우가 견주는 글(이어 내보내기 알림) */
 const TEXTS = {};
-for (const key of ['exportAfterRunning', 'exportAfterLine']) {
+for (const key of ['exportAfterRunning', 'exportAfterLine', 'exportDefer', 'exportBusy', 'exportAgain']) {
   const m = APP_TEXT.match(new RegExp('\\n    ' + key + ": '([^']+)'"));
   if (!m) { throw new Error('app.js 의 TEXT 에 ' + key + ' 가 없음'); }
   TEXTS[key] = m[1];
@@ -603,12 +615,16 @@ async function f1(mode) {
     ok: mode === 'two-gates' ? stale === true : stale === false && s.info.rev === s.sync.rev };
 }
 
-/* F1b: 끊김 없이. dpi Enter 뒤 모양 단추 → 축척 작업 때의 사진 정보(I1)가 분석 작업 때의 사진 정보(I2)보다 늦게 닿음 */
+/* F1b: 끊김 없이. dpi Enter 뒤 모양 단추 → 축척 작업 때의 사진 정보(I1)가 분석 작업 때의 사진 정보(I2)보다 늦게 닿음.
+   [재수정 4차 (나)] 분석 요청은 보낸 축척의 답과 뒤따르는 사진 정보를 받은 뒤에 나가므로, 늦어지는 옛 장 I1 은 축척 작업이 도는 동안
+   연결이 돌아와 다시 물은 사진 정보입니다(예전에는 축척 뒤따름의 사진 정보가 늦어지는 사이 분석이 나갔음) */
 async function f1b(mode) {
   const W = world({ mode: mode });
   await open(W, 'w1', 'A');
   await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 600 } }, 'dpi 를 600 으로(Enter)');
   await both(W, { who: 'w1', kind: 'scale' });
+  await both(W, { who: 'w1', kind: 'info' });
+  await online(W, 'w1');
   srv(W, { who: 'w1', kind: 'info' }, 'I1');
   await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
   await both(W, { who: 'w1', kind: 'analyze' });
@@ -1154,28 +1170,38 @@ async function r202(mode, early) {
 
 /* R2-03(재수정 3차): 물체 빼기(e1)의 답을 붙잡은 채 다른 설정을 바꿔 분석이 끝나고(판 v+2) 그 장을 받은 뒤 e1 의 답(v+1)이 늦게 닿음. 그
    뒤 Ctrl+Z 는 v+2 로 나가 받아들여짐. 흉내(규칙 변종 noClone + 화면 흉내 infoWrite)는 규칙의 장과 화면의 사진 정보가 같은 물건이고
-   늦은 답이 그 판 번호를 낮춰 되돌리기가 409 로 거절됨 */
+   늦은 답이 그 판 번호를 낮춰 되돌리기가 409 로 거절됨.
+   [재수정 4차 (나)] 내 분석 요청은 보낸 물체 빼기의 답 뒤에 나가므로, e1 의 답보다 먼저 판 v+2 를 만드는 설정 바꾸기는 다른 창(w2)이
+   하고, w1 은 연결이 돌아와 다시 물은 사진 정보로 그 장(v+2)을 받습니다 */
 async function r203(both2) {
   const W = world(both2 ? { sync: 'noClone', mode: 'infoWrite' } : {});
   await open(W, 'w1', 'A');
+  await open(W, 'w2', 'A');
   const u = W.uis.w1;
   say(W, 'w1 사용자: 물체 빼기(2)(답 붙잡음)');
   u.editRequest('/edit', { action: 'exclude', labels: [2] });
   await flush(W);
   srv(W, { who: 'w1', kind: 'edit' }, 'E1');
-  await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
-  for (let g = 0; g < 50; g += 1) {                                   // e1 의 답만 붙잡고 나머지를 다 돌림
-    const m = W.net.find((x) => x.tag !== 'E1' && (x.phase === 'req' || x.phase === 'ans'
-      || (x.phase === 'poll' && W.S.jobs[x.job] && W.S.jobs[x.job].status !== 'queued')));
-    if (m) {
-      if (m.phase === 'req') { srv(W, { who: m.who, kind: m.kind, id: m.id, tag: m.tag }); }
-      else if (m.phase === 'ans') { await rcv(W, { who: m.who, kind: m.kind, id: m.id, tag: m.tag }); }
-      else { await end(W, m.who, m.job); }
-      continue;
+  await online(W, 'w2');
+  await both(W, { who: 'w2', kind: 'info' });
+  await act(W, 'w2', { t: 'change', change: { settings: { k: 'K1' } } }, '다른 창 모양 단추 K1');
+  const rest = async () => {
+    for (let g = 0; g < 50; g += 1) {                                 // e1 의 답만 붙잡고 나머지를 다 돌림
+      const m = W.net.find((x) => x.tag !== 'E1' && (x.phase === 'req' || x.phase === 'ans'
+        || (x.phase === 'poll' && W.S.jobs[x.job] && W.S.jobs[x.job].status !== 'queued')));
+      if (m) {
+        if (m.phase === 'req') { srv(W, { who: m.who, kind: m.kind, id: m.id, tag: m.tag }); }
+        else if (m.phase === 'ans') { await rcv(W, { who: m.who, kind: m.kind, id: m.id, tag: m.tag }); }
+        else { await end(W, m.who, m.job); }
+        continue;
+      }
+      if (W.S.queue.length) { job(W, 'done'); continue; }
+      break;
     }
-    if (W.S.queue.length) { job(W, 'done'); continue; }
-    break;
-  }
+  };
+  await rest();
+  await online(W, 'w1');                                              // w1 이 v+2 의 장을 받음
+  await rest();
   const vBefore = W.S.images.A.version;
   await rcv(W, { tag: 'E1' });                                        // 늦은 편집의 답
   await drain(W);
@@ -1250,6 +1276,86 @@ async function r207(mode) {
     ok: W.S.images.A.settings.given.k !== 'K1' && (mode ? kept.length === 1 : kept.length === 0) };
 }
 
+/* R3-05(재수정 4차): [내보내기]를 누른 뒤 세 때(요청이 가는 동안, 요청의 답 뒤 작업을 따라가는 동안, 끝난 뒤)에 목록에서 B 를 뺌.
+   화면은 어느 때든 거절하지 않고 규칙에 넣습니다. 요청이 가는 동안이면 규칙이 그 답 뒤로 미루고(목록에 '빼는 중', 알림 하나),
+   답 뒤면 바로 보냅니다. 흉내 removeLocked 는 예전처럼 'export' 바쁨 동안 거절함(첫째·둘째 때 '내보내는 중에는 바꿀 수 없습니다') */
+async function r305(mode, when) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  u.env.holdExport = when !== 'after';
+  u.env.holdExportJob = when === 'job';
+  await act(W, 'w1', { t: 'export', payload: { images: ['A', 'B'] }, ids: null }, 'Ctrl+S');
+  if (when === 'job') { u.env.release(); await flush(W); }            // 요청의 답이 닿음(작업은 아직 따라가는 중)
+  const busy = u.state.busy.has('export');
+  const toasts0 = u.env.toasts.length;
+  await removeImage(W, 'w1', 'B');
+  const removingShown = W.Sync.removingOf(u.state.sync, 'B');
+  const sentBeforeAnswer = W.net.some((m) => m.kind === 'remove');
+  await drain(W);
+  const removedEarly = Boolean(W.S.images.B.removed);
+  u.env.release();
+  await flush(W);
+  await drain(W);
+  u.env.release();
+  await flush(W);
+  await drain(W);
+  const toasts = u.env.toasts.slice(toasts0);
+  const removed = Boolean(W.S.images.B.removed);
+  const label = when === 'flight' ? '요청이 가는 동안' : (when === 'job' ? '요청의 답 뒤 작업 중' : '끝난 뒤');
+  let ok;
+  if (mode) {
+    ok = when === 'after' ? removed : (!removed && toasts.indexOf(TEXTS.exportBusy) >= 0);
+  } else if (when === 'flight') {
+    ok = busy && removingShown && !sentBeforeAnswer && !removedEarly && removed && toasts.indexOf(TEXTS.exportDefer) >= 0
+      && toasts.indexOf(TEXTS.exportBusy) < 0;
+  } else {
+    ok = removed && toasts.indexOf(TEXTS.exportBusy) < 0 && toasts.indexOf(TEXTS.exportDefer) < 0 && (when !== 'job' || busy);
+  }
+  return { W: W, name: 'R3-05 내보내기를 누른 뒤의 목록 빼기(' + label + ')' + (mode ? '(' + mode + ')' : ''),
+    obs: { busy: busy, removingShown: removingShown, sentBeforeAnswer: sentBeforeAnswer, removedEarly: removedEarly, removed: removed,
+      toasts: toasts },
+    ok: ok };
+}
+
+/* R3-07(재수정 4차): 결과(표·윤곽) 물음이 404 not_found_image(그사이 사진이 목록에서 빠짐)이면 '사진 번호 …을(를) 찾지 못했습니다' 오류
+   글 대신 목록을 다시 받습니다(규칙이 '빠짐'으로 처리). 진짜 loadResult 만 떼어 가짜 request 로 돌립니다. 흉내 resultErr 는 예전 catch
+   (not_analyzed 만 따로 봄) */
+const RESULT_VARIANTS = {
+  resultErr: [{ find: "      if (e instanceof ApiError && e.status === 404 && e.code === 'not_found_image') {\n", replace: '      if (false) {\n' }],
+};
+function resultHarness(appText) {
+  const parts = ["'use strict';", blockText(appText, '  const TEXT = {'), classText(appText, 'ApiError'), classText(appText, 'NetworkError'),
+    'const state = env.state;',
+    'function request(method, url, body, options) { return env.request(method, url, body, options); }',
+    "function dropResult() { env.calls.push('dropResult'); }",
+    "function refreshList() { env.calls.push('refreshList'); }",
+    "function reportError(source, e) { env.calls.push('reportError:' + source + ':' + (e && e.code)); }",
+    "function adoptResult() { env.calls.push('adoptResult'); }",
+    fnText(appText, 'loadResult'),
+    'return { loadResult: loadResult, ApiError: ApiError };'];
+  // eslint-disable-next-line no-new-func
+  return new Function('env', parts.join('\n'));
+}
+async function r307(mode, moved) {
+  let text = APP_TEXT;
+  for (const e of (mode ? RESULT_VARIANTS[mode] : [])) { text = replaceOnce(text, e.find, e.replace, '결과 흉내 ' + mode); }
+  const env = { calls: [], state: { currentId: 'A', seq: { result: 0 }, version: 1 } };
+  const h = resultHarness(text)(env);
+  env.request = (method, url) => {
+    if (moved) { env.state.currentId = 'B'; }                       // 답을 기다리는 동안 다른 사진으로 옮김
+    return Promise.reject(new h.ApiError(404, { error: { code: 'not_found_image', message: '사진 번호 A 을(를) 찾지 못했습니다.' } }));
+  };
+  await h.loadResult(0);
+  const errs = env.calls.filter((c) => c.indexOf('reportError') === 0);
+  const relist = env.calls.filter((c) => c === 'refreshList').length;
+  const W = { problems: [], log: env.calls.slice() };
+  let ok;
+  if (mode) { ok = errs.length > 0; } else { ok = errs.length === 0 && relist === (moved ? 0 : 1); }
+  return { W: W, name: 'R3-07 결과 물음의 404' + (moved ? '(그사이 다른 사진으로 옮김)' : '') + (mode ? '(' + mode + ')' : ''),
+    obs: { calls: env.calls }, ok: ok };
+}
+
 const CASES = [
   () => f1(''), () => f1('two-gates'), () => f1b(''), () => f1b('two-gates'),
   () => f4(''), () => f4('dedupe'), () => f4b(),
@@ -1265,6 +1371,9 @@ const CASES = [
   () => r201('edit'), () => r201('undo'), () => r202('', false), () => r202('', true), () => r202('noExported', false),
   () => r203(false), () => r203(true), () => r204(''), () => r204('noNothingCheck'), () => r205(''), () => r205('toastRunning'),
   () => r207(''), () => r207('keepSelection'),
+  // 재수정 4차(2026-12-12): R3-05·R3-07 의 화면 쪽
+  () => r305('', 'flight'), () => r305('', 'job'), () => r305('', 'after'), () => r305('removeLocked', 'flight'), () => r305('removeLocked', 'job'),
+  () => r307('', false), () => r307('', true), () => r307('resultErr', false),
 ];
 
 const UNHANDLED = [];
@@ -1302,4 +1411,4 @@ async function main() {
 
 if (require.main === module) { main(); }
 
-module.exports = { buildUi, fnText, replaceOnce, APP_VARIANTS, LOCAL_SYNC, REAL, CASES };
+module.exports = { buildUi, fnText, replaceOnce, APP_VARIANTS, LOCAL_SYNC, RESULT_VARIANTS, REAL, CASES };

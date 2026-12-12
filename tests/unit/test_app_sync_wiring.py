@@ -72,6 +72,13 @@ CASES = [
     "R2-04 다른 사진의 축척이 도는 동안 되돌릴 것 없는 사진의 Ctrl+Z(변종 noNothingCheck)",
     "R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림", "R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림(변종 toastRunning)",
     "R2-07 되돌리기로 분석이 바뀌면 고른 물체를 비움", "R2-07 되돌리기로 분석이 바뀌면 고른 물체를 비움(keepSelection)",
+    # 재수정 4차(2026-12-12): R3-05(내보내기를 누른 뒤의 목록 빼기를 세 때에, 흉내 removeLocked 는 예전 removeImage 의 잠금)와
+    # R3-07(결과 물음의 404, 흉내 resultErr 는 예전 loadResult 의 catch)
+    "R3-05 내보내기를 누른 뒤의 목록 빼기(요청이 가는 동안)", "R3-05 내보내기를 누른 뒤의 목록 빼기(요청의 답 뒤 작업 중)",
+    "R3-05 내보내기를 누른 뒤의 목록 빼기(끝난 뒤)",
+    "R3-05 내보내기를 누른 뒤의 목록 빼기(요청이 가는 동안)(removeLocked)",
+    "R3-05 내보내기를 누른 뒤의 목록 빼기(요청의 답 뒤 작업 중)(removeLocked)",
+    "R3-07 결과 물음의 404", "R3-07 결과 물음의 404(그사이 다른 사진으로 옮김)", "R3-07 결과 물음의 404(resultErr)",
 ]
 
 # 순서와 무관한 구조(PHASE4_PLAN 24장)로 없앤 판정 장치(01b85bf 의 app.js 에 있던 함수와 보기용 사본). 다시 생기면 판정이 둘이 됩니다
@@ -118,13 +125,14 @@ def test_해석기_함수가_app_js_에_있다(js_text):
     assert "PlantimgSync.create(" in js_text
 
 
-def test_배선_시험_쉰두_경우가_app_js_에서_뗀_함수로_모두_맞다():
+def test_배선_시험_예순_경우가_app_js_에서_뗀_함수로_모두_맞다():
     """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종), F9라(흐름 scale_pick_other_window 가 찾은 것: [수동 값]만 골라
     막힌 내보내기의 글이 축척 작업이 도는 동안 지워지면 안 됨. 흉내 unsentOnly 포함), F12(재수정 1차 func-8: 이어 내보내기를 그만두면
     '끝나면 이어서 내보냅니다' 알림을 거둠. 흉내 dropNoHide 포함), 재수정 2차의 R1-01·R1-06·R1-03·R1-04(각각 고친 줄을 되돌린
     흉내 goneFirstClears·editDrop·dpiSyncAny 포함), 재수정 3차의 R2-01~R2-05·R2-07(흉내 queuedScaleDrop·noExported·infoWrite·
     keepSelection, 규칙 변종 noClone·noNothingCheck·toastRunning 포함. R1-04 의 판 충돌 경우는 줄 규칙으로 생기지 않아 R2-01 의
-    '줄에 선 축척의 답'으로 바꿈)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
+    '줄에 선 축척의 답'으로 바꿈), 재수정 4차의 R3-05·R3-07(흉내 removeLocked·resultErr 포함. 경우 52 → 60)가 app.js 에서 글 그대로
+    뗀 해석기로 모두 맞고,
     흉내·변종은 같은 걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
     _need_node()
     began = time.monotonic()
@@ -138,7 +146,7 @@ def test_배선_시험_쉰두_경우가_app_js_에서_뗀_함수로_모두_맞�
     bad = [x for x in rows if not x["ok"]]
     assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)[:4000]
     assert [x["case"] for x in rows] == CASES
-    assert summary[0]["total"] == len(CASES) == 52 and summary[0]["ok"] == 52
+    assert summary[0]["total"] == len(CASES) == 60 and summary[0]["ok"] == 60
     assert done.returncode == 0, done.stderr[-2000:]
     assert took < TIME_LIMIT
 
@@ -155,6 +163,7 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
               "const out = {};\n"
               "for (const k of Object.keys(W.APP_VARIANTS)) { out['app:' + k] = W.APP_VARIANTS[k].map((e) => count(app, e.find)); }\n"
               "for (const k of Object.keys(W.LOCAL_SYNC)) { out['sync:' + k] = W.LOCAL_SYNC[k].map((e) => count(sync, e.find)); }\n"
+              "for (const k of Object.keys(W.RESULT_VARIANTS)) { out['result:' + k] = W.RESULT_VARIANTS[k].map((e) => count(app, e.find)); }\n"
               "console.log(JSON.stringify(out));\n") % (json.dumps(WIRING_JS), json.dumps(APP_JS), json.dumps(APP_JS))
     done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=TIME_LIMIT, cwd=ROOT)
     assert done.returncode == 0, done.stderr
@@ -162,7 +171,8 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
     assert got == {"app:two-gates": [1], "app:dedupe": [1], "app:unsentOnly": [1], "app:dropNoHide": [1], "sync:reloadAny": [1], "sync:exportAll": [1],
                    "sync:noRejectErr": [1], "app:goneFirstClears": [1], "app:editDrop": [1], "app:dpiSyncAny": [1],
                    "app:scaleFirstAnswer": [1], "app:queuedScaleDrop": [1], "app:noExported": [1], "app:infoWrite": [1],
-                   "app:keepSelection": [1], "sync:noClone": [1], "sync:noNothingCheck": [1], "sync:toastRunning": [1]}
+                   "app:keepSelection": [1], "sync:noClone": [1], "sync:noNothingCheck": [1], "sync:toastRunning": [1],
+                   "app:removeLocked": [1], "result:resultErr": [1]}
 
 
 def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):
@@ -269,20 +279,23 @@ def test_보이는_사진_정보의_칸을_직접_고치지_않는다(js_text):
 
 def test_빼기_되살리기_단추와_Delete_는_같은_길이고_도는_동안_잠그지_않는다(js_text):
     """재수정 3차 (ㅁ) R2-06: [빼기]·[되살리기] 단추와 Delete 는 같은 함수(excludeSelected·includeSelected)로 규칙에 넣고, 분석·편집이 도는
-    동안에도 잠그지 않습니다(규칙이 그 사진의 줄 뒤에 둠). 내보내는 동안만 잠급니다(P-03). 되돌리기·다시 하기 단추도 도는 동안 잠그지
-    않습니다(Ctrl+Z·Ctrl+Y 와 같은 길). 표가 보이는 사진 정보의 판과 맞지 않으면(새 결과를 받는 중) 빼지 않습니다(tableCurrent)."""
+    동안에도 잠그지 않습니다(규칙이 그 사진의 줄 뒤에 둠). 재수정 4차(R3-05)부터는 내보내는 동안에도 잠그지 않습니다(누른 때가 내보내기
+    요청의 답 앞이면 규칙이 그 뒤로 미루고, 뒤면 바로 보냄. 예전 P-03 잠금은 누른 때에 따라 받거나 거절했음). 되돌리기·다시 하기 단추도
+    도는 동안 잠그지 않습니다(Ctrl+Z·Ctrl+Y 와 같은 길). 표가 보이는 사진 정보의 판과 맞지 않으면(새 결과를 받는 중) 빼지 않습니다(tableCurrent)."""
     raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
     code = {n: js_tokens(t)[2] for n, t in raw.items()}
     # 글(문자열)은 js_tokens 가 비우므로 글이 든 단언은 raw 에서, 들지 않은 것은 주석을 뺀 code 에서 봅니다
-    assert "const locked = isBusy('export');" in raw["updateTableTools"]
-    assert "analysisRunning()" not in code["updateTableTools"] and code["updateTableTools"].count("isBusy(") == 1
+    assert "setDisabled($('exclude-button'), !canExclude, ['object-table']);" in raw["updateTableTools"]
+    assert "setDisabled($('include-button'), !canInclude, ['object-table']);" in raw["updateTableTools"]
+    assert "analysisRunning()" not in code["updateTableTools"] and "isBusy(" not in code["updateTableTools"]
     assert "on('exclude-button', 'click', excludeSelected);" in js_text and "on('include-button', 'click', includeSelected);" in js_text
     assert re.search(r"e\.key === 'Delete'[^}]*excludeSelected\(\)", raw["onGlobalKey"], re.S)
     for name in ("excludeSelected", "includeSelected"):
         assert "if (!tableCurrent())" in code[name] and "analysisRunning()" not in code[name] and "isBusy(" not in code[name], name
         assert "editRequest('/edit'" in raw[name], name
     actions = code["updateActions"]
-    assert "const locked = !loaded || exporting;" in actions
+    assert "const locked = !loaded;" in actions          # 되돌리기·다시 하기 단추: 읽는 동안만(내보내는 동안도 잠그지 않음, 재수정 4차)
+    assert "setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request'), ['object-table']);" in raw["updateActions"]
 
 
 def test_분석이_바뀐_장을_보이면_고른_물체를_비운다(js_text):

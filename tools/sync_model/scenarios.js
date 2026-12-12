@@ -212,6 +212,32 @@ const d4other = [
 // SUITE-01(편집·되돌리기의 409 갈래도 settle): 편집이 409(busy)를 받는 것도 이 화면이 모르는 다른 창의 작업이 기다릴 때뿐입니다
 d4other.push({ name: 'r1x-edit-export-other', maxActs: 2, per: { edit: 1, export: 1 }, order: ['edit', 'export'], other: 1, tick: true });
 for (const sc of d4other) { out.push(Object.assign({ group: 'refix3-new', client: 'new' }, sc)); }
+// [재수정 4차] 재확인 3차가 브라우저에서 찾은 꼴(R3-01~R3-06)을 이름 붙은 차례로 둡니다. 탐색기는 내보내기를 POST·서버 도착·답으로
+// 나누고, 요청이 서버에 닿는 차례를 누른 차례와 견줍니다(I9e·I9s·I3f·I4r)
+const refix4 = [
+  { name: 'u1-edit-export-edit', maxActs: 3, per: { edit: 2, export: 1 }, order: ['edit', 'export', 'edit'] },                  // R3-01(X1)
+  { name: 'u2-toggle-export-toggle', maxActs: 3, per: { toggle: 2, export: 1 }, order: ['toggle', 'export', 'toggle'] },        // R3-02(X2, Enter)
+  { name: 'u2b-toggle-export-number', maxActs: 3, per: { toggle: 1, number: 1, export: 1 }, order: ['toggle', 'export', 'number'] }, // R3-02(0.5초)
+  { name: 'u3-toggle-number-remove', maxActs: 3, per: { toggle: 1, number: 1, remove: 1 }, order: ['toggle', 'number', 'remove'] }, // R3-04(X3)
+  { name: 'u4-edit-number-undo', maxActs: 3, per: { edit: 1, number: 1, undo: 1 }, order: ['edit', 'number', 'undo'] },         // R3-03(X15)
+  { name: 'u5-edit-undo-toggle', maxActs: 3, per: { edit: 1, undo: 1, toggle: 1 }, order: ['edit', 'undo', 'toggle'] },         // R3-03(X16)
+  { name: 'u6-edit-undo-other', maxActs: 2, per: { edit: 1, undo: 1 }, order: ['edit', 'undo'], other: 1, tick: true },                    // R3-06(X9b)
+  { name: 'u7-toggle-export-remove-b', maxActs: 4, per: { toggle: 1, export: 1, switch: 1, remove: 1 },
+    order: ['toggle', 'export', 'switch', 'remove'], removeAny: true },                                                           // R3-05·R2-02
+  { name: 'u8-edit-export-undo', maxActs: 3, per: { edit: 1, export: 1, undo: 1 }, order: ['edit', 'export', 'undo'] },         // R3-01(되돌리기)
+  // 넓힌 짝 시험이 고친 규칙에서 찾은 꼴. u9: A 에 축척(내가 건 분석이 돎) → B 로 옮김 → Ctrl+S. 내보내기가 나가는 걸음에 서버에 닿아야
+  // 합류(CF)가 '기다려 새 결과를 냄'과 '바로 냄' 길을 견줌(exportFlight 아님). u10: 물체 빼기의 답을 기다리는 동안 [분석](줄에 섬)과 숫자 칸
+  // (0.5초): 줄에 선 분석은 누를 때의 칸만 실음(ACC 는 줄에 설 때의 화면과 견줌)
+  { name: 'u9-scale-switch-export', maxActs: 3, per: { scale: 1, switch: 1, export: 1 }, order: ['scale', 'switch', 'export'], exportFlight: false },
+  { name: 'u10-edit-analyze-number', maxActs: 3, per: { edit: 1, analyze: 1, number: 1 }, order: ['edit', 'analyze', 'number'] },
+  // [재수정 4차] 다른 창이 건 분석이 도는 사진에서 [수동 값]만 고르고 다른 사진으로 가 Ctrl+S: 내 분석이 아니라 기다리지 않으므로
+  // 보내지 않은 칸(R3-02 의 fresh)을 세어 막아야 다른 창 작업 끝이 닿은 차례와 상관없이 같음(t7 은 이제 내 분석을 기다려 이 갈래를 못 봄)
+  { name: 'u11-other-pick-switch-export', maxActs: 3, per: { pick: 1, switch: 1, export: 1 }, order: ['pick', 'switch', 'export'],
+    other: 1, tick: true, exportFlight: false },
+];
+// exportFlight: 내보내기 요청이 가는 동안(서버에 닿기 전·답을 받기 전)의 차례도 봄(explore.js FLIGHT). 다른 시나리오는 예전처럼 내보내기가
+// 나가는 걸음에 서버에 닿고 답합니다(합류 CF 가 내보내기가 나간 길과 그만둔 길을 견줌)
+for (const sc of refix4) { out.push(Object.assign({ group: 'refix4-new', client: 'new', exportFlight: true }, sc)); }
 
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
 const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-error', 'k5-toggle-toggle', 'k6-number-scale', 'k7-pick-scale',
@@ -223,7 +249,10 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   'q4c-toggle-undo-switch-export', 'q4d-toggle-undo-switch-export-error',
   't1-edit-scale', 't1b-toggle-undo-scale', 't2-toggle-export-remove', 't2b-toggle-export-switch-remove', 't2c-toggle-remove-export',
   't2d-switch-analyze-export-remove', 't3-edit-undo', 't4-scale-switch-undo', 't4b-undo-alone', 't5-scale-export', 't6-toggle-edit', 't7-toggle-pick-switch-export',
-  't8-toggle-export-switch-export'];
+  't8-toggle-export-switch-export',
+  'u1-edit-export-edit', 'u2-toggle-export-toggle', 'u2b-toggle-export-number', 'u3-toggle-number-remove', 'u4-edit-number-undo',
+  'u5-edit-undo-toggle', 'u6-edit-undo-other', 'u7-toggle-export-remove-b', 'u8-edit-export-undo', 'u9-scale-switch-export',
+  'u10-edit-analyze-number', 'u11-other-pick-switch-export'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };

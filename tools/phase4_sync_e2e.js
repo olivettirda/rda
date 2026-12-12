@@ -18,7 +18,7 @@
 
    쓰는 법
      NODE_PATH=$(npm root -g) node tools/phase4_sync_e2e.js --config <설정.json> --report <보고.json>
-       [--group plan|orders|refix|refix2|refix3|refix4] [--only 이름,이름] [--deadline 초]
+       [--group plan|orders|refix|refix2|refix3|refix4|refix5] [--only 이름,이름] [--deadline 초]
      --group plan 은 계획 10장 ㄴ 의 아홉 걸음(test_app_sync_e2e.py), orders 는 그 밖의 순서(test_app_sync_e2e_orders.py)입니다.
      refix·refix2 는 재수정 1차, refix3 은 재수정 2차에서 찾은 순서입니다(test_app_sync_e2e_refix*.py).
    설정(JSON)
@@ -3031,6 +3031,181 @@ async function selectUndoDelete(ctx, order) {
 
 for (const order of ['held', 'normal']) {
   STEPS.push({ name: 'select_undo_delete_' + order, group: 'refix4', fn: (ctx) => selectUndoDelete(ctx, order) });
+}
+
+// ---------------------------------------------------------------------------
+// 재수정 4차(2026-12-12): R3-01·R3-05·R3-06 의 걸음(group 'refix5', tests/integration/test_app_sync_e2e_refix5.py).
+// 걸음마다 고치기 전 판(dfa2867 의 sync.js·app.js)에서 실패하는 것을 먼저 보았습니다(docs/PHASE4_PLAN.md 24.15).
+// ---------------------------------------------------------------------------
+
+/** 마지막 내보내기 작업이 낸 그 사진의 개체별 값 행 수(내가 뺀 물체는 들지 않음). 내보내기가 없으면 null */
+async function exportedRowsOf(w, name) {
+  await w.rec.flush();
+  const exp = w.rec.answers.filter((r) => r.kind === 'export').pop();
+  if (!exp || !exp.job) {
+    return null;
+  }
+  await serverJobEnd(w, exp.job, 20000);
+  const res = await w.page.request.get(new URL('/api/jobs/' + encodeURIComponent(exp.job), w.url).toString());
+  const job = await res.json();
+  const im = ((job.result || {}).images || []).find((x) => x.name === name);
+  return { status: job.status, rows: im ? im.n_rows : null };
+}
+
+/** 서버가 아는 그 사진의 내가 뺀 물체 번호(결과의 user_excluded) */
+async function serverExcluded(w, id) {
+  const res = await w.page.request.get(new URL(infoPath(id) + '/result', w.url).toString());
+  if (res.status() !== 200) {
+    return null;
+  }
+  const j = await res.json();
+  return (j.rows || []).filter((r) => r.user_excluded).map((r) => Number(r.label)).sort((x, y) => x - y);
+}
+
+/** 표의 물체 행 수(뺀 행 포함) */
+async function tableRows(w) {
+  return w.page.evaluate(() => document.querySelectorAll('[id="object-table-body"] tr[data-label]').length);
+}
+
+/* X1. ctrl_s_then_delete_*(R3-01·R3-05): 사진 A(분석함). 물체 2 를 누르고 Delete → Ctrl+S → 물체 4 를 누르고 Delete.
+       'held': 첫 빼기의 답을 화면 앞에서 붙잡아 Ctrl+S 가 '앞서 누른 작업이 끝나면…' 으로 기다리는 동안 둘째 Delete 를 누름 → 답을 줌 /
+       'normal': 첫 빼기의 답을 받고 조용해진 뒤 Ctrl+S(내보내기 요청은 서버 앞에서 붙잡음) → 둘째 Delete → 요청을 서버에 보냄.
+       서버 쪽 차례(빼기 2 → 내보내기 → 빼기 4)는 두 갈래가 같습니다. 단언(파이썬): 두 갈래 모두 내보낸 행 수가 물체 수 - 1(2번만 빠짐),
+       둘째 빼기는 내보내기 요청의 답 뒤에 한 번 나가 200, 끝에 2·4 가 빠지고, 둘째 Delete 를 누른 때 '내보내기 요청을 보낸 뒤에 적용합니다…'.
+       고치기 전(dfa2867)에는 'held' 의 둘째 빼기가 이어 내보내기보다 먼저 나가 내보낸 파일에서 4 도 빠졌고(R3-01), 'normal' 은
+       '내보내는 중에는 바꿀 수 없습니다' 로 거절되어 끝에 4 가 빠지지 않았습니다(R3-05 와 같은 잠금). */
+async function ctrlSThenDelete(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  out.name = path.basename(a.file);
+  await installToastLog(w.page);
+  const editPath = infoPath(a.id) + '/edit';
+  out.rowsAll = await tableRows(w);
+  const held = order === 'held';
+  const e1 = w.rig.plan('edit', { holdScreen: held });
+  await w.page.click(rowSel(2));
+  await w.page.keyboard.press('Delete');
+  const r1 = await within(e1.answered.p, WAIT_MS, '첫 빼기 요청의 답');
+  out.firstStatus = r1.status;
+  let ex = null;
+  if (!held) {
+    await within(e1.delivered.p, WAIT_MS, '첫 빼기 답을 화면에 줌');
+    await calm(w);
+    ex = w.rig.plan('export', { holdServer: true });
+  }
+  await w.page.focus(sel('object-table'));
+  await w.page.keyboard.press('Control+s');
+  if (ex) {
+    await within(ex.arrived.p, WAIT_MS, '내보내기 요청이 나감');
+  } else {
+    await sleep(200);
+    if (w.rec.requests.some((q) => q.kind === 'export')) {
+      throw new NotMade('첫 빼기 답을 붙잡았는데 내보내기가 바로 나갔습니다');
+    }
+  }
+  await w.page.click(rowSel(4));
+  await w.page.keyboard.press('Delete');
+  await sleep(300);
+  out.editsAtPress = await sentTo(w, editPath);
+  out.toastsAtPress = await toastsOf(w.page).catch(() => null);
+  if (held) {
+    e1.toScreen.open();
+    await within(e1.delivered.p, WAIT_MS, '첫 빼기 답을 화면에 줌');
+  } else {
+    ex.toServer.open();
+  }
+  out.exported = await exportAnswered(w, 15000);
+  await quiet(w);
+  await serverIdle(w, a.id);
+  await calm(w);
+  await w.rec.flush();
+  out.exports = w.rec.requests.filter((q) => q.kind === 'export').length;
+  out.editSent = await sentTo(w, editPath);
+  out.editStatuses = w.rec.answers.filter((x) => x.path === editPath).map((x) => x.status);
+  out.export = await exportedRowsOf(w, out.name);
+  out.excluded = await excludedLabels(w);
+  out.serverExcluded = await serverExcluded(w, a.id);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'ctrl_s_then_delete_' + order, group: 'refix5', fn: (ctx) => ctrlSThenDelete(ctx, order) });
+}
+
+/* X9b. undo_queued_other_*(R3-06): 사진 A(분석함). 물체 2 를 누르고 Delete(서버에 닿음) → 다른 창이 물체 5 를 뺌(이 창은 5초 물음을
+       붙잡아 모름) → 이 창에서 Ctrl+Z. 'held': 빼기의 답을 화면 앞에서 붙잡은 채 Ctrl+Z 를 누름(되돌리기는 그 사진의 줄에 섬) → 다른 창의
+       빼기 → 답을 줌 / 'normal': 빼기의 답을 받고 조용해진 뒤 다른 창의 빼기 → Ctrl+Z. 서버 쪽 차례(빼기 2 → 다른 창 빼기 5 → 되돌리기)는
+       두 갈래가 같습니다. 단언(파이썬): 두 갈래 모두 되돌리기가 한 번 나가 409(누를 때 보지 못한 다른 창의 변경을 되돌리지 않음),
+       서버와 화면 모두 2·5 가 빠져 있고 같은 오류 글. 고치기 전(dfa2867)에는 'held' 의 되돌리기가 빼기 답 뒤의 사진 정보 판(다른 창
+       변경 포함)으로 나가 200 이 되어 다른 창이 뺀 5 를 되살렸습니다. */
+async function undoQueuedOther(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  w.watch.allow(409, 'POST', /\/undo$/);
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const undoPath = infoPath(a.id) + '/undo';
+  const held = order === 'held';
+  const v0 = (await serverInfo(w, a.id)).version;
+  const list = w.rig.plan('list', { holdServer: true });      // 다른 창의 변경을 5초 물음으로 알지 못하게(두 갈래 같음)
+  const e1 = w.rig.plan('edit', { holdScreen: held });
+  await w.page.click(rowSel(2));
+  await w.page.keyboard.press('Delete');
+  const r1 = await within(e1.answered.p, WAIT_MS, '빼기 요청의 답');
+  out.editStatus = r1.status;
+  if (held) {
+    await w.page.focus(sel('object-table'));
+    await w.page.keyboard.press('Control+z');
+    await sleep(300);
+    out.undoAtPress = await sentTo(w, undoPath);
+  } else {
+    await within(e1.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+    await calm(w);
+  }
+  const other = await outside(w, 'POST', '/edit', { action: 'exclude', labels: [5] }, a.id);
+  out.otherStatus = other.status;
+  if (other.status !== 200) {
+    throw new NotMade('다른 창의 빼기가 200 이 아닙니다: ' + other.status);
+  }
+  if (held) {
+    e1.toScreen.open();
+    await within(e1.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+  } else {
+    await w.page.focus(sel('object-table'));
+    await w.page.keyboard.press('Control+z');
+    await sleep(300);
+  }
+  await within((async () => {
+    while ((await sentTo(w, undoPath)) < 1) {
+      await sleep(50);
+    }
+  })(), WAIT_MS, '되돌리기 요청이 나가지 않았습니다');
+  await within((async () => {
+    while (!w.rec.answers.some((x) => x.path === undoPath)) {
+      await w.rec.flush();
+      await sleep(50);
+    }
+  })(), WAIT_MS, '되돌리기 요청의 답');
+  list.toServer.open();
+  await quiet(w);
+  await serverIdle(w, a.id);
+  await calm(w);
+  await w.rec.flush();
+  out.undoSent = await sentTo(w, undoPath);
+  out.undoStatuses = w.rec.answers.filter((x) => x.path === undoPath).map((x) => x.status);
+  out.v0 = v0;
+  out.server = await serverInfo(w, a.id);
+  out.serverExcluded = await serverExcluded(w, a.id);
+  out.excluded = await excludedLabels(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'undo_queued_other_' + order, group: 'refix5', fn: (ctx) => undoQueuedOther(ctx, order) });
 }
 
 module.exports = { STEPS: STEPS };

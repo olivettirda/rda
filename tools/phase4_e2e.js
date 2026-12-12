@@ -737,7 +737,8 @@ async function detailFlow(flow, config) {
   await flow.waitNewVersion(version);
   await lib.waitStatus(page, 'analyzed');
 
-  // 내보내는 동안에는 편집을 받지 않습니다(P-03). Ctrl+S 로 내보냅니다(U-12).
+  // 내보내는 동안 누른 Delete(재수정 4차 R3-05: P-03 의 거절을 없앰). Ctrl+S 로 내보냅니다(U-12). 내보내기 요청의 답 앞에 누르면 규칙이
+  // 내보낸 뒤로 미루고, 답 뒤에 누르면 바로 보냅니다. 어느 쪽이든 내보낸 표에는 5번이 있고 끝에는 5번이 빠집니다.
   // 내보내기가 너무 빨리 끝나 그 사이를 놓치지 않게, 작업 상태를 묻는 요청의 답만 0.8초 늦춥니다.
   const slow = async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 800));
@@ -754,10 +755,21 @@ async function detailFlow(flow, config) {
   const during = await lib.snapshot(page);
   await page.keyboard.press('Delete');
   await flow.waitToastWith('내보냈습니다.');
+  // 미뤄 둔(또는 바로 보낸) 빼기가 받아들여져 표에 5번이 빠진 것으로 보일 때까지
+  await page.waitForFunction(() => {
+    const row = document.querySelector('[id="object-table-body"] tr[data-label="5"]');
+    return Boolean(row) && row.classList.contains('is-excluded');
+  }, null, { timeout: lib.WAIT_MS });
   const lockTexts = await takeLockTexts();
   await page.unroute(/\/api\/jobs\//, slow);
   await flow.record('export_lock', { during: { disabled: during.disabled, busy: during.app.busy },
                                      texts: lockTexts });
+  // 뒤 단계가 보는 상태를 예전과 같게 5번 빼기를 되돌립니다
+  version = await flow.version();
+  await page.keyboard.press('Control+z');
+  await flow.waitNewVersion(version);
+  await page.waitForFunction(() => document.querySelectorAll('[id="object-table-body"] tr.is-excluded').length === 0, null,
+    { timeout: lib.WAIT_MS });
 
   // 좁고 낮은 창(D-08·U-13): 표가 사진을 밀어내지 않고, 도구 막대가 창 밖으로 넘치지 않습니다
   const size = page.viewportSize();

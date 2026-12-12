@@ -725,8 +725,10 @@ def test_R2_01_분석이_도는_동안의_내보내기는_버리지_않고_이�
     running = note.split("if (cmd.source === 'export-after-running') {")[1].split("} else {")[0]
     assert "toast(TEXT.exportAfterRunning)" in running and "announce(TEXT.exportAfterRunning)" in running
     key = function_body(js, "onGlobalKey")
-    assert re.search(r"!\$\('export-button'\)\.disabled\s*\|\|\s*\(!isBusy\('export'\)\s*&&\s*\(analysisRunning\(\)", key), \
-        "Ctrl+S 는 [내보내기]가 잠겨 있어도 분석이 도는 중이면 받습니다"
+    # [재수정 4차] 내보내는 중(isBusy('export'))에 누른 Ctrl+S 도 startExport 에 넣어 '받지 않았습니다' 글을 띄웁니다(예전에는 말없이 버림)
+    assert re.search(r"!\$\('export-button'\)\.disabled\s*\|\|\s*isBusy\('export'\)\s*\|\|\s*analysisRunning\(\)", key), \
+        "Ctrl+S 는 [내보내기]가 잠겨 있어도 분석이 도는 중이면 받고, 내보내는 중이면 받지 않는다는 글을 띄웁니다"
+    assert "toast(TEXT.exportAgain)" in body, "내보내는 중에 다시 누른 것은 받지 않았다고 알립니다"
 
 
 def test_R2_03_이어_내보내기를_그만둘_때_그_잠깐_알림만_거둔다(js):
@@ -808,7 +810,9 @@ def test_U09_목록에서_빼기_버튼은_올리거나_초점이_갈_때만_보
     assert "runSync({t: 'remove', id: id});" in remove
     assert "'/api/images/' + encodeURIComponent(id) + '/remove'" in function_body(js, "sendRemove")
     assert "confirm(" not in js, "확인 창을 띄우지 않습니다(다시 열면 돌아옵니다)"
-    assert "exportLocked()" in remove, "내보내는 동안에는 받지 않습니다"
+    # [재수정 4차 R3-05] 내보내는 동안에도 거절하지 않고 규칙에 넣습니다. [내보내기]를 누른 뒤 그 요청의 답 전이면 규칙이 그 답 뒤로 미룹니다
+    # (예전에는 POST 가 가는 동안만 거절되어 누른 때에 따라 목록이 달랐음. 배선 시험 R3-05 가 세 때를 돌림)
+    assert "exportLocked()" not in remove, "내보내는 동안에도 빼기를 받아 규칙에 넣습니다"
     assert os.path.isfile(os.path.join(STATIC, "icons", "close.svg"))
 
 
