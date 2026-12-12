@@ -266,6 +266,12 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
     ('done', 참)입니다.
   - 이 파일만 Python 3.13 으로 세 번 잇달아 돌린 결과: 49 passed, 38.68~39.54초. 흐름 자체(보고 `seconds`) 35.02~35.85초.
     같은 때 같은 PC 에서 고치기 전 판(01b85bf)의 도구는 49 passed, 39.15~39.35초(흐름 35.22~35.42초)라 늘지 않았습니다.
+- 재수정 3차(2026-12-12, 사진마다 한 줄)에 맞춘 것: 축척이 그 사진의 분석 요청의 답과 그 작업의 끝을 기다리게 되어
+  '화면이 축척 답을 먼저 받는' 차례가 생기지 않습니다. 옛 걸음은 분석 답을 붙잡은 채 축척 요청이 서버에 닿기를 기다려 멈췄습니다
+  (전체 시험에서 이 파일의 모듈 준비가 300초 시간 초과, 49 errors). `scale_answer_first` 는 이제 분석 답을 붙잡은 동안 축척 요청이
+  서버에 가지 않고(`scaleSentWhileHeld` 0), 분석 답을 준 뒤에 닿으며(`scaleArrivedAt` > `postDeliveredAt`), 분석 작업이 밀리지 않고
+  끝나 축척 요청이 409 없이 받아들여지는지(`(sentEnd, rebased)` = ('done', 거짓))를 봅니다. 끝 상태(모양·축척·보내지 않은 설정
+  없음)와 본문, `heldAsks` 1 의 단언은 그대로입니다. 이 파일만 Python 3.13: 49 passed, 42.13초.
 - 같은 화면을 브라우저 없이(또는 node 함수 하나씩) 보는 단위 시험은 `tests/unit/test_app_sg_api.py`(43개),
   `tests/unit/test_app_sg_ui.py`(20개. 마지막 검증 재수정에서 3개, 재확인 RCK-01 에서 2개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
