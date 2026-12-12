@@ -270,15 +270,16 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
   `tests/unit/test_app_sg_ui.py`(20개. 마지막 검증 재수정에서 3개, 재확인 RCK-01 에서 2개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
 
-## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`)
+## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`, 재수정 2차의 `_refix3.py`)
 
 ```
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.py tests/integration/test_app_sync_e2e_orders.py -q
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix.py tests/integration/test_app_sync_e2e_refix2.py -q
+PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix3.py -q
 ```
 
 - 화면이 요청을 보낸 차례·서버가 받은 차례·답이 화면에 닿는 차례가 어떻게 섞여도 끝에 보이는 것이 같은지를 실제 서버와 실제
-  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2)으로 네 파일이 나눠 씁니다(걸음이 많아
+  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2·refix3)으로 다섯 파일이 나눠 씁니다(걸음이 많아
   한 파일의 180초 한도에 들지 않음). SG 흐름 시험과 따로 둡니다(그 흐름의 90초 상한에 걸음을 보태지 않게).
 - 원칙: 답을 지어내지 않습니다. Playwright 의 `page.route` 로 요청이 서버에 닿는 때(`route.fetch` 를 늦춤)와 진짜 답이 화면에
   닿는 때(`route.fulfill` 을 늦춤)만 바꿉니다. 답을 잃게 할 때는 서버에 닿게 한 뒤 끊습니다(`route.abort`). 다른 창이 하는 일은
@@ -289,7 +290,7 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_
   (5400 × 3600, 600 dpi, 분석 1초 넘음. 서버 작업이 기다리는 중이어야 하는 걸음이 씀). 실제 사진이 아닙니다.
 - 한도: 걸음 하나 30초(도구 안), 파일 하나 180초(도구 `--deadline 170` + subprocess timeout 180초). 넘으면 보고의 `stopped` 에
   멈춘 걸음이 적힙니다. `PLANTIMG_SYNC_E2E_ONLY=이름,이름` 이면 그 걸음만 돌고 나머지 걸음의 시험은 건너뜁니다.
-  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2)에 설정과 보고 JSON 을 남깁니다.
+  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2·refix3)에 설정과 보고 JSON 을 남깁니다.
 - 판단은 화면에 보이는 것(DOM: 흐림, 주 버튼, 목록 ↻, 설정 칸, 축척 칸과 '다시 분석이 끝나면 쓰입니다' 글, 오류·알림 글이 나타난
   차례)과 서버의 사진 상태로 합니다. 작업마다 화면이 동시에 묻는 것은 하나여야 합니다(`asks[작업].most` ≤ 1).
   `getState().sync`(규칙의 상태)는 따로 `test_규칙_상태가_끝에_조용하다` 하나에서만 봅니다(같은 도구를 고치기 전 판에서도 돌리게).
@@ -382,6 +383,28 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_
 만듦), `test_app_sync_e2e_refix2.py` 16 passed 73.80초. 고치기 전 → 뒤(그 지적의 걸음만): SUITE-01 3 failed → 통과, func-1 2 failed → 통과,
 func-2 2 failed → 통과, func-4 2~3 failed → 통과, func-5 2 failed → 통과, func-6 3 failed → 통과, func-7 3 failed → 통과, func-3 2 failed →
 통과, func-3 뒤따름 1 failed → 통과(PHASE4_PLAN 24.12).
+
+## 재수정 2차의 흐름 시험(`test_app_sync_e2e_refix3.py`, 2026-12-12)
+
+같은 도구의 `--group refix3`(걸음 10, 시험 15)입니다. 재수정 1차의 독립 재검증이 찾은 순서마다 두 갈래(답을 화면 앞에서 붙잡은 차례 /
+보통 차례)를 돌립니다. 서버 쪽 차례(요청이 서버에 닿는 차례와 작업이 끝나는 때)는 두 갈래가 같고 답이 화면에 닿는 때만 다르므로,
+두 갈래의 끝이 같고 기대한 값인지 봅니다. 지적 번호와 고친 것은 `docs/PHASE4_PLAN.md` 24.13 에 있습니다. 서버는 파일 하나에 하나라
+앞 걸음의 사진도 목록·내보내기에 남으므로, 단언은 그 걸음의 사진(A·B)만 봅니다. 잠깐 알림은 `#toast-box` 를 지켜보아 차례대로 적습니다.
+
+- `remove_current_404_first`·`_normal`(R1-01): 사진 B·A(A 를 봄). [정사각형](202) 뒤의 A 사진 정보 물음을 서버 앞에서 붙잡고, 작업이 끝난
+  뒤 A 를 뺌. 'first' 는 빼기의 답을 붙잡고 404 를 먼저 줌. 두 갈래 모두 B 를 보고 '뺐습니다' 알림만 있고 '빠졌습니다' 알림이 없음.
+- `undo_queued_export_held`·`_normal`(R1-02): A 에서 [정사각형] → Ctrl+Z(줄에 둠) → B 로 옮겨 Ctrl+S. 'held' 는 분석 답을 붙잡은 채 누름.
+  누를 때 내보내기가 나가지 않고 '분석이 끝나면 이어서 내보냅니다.' 알림, 내보내기 한 번, 내보낸 `분석조건.json` 의 A 모양 단추가 처음 값.
+- `scale_twice_late_result_held`·`_normal`(R1-03, 큰 사진): dpi 칸에 초점을 둔 채 300 Enter(답을 붙잡음) → 450 Enter(줄에 둠). 'held' 는
+  300 끝 뒤의 결과 받기와 450 뒤의 사진 정보 물음을 붙잡아 300 을 늦게 그림. 초점을 둔 채 읽은 칸이 두 갈래 모두 '450', 서버 450 dpi.
+- `scale_twice_info_held_held`·`_normal`(R1-04): dpi 300(200) → 서버에서 작업이 끝남 → 450. 'held' 는 300 뒤의 사진 정보와 작업 묻기를
+  붙잡아 450 이 옛 판 번호로 가 409, 규칙이 한 번 다시 보냄. 두 갈래 모두 서버 450 dpi, 축척 오류 글 없음, 칸 450.
+- `delete_twice_held`·`_normal`(R1-06): 물체 2 를 누르고 Delete → 물체 4 를 누르고 Delete. 'held' 는 첫 빼기의 답을 붙잡은 채 둘째를 누름.
+  두 갈래 모두 빼기 요청 둘, 표에 빠진 물체 [2, 4], 오류 글 없음.
+
+잰 값(Python 3.13, 이 PC, 2026-12-12): 15 passed 61.08초(도구 56.9초, 다시 만든 걸음 0). 고치기 전 판(c0c98e1)에 같은 도구·시험을 넣으면
+9 failed, 6 passed(R1-01 '빠졌습니다' 알림과 빈 화면, R1-02 누르자마자 내보내 A 가 [정사각형], R1-03 두 갈래 모두 칸 '300'(큰 사진이라 보통
+차례에서도 늦은 그리기가 남), R1-04 409 축척 오류 글과 서버 300 dpi, R1-06 빠진 물체 [2]).
 
 ## 레시피 설정 흐름 시험(`test_app_recipe_reset_e2e.py`, 합치기 검증 재수정 SEAM-U1)
 
