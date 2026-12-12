@@ -270,14 +270,15 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
   `tests/unit/test_app_sg_ui.py`(20개. 마지막 검증 재수정에서 3개, 재확인 RCK-01 에서 2개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
 
-## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6)
+## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`)
 
 ```
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.py tests/integration/test_app_sync_e2e_orders.py -q
+PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix.py tests/integration/test_app_sync_e2e_refix2.py -q
 ```
 
 - 화면이 요청을 보낸 차례·서버가 받은 차례·답이 화면에 닿는 차례가 어떻게 섞여도 끝에 보이는 것이 같은지를 실제 서버와 실제
-  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group`)으로 두 파일이 나눠 씁니다(걸음이 많아
+  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2)으로 네 파일이 나눠 씁니다(걸음이 많아
   한 파일의 180초 한도에 들지 않음). SG 흐름 시험과 따로 둡니다(그 흐름의 90초 상한에 걸음을 보태지 않게).
 - 원칙: 답을 지어내지 않습니다. Playwright 의 `page.route` 로 요청이 서버에 닿는 때(`route.fetch` 를 늦춤)와 진짜 답이 화면에
   닿는 때(`route.fulfill` 을 늦춤)만 바꿉니다. 답을 잃게 할 때는 서버에 닿게 한 뒤 끊습니다(`route.abort`). 다른 창이 하는 일은
@@ -288,7 +289,7 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.
   (5400 × 3600, 600 dpi, 분석 1초 넘음. 서버 작업이 기다리는 중이어야 하는 걸음이 씀). 실제 사진이 아닙니다.
 - 한도: 걸음 하나 30초(도구 안), 파일 하나 180초(도구 `--deadline 170` + subprocess timeout 180초). 넘으면 보고의 `stopped` 에
   멈춘 걸음이 적힙니다. `PLANTIMG_SYNC_E2E_ONLY=이름,이름` 이면 그 걸음만 돌고 나머지 걸음의 시험은 건너뜁니다.
-  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/plan`·`<폴더>/orders` 에 설정과 보고 JSON 을 남깁니다.
+  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2)에 설정과 보고 JSON 을 남깁니다.
 - 판단은 화면에 보이는 것(DOM: 흐림, 주 버튼, 목록 ↻, 설정 칸, 축척 칸과 '다시 분석이 끝나면 쓰입니다' 글, 오류·알림 글이 나타난
   차례)과 서버의 사진 상태로 합니다. 작업마다 화면이 동시에 묻는 것은 하나여야 합니다(`asks[작업].most` ≤ 1).
   `getState().sync`(규칙의 상태)는 따로 `test_규칙_상태가_끝에_조용하다` 하나에서만 봅니다(같은 도구를 고치기 전 판에서도 돌리게).
@@ -339,10 +340,48 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.
   `number_then_remove_busy` 8.8초. 나머지는 3~8초입니다(걸음 한도 30초).
 - 고치기 전 판(01b85bf)에 같은 도구·시험을 넣어 돌린 결과: orders 묶음은 나쁜 순서 다섯 가운데 넷(`error_tracked_then_scale` 오류 글이
   한 번도 뜨지 않음, `error_then_scale_answer_first` 오류 글이 끝에 없음, `two_answers_while_away_*` 떠나 있는 동안 ↻)이 두 번 모두
-  실패하고 `two_followers_finish_while_away` 는 다섯 번 가운데 세 번 실패(같은 작업을 둘이 동시에 물음)했습니다. 코드로만 읽은 순서
+  실패하고 `two_followers_finish_while_away` 는 다섯 번 가운데 세 번 실패(같은 작업을 둘이 동시에 물음)했습니다(이 걸음은 재수정 1차
+  review-01 에서 보려는 끼어듦을 만들었는지 보게 고쳤고, 그 뒤 01b85bf 에 새 도구·시험을 넣은 판은 다섯 번 모두 실패, 지금 판은 다섯
+  번 모두 통과입니다. 아래 '재수정 1차의 흐름 시험'). 코드로만 읽은 순서
   둘과 D3·D4·D5 도 실패하고 D1 은 통과했습니다. plan 묶음은 1·2·6 이 통과하고(01b85bf 에서 이미 고친 순서), 3(요청 1 이 서버에
   받아들여짐)·5·7·8(5초 목록 물음이 없음)·9(작업이 끝나기 전에 내보냄)가 실패, 4 는 옛 화면이 202 뒤 작업을 바로 물어 오류를 먼저
   알아 '보려는 순서가 만들어지지 않음'이었습니다.
+
+## 재수정 1차의 흐름 시험(`test_app_sync_e2e_refix.py`·`test_app_sync_e2e_refix2.py`, 2026-12-12)
+
+같은 도구(`tools/phase4_sync_e2e.js`)의 `--group refix`(걸음 11, 시험 17)와 `--group refix2`(걸음 15, 시험 16)입니다. 독립 검증이 찾은
+'서버 쪽 차례와 사용자 동작은 같고 답이 화면에 닿는 차례만 다른데 끝이 다른' 순서를 두 차례(또는 넷)로 만들어 끝이 같은지 봅니다.
+한 파일에 두면 180초 한도에 걸려 둘로 나눴습니다(걸음·단언은 그대로). 지적 번호와 고친 것은 `docs/PHASE4_PLAN.md` 24.12 에 있습니다.
+걸음마다 '고치기 전' 판(그 지적을 고치기 바로 앞 커밋)에 같은 도구·시험을 넣으면 실패하는 것을 확인했습니다.
+
+`test_app_sync_e2e_refix.py`(`--group refix`)
+- `edit_409_before_job_end`·`edit_409_after_job_end`·`undo_409_before_job_end`(SUITE-01, 큰 사진): 물체 [빼기] 또는 Ctrl+Z 의 요청을
+  붙잡은 채 [정사각형] → Ctrl+S(걸어 둠) → 작업 끝 → 붙잡은 편집 요청이 옛 판이라 409. 409 가 작업 끝보다 먼저 닿든 나중에 닿든
+  내보내기 한 번, 걸어 둔 것이 남지 않음.
+- `number_remove_back_loading`(func-1, D4 셋째): 세기 3 을 친 뒤 0.5초 안에 A 를 뺌(409 busy, 답을 붙잡음) → B → A(읽는 중) → 409 를 줌.
+  세기 3 을 실은 분석 요청이 나가고 끝에 서버·화면 [정사각형]·세기 3. 작업 K 가 그 요청보다 먼저 서버에서 끝나 409
+  `version_conflict` 가 나면 서버 쪽 차례가 다른 것이라 '만들어지지 않음'으로 다시 만듭니다.
+- `scale_lost_after_ctrl_s`·`analyze_lost_after_ctrl_s`(func-2, 큰 사진): 축척·분석 요청을 서버에 닿게 한 뒤 Ctrl+S → 그 답을 끊김으로 줌.
+  서버에서 작업이 끝난 뒤 내보내기 한 번.
+- `scale_held_ctrl_s_conflict`(func-10): 축척 요청을 붙잡은 채 Ctrl+S → 다른 창 분석 → 축척 409. 내보내기 0, '내보내지 않았습니다' 글.
+- `other_window_removes_answer_first`·`other_window_removes_remove_first`(func-4): 다른 창이 보던 사진을 뺀 것을 답 먼저/빼기 먼저 알아도
+  오류 글이 없고 보던 사진이 비워지며 두 갈래의 보이는 것이 같음.
+- `load_lost_then_online_lost`·`load_lost_then_online_normal`(func-5): 고른 사진의 읽기 답을 끊김으로 잃어도 연결이 돌아오면 그 사진을 보임.
+
+`test_app_sync_e2e_refix2.py`(`--group refix2`)
+- `bad_value_away_before_leave`·`_on_b`·`_back_loading`·`_back_ready`(func-6): 최소 면적 '0.0.5' 의 400 을 붙잡고 B → A. 거절이 언제 닿든
+  넷의 끝이 같고 거절 글이 남지 않음. B 를 보는 동안 A 의 글이 뜨지 않음.
+- `error_export_press_first`·`error_export_error_first`·`error_export_closed`(func-7): 분석 오류(source_changed)를 화면이 알기 전/안 뒤에
+  누른 첫 Ctrl+S 는 두 갈래 모두 내보내지 않고 같은 글, 둘째 누름은 내보내기 요청 하나. 오류 글을 [닫기]로 닫은 뒤에는 첫 누름이 나감.
+- `second_command_undo_redo_*`·`second_command_scale_twice_*`·`second_command_toggle_undo_*`(func-3, `held`·`normal`): 앞 답을 붙잡은 채
+  누른 둘째 명령(Ctrl+Y, 둘째 dpi, Ctrl+Z)도 서버에 가고 두 갈래의 끝이 같음.
+- `second_command_toggle_undo_switch_held`·`_normal`(func-3 뒤따름): [정사각형] 답을 붙잡은 채 Ctrl+Z → B 로 옮김. 되돌리기가 A 에 한 번
+  가고 서버의 A 가 [원형]으로 돌아옴.
+
+잰 값(Python 3.13, 이 PC, 2026-12-12, ccd10dd): `test_app_sync_e2e_refix.py` 17 passed 106.95초(`number_remove_back_loading` 한 번 다시
+만듦), `test_app_sync_e2e_refix2.py` 16 passed 73.80초. 고치기 전 → 뒤(그 지적의 걸음만): SUITE-01 3 failed → 통과, func-1 2 failed → 통과,
+func-2 2 failed → 통과, func-4 2~3 failed → 통과, func-5 2 failed → 통과, func-6 3 failed → 통과, func-7 3 failed → 통과, func-3 2 failed →
+통과, func-3 뒤따름 1 failed → 통과(PHASE4_PLAN 24.12).
 
 ## 레시피 설정 흐름 시험(`test_app_recipe_reset_e2e.py`, 합치기 검증 재수정 SEAM-U1)
 
@@ -376,10 +415,11 @@ PLANTIMG_SYNC_DEEP=1 python -m pytest tests/unit/test_app_sync_orders.py -q    #
 - 탐색기(`explore.js` 화면 하나, `explore2.js` 화면 둘)는 화면 규칙 `plantimg/app/static/sync.js` 를 사본 없이 그 경로에서 불러,
   사용자 동작·서버 쪽 사건·답이 닿는 차례의 모든 순서를 돌리고 조용한 상태·끝 상태마다 불변식과 합류(같은 사용자 동작이면 답의
   차례와 상관없이 끝이 같음)를 봅니다. 서버는 진짜 `Session` 과 차등 시험을 거친 모형(`server_rules.js`)입니다.
-- 빠른 묶음: 화면 하나 21개 + 화면 둘 4개가 어김 0 으로 끝까지 돌고 상태 수가 하한(처음 잰 수의 90 %) 이상이어야 합니다.
-  시나리오 하나 20초(`c10-bad-value-error` 만 40초), 묶음 90초. node 를 셋까지 함께 띄웁니다(`PLANTIMG_SYNC_JOBS`).
-- 늘 도는 나머지: 5초 물음이 없는 한도(`k2-toggle-other`·`x7-two-windows-notick`)는 어김이 나와야 함, 변종 31개(규칙 글자 한 곳을
-  바꾼 사본)가 모두 잡힘, 이름 붙은 순서 15개 + D 순서 14개가 새 규칙에서 어김 0 이고 옛 규칙에서는 표대로 어김, 걸음 도구 넷.
+- 빠른 묶음: 화면 하나 34개(재수정 1차의 r·q 13개 포함) + 화면 둘 4개가 어김 0 으로 끝까지 돌고 상태 수가 하한(처음 잰 수의 90 %)
+  이상이어야 합니다. 시나리오 하나 20초(`c10-bad-value-error` 와 화면 둘 `m3-noHint-ok`·`y7-undo-then-change` 는 40초), 묶음 90초. node 를 셋까지 함께 띄웁니다(`PLANTIMG_SYNC_JOBS`).
+- 늘 도는 나머지: 5초 물음이 없는 한도(`k2-toggle-other`·`x7-two-windows-notick`)는 어김이 나와야 함, 변종 31개와 재수정 1차의 R 변종 10개(규칙 글자 한
+  곳을 바꾼 사본)가 모두 잡힘, 이름 붙은 순서 15개 + D 순서 14개 + R 순서 9개가 새 규칙에서 어김 0 이고 옛 규칙·변종에서는 표대로 어김,
+  걸음 도구 넷.
 - 깊은 묶음(`PLANTIMG_SYNC_DEEP=1`): 빠른 묶음에 없는 화면 하나 시나리오 전부(240초), 화면 둘 x·y·z(110초), 화면 둘 변종 m1~m5.
   시나리오마다 상태 150만 한도. 한도에서 멈춘 것도 통과로 치되 이름과 상태 수를 경고로 알립니다. `PLANTIMG_SYNC_DEEP_LOG=파일` 이면
   시나리오마다의 결과를 JSON 줄로 씁니다.
@@ -395,17 +435,19 @@ node tools/sync_model/wiring.js [-v 경우 이름 앞부분]
 ```
 
 - `plantimg/app/static/app.js` 의 해석기 함수(규칙의 명령을 요청·그리기로 옮기는 함수)를 글 그대로 떼어, 진짜 규칙(`sync.js`)과
-  서버 모형과 함께 돌립니다. 그리기 함수와 `fetch` 는 가짜입니다. 브라우저 없이 29경우를 30초 안에 봅니다.
-- 떼는 함수(`tools/sync_model/wiring.js` 의 `REAL`, 45개): `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`,
+  서버 모형과 함께 돌립니다. 그리기 함수와 `fetch` 는 가짜입니다. 브라우저 없이 31경우를 30초 안에 봅니다.
+- 떼는 함수(`tools/sync_model/wiring.js` 의 `REAL`, 47개. `sendEdit`·`applyEdit` 는 재수정 1차 func-3): `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`,
   `syncExec`, `syncNote`, `clearErrorOf`, `settled`, `replyOf`, `requestReply`, `syncError`, `syncState`, `fetchInfo`,
   `sendAnalysis`, `sendScale`, `followAnalysis`, `showView`, `sayDone`, `loadImage`, `selectImage`, `rereadImage`, `removeImage`,
-  `editRequest`, `listTicket`, `onListAnswer`, `refreshList`, `pollList`, `connectionBack`, `adoptInfo`, `pendingScaleOf`,
+  `editRequest`, `sendEdit`, `applyEdit`, `listTicket`, `onListAnswer`, `refreshList`, `pollList`, `connectionBack`, `adoptInfo`, `pendingScaleOf`,
   `rereadActions`, `setError`, `clearError`, `reportError`, `debounce`, `cancelDebounce`, `numberWaiting`, `dropExportAfter`,
   `unsentImages`, `imageBrief`, `isBusy`, `analysisRunning`, `renderWaiting`, `unsentKey`.
 - **`app.js` 에서 이 함수의 이름을 바꾸거나 나누거나 합치면 `wiring.js` 의 `REAL` 과 이 시험을 함께 고쳐야 합니다.** 시험
   `test_해석기_함수가_app_js_에_있다` 가 없는 함수를 알려 줍니다. 흉내·변종이 바꿀 글(`app.js`·`sync.js` 의 한 줄)이 바뀌어도
   `test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다` 가 알려 줍니다.
 - 정적 단언: 보이는 사진 정보는 view 실행기(`showView`)만 바꿈(`adoptInfo` 를 다른 곳에서 부르지 않음), 옛 판정 장치
-  (`trackAnalysis`·`sentGenOf`·`overlayGenOf` 등)와 보기용 사본이 없음, 목록과 다시 맞추기는 규칙의 사건으로 넣음.
+  (`trackAnalysis`·`sentGenOf`·`overlayGenOf` 등)와 보기용 사본이 없음, 목록과 다시 맞추기는 규칙의 사건으로 넣음. 재수정 1차에서
+  보탠 것: 분석 오류 글의 [닫기]가 규칙에 `seen` 을 넣음(func-7), 되돌리기·다시 하기는 실행기 `sendEdit` 가 보내고 도는 동안에도
+  규칙에 넣음(func-3), `state.info = null` 은 `syncNote` 의 `gone` 갈래 안에서만 씀(func-4).
 - 경우 표와 흉내·변종은 `tools/sync_model/README.md` 의 '배선 경우'에 있습니다. 그리기의 잘못은 이 시험이 보지 않습니다(흐름 시험과
   기존 화면 시험이 맡음).
