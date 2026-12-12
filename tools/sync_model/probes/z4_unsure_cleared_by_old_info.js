@@ -6,8 +6,10 @@ const path = require('path');
 const D = require(path.join(__dirname, 'drive.js'));
 const W = D.world();
 D.open(W, 'w1', 'A');
-D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
+// 재수정 3차: 분석 요청이 가는 동안 친 축척은 그 사진의 줄에 서므로(사진마다 한 줄) 축척을 먼저 치고 모양 단추를 누릅니다(분석 요청은
+// 줄에 들지 않아 바로 감). 서버 쪽 차례(물음 1 의 답 → 축척이 닿음)와 보려는 것은 같습니다
 D.user(W, 'w1', { t: 'scale', scale: 's2' }, 'dpi Enter(s2)');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
 D.lose(W, { kind: 'analyze' }); D.online(W, 'w1');               // 분석 요청이 서버에 닿지 못함 → 연결이 돌아옴 → 사진 상태 물음 1
 D.srv(W, { kind: 'info' });                                       // 서버가 물음 1 의 답을 만듦(기다리는 작업 없음)
 D.srv(W, { kind: 'scale' });                                      // 그 뒤 축척 요청이 서버에 닿음 → 축척 작업이 기다림

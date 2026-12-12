@@ -105,9 +105,15 @@ def test_func1_빼기_409_가_A_를_다시_읽는_중에_닿아도_친_숫자를
     assert s["currentAtDeliver"] == s["ids"]["A"] and s["loadingAtDeliver"], (s["currentAtDeliver"], s["loadingAtDeliver"])
     assert "noResend" not in s, s.get("noResend")
     resent = [r for r in s["requests"] if r["kind"] == "analyze" and (r.get("body") or {}).get("settings", {}).get("thin_iterations") == 3]
-    assert len(resent) == 1, resent
+    # 재수정 3차: 다른 창의 작업이 B 를 읽는 동안 끝나 판이 올라, 세기 3 은 옛 판으로 한 번 409 version_conflict 를 받고 받은 판으로
+    # 한 번 다시 갑니다(그 밖의 다시 보냄은 없음). 마지막 답은 202
+    assert s["resend"][-1]["status"] == 202, s["resend"]
+    assert s["resend"][:-1] in ([], [{"status": 409, "code": "version_conflict"}]), s["resend"]
+    assert len(resent) == len(s["resend"]), (resent, s["resend"])
     assert s["end"]["look"]["currentId"] == s["ids"]["A"]
-    assert_quiet_end(s, kernel="rect", thin=3)
+    # 재수정 3차: 409 busy 는 다른 창의 축척 바꿈(작업)으로 만듭니다(내 분석이 도는 동안의 빼기는 그 끝을 기다림). 모양 단추는 누르지 않음
+    assert s["other"]["status"] == 200 and s["other"]["job"], s["other"]
+    assert_quiet_end(s, kernel="disk", thin=3)
     assert s["end"]["others"][s["ids"]["A"]]["given"].get("thin_iterations") == 3, s["end"]["others"]
     assert_one_asker(s)
 
@@ -145,7 +151,8 @@ def test_func2_분석_답을_Ctrl_S_뒤에_잃어도_한_번_내보냄(run):
 def test_func10_축척_요청이_가는_중의_Ctrl_S_는_걸어_두고_축척이_거절되면_내보내지_않음(run):
     s = step(run, "scale_held_ctrl_s_conflict")
     assert s["exportsAtPress"] == 0, s["exportsAtPress"]
-    assert s["afterPress"]["exportAfter"] and "분석이 끝나면 이어서 내보냅니다." in s["afterPress"]["toast"], s["afterPress"]
+    # 재수정 3차(R2-05): 축척 요청만 기다리는 이어 내보내기는 '앞서 누른 작업이 끝나면 이어서 내보냅니다.'(분석을 기다릴 때만 '분석이 …')
+    assert s["afterPress"]["exportAfter"] and "앞서 누른 작업이 끝나면 이어서 내보냅니다." in s["afterPress"]["toast"], s["afterPress"]
     assert s["other"]["status"] == 202 and s["otherEnd"] == "done" and s["put"]["status"] == 409, (s["other"], s["otherEnd"], s["put"])
     assert s["exported"] is False and [r for r in s["requests"] if r["kind"] == "export"] == []
     notices = s["end"]["look"]["notices"]

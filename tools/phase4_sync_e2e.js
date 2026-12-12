@@ -18,7 +18,7 @@
 
    쓰는 법
      NODE_PATH=$(npm root -g) node tools/phase4_sync_e2e.js --config <설정.json> --report <보고.json>
-       [--group plan|orders|refix|refix2|refix3] [--only 이름,이름] [--deadline 초]
+       [--group plan|orders|refix|refix2|refix3|refix4] [--only 이름,이름] [--deadline 초]
      --group plan 은 계획 10장 ㄴ 의 아홉 걸음(test_app_sync_e2e.py), orders 는 그 밖의 순서(test_app_sync_e2e_orders.py)입니다.
      refix·refix2 는 재수정 1차, refix3 은 재수정 2차에서 찾은 순서입니다(test_app_sync_e2e_refix*.py).
    설정(JSON)
@@ -1056,20 +1056,35 @@ async function awayStep(ctx, opts) {
   const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
   let sr = null;
   if (put) {
+    // 재수정 3차(사진마다 한 줄): 분석 답을 기다리는 동안 친 축척은 줄에 서서, 그 답과 K 의 끝(판이 오른 사진 상태)을 받은 뒤에
+    // 나갑니다. 그래서 두 답이 함께 붙잡혀 있는 차례는 더 없고, 떠나 있는 동안 닿는 답의 차례를 둘로 나눕니다.
+    //   'put,post'(O3): 분석 답을 B 에서 줌 → 줄에 선 축척이 B 를 보는 동안 나가고 그 답도 B 에서 받음(두 답 모두 떠나 있는 동안)
+    //   'post,put'(O4): 분석 답을 A 에서 줌 → 축척이 나간 뒤 그 답을 붙잡은 채 B 로 옮겨 B 에서 줌(축척 답만 떠나 있는 동안)
     await act.dpi(w, 300);
-    sr = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
+    await sleep(400);
+    out.scaleSentWhileHeld = put.arrived.fired ? 1 : 0;
+    if (opts.release === 'post,put') {
+      post.toScreen.open();
+      out.postDeliveredAt = (await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌')) - w.rec.t0;
+      sr = await within(put.answered.p, 15000, '줄에 선 축척 요청의 답');
+      await goTo(w, two.b.id, false);
+      put.toScreen.open();
+    } else {
+      await goTo(w, two.b.id, false);
+      post.toScreen.open();
+      out.postDeliveredAt = (await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌')) - w.rec.t0;
+      sr = await within(put.answered.p, 15000, '줄에 선 축척 요청의 답');
+      put.toScreen.open();
+    }
+    out.scaleArrivedAt = put.arrived.value - w.rec.t0;
   }
   out.order = { post: pr.status, K: pr.json && pr.json.job_id, put: sr ? sr.status : null, S: sr && sr.json ? sr.json.job_id : null };
   if (pr.status !== 202 || (put && (sr.status !== 200 || !out.order.S))) {
     throw new NotMade('서버가 요청을 받아들이지 않았습니다: ' + JSON.stringify(out.order));
   }
-  await goTo(w, two.b.id, false);
-  const first = opts.release === 'post,put' || !put ? post : put;
-  const second = first === post ? put : post;
-  first.toScreen.open();
-  if (second) {
-    await sleep(150);
-    second.toScreen.open();
+  if (!put) {
+    await goTo(w, two.b.id, false);
+    post.toScreen.open();
   }
   const ends = {};
   out.lastEnd = await watchEnd(w, out.order.S || out.order.K, ends, 'last');
@@ -1300,8 +1315,10 @@ async function errorThenScale(ctx, release) {
 STEPS.push({ name: 'error_tracked_then_scale', group: 'orders', fn: (ctx) => errorThenScale(ctx, 'after-end') });
 
 /* O2. error_then_scale_answer_first(hunt3 D:error:rck:put,post:hold-none): 원본 사본을 바꿔 둠 → 모양 단추(202 K, 답은 화면 앞에서
-       붙잡음) → K 가 서버에서 오류 → 파일을 되돌림 → dpi 300(200 S, 답도 붙잡음) → 화면에 축척 답을 먼저 주고 그 처리가 끝난 뒤
-       분석 답을 줌. 조건: K 202·error, S 200(작업). */
+       붙잡음) → K 가 서버에서 오류 → 파일을 되돌림 → dpi 300 → 분석 답을 줌. 조건: K 202·error, S 200(작업).
+       재수정 3차(2026-12-12, 사진마다 한 줄): 분석 답을 기다리는 동안 친 축척은 줄에 서서 그 답과 K 의 끝(판이 오른 사진 상태)을
+       기다렸다가 나갑니다. 그래서 '축척 답이 분석 답보다 먼저 화면에 닿는' 차례는 이 화면에서 더는 생기지 않습니다. 같은 자리에서
+       축척이 분석 답 전에 나가지 않고(scaleSentWhileHeld 0), 분석 답 뒤에 나가며, 끝이 O1 과 같은지 봅니다. */
 STEPS.push({ name: 'error_then_scale_answer_first', group: 'orders', fn: async (ctx) => {
   const w = ctx.w;
   const out = {};
@@ -1321,19 +1338,18 @@ STEPS.push({ name: 'error_then_scale_answer_first', group: 'orders', fn: async (
       throw new NotMade('K 가 오류로 끝나지 않았습니다: ' + out.kEnd);
     }
     restore();
-    const put = w.rig.plan('scale', { holdScreen: true });
+    const put = w.rig.plan('scale', {});
     await act.dpi(w, 300);
+    await sleep(400);
+    out.scaleSentWhileHeld = put.arrived.fired ? 1 : 0;
+    post.toScreen.open();
+    out.postDeliveredAt = (await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌')) - w.rec.t0;
+    out.scaleArrivedAt = (await within(put.arrived.p, WAIT_MS, '줄에 선 축척 요청이 나가지 않았습니다')) - w.rec.t0;
     const sr = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
     out.put = { status: sr.status, S: sr.json && sr.json.job_id };
     if (sr.status !== 200 || !out.put.S) {
       throw new NotMade('축척 요청이 작업을 만들지 않았습니다: ' + JSON.stringify(out.put));
     }
-    put.toScreen.open();
-    await within(put.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
-    await scaleIdle(w);
-    await sleep(60);
-    post.toScreen.open();
-    await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
     out.sEnd = await serverJobEnd(w, out.put.S);
     await sleep(900);
     out.mid = await look(w.page);
@@ -1346,7 +1362,9 @@ STEPS.push({ name: 'error_then_scale_answer_first', group: 'orders', fn: async (
 } });
 
 /* O3·O4. two_answers_while_away_put_post / _post_put(hunt3 F:two:answers-while-away): 사진 둘. A 에서 모양 단추 + dpi 300(두 답 모두
-       화면 앞에서 붙잡음) → B 로 옮김 → 답을 풂(축척 먼저 / 분석 먼저) → 작업이 서버에서 끝나고 1.5초 뒤 A 로 돌아옴. */
+       화면 앞에서 붙잡음) → B 로 옮김 → 답을 풂(축척 먼저 / 분석 먼저) → 작업이 서버에서 끝나고 1.5초 뒤 A 로 돌아옴.
+       재수정 3차: 축척은 분석 답과 K 의 끝을 기다렸다 나가므로(사진마다 한 줄) 두 답을 함께 붙잡을 수 없습니다. 'put,post' 는 두 답을
+       모두 B 에서, 'post,put' 은 분석 답은 A 에서·축척 답은 B 에서 줍니다(awayStep 의 설명). 끝은 두 갈래 모두 같아야 합니다. */
 STEPS.push({ name: 'two_answers_while_away_put_post', group: 'orders',
              fn: (ctx) => awayStep(ctx, { dpi: true, release: 'put,post' }) });
 STEPS.push({ name: 'two_answers_while_away_post_put', group: 'orders',
@@ -1356,8 +1374,11 @@ STEPS.push({ name: 'two_answers_while_away_post_put', group: 'orders',
        → 축척 답을 먼저 주고(그 작업 S 를 묻는 것은 붙잡음) 분석 답을 줌 → S 가 서버에서 끝남 → B 로 옮김 → S 의 물음을 풂 → 1.2초
        뒤 A 로 돌아옴. 조건: K 202, S 200(작업), 분석 답을 준 뒤 화면이 받은 A 의 사진 정보에 S 가 기다리는 작업으로 있음, S done.
        (재수정 1차 review-01) 누르기 전에 큰 사진 C 의 다른 창 분석으로 일꾼을 붙잡아(O1·C2 와 같음) S 가 서버 줄에 남게 합니다.
-       그래야 분석 답 뒤에 화면이 S 를 기다리는 작업으로 받아 따라가기 시작하는 끼어듦이 생깁니다. 그 사진 정보가 4초 안에 오지
-       않으면 '만들어지지 않음'으로 다시 만듭니다(고치기 전에는 이 끼어듦 없이 통과한 판이 있었습니다). */
+       재수정 3차(2026-12-12, 사진마다 한 줄): 축척은 분석 답과 K 의 끝(판이 오른 사진 상태)을 기다렸다 나가므로, '축척 답이 분석 답보다
+       먼저'와 '분석 답 뒤 사진 정보에 S 가 기다리는 작업으로 있음'은 이 화면에서 더 생기지 않습니다. 같은 뜻(따르던 작업이 떠나 있는
+       동안 끝남)을 이렇게 만듭니다: 일꾼을 붙잡음 → 모양 단추(분석 답 붙잡음) → dpi 300(줄에 섬: 나가지 않음) → 분석 답을 줌 → 화면이
+       K 를 기다리는 작업으로 받아 따라감(사진 정보에 K) → K 가 끝난 뒤 줄에 선 축척이 나감(200 S, 그 답은 S 묻기를 붙잡은 뒤에 화면에
+       줌) → S 가 서버에서 끝남 → B 로 옮김 → S 의 물음을 풂 → 1.2초 뒤 A 로 돌아옴. */
 STEPS.push({ name: 'two_followers_finish_while_away', group: 'orders', fn: async (ctx) => {
   const w = ctx.w;
   const out = {};
@@ -1369,27 +1390,30 @@ STEPS.push({ name: 'two_followers_finish_while_away', group: 'orders', fn: async
   out.blocker = await occupyWorker(w, c.id);
   await act.kernel(w, 'rect');
   const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  const K = pr.json && pr.json.job_id;
   await act.dpi(w, 300);
-  const sr = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
-  out.order = { post: pr.status, K: pr.json && pr.json.job_id, put: sr.status, S: sr.json && sr.json.job_id };
+  await sleep(400);
+  out.scaleSentWhileHeld = put.arrived.fired ? 1 : 0;
+  post.toScreen.open();
+  const deliveredAt = (await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌')) - w.rec.t0;
+  out.postDeliveredAt = deliveredAt;
+  // 보려는 끼어듦(앞): 분석 답을 준 뒤 화면이 받은 A 의 사진 정보에 K 가 기다리는 작업으로 있음(일꾼을 붙잡아 둔 동안)
+  const aPath = '/api/images/' + encodeURIComponent(two.a.id);
+  const seen = await waitInfoAnswer(w, (ans) => ans.path === aPath && ans.pending === K && ans.t >= deliveredAt - 5,
+    4000, '분석 답 뒤의 사진 정보에 K 가 기다리는 작업으로 오지 않았습니다', true);
+  out.seenAfterPost = { t: seen.t, pending: seen.pending };
+  const sr = await within(put.answered.p, 30000, '줄에 선 축척 요청의 답');
+  out.scaleArrivedAt = put.arrived.value - w.rec.t0;
+  out.order = { post: pr.status, K: K, put: sr.status, S: sr.json && sr.json.job_id };
   if (pr.status !== 202 || sr.status !== 200 || !out.order.S) {
     throw new NotMade('서버가 요청을 받아들이지 않았습니다: ' + JSON.stringify(out.order));
   }
   w.rig.jobHold = (n) => n === out.order.S;
   put.toScreen.open();
   await within(put.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
-  await scaleIdle(w);
-  await sleep(60);
-  post.toScreen.open();
-  const deliveredAt = (await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌')) - w.rec.t0;
-  // 보려는 끼어듦: 분석 답을 준 뒤 화면이 받은 A 의 사진 정보에 S 가 아직 기다리는 작업으로 있음(일꾼을 붙잡아 둔 동안)
-  const aPath = '/api/images/' + encodeURIComponent(two.a.id);
-  const seen = await waitInfoAnswer(w, (ans) => ans.path === aPath && ans.pending === out.order.S && ans.t >= deliveredAt - 5,
-    4000, '분석 답 뒤의 사진 정보에 S 가 기다리는 작업으로 오지 않았습니다', true);
-  out.seenAfterPost = { t: seen.t, pending: seen.pending };
   out.blockerEnd = await serverJobEnd(w, out.blocker, 20000);
-  out.sEnd = await serverJobEnd(w, out.order.S, 20000);
   out.kEnd = await serverJobEnd(w, out.order.K);
+  out.sEnd = await serverJobEnd(w, out.order.S, 20000);
   if (out.sEnd !== 'done') {
     throw new NotMade('S 가 서버에서 끝나지 않았습니다: ' + out.sEnd);
   }
@@ -1451,10 +1475,12 @@ STEPS.push({ name: 'remove_reopen_error_switch', group: 'orders', fn: async (ctx
   try {
     const post = w.rig.plan('analyze', { holdServer: true, holdScreen: true });
     const rem = w.rig.plan('remove', { holdServer: true });
-    await act.kernel(w, 'rect');
-    await within(post.arrived.p, WAIT_MS, '분석 요청이 나가지 않았습니다');
+    // 재수정 3차(사진마다 한 줄): 분석이 도는 동안 누른 빼기는 그 끝을 기다리므로, 빼기를 먼저 누르고(서버 앞에서 붙잡음) 그 답 전에
+    // 모양 단추를 누르는 차례로 같은 서버 쪽 차례(분석이 오류로 끝난 뒤 빼기 200)를 만듭니다(replay.js 의 D1 과 같음)
     await act.remove(w, two.a.id);
     await within(rem.arrived.p, WAIT_MS, '빼기 요청이 나가지 않았습니다');
+    await act.kernel(w, 'rect');
+    await within(post.arrived.p, WAIT_MS, '분석 요청이 나가지 않았습니다');
     post.toServer.open();
     const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
     out.K = pr.json && pr.json.job_id;
@@ -1549,35 +1575,51 @@ STEPS.push({ name: 'bad_value_reject_after_timer', group: 'orders', fn: (ctx) =>
 
 /* D4. number_then_remove_busy(큰 사진): 모양 단추 [정사각형](202 K, 1초 넘게 돎) → 세기 칸에 3(0.5초 기다림) → 0.5초 안에 목록에서 빼기
        → 서버는 K 가 기다리는 중이라 409 busy. 조건: 빼기 409. 단언(파이썬): 세기 3 을 실은 분석 요청이 빼기 거절 뒤에 나가고, 끝에
-       서버·화면 모두 세기 3·[정사각형]. */
+       서버·화면 모두 세기 3·[정사각형].
+       재수정 3차(2026-12-12, 사진마다 한 줄): 내 분석이 도는 동안 누른 빼기는 그 끝을 기다렸다 나가므로 내 작업으로는 409 busy 가 나지
+       않습니다. 빼기가 409 를 받는 것은 이 화면이 모르는 다른 창의 작업이 서버에서 기다릴 때뿐이라(replay.js 의 D4, 탐색기 d4x),
+       그 차례로 만듭니다: 일꾼을 큰 사진 C 의 다른 창 분석으로 붙잡음 → A 의 세기 칸에 3(0.5초 기다림) → 0.5초 안에 빼기(서버 앞에서
+       붙잡음) → 다른 창이 A 의 축척을 300 dpi 로 바꿈(작업 X 가 서버 줄에 남음) → 빼기를 서버에 보냄(409 busy). 단언(파이썬): 세기 3 을
+       실은 분석 요청이 빼기 거절 뒤에 나가고, 끝에 서버·화면 모두 세기 3·300 dpi. */
 STEPS.push({ name: 'number_then_remove_busy', group: 'orders', fn: async (ctx) => {
   const w = ctx.w;
   const out = {};
   w.watch.allow(409, 'POST', /\/remove$/);
-  const a = await prep(ctx, 'big', 'A');
+  w.watch.allow(409, 'POST', /\/analyze$/);
+  const c = await prep(ctx, 'big', 'C', false);
+  const a = await prep(ctx, 'base', 'A');
   out.id = a.id;
-  const post = w.rig.plan('analyze', {});
-  const rem = w.rig.plan('remove', {});
-  await act.kernel(w, 'rect');
-  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
-  out.K = pr.json && pr.json.job_id;
+  out.blocker = await occupyWorker(w, c.id);
+  const rem = w.rig.plan('remove', { holdServer: true });
   await act.thin(w, 3, false);
   await act.remove(w, a.id);
+  await within(rem.arrived.p, WAIT_MS, '빼기 요청이 나가지 않았습니다');
+  out.numberSentBeforeRemove = w.rec.requests.some((r) => r.kind === 'analyze' && r.body && r.body.settings
+    && r.body.settings.thin_iterations === 3);
+  const o = await outside(w, 'PUT', '/scale', { method: 'dpi', dpi: 300 }, a.id);
+  out.other = { status: o.status, job: o.job };
+  if (o.status !== 200 || !o.job) {
+    throw new Error('다른 창의 축척 바꿈이 작업을 만들지 않았습니다: ' + JSON.stringify(o.json));
+  }
+  rem.toServer.open();
   const rr = await within(rem.answered.p, WAIT_MS, '빼기 요청의 답');
   out.remove = { status: rr.status, code: rr.json && rr.json.error ? rr.json.error.code : null, t: Date.now() - w.rec.t0 };
   if (rr.status !== 409) {
-    throw new NotMade('빼기가 거절되지 않았습니다(작업이 이미 끝남): ' + rr.status);
+    throw new NotMade('빼기가 거절되지 않았습니다(다른 창의 작업이 이미 끝남): ' + rr.status);
   }
-  out.kEnd = await serverJobEnd(w, out.K, 15000);
+  out.blockerEnd = await serverJobEnd(w, out.blocker, 20000);
+  out.otherEnd = await serverJobEnd(w, o.job, 20000);
   await within((async () => {
     while (!w.rec.requests.some((r) => r.kind === 'analyze' && r.body && r.body.settings
       && r.body.settings.thin_iterations === 3)) {
       await sleep(50);
     }
-  })(), 4000, '세기 3 을 실은 분석 요청이 나가지 않았습니다').catch((e) => {
+  })(), 8000, '세기 3 을 실은 분석 요청이 나가지 않았습니다').catch((e) => {
     out.noResend = String(e.message);
   });
   await sleep(300);
+  await calm(w);
+  await serverIdle(w, a.id);
   await calm(w);
   out.end = await endOf(w);
   return out;
@@ -1593,10 +1635,14 @@ STEPS.push({ name: 'post_before_remove_reaches_reopened', group: 'orders', fn: a
   const two = await prepTwo(ctx, 'base');
   out.ids = { A: two.a.id, B: two.b.id };
   const post = w.rig.plan('analyze', { holdServer: true });
-  const rem = w.rig.plan('remove', {});
+  const rem = w.rig.plan('remove', { holdServer: true });
+  // 재수정 3차(사진마다 한 줄): 분석 답을 기다리는 동안 누른 빼기는 그 답과 끝을 기다리므로, 빼기를 먼저 누르고(서버 앞에서 붙잡음)
+  // 그 답 전에 모양 단추를 누른 뒤 빼기를 서버에 보냅니다(replay.js 의 D5 와 같음)
+  await act.remove(w, two.a.id);
+  await within(rem.arrived.p, WAIT_MS, '빼기 요청이 나가지 않았습니다');
   await act.kernel(w, 'rect');
   await within(post.arrived.p, WAIT_MS, '분석 요청이 나가지 않았습니다');
-  await act.remove(w, two.a.id);
+  rem.toServer.open();
   const rr = await within(rem.answered.p, WAIT_MS, '빼기 요청의 답');
   out.remove = rr.status;
   if (rr.status !== 200) {
@@ -1727,29 +1773,37 @@ STEPS.push({ name: 'undo_409_before_job_end', group: 'refix', fn: (ctx) => editC
        → A 의 읽기를 풂. 조건: 빼기 409, 세기 3 을 실은 분석 요청이 서버에 닿을 때 K 가 아직 끝나지 않음(K 가 먼저 끝나 판 번호가
        오르면 그 요청은 409 version_conflict 로 한 번 더 보내집니다. 서버 쪽 차례가 다른 것이라 다시 만듦. 전체 시험 안에서 한 번
        그렇게 된 판이 있었음). 단언(파이썬): 세기 3 을 실은 분석 요청이 나가고, 끝에 서버·화면 모두 [정사각형]·세기 3,
-       표가 흐리지 않음. */
+       표가 흐리지 않음.
+       재수정 3차(2026-12-12, 사진마다 한 줄): 내 분석이 도는 동안 누른 빼기는 그 끝을 기다렸다 나가므로 내 작업으로는 409 busy 가 나지
+       않습니다. 그래서 409 busy 를 이 화면이 모르는 다른 창의 작업으로 만듭니다(replay.js 의 R func-1, 탐색기 d4z): 일꾼을 붙잡음 →
+       A 의 세기 칸에 3(0.5초 기다림) → 0.5초 안에 빼기(서버 앞에서 붙잡음) → 다른 창이 A 의 축척을 300 dpi 로 바꿈(작업 X 가 서버 줄에
+       남음) → 빼기를 서버에 보냄(409 busy, 답은 화면 앞에서 붙잡음) → B 를 고름 → A 를 고름(읽기는 서버 앞에서 붙잡음) → 빼기 409 를
+       화면에 줌(A 를 읽는 중) → A 의 읽기를 풂. 단언(파이썬): 세기 3 을 실은 분석 요청이 한 번 나가고, 끝에 서버·화면 모두 세기 3,
+       표가 흐리지 않음(모양은 처음 그대로). */
 STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx) => {
   const w = ctx.w;
   const out = {};
   w.watch.allow(409, 'POST', /\/remove$/);
+  w.watch.allow(409, 'POST', /\/analyze$/);
   const c = await prep(ctx, 'big', 'C', false);
   const two = await prepTwo(ctx, 'base');
   out.ids = { A: two.a.id, B: two.b.id, C: c.id };
   out.blocker = await occupyWorker(w, c.id);
-  const post = w.rig.plan('analyze', {});
-  await act.kernel(w, 'rect');
-  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
-  out.K = pr.json && pr.json.job_id;
-  if (pr.status !== 202 || !out.K) {
-    throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + pr.status);
-  }
-  const rem = w.rig.plan('remove', { holdScreen: true });
+  const rem = w.rig.plan('remove', { holdServer: true, holdScreen: true });
   await act.thin(w, 3, false);
   await act.remove(w, two.a.id);
+  await within(rem.arrived.p, WAIT_MS, '빼기 요청이 나가지 않았습니다');
+  const o = await outside(w, 'PUT', '/scale', { method: 'dpi', dpi: 300 }, two.a.id);
+  out.other = { status: o.status, job: o.job };
+  if (o.status !== 200 || !o.job) {
+    throw new Error('다른 창의 축척 바꿈이 작업을 만들지 않았습니다: ' + JSON.stringify(o.json));
+  }
+  out.K = o.job;
+  rem.toServer.open();
   const rr = await within(rem.answered.p, WAIT_MS, '빼기 요청의 답');
   out.remove = { status: rr.status, code: rr.json && rr.json.error ? rr.json.error.code : null };
   if (rr.status !== 409) {
-    throw new NotMade('빼기가 거절되지 않았습니다(작업이 이미 끝남): ' + rr.status);
+    throw new NotMade('빼기가 거절되지 않았습니다(다른 창의 작업이 이미 끝남): ' + rr.status);
   }
   await goTo(w, two.b.id, false);
   await w.page.waitForFunction(() => !window.PlantimgApp.getState().loading, null, { timeout: WAIT_MS });
@@ -1767,6 +1821,7 @@ STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx)
     }
   };
   const resend = w.rig.plan('analyze', { when: thin3 });
+  const resend2 = w.rig.plan('analyze', { when: thin3 });
   rem.toScreen.open();
   await within(rem.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
   await sleep(200);
@@ -1782,10 +1837,14 @@ STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx)
     out.noResend = String(e.message);
   });
   if (!out.noResend) {
+    // 재수정 3차: 다른 창의 작업 X 는 B 를 읽는 동안(읽기도 일꾼 줄에 섬) 끝나므로, 세기 3 은 A 를 다시 읽는 중에 이 화면이 아는
+    // 옛 판으로 나가 409 version_conflict 를 받고 받은 판으로 한 번 다시 갑니다(다른 창이 바꾼 뒤의 설정 요청과 같은 길. 24.9 의 1).
+    // 그래서 예전의 '다시 만듦'을 빼고 답을 모두 적습니다(파이썬이 마지막 답 202 와 다시 보냄 한 번까지를 봄)
     const rs = await within(resend.answered.p, WAIT_MS, '세기 3 을 실은 분석 요청의 답');
-    out.resend = { status: rs.status, code: rs.json && rs.json.error ? rs.json.error.code : null };
-    if (rs.status === 409 && out.resend.code === 'version_conflict') {
-      throw new NotMade('K 가 세기 3 을 실은 요청보다 먼저 서버에서 끝나 판 번호가 어긋남(서버 쪽 차례가 다름)');
+    out.resend = [{ status: rs.status, code: rs.json && rs.json.error ? rs.json.error.code : null }];
+    if (rs.status === 409) {
+      const rs2 = await within(resend2.answered.p, WAIT_MS, '세기 3 을 다시 실은 분석 요청의 답');
+      out.resend.push({ status: rs2.status, code: rs2.json && rs2.json.error ? rs2.json.error.code : null });
     }
   }
   await sleep(300);
@@ -2316,11 +2375,15 @@ async function serverIdle(w, id) {
 
 const infoPath = (id) => '/api/images/' + encodeURIComponent(id);
 
-/* S1. remove_current_404_*(R1-01): 사진 B·A(분석함, A 를 봄). A 에서 모양 단추 [정사각형](202) → 그 뒤따르는 A 의 사진 정보 물음을 서버
-       앞에서 붙잡음 → 서버에서 작업이 끝남 → 목록에서 A 를 뺌(서버가 뺌) → 붙잡은 물음을 서버에 보냄(404).
+/* S1. remove_current_404_*(R1-01): 사진 B·A(분석함, A 를 봄). A 의 사진 정보 물음 하나를 서버 앞에서 붙잡은 채 목록에서 A 를
+       뺌(서버가 뺌) → 붙잡은 물음을 서버에 보냄(404).
        'first': 빼기의 답을 화면 앞에서 붙잡고 404 를 먼저 화면에 준 뒤 빼기의 답을 줌 / 'normal': 빼기의 답을 먼저 주고 404 를 줌.
        단언(파이썬): 두 갈래 모두 B 를 보고 끝나고, '보던 사진이 목록에서 빠졌습니다' 알림이 없고 '뺐습니다' 알림이 있음.
-       고치기 전(c0c98e1)에는 'first' 에서 404 가 화면을 비우고 '빠졌습니다' 알림을 띄워, 빼기의 답이 와도 B 로 옮기지 않았습니다. */
+       고치기 전(c0c98e1)에는 'first' 에서 404 가 화면을 비우고 '빠졌습니다' 알림을 띄워, 빼기의 답이 와도 B 로 옮기지 않았습니다.
+       재수정 3차(2026-12-12, 사진마다 한 줄): 처음 꼴(모양 단추의 작업이 끝난 뒤 뒤따르는 사진 정보 물음을 붙잡음)에서는 빼기가 그 사진
+       상태를 기다렸다 나가므로 404 가 빼기 답과 엇갈리지 않습니다. 줄을 막지 않는 물음(목록 답에서 판이 오른 것을 보고 다시 묻는 5초
+       물음)으로 같은 엇갈림을 만듭니다: 다른 창이 A 의 물체 4 를 뺌(작업 없음, 판만 오름) → 화면이 5초 물음으로 A 를 다시 물음(서버 앞에서
+       붙잡음) → 목록에서 A 를 뺌. */
 async function removeCurrent404(ctx, order) {
   const w = ctx.w;
   const out = { order: order };
@@ -2328,15 +2391,13 @@ async function removeCurrent404(ctx, order) {
   const two = await prepTwo(ctx, 'base');
   out.ids = { A: two.a.id, B: two.b.id };
   await installToastLog(w.page);
-  const an = w.rig.plan('analyze', {});
-  const held = w.rig.plan('info', { holdServer: true, when: (r) => pathOf(r) === infoPath(two.a.id) && an.answered.fired });
-  await act.kernel(w, 'rect');
-  const r = await within(an.answered.p, WAIT_MS, '분석 요청의 답');
-  if (r.status !== 202 || !r.json || !r.json.job_id) {
-    throw new NotMade('분석 요청이 202 가 아닙니다: ' + r.status);
+  const held = w.rig.plan('info', { holdServer: true, when: (r) => pathOf(r) === infoPath(two.a.id) });
+  const other = await outside(w, 'POST', '/edit', { action: 'exclude', labels: [4] }, two.a.id);
+  out.otherStatus = other.status;
+  if (other.status !== 200) {
+    throw new Error('다른 창의 빼기가 받아들여지지 않았습니다: ' + JSON.stringify(other.json));
   }
-  await within(held.arrived.p, WAIT_MS, 'A 의 사진 정보 물음이 오지 않았습니다', true);
-  out.kEnd = await serverJobEnd(w, r.json.job_id);
+  await within(held.arrived.p, 9000, 'A 의 사진 정보 물음이 오지 않았습니다', true);
   const rm = w.rig.plan('remove', { holdScreen: order === 'first' });
   await act.remove(w, two.a.id);
   const rr = await within(rm.answered.p, WAIT_MS, '빼기 요청의 답');
@@ -2492,7 +2553,11 @@ for (const order of ['held', 'normal']) {
        'held': 300 의 뒤따르는 사진 정보 물음을 화면 앞에서 붙잡고 작업 묻기도 붙잡아, 화면이 작업 끝을 모른 채 450 을 보냄(옛 판 번호라 409,
        규칙이 한 번 다시 보냄) / 'normal': 붙잡지 않고 화면이 끝을 받아 조용해진 뒤 450 을 보냄. 서버 쪽 차례(300 → 작업 끝 → 450)는 같습니다.
        단언(파이썬): 두 갈래 모두 서버가 450 dpi 이고 축척 오류 글이 없으며 화면의 dpi 칸이 450.
-       고치기 전(c0c98e1)에는 'held' 에서 409 를 그대로 축척 오류로 띄우고 서버는 300 dpi 로 남았습니다. */
+       고치기 전(c0c98e1)에는 'held' 에서 409 를 그대로 축척 오류로 띄우고 서버는 300 dpi 로 남았습니다.
+       재수정 3차(2026-12-12, 사진마다 한 줄): 450 은 앞 축척의 답·뒤따르는 사진 상태·작업 끝(판이 오른 사진 상태)을 모두 받은 뒤에
+       나갑니다. 그래서 'held' 는 이제 300 뒤의 사진 정보(작업이 기다리는 중)는 받게 두고 작업 묻기만 붙잡아, 화면이 서버의 작업 끝을
+       모르는 동안 450 을 누릅니다(replay.js 의 R R1-04 와 같은 차례). 단언: 붙잡은 동안 450 이 나가지 않고, 풀린 뒤 새 판으로 한 번
+       나가 200(409·다시 보냄 없음). 끝은 두 갈래가 같습니다. */
 async function scaleTwiceInfoHeld(ctx, order) {
   const w = ctx.w;
   const out = { order: order };
@@ -2504,30 +2569,32 @@ async function scaleTwiceInfoHeld(ctx, order) {
   if (held) {
     w.rig.jobHold = () => true;
   }
-  const inf = held ? w.rig.plan('info', { holdScreen: true, when: (q) => pathOf(q) === infoPath(a.id) && s1.answered.fired }) : null;
   await act.dpi(w, 300);
   const r1 = await within(s1.answered.p, WAIT_MS, '첫 축척 요청의 답');
   if (r1.status !== 200 || !r1.json || !r1.json.job_id) {
     throw new NotMade('첫 축척 요청이 작업 있는 200 이 아닙니다: ' + r1.status);
   }
   await within(s1.delivered.p, WAIT_MS, '첫 축척 답을 화면에 줌');
-  out.j1End = await serverJobEnd(w, r1.json.job_id);
   if (held) {
-    await within(inf.answered.p, WAIT_MS, '300 뒤의 사진 정보 물음', true);
-  } else {
+    const seen = await waitInfoAnswer(w, (x) => x.path === infoPath(a.id) && x.pending === r1.json.job_id, WAIT_MS,
+      '300 뒤의 사진 정보에 작업이 기다리는 중으로 오지 않았습니다', true);
+    out.seenPending = seen.pending;
+  }
+  out.j1End = await serverJobEnd(w, r1.json.job_id);
+  if (!held) {
     await calm(w);
   }
   const s2 = w.rig.plan('scale', {});
   const s3 = w.rig.plan('scale', {});
   await act.dpi(w, 450);
+  if (held) {
+    await sleep(400);
+    out.sentWhileHeld = s2.arrived.fired ? 1 : 0;
+    w.rig.releaseJobs();
+  }
   const r2 = await within(s2.answered.p, WAIT_MS, '둘째 축척 요청의 답');
   out.secondStatus = r2.status;
   out.secondCode = r2.json && r2.json.error ? r2.json.error.code : null;
-  if (held) {
-    await sleep(400);
-    inf.toScreen.open();
-    w.rig.releaseJobs();
-  }
   await calm(w);
   out.resent = s3.arrived.fired;
   out.resentStatus = s3.answered.fired ? s3.answered.value.status : null;
@@ -2584,6 +2651,386 @@ async function deleteTwice(ctx, order) {
 
 for (const order of ['held', 'normal']) {
   STEPS.push({ name: 'delete_twice_' + order, group: 'refix3', fn: (ctx) => deleteTwice(ctx, order) });
+}
+
+// ---------------------------------------------------------------------------
+// 재수정 3차(2026-12-12): R2-01~R2-07 의 걸음(group 'refix4', tests/integration/test_app_sync_e2e_refix4.py).
+// 지적마다 두 갈래: 'held'(앞 요청의 답을 화면 앞에서 붙잡은 채 다음 동작을 누름) / 'normal'(앞 답을 받고 조용해진 뒤 누름).
+// 서버 쪽 차례는 두 갈래가 같고 답이 화면에 닿는 때만 다르므로, 조용해진 뒤 보이는 것이 같아야 합니다(사용자 결정 2026-12-11).
+// 걸음마다 고치기 전 판(163a0ad)에서 실패하는 것을 먼저 보았습니다(docs/PHASE4_PLAN.md 24.14).
+// ---------------------------------------------------------------------------
+
+const rowSel = (label) => '[id="object-table-body"] tr[data-label="' + label + '"]';
+
+/** 표에서 뺀 물체 번호(보이는 행 가운데 is-excluded) */
+async function excludedLabels(w) {
+  return w.page.evaluate(() => Array.from(document.querySelectorAll('[id="object-table-body"] tr.is-excluded'))
+    .map((n) => Number(n.dataset.label)).sort((x, y) => x - y));
+}
+
+/** 그 경로로 나간 요청 수 */
+async function sentTo(w, p) {
+  await w.rec.flush();
+  return w.rec.requests.filter((q) => q.path === p).length;
+}
+
+/** 서버가 아는 되돌리기 기록(can_undo·can_redo) */
+async function historyOf(w, id) {
+  const res = await w.page.request.get(new URL(infoPath(id), w.url).toString());
+  const j = await res.json();
+  return j.history || null;
+}
+
+/* T1. delete_then_dpi_*(R2-01): 사진 A(분석함). 물체 2 를 누르고 Delete → dpi 300 Enter.
+       'held': 빼기의 답을 화면 앞에서 붙잡은 채 dpi 를 침(축척은 그 사진의 줄에 섬) → 답을 줌 / 'normal': 빼기의 답과 사진 상태를 받아
+       조용해진 뒤 dpi 를 침. 단언(파이썬): 두 갈래 모두 축척 요청이 한 번(200)이고 409 가 없으며, 서버가 300 dpi, dpi 칸 300, 빠진 물체 같음.
+       고치기 전(163a0ad)에는 'held' 의 축척이 옛 판 번호로 바로 나가 409 로 버려지고 서버는 축척이 바뀌지 않았습니다. */
+async function deleteThenDpi(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const scalePath = infoPath(a.id) + '/scale';
+  const e1 = w.rig.plan('edit', { holdScreen: order === 'held' });
+  await w.page.click(rowSel(2));
+  await w.page.keyboard.press('Delete');
+  const r1 = await within(e1.answered.p, WAIT_MS, '빼기 요청의 답');
+  out.editStatus = r1.status;
+  if (order === 'held') {
+    await act.dpi(w, 300);
+    await sleep(300);
+    out.scaleWhileHeld = await sentTo(w, scalePath);
+    e1.toScreen.open();
+    await within(e1.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+  } else {
+    await within(e1.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+    await calm(w);
+    await act.dpi(w, 300);
+  }
+  await quiet(w);
+  await serverIdle(w, a.id);
+  await calm(w);
+  await w.rec.flush();
+  out.scaleSent = await sentTo(w, scalePath);
+  out.scaleStatuses = w.rec.answers.filter((r) => r.kind === 'scale').map((r) => r.status);
+  out.server = await serverInfo(w, a.id);
+  out.excluded = await excludedLabels(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'delete_then_dpi_' + order, group: 'refix4', fn: (ctx) => deleteThenDpi(ctx, order) });
+}
+
+/* T2. ctrl_s_then_remove_*(R2-02): 사진 B·A(분석함, A 를 봄). A 에서 모양 단추 [정사각형](202) → Ctrl+S(분석을 기다림) → 목록에서
+       A 를 뺌(내보내기 뒤로 미룸. 목록에 '빼는 중'). 'held': 분석 답을 화면 앞에서 붙잡은 채 Ctrl+S·빼기를 누른 뒤 답을 줌 /
+       'normal': 분석 답은 받되 작업 묻기를 붙잡아 화면이 끝을 모르는 채 누른 뒤 풂. 서버 쪽 차례(분석 → 끝 → 내보내기 → 빼기)는 같습니다.
+       단언(파이썬): 두 갈래 모두 내보내기가 한 번이고 내보낸 사진이 A·B 둘, 그 뒤 A 가 빠지고 B 를 보며, 빼기를 누른 때 A 에 '빼는 중'.
+       고치기 전(163a0ad)에는 빼기가 바로 나가(분석이 끝난 뒤) 내보낸 사진이 차례에 따라 B 하나이거나 내보내기가 사라졌습니다. */
+async function ctrlSThenRemove(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  out.names = { A: path.basename(two.a.file), B: path.basename(two.b.file) };
+  await installToastLog(w.page);
+  const removePath = infoPath(two.a.id) + '/remove';
+  const held = order === 'held';
+  const an = w.rig.plan('analyze', { holdScreen: held });
+  if (!held) {
+    w.rig.jobHold = () => true;
+  }
+  await act.kernel(w, 'rect');
+  const r = await within(an.answered.p, WAIT_MS, '분석 요청의 답');
+  if (r.status !== 202 || !r.json || !r.json.job_id) {
+    throw new NotMade('분석 요청이 202 가 아닙니다: ' + r.status);
+  }
+  if (!held) {
+    await within(an.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+    await waitHeld(w, r.json.job_id);
+  }
+  await w.page.keyboard.press('Control+s');
+  await sleep(200);
+  await act.remove(w, two.a.id);
+  await sleep(300);
+  out.removeWhileWaiting = await sentTo(w, removePath);
+  out.exportedWhileWaiting = await exportAnswered(w, 200);
+  out.noteWhileWaiting = await w.page.evaluate((id) => {
+    const n = document.querySelector('.file-item[data-image-id="' + id + '"] .file-note');
+    return n ? n.textContent.trim() : '';
+  }, two.a.id);
+  out.kEnd = await serverJobEnd(w, r.json.job_id);
+  if (held) {
+    an.toScreen.open();
+    await within(an.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+  } else {
+    w.rig.releaseJobs();
+  }
+  out.exported = await exportAnswered(w, 15000);
+  await calm(w);
+  await serverIdle(w, two.b.id);
+  await calm(w);
+  out.exports = w.rec.requests.filter((q) => q.kind === 'export').length;
+  out.removeSent = await sentTo(w, removePath);
+  out.export = await exportedOf(w);
+  out.serverA = await serverInfo(w, two.a.id);
+  out.toasts = await toastsOf(w.page).catch(() => null);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'ctrl_s_then_remove_' + order, group: 'refix4', fn: (ctx) => ctrlSThenRemove(ctx, order) });
+}
+
+/* T3. late_edit_then_undo_*(R2-03, 지적의 최소 재현 R2s): 사진 A(분석함). 물체 2 를 누르고 Delete → 모양 단추 [정사각형](다시 분석)
+       → 그 작업이 서버에서 끝나고 화면이 판이 오른 사진 상태를 받음 → Ctrl+Z. 'held': 빼기 답을 화면 앞에서 붙잡은 채 모양 단추를 눌러
+       (분석 요청은 옛 판이라 409 뒤 한 번 다시 감), 더 새 판을 받아들인 뒤에 그 (옛 판의) 빼기 답을 줌 / 'normal': 빼기 답을 받고
+       조용해진 뒤 모양 단추. 단언(파이썬): 두 갈래 모두 Ctrl+Z 가 한 번 나가 200(409 없음)이고 서버 판(+3)·빠진 물체·오류 글 없음이 같음.
+       고치기 전(163a0ad)에는 늦게 온 빼기 답이 규칙이 든 사진 상태의 판 번호를 낮춰(화면과 같은 물건) Ctrl+Z 가 409 로 거절됐습니다.
+       (다른 창의 편집과 5초 물음으로 만들려던 첫 꼴은 이 창의 요청이 가는 동안 5초 물음이 그 사진을 다시 묻지 않아 만들 수 없었습니다.) */
+async function lateEditThenUndo(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  w.watch.allow(409, 'POST', /\/analyze$/);
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const undoPath = infoPath(a.id) + '/undo';
+  const v0 = (await serverInfo(w, a.id)).version;
+  const e1 = w.rig.plan('edit', { holdScreen: order === 'held' });
+  await w.page.click(rowSel(2));
+  await w.page.keyboard.press('Delete');
+  const r1 = await within(e1.answered.p, WAIT_MS, '빼기 요청의 답');
+  out.editStatus = r1.status;
+  if (order === 'normal') {
+    await within(e1.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+    await calm(w);
+  }
+  await act.kernel(w, 'rect');
+  const target = v0 + 2;
+  await within((async () => {
+    for (;;) {
+      const info = await serverInfo(w, a.id);
+      if (info.version >= target && !info.pending) {
+        return info;
+      }
+      await sleep(100);
+    }
+  })(), 15000, '다시 분석이 서버에서 끝나지 않았습니다', true);
+  await waitInfoAnswer(w, (x) => x.path === infoPath(a.id) && x.version >= target, 9000, '화면이 다시 분석 뒤의 판을 받지 못했습니다', true);
+  if (order === 'held') {
+    await sleep(200);
+    e1.toScreen.open();
+    await within(e1.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+  }
+  await quiet(w);
+  await w.page.focus(sel('object-table'));
+  await w.page.keyboard.press('Control+z');
+  await sleep(300);
+  await quiet(w);
+  await serverIdle(w, a.id);
+  await calm(w);
+  await w.rec.flush();
+  out.undoSent = await sentTo(w, undoPath);
+  out.undoStatuses = w.rec.answers.filter((x) => x.path === undoPath).map((x) => x.status);
+  out.analyzeStatuses = w.rec.answers.filter((x) => x.path === infoPath(a.id) + '/analyze').map((x) => x.status);
+  out.server = await serverInfo(w, a.id);
+  out.v0 = v0;
+  out.excluded = await excludedLabels(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'late_edit_then_undo_' + order, group: 'refix4', fn: (ctx) => lateEditThenUndo(ctx, order) });
+}
+
+/* T4. undo_b_while_a_scale_*(R2-04): 사진 B(열기만 함: 분석하지 않아 되돌릴 것이 없음)·A(분석함, A 를 봄). A 에서 dpi 300 Enter → B 를 고름 → Ctrl+Z.
+       'held': A 의 축척 답을 화면 앞에서 붙잡은 채 B 에서 Ctrl+Z 를 누른 뒤 답을 줌 / 'normal': A 의 축척 답을 받고 조용해진 뒤.
+       단언(파이썬): 두 갈래 모두 B 에 되돌리기 요청이 나가지 않고 오류 글이 없으며, 서버의 A 가 300 dpi.
+       고치기 전(163a0ad)에는 'held' 의 Ctrl+Z 가 A 의 축척을 기다리는 전역 줄에 섰다가 B 로 나가 409('되돌릴 것이 없습니다') 글이 남았습니다. */
+async function undoBWhileAScale(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  // B 는 열기만 하고 분석하지 않음(되돌릴 것이 없음: 지적의 '분석 안 한 B'), 그다음 A 를 열고 분석(A 를 봄)
+  const b = await prep(ctx, 'base', 'B', false);
+  const a = await prep(ctx, 'base', 'A');
+  const two = { a: a, b: b };
+  out.ids = { A: two.a.id, B: two.b.id };
+  out.historyB = await historyOf(w, two.b.id);
+  const undoB = infoPath(two.b.id) + '/undo';
+  const s1 = w.rig.plan('scale', { holdScreen: order === 'held' });
+  await act.dpi(w, 300);
+  const r1 = await within(s1.answered.p, WAIT_MS, '축척 요청의 답');
+  out.scaleStatus = r1.status;
+  if (order === 'normal') {
+    await within(s1.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
+    await calm(w);
+    await serverIdle(w, two.a.id);
+    await calm(w);
+  }
+  // A 의 축척 답을 붙잡은 동안에는 화면이 가라앉지 않으므로(가는 요청이 있음) B 를 다 읽을 때까지만 기다립니다
+  await goTo(w, two.b.id, false);
+  await w.page.waitForFunction(() => !window.PlantimgApp.getState().loading && document.body.dataset.status === 'ready',
+    null, { timeout: WAIT_MS });
+  await sleep(200);
+  await w.page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await w.page.keyboard.press('Control+z');
+  await sleep(300);
+  out.undoAtPress = await sentTo(w, undoB);
+  if (order === 'held') {
+    s1.toScreen.open();
+    await within(s1.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
+  }
+  await quiet(w);
+  await serverIdle(w, two.a.id);
+  await calm(w);
+  out.undoSent = await sentTo(w, undoB);
+  out.serverA = await serverInfo(w, two.a.id);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'undo_b_while_a_scale_' + order, group: 'refix4', fn: (ctx) => undoBWhileAScale(ctx, order) });
+}
+
+/* T5. export_toast_*(R2-05): 사진 A(분석함). 'edit': 물체 2 를 누르고 Delete(답을 화면 앞에서 붙잡음) → Ctrl+S /
+       'analysis': 모양 단추 [정사각형](답을 붙잡음) → Ctrl+S. 그다음 답을 줌.
+       단언(파이썬): 'edit' 은 '앞서 누른 작업이 끝나면 이어서 내보냅니다.', 'analysis' 는 '분석이 끝나면 이어서 내보냅니다.' 알림이 뜨고,
+       둘 다 내보내기가 한 번. 고치기 전(163a0ad)에는 'edit' 에서도 '분석이 끝나면 …' 이 떴습니다. */
+async function exportToast(ctx, kind) {
+  const w = ctx.w;
+  const out = { kind: kind };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  await installToastLog(w.page);
+  const plan = w.rig.plan(kind === 'edit' ? 'edit' : 'analyze', { holdScreen: true });
+  if (kind === 'edit') {
+    await w.page.click(rowSel(2));
+    await w.page.keyboard.press('Delete');
+  } else {
+    await act.kernel(w, 'rect');
+  }
+  const r = await within(plan.answered.p, WAIT_MS, '앞 요청의 답');
+  out.firstStatus = r.status;
+  await w.page.keyboard.press('Control+s');
+  await sleep(300);
+  out.exportedAtPress = await exportAnswered(w, 100);
+  out.toastsAtPress = await toastsOf(w.page);
+  plan.toScreen.open();
+  await within(plan.delivered.p, WAIT_MS, '앞 답을 화면에 줌');
+  out.exported = await exportAnswered(w, 15000);
+  await calm(w);
+  await serverIdle(w, a.id);
+  await calm(w);
+  out.exports = w.rec.requests.filter((q) => q.kind === 'export').length;
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const kind of ['edit', 'analysis']) {
+  STEPS.push({ name: 'export_toast_' + kind, group: 'refix4', fn: (ctx) => exportToast(ctx, kind) });
+}
+
+/* T6. exclude_button_while_edit_*(R2-06): 사진 A(분석함). 물체 2 를 누르고 Delete → 물체 4 를 누르고 [빼기] 단추.
+       'held': 첫 빼기의 답을 화면 앞에서 붙잡은 채 단추를 누름(단추가 잠기지 않고 둘째 빼기는 줄에 섬) → 답을 줌 / 'normal': 첫 답을
+       받고 조용해진 뒤 누름. 단언(파이썬): 두 갈래 모두 누를 때 [빼기] 가 잠기지 않았고, 빼기 요청이 둘(판 충돌 없음), 빠진 물체 [2, 4].
+       고치기 전(163a0ad)에는 첫 답을 기다리는 동안 [빼기]·[되살리기] 가 잠겨 Delete 만 줄에 섰습니다(PLAN 24.8 의 글과 다름). */
+async function excludeButtonWhileEdit(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const editPath = infoPath(a.id) + '/edit';
+  const e1 = w.rig.plan('edit', { holdScreen: order === 'held' });
+  await w.page.click(rowSel(2));
+  await w.page.keyboard.press('Delete');
+  const r1 = await within(e1.answered.p, WAIT_MS, '첫 빼기 요청의 답');
+  out.firstStatus = r1.status;
+  if (order === 'normal') {
+    await within(e1.delivered.p, WAIT_MS, '첫 빼기 답을 화면에 줌');
+    await calm(w);
+  }
+  await w.page.click(rowSel(4));
+  await sleep(100);
+  out.buttonDisabled = await w.page.$eval(sel('exclude-button'), (n) => n.disabled);
+  await w.page.click(sel('exclude-button'), { force: true });
+  await sleep(250);
+  out.sentAtPress = await sentTo(w, editPath);
+  if (order === 'held') {
+    e1.toScreen.open();
+    await within(e1.delivered.p, WAIT_MS, '첫 빼기 답을 화면에 줌');
+  }
+  await sleep(300);
+  await calm(w);
+  out.sent = await sentTo(w, editPath);
+  out.statuses = w.rec.answers.filter((x) => x.path === editPath).map((x) => x.status);
+  out.excluded = await excludedLabels(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'exclude_button_while_edit_' + order, group: 'refix4', fn: (ctx) => excludeButtonWhileEdit(ctx, order) });
+}
+
+/* T7. select_undo_delete_*(R2-07): 사진 A(분석함) → 모양 단추 [정사각형] 으로 다시 분석(되돌릴 것이 생김) → 물체 2 를 누름 → Ctrl+Z
+       → Delete. 'held': 되돌리기 답을 화면 앞에서 붙잡은 채 Delete 를 누름(그 빼기는 줄에 섬) → 답을 줌(분석이 바뀌어 보내지 않고 알림) /
+       'normal': 되돌리기 답과 그 뒤의 사진 상태를 받은 뒤, 바뀐 결과(물체 표)의 답은 붙잡은 채 Delete(분석이 바뀌어 고른 물체가 비었음). 단언(파이썬): 두 갈래 모두 빼기
+       요청이 나가지 않고 빠진 물체가 없으며, 서버가 처음 모양 단추로 돌아감(알림 글은 3초 안에 사라지는 것이라 견주지 않음).
+       고치기 전(163a0ad)에는 'normal' 에서 바뀐 결과를 받기 전까지 고른 물체가 남아, 표가 바뀐 뒤 누른 Delete 가 옛 번호로 나갈 수 있었습니다. */
+async function selectUndoDelete(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  out.kernelBefore = (await look(w.page)).kernel;
+  const v = await version(w.page);
+  await act.kernel(w, 'rect');
+  await waitAnalyzed(w, v);
+  await calm(w);
+  await installToastLog(w.page);
+  const editPath = infoPath(a.id) + '/edit';
+  const undo = w.rig.plan('edit', { holdScreen: order === 'held', when: (q) => pathOf(q) === infoPath(a.id) + '/undo' });
+  // 'normal': 되돌리기 답과 그 뒤의 사진 상태는 받되 바뀐 결과(물체 표)를 받는 요청은 화면 앞에서 붙잡아, 표가 아직 옛 물체인 채
+  // Delete 를 누름(지적 R2j 의 보통 차례: 고치기 전에는 고른 물체가 남아 옛 번호 2 가 바뀐 분석에서 빠짐)
+  const res = order === 'normal' ? w.rig.plan('result', { holdScreen: true, when: (q) => pathOf(q) === infoPath(a.id) + '/result' }) : null;
+  await w.page.click(rowSel(2));
+  await w.page.keyboard.press('Control+z');
+  const r1 = await within(undo.answered.p, WAIT_MS, '되돌리기 요청의 답');
+  out.undoStatus = r1.status;
+  if (order === 'normal') {
+    await within(undo.delivered.p, WAIT_MS, '되돌리기 답을 화면에 줌');
+    await within(res.answered.p, WAIT_MS, '바뀐 결과를 받는 요청이 나가지 않았습니다', true);
+    await sleep(150);
+    out.selectedBeforeResult = await w.page.evaluate(() => document.querySelectorAll('[id="object-table-body"] tr[aria-selected="true"]').length);
+  }
+  await w.page.focus(sel('object-table'));
+  await w.page.keyboard.press('Delete');
+  await sleep(250);
+  out.sentAtPress = await sentTo(w, editPath);
+  if (order === 'held') {
+    undo.toScreen.open();
+    await within(undo.delivered.p, WAIT_MS, '되돌리기 답을 화면에 줌');
+  } else {
+    res.toScreen.open();
+    await within(res.delivered.p, WAIT_MS, '바뀐 결과를 화면에 줌');
+  }
+  await quiet(w);
+  await serverIdle(w, a.id);
+  await calm(w);
+  out.sent = await sentTo(w, editPath);
+  out.excluded = await excludedLabels(w);
+  out.server = await serverInfo(w, a.id);
+  out.toasts = await toastsOf(w.page).catch(() => null);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'select_undo_delete_' + order, group: 'refix4', fn: (ctx) => selectUndoDelete(ctx, order) });
 }
 
 module.exports = { STEPS: STEPS };

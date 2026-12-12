@@ -36,7 +36,9 @@ const REAL = ['syncShape', 'runSync', 'renderSync', 'syncTimer', 'waitNumber', '
   'cancelDebounce', 'numberWaiting', 'dropExportAfter', 'unsentImages', 'imageBrief', 'isBusy', 'analysisRunning', 'renderWaiting',
   'unsentKey',
   // 재수정 2차(2026-12-12): 보던 사진을 빼는 중의 '빠짐'(R1-01), dpi 칸 맞추기(R1-03)
-  'goneCurrent', 'renderDpiField', 'takeDpiSync'];
+  'goneCurrent', 'renderDpiField', 'takeDpiSync',
+  // 재수정 3차(2026-12-12): 빼기도 규칙의 줄 명령(실행기 sendRemove). 내보내기 요청의 답을 규칙에 알림(exported)
+  'sendRemove', 'putScale', 'takeScaleWaiter', 'settleScaleWaiters'];
 const CONSTS = ['POLL_MS', 'NUMBER_WAIT_MS', 'PING_MS', 'PING_LOST_MS'];
 
 /* 화면 함수의 가짜. 창의 state 를 쓰는 것이 있어 묶음 안에 글로 둡니다 */
@@ -60,6 +62,11 @@ const FAKES = `
   function updateTableChrome() {}
   function renderSummary() {}
   function renderSelected() {}
+  function applySelection(next, opts) {                              // 진짜 applySelection 이 규칙 쪽에서 보이는 일(고른 물체를 바꿈)
+    state.selection = next;
+    if (opts && opts.anchor !== undefined) { state.anchor = opts.anchor; }
+    if (opts && opts.cursor !== undefined) { state.cursor = opts.cursor; }
+  }
   function applyUserExcluded() {}
   function leaveRuler() {}
   function setFileCursor() {}
@@ -91,7 +98,13 @@ const FAKES = `
   }
   function followJob(jobId, key) { return env.followJob(jobId, key); }
   function request(method, url, body, options) { return env.request(method, url, body, options); }
-  function sendExport(payload) { env.exports.push(clone(payload)); }
+  function sendExport(payload, sent) {
+    // sent: 내보내기 요청의 답을 받았을 때 부름(진짜 sendExport 의 finally). holdExport 면 release 때까지 답을 붙잡음
+    env.exports.push(clone(payload));
+    if (env.holdExport) { return new Promise((ok) => env.held.push(() => { if (sent) { sent(); } ok(); })); }
+    if (sent) { sent(); }
+    return undefined;
+  }
   function clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
 `;
 const FAKE_NAMES = (FAKES.match(/function (\w+)\(/g) || []).map((s) => s.slice(9, -1));
@@ -150,7 +163,7 @@ function buildUi(appText) {
   parts.push('return {state: state, timers: timers, ApiError: ApiError, NetworkError: NetworkError, runSync: runSync, '
     + 'selectImage: selectImage, removeImage: removeImage, editRequest: editRequest, pollList: pollList, refreshList: refreshList, '
     + 'onListAnswer: onListAnswer, listTicket: listTicket, connectionBack: connectionBack, pendingScaleOf: pendingScaleOf, '
-    + 'numberWaiting: numberWaiting, syncState: syncState};');
+    + 'numberWaiting: numberWaiting, syncState: syncState, putScale: putScale};');
   // eslint-disable-next-line no-new-func
   return new Function('env', parts.join('\n'));
 }
@@ -170,7 +183,7 @@ const APP_VARIANTS = {
   unsentOnly: [{ find: '    if (!unsentImages().length && !state.images.some((img) => PlantimgSync.overlayOf(state.sync, img.id) !== null)) {',
     replace: '    if (!unsentImages().length) {' }],
   // dropNoHide(재수정 1차 func-8 의 A07): 이어 내보내기를 그만둬도 '끝나면 이어서 내보냅니다' 알림을 거두지 않음
-  dropNoHide: [{ find: '    hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning]);\n', replace: '' }],
+  dropNoHide: [{ find: '    hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning, TEXT.exportAfterLine]);\n', replace: '' }],
   // 재수정 2차(2026-12-12)에서 고친 줄을 되돌린 흉내
   // goneFirstClears(R1-01): 내가 빼는 중인 보던 사진의 '빠짐'이 빼기의 답보다 먼저 닿으면 그 자리에서 화면을 비우고 '다른 창에서 뺐을 수
   // 있습니다' 글을 띄움(빼기의 답에서는 보던 사진이 아니었던 것이 되어 다음 사진으로 옮기지 않음)
@@ -184,6 +197,16 @@ const APP_VARIANTS = {
   dpiSyncAny: [{ find: '    if (sync.text !== text) {\n      return false;\n    }\n', replace: '' }],
   // scaleFirstAnswer(R1-04 의 화면 쪽): 판 번호 충돌로 규칙이 다시 보낸 축척의 답을 보지 않고 첫 답(409)으로 끝냄
   scaleFirstAnswer: [{ find: '    if (again && again.done) {\n', replace: '    if (false) {\n' }],
+  // 재수정 3차(2026-12-12)에서 고친 줄을 되돌린 흉내
+  // queuedScaleDrop(R2-01 의 화면 쪽): 줄에 섰다가 나간 축척의 답을 누른 곳(자로 정하기의 [적용])에 넘기지 않음
+  queuedScaleDrop: [{ find: '        if (cmd.ctx && cmd.ctx.queued) {\n          takeScaleWaiter(cmd);\n        }\n', replace: '' }],
+  // noExported(R2-02): 내보내기 요청의 답을 규칙에 알리지 않음(누른 뒤의 빼기가 끝내 나가지 않음)
+  noExported: [{ find: "          runSync({t: 'exported'});\n", replace: '' }],
+  // infoWrite(R2-03): 편집의 답으로 보이는 사진 정보의 판 번호를 직접 고침(예전 applyEdit 의 state.info.version = …)
+  infoWrite: [{ find: '    state.version = Math.max(state.version, answer.version);\n',
+    replace: '    state.version = Math.max(state.version, answer.version);\n    state.info.version = answer.version;\n' }],
+  // keepSelection(R2-07): 그 장이 가리키는 분석이 바뀌어도 표에서 고른 물체를 비우지 않음
+  keepSelection: [{ find: '      if (changed && state.selection.size) {\n', replace: '      if (false) {\n' }],
 };
 
 /* 규칙 변종 가운데 mutants.js 에 없는 것(설계 기록 sync_core.js 의 깃발과 같은 뜻으로 글을 바꿈).
@@ -199,6 +222,11 @@ const LOCAL_SYNC = {
       + "      { c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error }, out);",
     replace: "    out.push({ c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error });" }],
 };
+// 재수정 3차: noClone(R2-03, 규칙이 받아들인 장을 화면에 넘기는 장과 같은 물건으로 둠), noNothingCheck(R2-04, 되돌릴 것이 없어도 보냄),
+// toastRunning(R2-05, 앞 편집의 답만 기다려도 '분석이 끝나면…')
+LOCAL_SYNC.noClone = [{ find: '      im.snap = clone(snap);', replace: '      im.snap = snap;' }];
+LOCAL_SYNC.noNothingCheck = [{ find: "    if (nothingToDo(im, ev.t)) { return; }", replace: '' }];
+LOCAL_SYNC.toastRunning = [{ find: "source: anaBusy(st, hold) ? 'export-after-running' : 'export-after-line'", replace: "source: 'export-after-running'" }];
 const FROM_MUTANTS = ['noReload', 'D4-noRewait', 'D5-noOpened', 'D6-anyAsk'];
 const TMP_DIRS = [];
 
@@ -219,6 +247,13 @@ function loadSync(name) {
 }
 
 const APP_TEXT = fs.readFileSync(APP_PATH, 'utf8');
+/** app.js 의 TEXT 가운데 경우가 견주는 글(이어 내보내기 알림) */
+const TEXTS = {};
+for (const key of ['exportAfterRunning', 'exportAfterLine']) {
+  const m = APP_TEXT.match(new RegExp('\\n    ' + key + ": '([^']+)'"));
+  if (!m) { throw new Error('app.js 의 TEXT 에 ' + key + ' 가 없음'); }
+  TEXTS[key] = m[1];
+}
 const BUILT = {};
 function uiMaker(mode) {
   if (!BUILT[mode || '']) {
@@ -862,13 +897,15 @@ async function f11(variant) {
 async function d4(variant) {
   const W = world({ sync: variant });
   await open(W, 'w1', 'A');
-  await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
+  await open(W, 'w2', 'A');
+  // [재수정 3차 (ㄱ)] 내 분석 요청이 답을 기다리는 동안의 빼기는 줄에 서므로, 서버의 기다리는 분석은 다른 창(w2)이 넣고 내 창은 아직 모름
+  await act(W, 'w2', { t: 'change', change: { settings: { k: 'K1' } } }, 'w2 모양 단추 K1');
+  await both(W, { who: 'w2', kind: 'analyze' });
   await act(W, 'w1', { t: 'change', change: { settings: { t: 'T2' } }, wait: true }, '세기 칸에 숫자 T2(0.5초 기다림)');
   const u = W.uis.w1;
   const armedBefore = u.numberWaiting('A');
   await removeImage(W, 'w1', 'A');
   const armedAfterRemove = u.numberWaiting('A');
-  await both(W, { who: 'w1', kind: 'analyze' });
   await both(W, { who: 'w1', kind: 'remove' });                       // 기다리는 분석이 있어 409 busy
   const removeError = u.state.errors.some((x) => x.source === 'remove');
   const rearmed = u.numberWaiting('A');
@@ -888,8 +925,13 @@ async function d5(variant) {
   await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
   const sent = W.net.find((m) => m.kind === 'analyze');
   const openedSent = sent && sent.body ? sent.body.opened : undefined;
-  await removeImage(W, 'w1', 'A');
-  await both(W, { who: 'w1', kind: 'remove' });
+  // [재수정 3차 (ㄱ)] 내 빼기는 그 분석 요청의 답을 기다리는 동안 줄에 서므로, 요청이 떠 있는 채로 사진이 빠지는 길은 다른 창의 빼기.
+  // 내 창은 연결이 돌아와 물은 사진 정보(404)로 빠진 것을 앎
+  addUi(W, 'w2');
+  await removeImage(W, 'w2', 'A');
+  await both(W, { who: 'w2', kind: 'remove' });
+  await online(W, 'w1');
+  await both(W, { who: 'w1', kind: 'info', id: 'A' });
   Server.openImage(W.S, 'A');
   say(W, 'w1 사용자: A 를 다시 엶(서버가 되살림)');
   await select(W, 'w1', 'A');
@@ -960,9 +1002,8 @@ async function r101(mode) {
   W.nextOnRemove = 'B';
   await open(W, 'w1', 'A');
   const u = W.uis.w1;
-  await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
-  await both(W, { who: 'w1', kind: 'analyze' });                     // 202 → A 의 사진 정보 물음이 가는 중(서버 앞에 붙잡힘)
-  job(W, 'done');
+  // [재수정 3차 (ㄱ)] 받아들여진 분석 뒤의 사진 정보 물음은 빼기를 줄에 세우므로, 줄 밖의 물음(연결이 돌아와 물은 사진 정보)이 가는 중
+  await online(W, 'w1');                                              // A 의 사진 정보 물음이 가는 중(서버 앞에 붙잡힘)
   await removeImage(W, 'w1', 'A');
   srv(W, { who: 'w1', kind: 'remove' });                              // 서버가 A 를 뺌
   await both(W, { who: 'w1', kind: 'info', id: 'A' });               // 붙잡혔던 물음 → 404 가 빼기의 답보다 먼저 닿음
@@ -1030,9 +1071,10 @@ async function r103(mode) {
     ok: s.server.scale === 'dpi:450' && at300 === 'dpi:300' && (mode ? field === 'dpi:300' : field === 'dpi:450') };
 }
 
-/* R1-04(재수정 2차) 화면 쪽: 300 의 답을 받고 그 작업이 서버에서 끝났는데 뒤따른 사진 정보가 닿기 전에 450 을 침. 450 은 옛 판 번호로
-   가서 409 를 받고 규칙이 한 번 다시 보냄. 그 축척 명령의 약속은 다시 보낸 것의 답(받아들여짐 true)으로 풀리고 축척 오류 글이 없음.
-   흉내 scaleFirstAnswer 는 첫 답(409)으로 false 를 돌려줌(자로 정하기라면 자가 닫히지 않음) */
+/* R1-04(재수정 2차) → R2-01(재수정 3차) 화면 쪽: 300 의 답을 받고 그 작업이 서버에서 끝났는데 뒤따른 사진 정보가 닿기 전에 450 을 침(자로
+   정하기의 [적용]과 같은 putScale). 450 은 그 사진 상태를 받을 때까지 줄에 섰다가 그 판 번호로 나가 받아들여지고(판 충돌이 없음),
+   누른 곳의 약속이 그 답(true)으로 풀리며 축척 오류 글이 없음. 흉내 queuedScaleDrop 은 줄에서 나간 축척의 답을 누른 곳에 넘기지 않아
+   false 로 풀림(자가 닫히지 않음). 예전의 판 충돌 뒤 다시 보내기(흉내 scaleFirstAnswer)는 이 줄 때문에 내 창에서는 생기지 않음 */
 async function r104(mode) {
   const W = world({ mode: mode });
   await open(W, 'w1', 'A');
@@ -1040,17 +1082,172 @@ async function r104(mode) {
   await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 300 } }, 'dpi 300 Enter');
   await both(W, { who: 'w1', kind: 'scale' });                       // 200 j1 → 사진 정보 물음이 가는 중
   job(W, 'done');                                                     // 서버에서 j1 이 끝남(판 번호 오름)
-  const cmds = await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 450 } }, 'dpi 450 Enter');
-  const sent = cmds.find((c) => c.c === 'http' && c.kind === 'scale');
+  say(W, 'w1 사용자: dpi 450 (putScale)');
   let answer = null;
-  if (sent && sent.done) { sent.done.then((v) => { answer = v; }); }
-  await both(W, { who: 'w1', kind: 'scale' });                       // 옛 판 번호 → 409 version_conflict → 규칙이 다시 보냄
+  u.putScale({ method: 'dpi', dpi: 450 }).then((v) => { answer = v; });
+  await flush(W);
+  const queued = !W.net.some((m) => m.kind === 'scale') && W.Sync.queuedOf(u.state.sync, 'A').indexOf('scale') >= 0;
   await drain(W);
   await flush(W);
   const s = screen(W, 'w1');
-  return { W: W, name: 'R1-04 판 충돌로 다시 보낸 축척의 답' + (mode ? '(' + mode + ')' : ''),
-    obs: { answer: answer, serverScale: s.server.scale, scaleErrors: u.env.scaleErrors.filter((e) => e) },
-    ok: s.server.scale === 'dpi:450' && u.env.scaleErrors.filter((e) => e).length === 0 && (mode ? answer === false : answer === true) };
+  const conflicts = W.log.filter((l) => l.indexOf('scale') >= 0 && l.indexOf('version_conflict') >= 0).length;
+  return { W: W, name: 'R2-01 줄에 선 축척의 답' + (mode ? '(' + mode + ')' : ''),
+    obs: { queued: queued, answer: answer, serverScale: s.server.scale, conflicts: conflicts, scaleErrors: u.env.scaleErrors.filter((e) => e) },
+    ok: queued && s.server.scale === 'dpi:450' && conflicts === 0 && u.env.scaleErrors.filter((e) => e).length === 0
+      && (mode ? answer === false : answer === true) };
+}
+
+/* R2-01(재수정 3차): 물체 빼기(편집)의 답 전에 dpi 를 바꿈. 축척은 편집의 답과 판이 오른 사진 상태를 받을 때까지 줄에 섰다가 그 판
+   번호로 나감(예전에는 바로 나가 서버가 옛 판 번호라며 409). 되돌리기 뒤도 같음. 규칙 변종 없이 고친 줄 자체를 봄(탐색기 I3k·변종
+   scaleNoWait 가 같은 것을 봄) */
+async function r201(kind) {
+  const W = world();
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  if (kind === 'undo') { u.editRequest('/edit', { action: 'exclude', labels: [2] }); await flush(W); await drain(W); }
+  say(W, 'w1 사용자: ' + (kind === 'undo' ? 'Ctrl+Z' : '물체 빼기(2)') + '(답 붙잡음)');
+  u.editRequest(kind === 'undo' ? '/undo' : '/edit', kind === 'undo' ? undefined : { action: 'exclude', labels: [2] });
+  await flush(W);
+  let answer = null;
+  u.putScale({ method: 'dpi', dpi: 450 }).then((v) => { answer = v; });
+  await flush(W);
+  const queued = !W.net.some((m) => m.kind === 'scale');
+  await drain(W);
+  await flush(W);
+  const s = screen(W, 'w1');
+  const conflicts = W.log.filter((l) => l.indexOf('version_conflict') >= 0).length;
+  return { W: W, name: 'R2-01 ' + (kind === 'undo' ? '되돌리기' : '편집') + '의 답 전에 친 dpi',
+    obs: { queued: queued, answer: answer, serverScale: s.server.scale, conflicts: conflicts, errors: Object.keys(s.errors),
+      scaleErrors: u.env.scaleErrors.filter((e) => e) },
+    ok: queued && answer === true && s.server.scale === 'dpi:450' && conflicts === 0 && !s.errors.edit
+      && u.env.scaleErrors.filter((e) => e).length === 0 };
+}
+
+/* R2-02(재수정 3차): A 의 분석이 도는 동안 Ctrl+S(이어 내보내기를 걸어 둠) 뒤 A 를 목록에서 뺌. 내보낼 사진 묶음은 누를 때 정하므로 빼기는
+   그 내보내기 요청이 나가고 답을 받은 뒤에 나가고(그동안 목록에 '빼는 중'), 분석의 답이 빼기 앞에 닿든 뒤에 닿든 내보낸 묶음에 A 가
+   들어감. 흉내 noExported 는 내보내기의 답을 규칙에 알리지 않아 빼기가 끝내 나가지 않음 */
+async function r202(mode, early) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  u.env.holdExport = true;
+  await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
+  if (early) { await both(W, { who: 'w1', kind: 'analyze' }); }
+  await act(W, 'w1', { t: 'export', payload: { images: ['A', 'B'] }, ids: null }, 'Ctrl+S(분석이 끝나면 이어 내보냄)');
+  await removeImage(W, 'w1', 'A');
+  const removingShown = W.Sync.removingOf(u.state.sync, 'A');
+  const removeSentEarly = W.net.some((m) => m.kind === 'remove');
+  await drain(W);
+  const exportsBeforeAnswer = u.env.exports.length;
+  const removeBeforeAnswer = W.net.some((m) => m.kind === 'remove') || W.S.images.A.removed;
+  u.env.release();                                                    // 내보내기 요청의 답이 닿음
+  await flush(W);
+  await drain(W);
+  const s = screen(W, 'w1');
+  return { W: W, name: 'R2-02 이어 내보내기를 걸어 둔 뒤의 빼기' + (early ? '(분석 답 먼저)' : '') + (mode ? '(' + mode + ')' : ''),
+    obs: { removingShown: removingShown, removeSentEarly: removeSentEarly, exports: u.env.exports, removeBeforeAnswer: removeBeforeAnswer,
+      removedAtEnd: Boolean(W.S.images.A.removed), current: s.id },
+    ok: removingShown && !removeSentEarly && exportsBeforeAnswer === 1 && !removeBeforeAnswer
+      && JSON.stringify(u.env.exports) === JSON.stringify([{ images: ['A', 'B'] }])
+      && (mode ? !W.S.images.A.removed : Boolean(W.S.images.A.removed)) };
+}
+
+/* R2-03(재수정 3차): 물체 빼기(e1)의 답을 붙잡은 채 다른 설정을 바꿔 분석이 끝나고(판 v+2) 그 장을 받은 뒤 e1 의 답(v+1)이 늦게 닿음. 그
+   뒤 Ctrl+Z 는 v+2 로 나가 받아들여짐. 흉내(규칙 변종 noClone + 화면 흉내 infoWrite)는 규칙의 장과 화면의 사진 정보가 같은 물건이고
+   늦은 답이 그 판 번호를 낮춰 되돌리기가 409 로 거절됨 */
+async function r203(both2) {
+  const W = world(both2 ? { sync: 'noClone', mode: 'infoWrite' } : {});
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  say(W, 'w1 사용자: 물체 빼기(2)(답 붙잡음)');
+  u.editRequest('/edit', { action: 'exclude', labels: [2] });
+  await flush(W);
+  srv(W, { who: 'w1', kind: 'edit' }, 'E1');
+  await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
+  for (let g = 0; g < 50; g += 1) {                                   // e1 의 답만 붙잡고 나머지를 다 돌림
+    const m = W.net.find((x) => x.tag !== 'E1' && (x.phase === 'req' || x.phase === 'ans'
+      || (x.phase === 'poll' && W.S.jobs[x.job] && W.S.jobs[x.job].status !== 'queued')));
+    if (m) {
+      if (m.phase === 'req') { srv(W, { who: m.who, kind: m.kind, id: m.id, tag: m.tag }); }
+      else if (m.phase === 'ans') { await rcv(W, { who: m.who, kind: m.kind, id: m.id, tag: m.tag }); }
+      else { await end(W, m.who, m.job); }
+      continue;
+    }
+    if (W.S.queue.length) { job(W, 'done'); continue; }
+    break;
+  }
+  const vBefore = W.S.images.A.version;
+  await rcv(W, { tag: 'E1' });                                        // 늦은 편집의 답
+  await drain(W);
+  await undo(W, 'w1');
+  const undoReq = W.net.find((m) => m.kind === 'undo');
+  const base = undoReq ? undoReq.body.base_version : null;
+  await drain(W);
+  const s = screen(W, 'w1');
+  return { W: W, name: 'R2-03 늦은 편집의 답 뒤의 Ctrl+Z' + (both2 ? '(noClone+infoWrite)' : ''),
+    obs: { serverVersionBefore: vBefore, undoBase: base, errors: Object.keys(s.errors), serverVersion: W.S.images.A.version },
+    ok: both2 ? (base !== vBefore || Boolean(s.errors.edit)) : (base === vBefore && !s.errors.edit && W.S.images.A.version === vBefore + 1) };
+}
+
+/* R2-04(재수정 3차): A 의 축척 요청이 답을 기다리는 동안 분석 전 사진 B(되돌릴 것 없음)로 옮겨 Ctrl+Z. 되돌릴 것이 없으므로 보내지 않고
+   글도 없음(다른 사진의 줄은 막지 않음). 규칙 변종 noNothingCheck 는 보내서 '되돌릴 것이 없습니다' 409 글이 남음 */
+async function r204(variant) {
+  const W = world({ sync: variant });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  await act(W, 'w1', { t: 'scale', scale: { method: 'dpi', dpi: 450 } }, 'A 의 dpi 450(답 붙잡음)');
+  srv(W, { who: 'w1', kind: 'scale' }, 'S1');
+  await select(W, 'w1', 'B');
+  for (let g = 0; g < 20; g += 1) {
+    const m = W.net.find((x) => x.tag !== 'S1' && x.id === 'B' && (x.phase === 'req' || x.phase === 'ans'));
+    if (!m) { break; }
+    if (m.phase === 'req') { srv(W, { who: m.who, kind: m.kind, id: m.id }); } else { await rcv(W, { who: m.who, kind: m.kind, id: m.id }); }
+  }
+  await undo(W, 'w1');
+  const sentUndo = W.net.some((m) => m.kind === 'undo');
+  await drain(W);
+  const s = screen(W, 'w1');
+  return { W: W, name: 'R2-04 다른 사진의 축척이 도는 동안 되돌릴 것 없는 사진의 Ctrl+Z' + (variant ? '(변종 ' + variant + ')' : ''),
+    obs: { current: s.id, sentUndo: sentUndo, errors: Object.keys(s.errors) },
+    ok: variant ? (sentUndo || Boolean(s.errors.edit)) : (s.id === 'B' && !sentUndo && !s.errors.edit) };
+}
+
+/* R2-05(재수정 3차): 물체 빼기의 답만 기다리는 동안 Ctrl+S 의 알림은 '앞서 누른 작업이 끝나면 이어서 내보냅니다.'. 규칙 변종 toastRunning 은
+   '분석이 끝나면…'을 띄움 */
+async function r205(variant) {
+  const W = world({ sync: variant });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  say(W, 'w1 사용자: 물체 빼기(2)(답 붙잡음)');
+  u.editRequest('/edit', { action: 'exclude', labels: [2] });
+  await flush(W);
+  const toastsBefore = u.env.toasts.length;
+  await act(W, 'w1', { t: 'export', payload: { images: ['A'] }, ids: null }, 'Ctrl+S');
+  const shown = u.env.toasts.slice(toastsBefore);
+  await drain(W);
+  return { W: W, name: 'R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림' + (variant ? '(변종 ' + variant + ')' : ''),
+    obs: { toasts: shown, exports: u.env.exports.length },
+    ok: u.env.exports.length === 1 && shown.length === 1
+      && (variant ? shown[0] === TEXTS.exportAfterRunning : shown[0] === TEXTS.exportAfterLine) };
+}
+
+/* R2-07(재수정 3차): 표에서 물체를 고른 뒤 Ctrl+Z(분석을 되돌림). 그 답이 받아들여져 그 장이 가리키는 분석이 바뀌면 고른 물체를 비움(물체
+   번호가 다른 물체일 수 있음). 그래서 그 뒤의 Delete 는 아무것도 하지 않고, 답 전에 누른 Delete 는 규칙이 보내지 않음(edit-stale): 두 차례의
+   끝(뺀 물체)이 같음. 화면 흉내 keepSelection 은 고른 것을 남김 */
+async function r207(mode) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1(분석이 바뀜)');
+  await drain(W);
+  u.state.selection = new Set([2]);
+  say(W, 'w1 사용자: 2번 물체를 고름');
+  await undo(W, 'w1');                                                 // 분석을 되돌림
+  await drain(W);
+  const kept = Array.from(u.state.selection);
+  return { W: W, name: 'R2-07 되돌리기로 분석이 바뀌면 고른 물체를 비움' + (mode ? '(' + mode + ')' : ''),
+    obs: { selection: kept, serverK: W.S.images.A.settings.given.k },
+    ok: W.S.images.A.settings.given.k !== 'K1' && (mode ? kept.length === 1 : kept.length === 0) };
 }
 
 const CASES = [
@@ -1063,7 +1260,11 @@ const CASES = [
   () => d4(''), () => d4('D4-noRewait'), () => d5(''), () => d5('D5-noOpened'), () => d6(''), () => d6('D6-anyAsk'),
   () => f12(''), () => f12('dropNoHide'),
   () => r101(''), () => r101('goneFirstClears'), () => r106(''), () => r106('editDrop'),
-  () => r103(''), () => r103('dpiSyncAny'), () => r104(''), () => r104('scaleFirstAnswer'),
+  () => r103(''), () => r103('dpiSyncAny'), () => r104(''), () => r104('queuedScaleDrop'),
+  // 재수정 3차(2026-12-12): R2-01~R2-07 의 화면 쪽. 괄호 안은 고친 줄을 되돌린 흉내·변종(같은 걸음에서 다른 끝)
+  () => r201('edit'), () => r201('undo'), () => r202('', false), () => r202('', true), () => r202('noExported', false),
+  () => r203(false), () => r203(true), () => r204(''), () => r204('noNothingCheck'), () => r205(''), () => r205('toastRunning'),
+  () => r207(''), () => r207('keepSelection'),
 ];
 
 const UNHANDLED = [];

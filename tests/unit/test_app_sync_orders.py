@@ -54,10 +54,13 @@ DEEP_TWO_S = 110
 DEEP_MAX_STATES = 1500000
 
 # 처음 잰 상태 수(혼자 끝까지 돌림)의 90 %. 괄호 안이 잰 수
+# 재수정 3차(2026-12-12): 축척·편집·되돌리기·다시 하기·빼기가 그 사진의 분석과 앞 명령의 답·사진 상태를 기다리게 되어(사진마다 한 줄)
+# 그 요청들이 서버에 함께 가는 차례가 없어졌고, 그만큼 상태가 줄었습니다. 줄어든 시나리오는 같은 탐색기로 고치기 전 sync.js(163a0ad)를
+# 돌린 수를 '고치기 전'에 적고(모두 예전 하한 이상), 하한을 고친 뒤 수의 90 % 로 낮췄습니다(끝까지 다 도는 것은 그대로)
 QUICK_MIN = {
-    "k1-toggle-scale": 912,               # 1,014
+    "k1-toggle-scale": 721,               # 1,014 → 재수정 3차 802(고치기 전 1,308)
     "k2t-toggle-other-tick": 2527,        # 2,808
-    "k3-toggle-scale-error": 1989,        # 2,210
+    "k3-toggle-scale-error": 1514,        # 2,210 → 재수정 3차 1,683(고치기 전 2,699)
     "k5-toggle-toggle": 410,              # 456
     "k6-number-scale": 990,               # 1,101
     "k7-pick-scale": 36,                  # 41
@@ -65,23 +68,23 @@ QUICK_MIN = {
     "c1-toggle-number-error": 1715,       # 1,906
     "c1b-toggle2-error": 832,             # 925
     "c2-clear": 5422,                     # 6,025
-    "c3-undo-error": 34168,               # 37,965
+    "c3-undo-error": 7751,               # 37,965 → 재수정 3차 8,613(고치기 전 42,695)
     "c5-export-error": 8452,              # 9,392
     "c7a-number-other-error-tick": 10477,  # 11,642
     "c10-bad-value-error": 70209,         # 78,011
     "s1-any2-error": 13092,               # 14,547
-    "s7-lost-connection": 21099,          # 23,444(재수정 1차 func-2 뒤 23,402)
+    "s7-lost-connection": 16598,          # 23,444(재수정 1차 func-2 뒤 23,402) → 재수정 3차 18,443(고치기 전 26,873)
     "f2-unanalyzed-other-undo": 3795,     # 4,217
     "f2b-other-undo-error": 21439,        # 23,822
     # e1: 재수정 2차 R1-06 으로 앞 빼기의 사진 상태를 받기 전의 둘째 빼기를 줄에 두어(서버에 둘이 함께 가는 차례가 없어짐) 상태가
     # 16,002 → 7,732 로 줄었습니다(같은 탐색기). 하한은 줄어든 수의 90 %(끝까지 다 도는 것은 그대로이고, 하한은 탐색이 잘리지 않았는지 보는 값)
-    "e1-edit-undo-redo": 6958,            # 7,732(처음 잰 16,476)
-    "v1-undo-other": 596,                 # 663
-    "l3-list-late-reopen": 8415,          # 9,350
+    "e1-edit-undo-redo": 4254,            # 7,732(처음 잰 16,476) → 재수정 3차 4,727(고치기 전 8,028)
+    "v1-undo-other": 532,                 # 663 → 재수정 3차 592(고치기 전 825)
+    "l3-list-late-reopen": 3464,          # 9,350 → 재수정 3차 3,849(고치기 전 9,350)
     # 재수정 1차(2026-12-12)에서 보탠 것(고친 sync.js 로 잰 수의 90 %)
-    "r1-undo-toggle-export": 433,         # 482
+    "r1-undo-toggle-export": 108,         # 482 → 재수정 3차 120(고치기 전 545)
     "r2-edit-toggle-export": 875,         # 973
-    "r3-undo-analyze-export-unanalyzed": 433,  # 482
+    "r3-undo-analyze-export-unanalyzed": 108,  # 482 → 재수정 3차 120(고치기 전 545)
     "r5-switch-lose-load": 1681,          # 1,868
     "r5b-switch-lose-load-late": 14,      # 16
     "r6-bad-switch-back": 214,            # 238
@@ -89,12 +92,12 @@ QUICK_MIN = {
     "r7b-bad-export-twice": 22,           # 25
     # func-3(줄에 둔 사용자 명령). 이 고침으로 c3 37,965→42,308, e1 16,476→15,932, r1·r3 482→523, r2 973→1,031, s1 14,567→14,712,
     # v1 663→695, 화면 둘 m3·y7 48,856→55,320 이 되었습니다(하한은 그대로: 모두 하한 이상)
-    "q3a-scale-twice": 157,               # 175
-    "q3b-toggle-undo-redo": 632,          # 703
-    "q3c-scale-undo-redo-export": 2226,   # 2,474
+    "q3a-scale-twice": 37,               # 175 → 재수정 3차 42(고치기 전 314)
+    "q3b-toggle-undo-redo": 81,          # 703 → 재수정 3차 90(고치기 전 728)
+    "q3c-scale-undo-redo-export": 290,   # 2,474 → 재수정 3차 323(고치기 전 2,744)
     # func-3 뒤따름(줄에 둔 명령을 다른 사진으로 옮겨도 그 사진에 보냄)
-    "q3d-toggle-undo-switch": 1352,       # 1,503
-    "q3e-scale-twice-switch": 1746,       # 1,941
+    "q3d-toggle-undo-switch": 269,       # 1,503 → 재수정 3차 299(고치기 전 1,515)
+    "q3e-scale-twice-switch": 425,       # 1,941 → 재수정 3차 473(고치기 전 3,487)
     # 재수정 2차(2026-12-12): R1-06(빼기 두 번)·R1-02(다른 사진의 줄을 두고 내보내기, 그 사진의 오류와 함께). 고친 sync.js 로 잰 수의 90 %.
     # 같은 탐색기(I3k·I6u 를 더한 판)로 잰 고치기 전 → 뒤: k1 1,030→1,308, k3 2,226→2,699, k6 1,117→1,395(축척 409 를 한 번
     # 다시 보내는 길), c3 42,308→42,695, c5 9,393→10,165, s1 14,774→16,190, s7 23,452→26,783, v1 763→793, q3a 189→314,
@@ -102,14 +105,28 @@ QUICK_MIN = {
     # 55,320→58,118, x9 35,862→54,309. 그 밖은 그대로. e1 말고는 모두 하한 이상이라 하한을 두었습니다
     "q4a-edit-twice": 15,                 # 17
     "q4b-edit-twice-toggle": 951,         # 1,057
-    "q4c-toggle-undo-switch-export": 5341,  # 5,935
-    "q4d-toggle-undo-switch-export-error": 10171,  # 11,302(다른 사진의 줄을 기다리는 내보내기와 그 사진의 오류)
+    "q4c-toggle-undo-switch-export": 1108,  # 5,935 → 재수정 3차 1,232(고치기 전 6,086)
+    "q4d-toggle-undo-switch-export-error": 1920,  # 11,302(다른 사진의 줄을 기다리는 내보내기와 그 사진의 오류) → 재수정 3차 2,134(고치기 전 11,609)
+    # 재수정 3차(2026-12-12): 짝 생성기가 고치기 전 규칙에서 찾은 순서(R2-01~R2-05, R3-01~R3-03). 고친 sync.js 로 잰 수의 90 %(t4b 는 상태 하나라 1)
+    "t1-edit-scale": 23,                 # 26
+    "t1b-toggle-undo-scale": 60,         # 67
+    "t2-toggle-export-remove": 57,       # 64
+    "t2b-toggle-export-switch-remove": 245, # 273
+    "t2c-toggle-remove-export": 54,      # 60
+    "t2d-switch-analyze-export-remove": 48, # 54
+    "t3-edit-undo": 15,                  # 17
+    "t4-scale-switch-undo": 102,         # 114
+    "t4b-undo-alone": 1,                 # 1
+    "t5-scale-export": 24,               # 27
+    "t6-toggle-edit": 28,                # 32
+    "t7-toggle-pick-switch-export": 204, # 227
+    "t8-toggle-export-switch-export": 214, # 238
 }
 QUICK2_MIN = {
-    "m3-noHint-ok": 43970,                # 48,856
+    "m3-noHint-ok": 24012,                # 48,856 → 재수정 3차 26,680(고치기 전 58,118)
     "x9-lost-twice": 32391,               # 35,990
     "y6-clear-error": 16128,              # 17,921
-    "y7-undo-then-change": 43970,         # 48,856
+    "y7-undo-then-change": 24012,         # 48,856 → 재수정 3차 26,680(고치기 전 58,118)
 }
 
 PLAN_MUTANTS = ("noRev", "noAckDrop", "dropAllOnDone", "noMut", "noStale", "dropOnHeld", "doneClearsAll", "noCover", "timerClears",
@@ -127,6 +144,11 @@ R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "
                    "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop", "R-editNoQueue", "R-exportIgnoresQueue", "R-otherDropsOnError",
                    "R-scaleNoResend")
 R_MUTANT_LIMIT_S = 120.0
+# 재수정 3차(2026-12-12): 짝 생성기(pairs.js)가 고치기 전 규칙에서 찾은 순서(R2-01~R2-05, R3-01~R3-03)를 고친 줄을 되돌린 변종.
+# 시나리오는 scenarios.js 의 refix3(짝 시험의 같은 한도)이고 빠른 묶음에도 듭니다
+R3_MUTANTS = ("R3-lineIgnored", "R3-removeNoDefer", "R3-noPre", "R3-noClone", "R3-noNothingCheck", "R3-toastRunning", "R3-editIgnored",
+              "R3-unsentNoFresh", "R3-exportNoReplace")
+R3_MUTANT_LIMIT_S = 90.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
 # 않음. PLAN 18.8). 깃발이 PRE_* 인 순서는 01b85bf(OLD) 에서는 이미 고쳐져 있어 어김이 없어야 합니다.
@@ -251,7 +273,7 @@ def test_변종의_바꿀_글자가_규칙_파일에_꼭_한_번_있고_아니�
     with open(SERVER_PATH, encoding="utf-8") as f:
         server_text = f.read()
     names = [m["name"] for m in mutants]
-    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS:
+    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS + R3_MUTANTS:
         assert names.count(want) == 1, want
     for m in mutants:
         text = server_text if m["file"] == "server" else sync_text
@@ -382,6 +404,22 @@ def test_재수정_1차에서_고친_줄을_되돌린_변종이_잡힌다():
             bad.append("%s: 이름 붙은 순서의 어김 %d, 검사 %s(적어 둔 것 %s)" % (name, order["total"], order["codes"], want))
     assert not bad, "\n".join(bad)
     assert took < R_MUTANT_LIMIT_S, "R 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R_MUTANTS), took, R_MUTANT_LIMIT_S)
+
+
+def test_재수정_3차에서_고친_줄을_되돌린_변종이_짝의_시나리오에서_잡힌다():
+    """R3 변종: 사진마다 한 줄(축척·편집·되돌리기가 앞 답과 사진 상태를 기다림), 받아들인 사진 상태를 화면과 나누지 않음, 보낼 때
+    되돌릴 것 확인, 내보낼 사진 묶음을 누를 때 정함, 알림 문구, 도는 동안의 물체 빼기, 내보낼 때 보내지 않은 칸, 다시 누른 내보내기를
+    되돌리면 그 순서의 시나리오에서 적어 둔 검사로 잡힙니다(PLAN 24.14)."""
+    _need_node()
+    got, meta, took = _mutants(R3_MUTANTS, R3_MUTANT_LIMIT_S)
+    bad = []
+    for name in R3_MUTANTS:
+        if name not in got:
+            bad.append("%s: 결과가 없음" % name)
+            continue
+        bad += _check_mutant(name, got[name], meta[name])
+    assert not bad, "\n".join(bad)
+    assert took < R3_MUTANT_LIMIT_S, "R3 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R3_MUTANTS), took, R3_MUTANT_LIMIT_S)
 
 
 def _prefix_match(name, table):

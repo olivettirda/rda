@@ -178,6 +178,40 @@ refix.push({ name: 'q4c-toggle-undo-switch-export', maxActs: 4, per: { toggle: 1
 // 누른 [내보내기](내보냄)와 끝이 달라짐(재수정 2차 R1-02 를 고치며 함께 봄)
 refix.push({ name: 'q4d-toggle-undo-switch-export-error', maxActs: 4, per: { toggle: 1, undo: 1, switch: 1, export: 1 }, err: 1 });
 for (const sc of refix) { out.push(Object.assign({ group: 'refix-new', client: 'new' }, sc)); }
+// [재수정 3차] 짝 생성기(pairs.js)가 고치기 전 규칙(163a0ad)에서 찾은 순서. 짝 시험의 시나리오와 같은 한도(이름만 다름. 시작이 '분석 중'인
+// 짝은 앞에 설정 바꾸기 하나)이고, 고친 줄을 되돌린 변종(mutants.js 의 R3-…)이 이 한도에서 잡힙니다. 빠른 묶음에 넣어 늘 돕니다
+const refix3 = [
+  { name: 't1-edit-scale', maxActs: 2, per: { edit: 1, scale: 1 }, order: ['edit', 'scale'] },                                  // R2-01(Delete 뒤 dpi)
+  { name: 't1b-toggle-undo-scale', maxActs: 3, per: { toggle: 1, undo: 1, scale: 1 }, order: ['toggle', 'undo', 'scale'] },     // R2-01(Ctrl+Z 뒤 dpi)
+  { name: 't2-toggle-export-remove', maxActs: 3, per: { toggle: 1, export: 1, remove: 1 }, order: ['toggle', 'export', 'remove'] }, // R2-02
+  { name: 't2b-toggle-export-switch-remove', maxActs: 4, per: { toggle: 1, export: 1, switch: 1, remove: 1 },
+    order: ['toggle', 'export', 'switch', 'remove'], removeAny: true },                                                           // R2-02(B 를 보며 A 빼기)
+  { name: 't2c-toggle-remove-export', maxActs: 3, per: { toggle: 1, remove: 1, export: 1 }, order: ['toggle', 'remove', 'export'] }, // R2-02(누르기 전 빼기)
+  { name: 't2d-switch-analyze-export-remove', maxActs: 4, per: { switch: 1, analyze: 1, export: 1, remove: 1 },
+    order: ['switch', 'analyze', 'export', 'remove'], removeAny: true },                                                          // R2-02(B 를 기다리는 내보내기, A 빼기)
+  { name: 't3-edit-undo', maxActs: 2, per: { edit: 1, undo: 1 }, order: ['edit', 'undo'] },                                     // R2-03
+  { name: 't4-scale-switch-undo', maxActs: 3, per: { scale: 1, switch: 1, undo: 1 }, order: ['scale', 'switch', 'undo'] },     // R2-04
+  { name: 't4b-undo-alone', maxActs: 1, per: { undo: 1 } },                                                                     // R2-04(되돌릴 것 없음)
+  { name: 't5-scale-export', maxActs: 2, per: { scale: 1, export: 1 }, order: ['scale', 'export'] },                            // R2-05
+  { name: 't6-toggle-edit', maxActs: 2, per: { toggle: 1, edit: 1 }, order: ['toggle', 'edit'] },                               // R3-01
+  { name: 't7-toggle-pick-switch-export', maxActs: 4, per: { toggle: 1, pick: 1, switch: 1, export: 1 },
+    order: ['toggle', 'pick', 'switch', 'export'] },                                                                              // R3-02
+  { name: 't8-toggle-export-switch-export', maxActs: 4, per: { toggle: 1, export: 2, switch: 1 },
+    order: ['toggle', 'export', 'switch', 'export'] },                                                                            // R3-03
+];
+for (const sc of refix3) { out.push(Object.assign({ group: 'refix3-new', client: 'new' }, sc)); }
+// 재수정 3차: 빼기는 이제 그 사진의 분석·줄이 끝나기를 기다리므로(사진마다 한 줄), 이 화면의 요청만으로는 빼기가 409(busy)를 받지
+// 않습니다. D4·func-1(빼기 409 뒤 그만둔 숫자를 다시 기다리거나 보냄)의 갈래는 이 화면이 모르는 다른 창의 작업이 서버에서 기다릴 때만
+// 닿으므로, 다른 창의 축척 바꿈(5초 물음 포함)과 함께 둡니다
+const d4other = [
+  { name: 'd4x-number-remove-other', maxActs: 2, per: { number: 1, remove: 1 }, order: ['number', 'remove'], other: 1, tick: true },
+  { name: 'd4y-number-remove-switch-other', maxActs: 3, per: { number: 1, remove: 1, switch: 1 }, order: ['number', 'remove', 'switch'], other: 1, tick: true },
+  { name: 'd4z-number-remove-switch-back-other', maxActs: 4, per: { number: 1, remove: 1, switch: 2 }, order: ['number', 'remove', 'switch', 'switch'],
+    other: 1, tick: true },
+];
+// SUITE-01(편집·되돌리기의 409 갈래도 settle): 편집이 409(busy)를 받는 것도 이 화면이 모르는 다른 창의 작업이 기다릴 때뿐입니다
+d4other.push({ name: 'r1x-edit-export-other', maxActs: 2, per: { edit: 1, export: 1 }, order: ['edit', 'export'], other: 1, tick: true });
+for (const sc of d4other) { out.push(Object.assign({ group: 'refix3-new', client: 'new' }, sc)); }
 
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
 const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-error', 'k5-toggle-toggle', 'k6-number-scale', 'k7-pick-scale',
@@ -186,7 +220,10 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   'v1-undo-other', 'l3-list-late-reopen', 'r1-undo-toggle-export', 'r2-edit-toggle-export', 'r3-undo-analyze-export-unanalyzed', 'r5-switch-lose-load', 'r5b-switch-lose-load-late',
   'r6-bad-switch-back', 'r7-error-export-twice', 'r7b-bad-export-twice', 'q3a-scale-twice', 'q3b-toggle-undo-redo',
   'q3c-scale-undo-redo-export', 'q3d-toggle-undo-switch', 'q3e-scale-twice-switch', 'q4a-edit-twice', 'q4b-edit-twice-toggle',
-  'q4c-toggle-undo-switch-export', 'q4d-toggle-undo-switch-export-error'];
+  'q4c-toggle-undo-switch-export', 'q4d-toggle-undo-switch-export-error',
+  't1-edit-scale', 't1b-toggle-undo-scale', 't2-toggle-export-remove', 't2b-toggle-export-switch-remove', 't2c-toggle-remove-export',
+  't2d-switch-analyze-export-remove', 't3-edit-undo', 't4-scale-switch-undo', 't4b-undo-alone', 't5-scale-export', 't6-toggle-edit', 't7-toggle-pick-switch-export',
+  't8-toggle-export-switch-export'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };

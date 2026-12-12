@@ -161,9 +161,12 @@ def _info_held_end(s):
 
 
 def test_R1_04_판_충돌한_둘째_축척을_한_번_다시_보냄(run):
+    """재수정 3차(사진마다 한 줄): 둘째 축척은 앞 작업의 끝과 판이 오른 사진 상태를 기다렸다가 새 판으로 나가므로 409 를 받지 않고
+    다시 보낼 일도 없습니다(409 뒤 한 번 다시 보내는 길은 남아 있고, 두 겹을 함께 되돌린 변종 R-scaleNoResend 를 탐색기가 잡음)."""
     held = step(run, "scale_twice_info_held_held")
-    assert held["secondStatus"] == 409 and held["secondCode"] == "version_conflict", (held["secondStatus"], held["secondCode"])
-    assert held["resent"] is True and held["resentStatus"] == 200, (held["resent"], held["resentStatus"])
+    assert held["seenPending"], "300 뒤의 사진 정보에 작업이 기다리는 중으로 오지 않았습니다(보려는 순서가 아님)"
+    assert held["sentWhileHeld"] == 0, "화면이 앞 작업의 끝을 모르는 동안 450 을 보냈습니다"
+    assert held["secondStatus"] == 200 and held["resent"] is False, (held["secondStatus"], held["secondCode"], held["resent"])
     normal = step(run, "scale_twice_info_held_normal")
     assert normal["secondStatus"] == 200 and normal["resent"] is False, (normal["secondStatus"], normal["resent"])
     for s in (held, normal):

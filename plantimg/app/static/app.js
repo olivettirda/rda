@@ -66,6 +66,10 @@
     exportChainAdvice: '오류를 확인한 뒤 다시 내보내 주십시오.',
     // 아래는 마무리 수정(R2·D·U)에서 더한 글입니다.
     exportAfterRunning: '분석이 끝나면 이어서 내보냅니다.',                     // 분석이 도는 동안 누른 내보내기(R2-01)
+    // 분석은 돌지 않고 앞서 누른 편집·되돌리기·축척·빼기의 답만 기다리는 동안 누른 내보내기(재수정 3차 (ㅂ) R2-05)
+    exportAfterLine: '앞서 누른 작업이 끝나면 이어서 내보냅니다.',
+    // 앞 작업이나 이어 내보내기 뒤에 빼려고 줄에 선 사진(목록 줄의 작은 글. 재수정 3차 (ㄹ))
+    removing: '빼는 중',
     noObjectsFound: '물체를 찾지 못했습니다.',                               // 0개 안내의 첫 문장(D-10)
     lowerMinArea: '최소 면적을 낮춰 보십시오.',                              // 찾은 조각이 모두 최소 면적보다 작음(D-10)
     lowerMinAreaOrValue: '최소 면적이나 임계값을 낮춰 보십시오.',               // 같은 경우, 수동 임계값(D-10)
@@ -188,8 +192,9 @@
     seq: {load: 0, info: 0, result: 0},
     dpiShown: '',
     dpiSync: null,          // {id, text}: 방금 받아들여진 축척의 dpi 칸 글. 칸에 초점이 있어도 그 값이 보일 때 한 번 칸을 맞춤(재수정 2차 R1-03)
-    removing: null,         // 빼기 요청을 보내고 답을 기다리는 사진 번호(재수정 2차 R1-01)
-    goneWhileRemoving: null,  // 그 답보다 먼저 규칙이 그 사진이 빠졌다고 알린 사진 번호(removeImage 가 뒷일을 함)
+    removing: null,         // 빼기 요청을 보내고 답을 기다리는 지금 사진 번호(재수정 2차 R1-01)
+    goneWhileRemoving: null,  // 그 답보다 먼저 규칙이 그 사진이 빠졌다고 알린 사진 번호(실행기 sendRemove 가 뒷일을 함)
+    scaleWaiters: [],       // 줄에 선 축척을 누른 곳이 기다리는 결과(사진 번호·풀 함수. 재수정 3차 (ㄱ): 자로 정하기의 [적용])
     focusTableAfterAnalysis: false,
     tilesFailed: null,      // 타일을 끝내 받지 못한 사진 번호(다른 창이 다른 사진을 골랐을 때 등, 검증 P-04)
     restarted: false,       // 다시 뜬 프로그램에 붙어 새로 연 화면(목록이 비었다고 한 번 알립니다, 검증 U-11)
@@ -977,11 +982,35 @@
     for (const cmd of cmds) {
       syncExec(cmd);
     }
+    settleScaleWaiters();
     syncTimer();
     if (syncShape() !== before) {
       renderSync();
     }
     return cmds;
+  }
+
+  /** [재수정 3차 (ㄱ)] 규칙이 줄에 두었던 축척을 보냄: 그 축척을 누른 곳(가장 먼저 기다리기 시작한 것)이 그 답을 받게 합니다.
+      규칙은 한 사진의 줄 명령을 누른 차례대로 보내므로 먼저 기다린 것이 먼저 나간 축척입니다 */
+  function takeScaleWaiter(cmd) {
+    const i = state.scaleWaiters.findIndex((w) => w.id === cmd.id);
+    if (i < 0) {
+      return;
+    }
+    const waiter = state.scaleWaiters.splice(i, 1)[0];
+    Promise.resolve(cmd.done).then((ok) => waiter.resolve(ok === true), () => waiter.resolve(false));
+  }
+
+  /** [재수정 3차 (ㄱ)] 기다리는 축척이 규칙의 줄에서 없어졌으면(그 사진이 목록에서 빠져 버림) 보내지 않은 것으로 풉니다 */
+  function settleScaleWaiters() {
+    for (const id of Array.from(new Set(state.scaleWaiters.map((w) => w.id)))) {
+      const queued = PlantimgSync.queuedOf(state.sync, id).filter((t) => t === 'scale').length;
+      const mine = state.scaleWaiters.filter((w) => w.id === id);
+      for (const waiter of mine.slice(0, Math.max(0, mine.length - queued))) {
+        state.scaleWaiters.splice(state.scaleWaiters.indexOf(waiter), 1);
+        waiter.resolve(false);
+      }
+    }
   }
 
   /** 규칙이 바꾼 값(보일 설정, 도는 중, 기다리는 중, 바뀌는 축척)을 화면에 다시 그립니다. */
@@ -1021,19 +1050,18 @@
         cmd.done = sendAnalysis(cmd);
       } else if (cmd.kind === 'scale') {
         cmd.done = sendScale(cmd);
+        if (cmd.ctx && cmd.ctx.queued) {
+          takeScaleWaiter(cmd);
+        }
       } else if (cmd.kind === 'undo' || cmd.kind === 'redo' || cmd.kind === 'edit') {
         cmd.done = sendEdit(cmd);          // 규칙이 줄에 두었다가 보낸 것도 같은 길(재수정 1차 func-3)
+      } else if (cmd.kind === 'remove') {
+        cmd.done = sendRemove(cmd);        // 앞 작업이나 이어 내보내기 뒤로 줄에 섰다가 보내는 것도 같은 길(재수정 3차 (ㄹ))
       }
     } else if (cmd.c === 'poll') {
       followAnalysis(cmd);
     } else if (cmd.c === 'view') {
       cmd.done = showView(cmd);
-    } else if (cmd.c === 'loaded') {
-      // 규칙이 믿는 '서버가 이 사진을 메모리에 둠'이 바뀌었습니다(그 장이 rev 로 버려졌어도 옵니다). 보이는 정보의 그 값만 맞춥니다
-      if (state.info && state.info.id === cmd.id) {
-        state.info.loaded = cmd.loaded;
-        renderView();
-      }
     } else if (cmd.c === 'list') {
       if (state.listAnswer && cmd.rev !== state.listDrawn) {
         state.listDrawn = cmd.rev;
@@ -1044,7 +1072,16 @@
     } else if (cmd.c === 'note') {
       syncNote(cmd);
     } else if (cmd.c === 'export') {
-      sendExport(cmd.payload);
+      // (ㄹ) 내보내기 요청의 답을 받으면(받아들여졌든 거절됐든 끊겼든 보내지 못했든 한 번) 규칙에 알립니다. 규칙은 그 [내보내기]를 누른 뒤에
+      // 누른 빼기를 그때 보냅니다(서버는 요청을 받을 때 내보낼 사진을 정함)
+      let told = false;
+      const tell = () => {
+        if (!told) {
+          told = true;
+          runSync({t: 'exported'});
+        }
+      };
+      Promise.resolve(sendExport(cmd.payload, tell)).then(tell, tell);
     }
   }
 
@@ -1100,6 +1137,9 @@
       } else if (cmd.source === 'export-after-running') {
         toast(TEXT.exportAfterRunning);
         announce(TEXT.exportAfterRunning);
+      } else if (cmd.source === 'export-after-line') {
+        toast(TEXT.exportAfterLine);
+        announce(TEXT.exportAfterLine);
       } else {
         toast(TEXT.exportAfterAnalysis);
         announce(TEXT.exportAfterAnalysis);
@@ -1213,7 +1253,9 @@
     if (ok && id === state.currentId) {
       // 받아들여진 값이 화면에 보일 때 dpi 칸을 맞춥니다(값에 묶음: 그보다 앞의 값이 늦게 그려져도 칸을 바꾸지 않음. 재수정 2차 R1-03)
       state.dpiSync = {id: id, text: dpiText(res.scale)};
-      state.history = res.history || state.history;
+      if (!(res.version < state.version)) {
+        state.history = res.history || state.history;   // 늦게 닿은 답이 더 새 기록을 옛 것으로 되돌리지 않게(재수정 3차 (ㄴ))
+      }
     }
     const cmds = runSync({t: 'reply', req: cmd, res: res});
     await settled(cmds);
@@ -1256,6 +1298,17 @@
     const info = cmd.snap.loaded === cmd.loaded ? cmd.snap : Object.assign({}, cmd.snap, {loaded: cmd.loaded});
     if (!adoptInfo(info)) {
       return false;
+    }
+    // [재수정 3차 (ㅁ)] 그 장이 가리키는 분석(규칙의 anaKey)이 바뀌면 표에서 고른 물체를 비웁니다. 물체 번호는 분석마다 매기므로 고른 번호가
+    // 다른 물체일 수 있습니다. 그래서 분석을 바꾼 답(되돌리기 등)이 Delete 앞에 닿으면 Delete 가 아무것도 하지 않고, 뒤에 닿으면 줄에 선
+    // 빼기를 규칙이 보내지 않아(edit-stale) 끝(뺀 물체)이 같습니다
+    if (cmd.ana !== undefined && (state.viewAna === undefined || state.viewAna.id !== info.id || state.viewAna.key !== cmd.ana)) {
+      const changed = state.viewAna !== undefined && state.viewAna.id === info.id;
+      state.viewAna = {id: info.id, key: cmd.ana};
+      if (changed && state.selection.size) {
+        // 표의 행 표시·사진의 고름·[빼기] 단추·고른 물체 칸을 함께 비웁니다(결과 표를 받기 전에도 고른 행이 보이지 않게)
+        applySelection(new Set(), {anchor: null, cursor: null});
+      }
     }
     if (info.analyzed) {
       // 같은 사진의 같은 판 결과가 이미 보이면 다시 받지 않습니다(결과가 바뀌면 판 번호가 오릅니다. 물체 빼기의 답처럼
@@ -1484,9 +1537,14 @@
         if (STATUS_TEXT[status]) {
           words.push(STATUS_TEXT[status]);
         }
+        // 빼기를 눌렀는데 앞 작업이나 먼저 누른 [내보내기] 뒤로 줄에 섰거나 답을 기다림(재수정 3차 (ㄹ))
+        const removing = PlantimgSync.removingOf(state.sync, img.id);
+        if (removing) {
+          words.push(TEXT.removing);
+        }
         // data-status 는 서버 상태 그대로, data-shown-status 는 목록에 보이는 상태입니다(보내지 않은 설정이 있으면 stale).
         const item = el('div', {
-          class: 'file-item' + (img.id === state.fileCursor ? ' is-active' : ''),
+          class: 'file-item' + (img.id === state.fileCursor ? ' is-active' : '') + (removing ? ' is-removing' : ''),
           role: 'option',
           id: 'file-item-' + img.id,
           'aria-selected': current ? 'true' : 'false',
@@ -1495,6 +1553,7 @@
         },
         el('span', {class: 'file-dot', 'aria-hidden': 'true'}),
         el('span', {class: 'file-name', text: img.name}),
+        removing ? el('span', {class: 'file-note', 'aria-hidden': 'true', text: TEXT.removing}) : null,
         el('span', {class: 'file-gap', 'aria-hidden': 'true'}),
         STATUS_ICON[status]
           ? el('span', {class: 'file-mark icon ' + STATUS_ICON[status], 'aria-hidden': 'true'})
@@ -1575,21 +1634,32 @@
 
   /** [목록에서 빼기](검증 U-09): 사진을 목록에서만 뺍니다. 원본 파일은 건드리지 않습니다. 서버가 그 사진의 분석과
       뺀 물체, 되돌리기 기록을 간직하므로 같은 경로를 다시 열면 돌아옵니다. 그래서 확인 창을 띄우지 않습니다(계획 4장).
-      그 사진을 읽거나 분석하는 중이면 서버가 받지 않고(409) 그 글을 보입니다. 지금 보는 사진을 빼면 다음 사진으로
-      옮기고, 남은 사진이 없으면 빈 화면이 됩니다. */
-  async function removeImage(id) {
-    const brief = imageBrief(id);
-    if (!brief || isBusy('remove') || exportLocked()) {
+      [재수정 3차 (ㄱ)(ㄹ)] 규칙에 알리기만 합니다. 지금 보낼지, 그 사진에 답을 기다리는 요청(분석·편집·축척 등)이 있어 그 뒤 줄에 설지,
+      먼저 누른 [내보내기]가 그 사진을 내보낸 뒤로 미룰지는 규칙이 정하고, 보내는 일과 뒷일은 실행기 sendRemove 가 합니다. 줄에 선
+      동안 목록에는 '빼는 중'이 보입니다. 다른 사진의 빼기가 가는 중이어도 받습니다(예전의 전역 isBusy('remove') 막음은 앞 답이 누름
+      앞에 닿았는지에 따라 두 번째 빼기를 말없이 버렸음). 지금 보는 사진을 빼면 다음 사진으로 옮기고, 남은 사진이 없으면 빈 화면이 됩니다. */
+  function removeImage(id) {
+    if (!imageBrief(id) || exportLocked()) {
       return;
     }
     clearError('remove');
-    // 기다리던 숫자 변경은 그만 기다립니다(다시 분석이 시작되어 빼기와 엇갈리지 않게). 빼기가 거절되면 규칙이 다시
-    // 기다립니다(D4). 이어서 내보내려던 사진이면 규칙이 그만둡니다
-    const sent = runSync({t: 'remove', id: id}).find((cmd) => cmd.c === 'http' && cmd.kind === 'remove');
+    // 기다리던 숫자 변경은 보낼 때 그만 기다립니다(다시 분석이 시작되어 빼기와 엇갈리지 않게). 빼기가 거절되면 규칙이 다시
+    // 기다립니다(D4)
+    runSync({t: 'remove', id: id});
+    renderFileList();
+  }
+
+  /** 실행기 http remove: 빼기 요청을 보내고 답을 규칙에 넣은 뒤 화면의 뒷일을 합니다. 그 사진을 읽거나 분석하는 중이면 서버가
+      받지 않고(409) 그 글을 보입니다. 돌려주는 값: 뺐으면 true */
+  async function sendRemove(cmd) {
+    const id = cmd.id;
+    const brief = imageBrief(id) || {id: id, name: '', status: ''};
     const chained = (PlantimgSync.exportAfterOf(state.sync) || {}).id === id;
     busyBegin('remove');
-    state.removing = id;               // 이 답보다 먼저 '빠짐'이 닿아도 화면을 비우는 일은 이 답에서 합니다(재수정 2차 R1-01)
-    state.goneWhileRemoving = null;
+    if (id === state.currentId) {
+      state.removing = id;             // 이 답보다 먼저 '빠짐'이 닿아도 화면을 비우는 일은 이 답에서 합니다(재수정 2차 R1-01)
+      state.goneWhileRemoving = null;
+    }
     let answer = null;
     let res = null;
     try {
@@ -1601,18 +1671,19 @@
     } finally {
       busyEnd('remove');
     }
-    if (sent) {
-      runSync({t: 'reply', req: sent, res: res});
-    }
+    runSync({t: 'reply', req: cmd, res: res});
     // 빼기의 답보다 먼저 '빠짐'이 닿아 미뤄 둔 사진인지(그때 보던 사진이었음)
     const goneFirst = state.goneWhileRemoving === id;
-    state.removing = null;
-    state.goneWhileRemoving = null;
+    if (state.removing === id) {
+      state.removing = null;
+      state.goneWhileRemoving = null;
+    }
     if (!answer) {
       if (goneFirst && id === state.currentId) {
         goneCurrent(id);               // 빼기는 거절됐지만 사진은 빠졌음(다른 창이 뺌 등): 미뤄 둔 뒷일을 지금 합니다
       }
-      return;
+      renderFileList();
+      return false;
     }
     const wasCurrent = id === state.currentId;
     // 화면이 그 사진에 대해 간직하던 것(알림, [다시 읽기])을 지웁니다. 보내지 않은 설정은 규칙이 함께 잊습니다(R14).
@@ -1623,8 +1694,8 @@
     // 사진이 아니어서(currentId 가 비어 있음) 아래의 wasCurrent 갈래로는 지워지지 않습니다(검증 V2-02).
     state.errors = state.errors.filter((item) => item.imageId !== id
       && (item.source !== 'export' || item.names.indexOf(brief.name) < 0));
-    if (chained) {
-      dropExportAfter(id, false);      // '…끝나면 이어서 내보냅니다.'라던 잠깐 알림만 거둡니다
+    if (chained && !PlantimgSync.exportAfterOf(state.sync)) {
+      dropExportAfter(id, false);      // '…끝나면 이어서 내보냅니다.'라던 잠깐 알림만 거둡니다(다른 사진을 다시 기다리면 그 알림은 둠)
     }
     if (state.tilesFailed === id) {
       state.tilesFailed = null;
@@ -1671,6 +1742,7 @@
       await selectImage(answer.next_id);
       announce(text);          // 다음 사진을 읽는 동안의 진행 글에 묻히지 않게, 다 읽은 뒤에 화면 낭독기에 알립니다
     }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -2787,8 +2859,9 @@
         }
       }
     }
-    // 내보내는 동안에는 빼기·되살리기를 잠급니다. 내보낸 파일과 화면이 달라지지 않게 합니다(검증 P-03).
-    const locked = analysisRunning() || isBusy('edit') || isBusy('export');
+    // 내보내는 동안에는 빼기·되살리기를 잠급니다. 내보낸 파일과 화면이 달라지지 않게 합니다(검증 P-03). 분석·편집이 도는 동안에는
+    // 잠그지 않습니다: 눌린 것은 Delete 와 같이 규칙이 그 사진의 줄 뒤에 둡니다(재수정 3차 (ㅁ) R2-06. 예전에는 Delete 만 줄에 들었음)
+    const locked = isBusy('export');
     setDisabled($('exclude-button'), !canExclude || locked, ['object-table']);
     setDisabled($('include-button'), !canInclude || locked, ['object-table']);
     const parts = [];
@@ -2931,7 +3004,9 @@
       exporting || running || !state.images.some((img) => img.status === 'analyzed'), ['reveal-button']);
 
     const history = state.history || {};
-    const locked = !loaded || running || isBusy('edit') || exporting;
+    // [재수정 3차 (ㄱ)(ㅁ)] 분석·편집이 도는 동안에도 잠그지 않습니다. 눌린 것은 Ctrl+Z·Ctrl+Y 와 같이 규칙이 그 사진의 줄 뒤에 두었다가
+    // 보낼 때 되돌릴(다시 할) 것이 있는지 봅니다(예전에는 다른 사진의 편집이 돌아도 잠겨, 앞 답이 누름 앞에 닿았는지에 따라 눌림이 달랐음)
+    const locked = !loaded || exporting;
     const undo = $('undo-button');
     const redo = $('redo-button');
     setDisabled(undo, locked || !history.can_undo, ['redo-button', 'object-table']);
@@ -3181,16 +3256,20 @@
     if (!id || !state.info || exportLocked()) {
       return false;
     }
-    // 앞 축척 요청의 답을 기다리는 동안이면 규칙이 줄에 두었다가 그 답 뒤에 보냅니다(예전에는 버림. 재수정 1차 func-3)
+    // 앞 축척 요청의 답을 기다리는 동안이면 규칙이 줄에 두었다가 그 답 뒤에 보냅니다(예전에는 버림. 재수정 1차 func-3).
+    // [재수정 3차 (ㄱ)] 그 사진의 분석·편집·되돌리기의 답과 판이 오른 사진 상태를 기다리는 동안에도 줄에 섭니다. 줄에 섰으면 그 축척이
+    // 나가 받아들여졌는지를 기다립니다(자로 정하기의 자가 앞 답이 누름 앞에 닿았든 뒤에 닿았든 같게 닫히도록)
     setScaleError(null);
     const sent = runSync({t: 'scale', scale: body}).find((cmd) => cmd.c === 'http' && cmd.kind === 'scale');
     let ok = false;
-    if (sent) {
-      try {
+    try {
+      if (sent) {
         ok = await sent.done;
-      } catch (e) {
-        console.error(e);
+      } else if (PlantimgSync.queuedOf(state.sync, id).indexOf('scale') >= 0) {
+        ok = await new Promise((resolve) => state.scaleWaiters.push({id: id, resolve: resolve}));
       }
+    } catch (e) {
+      console.error(e);
     }
     restoreFocus();
     return ok;
@@ -3334,9 +3413,10 @@
     if (!(rulerDistance() > 0) || $('ruler-length-input').value.trim() === '') {
       return;
     }
+    const id = state.currentId;
     const ok = await putScale({method: 'points', points: state.ruler.points,
                                real_length_mm: parseNumber($('ruler-length-input').value)});
-    if (ok) {
+    if (ok && state.currentId === id) {
       leaveRuler();
     }
   }
@@ -3631,7 +3711,7 @@
   function dropExportAfter(id, failed) {
     // '…끝나면 이어서 내보냅니다.'라던 잠깐 알림이 아직 보이면 바로 거둡니다. 내보내지 않는다는 글과 반대되는 글이
     // 함께 보이지 않게 합니다(검증 R2-03). 다른 알림은 건드리지 않습니다.
-    hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning]);
+    hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning, TEXT.exportAfterLine]);
     if (failed) {
       setError('export-chain', {message: TEXT.exportChainMessage, advice: TEXT.exportChainAdvice}, {imageId: id});
     }
@@ -3784,7 +3864,8 @@
     // 판 번호는 규칙이 채웁니다. 사진을 다 읽지 않았으면 보내지 않습니다. 되돌리기·다시 하기는 분석·축척·앞 편집이 도는 동안이면
     // 규칙이 줄에 두었다가 막던 것이 풀리면 보냅니다(그때 실행기 sendEdit 가 보내고 알림을 띄움. 재수정 1차 func-3).
     // 물체 빼기·되살리기도 앞 편집의 답을 기다리는 동안이면 규칙이 줄에 둡니다(예전에는 여기서 말없이 버려, 앞 답이 둘째 누름 전에
-    // 닿았는지에 따라 빠진 물체 수가 달랐음. 재수정 2차 R1-06). 분석·축척이 도는 동안의 빼기는 규칙이 예전 그대로 받지 않습니다
+    // 닿았는지에 따라 빠진 물체 수가 달랐음. 재수정 2차 R1-06). [재수정 3차 (ㄱ)] 분석·축척이 도는 동안의 빼기도 줄에 둡니다(보낼 때
+    // 그 사진의 분석이 누를 때와 다르면 보내지 않고 알림)
     const sent = runSync(kind === 'edit' ? {t: 'edit', body: body || {}} : {t: kind})
       .find((cmd) => cmd.c === 'http' && cmd.kind === kind);
     return sent && sent.done ? sent.done : null;
@@ -3832,8 +3913,14 @@
     if (id !== state.currentId) {
       return answer;
     }
+    // [재수정 3차 (ㄴ) R2-03] 보이는 사진 정보(state.info)는 규칙의 view 명령(뒤따르는 사진 정보를 규칙이 받아들일 때)으로만 바뀝니다.
+    // 여기서 고치면 늦게 닿은 답이 더 새 판을 옛 판으로 되돌립니다. 판 번호·기록·뺀 물체도 이 답이 화면이 이미 받은 것보다 옛 것이면
+    // 고치지 않습니다(앞으로만)
+    const fresh = !(answer.version < state.version);
     state.version = Math.max(state.version, answer.version);
-    state.history = answer.history || state.history;
+    if (fresh) {
+      state.history = answer.history || state.history;
+    }
     const changed = answer.changed || [];
     if (changed.indexOf('analysis') >= 0 || changed.indexOf('scale') >= 0 || !state.result) {
       // 분석이나 축척이 바뀌었습니다: 사진 정보와 결과를 다시 받습니다.
@@ -3843,7 +3930,7 @@
       await refreshList();
       return answer;
     }
-    if (changed.indexOf('exclusions') >= 0) {
+    if (changed.indexOf('exclusions') >= 0 && fresh && state.result.image_id === id) {
       applyUserExcluded(answer.user_excluded || []);
       if (answer.summary) {
         state.result.summary = answer.summary;
@@ -3852,13 +3939,8 @@
       renderSummary();
       renderSelected();
     }
-    if (state.info) {
-      state.info.version = answer.version;
-      state.info.history = answer.history || state.info.history;
-      if (answer.status && answer.status !== state.info.status) {
-        state.info.status = answer.status;
-        refreshList();
-      }
+    if (fresh && answer.status && state.info && answer.status !== state.info.status) {
+      refreshList();             // 목록의 상태 글(보이는 사진 정보의 상태는 뒤따르는 view 가 바꿈)
     }
     renderView();
     updateTableChrome();
@@ -3867,9 +3949,16 @@
     return answer;
   }
 
-  /** 고른 물체를 뺍니다(Delete, [빼기]). 이미 뺀 것은 건너뜁니다. */
+  /** 표가 보이는 사진 정보의 판과 맞는지(맞지 않으면 새 결과를 받는 중이라 고른 번호가 다른 물체일 수 있음. 재수정 3차 (ㅁ)) */
+  function tableCurrent() {
+    return Boolean(state.result && state.info && state.result.image_id === state.info.id
+      && !(state.result.version < state.info.version));
+  }
+
+  /** 고른 물체를 뺍니다(Delete, [빼기]). 이미 뺀 것은 건너뜁니다. [재수정 3차 (ㄱ)(ㅁ)] 분석·축척·앞 편집이 도는 중이어도 규칙에
+      넣습니다(규칙이 그 사진의 줄 뒤에 두었다가 보냄. 보낼 때 분석이 바뀌었으면 보내지 않고 알림). 단추와 Delete 가 같은 길입니다 */
   async function excludeSelected() {
-    if (!state.result || analysisRunning()) {
+    if (!tableCurrent()) {
       return;
     }
     const labels = selectedLabels().filter((label) => {
@@ -3886,7 +3975,7 @@
   }
 
   async function includeSelected() {
-    if (!state.result || analysisRunning()) {
+    if (!tableCurrent()) {
       return;
     }
     const labels = selectedLabels().filter((label) => {
@@ -3902,22 +3991,23 @@
     }
   }
 
-  /** 분석·축척·앞 편집이 도는 중이라 되돌리기·다시 하기 단추가 잠겨 있음: 그래도 눌린 것을 규칙에 넣습니다(규칙이 줄에 두었다가
-      막던 것이 풀리면 보냄. 단추의 되돌릴 것 있음 여부는 아직 바뀌기 전일 수 있어 보지 않음. 재수정 1차 func-3) */
-  function historyBusy() {
-    return Boolean(state.info && state.info.loaded && !state.loadingId)
-      && (analysisRunning() || isBusy('edit') || isBusy('scale'));
+  /** 되돌리기·다시 하기를 규칙에 넣을 수 있는지: 지금 사진을 다 읽었음. [재수정 3차 (ㄱ)(ㄷ) R2-04] 지금 보낼지, 그 사진의 앞 요청 뒤
+      줄에 둘지, 되돌릴(다시 할) 것이 없어 보내지 않을지는 규칙이 그 사진의 줄과, 보내는 순간 받아들인 되돌리기 기록으로 정합니다.
+      예전에는 다른 사진의 축척·편집이 돌면(전역 isBusy) 되돌릴 것이 없는 사진에서도 보내 409 글이 남았습니다(재수정 1차 func-3 의
+      historyBusy). 단추의 잠김은 보이는 표시일 뿐이고 Ctrl+Z·Ctrl+Y 는 늘 규칙에 넣습니다 */
+  function historyReady() {
+    return Boolean(state.info && state.info.loaded && !state.loadingId);
   }
 
   async function undo() {
-    if (exportLocked() || ($('undo-button').disabled && !historyBusy())) {
+    if (exportLocked() || !historyReady()) {
       return;
     }
     await editRequest('/undo');          // 알림은 실행기 sendEdit 가 띄웁니다
   }
 
   async function redo() {
-    if (exportLocked() || ($('redo-button').disabled && !historyBusy())) {
+    if (exportLocked() || !historyReady()) {
       return;
     }
     await editRequest('/redo');
@@ -4006,7 +4096,7 @@
 
   /** 실행기 export: 내보내기 요청을 보내고 작업을 끝까지 따라갑니다. payload 는 누를 때 정한 것({imageIds, definition})
       입니다(이어서 내보낼 때도 같습니다). */
-  async function sendExport(payload) {
+  async function sendExport(payload, sent) {
     if (isBusy('export')) {
       return;
     }
@@ -4030,6 +4120,10 @@
       } catch (e) {
         reportError('export', e, {items: e instanceof ApiError ? leftOutItems(e.body.left_out) : []});
         return;
+      } finally {
+        if (sent) {
+          sent();                // 서버가 내보낼 사진을 정했음(재수정 3차 (ㄹ): 미뤄 둔 빼기를 규칙이 보냄)
+        }
       }
       let job = null;
       try {

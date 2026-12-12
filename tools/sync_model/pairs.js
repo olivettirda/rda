@@ -1,0 +1,172 @@
+'use strict';
+/* [재수정 3차 (ㅅ)] 짝 생성기: 사용자 동작 목록에서 두 동작의 '순서 있는 짝'을 모두 만들어, 짝마다 답을 쥐고 모든 차례를 돌립니다.
+
+   동작 목록(ACTIONS)의 열여섯 가지에서 (앞 동작, 뒤 동작) 짝을 모두 만들고, 사진마다 둘로 나눕니다.
+     같은 사진: 두 동작을 사진 A(분석함)에서 차례로.
+     다른 사진: 앞 동작은 A 에서, 사진 B(분석 전)를 고른 뒤 뒤 동작은 B 에서(뒤 동작이 '사진 빼기'면 B 를 보며 목록의 A 를 뺌).
+   그리고 시작 상태를 둘로 나눕니다.
+     조용함: 화면이 A 를 읽고 조용해진 데서.
+     분석 중: A 의 설정을 하나 바꿔 그 분석 요청이 가는 중인 데서(이어 내보내기·줄을 만드는 짝이 이 시작에서 생김).
+   다른 창의 변경·끊김·작업 오류는 사용자 동작이 아니라 탐색기의 사건이라(아무 때나 일어남) 앞뒤 차례가 따로 없습니다: 그 짝은 한도만
+   주고, 어느 차례로든 일어나게 둡니다. '다시 열기'는 뺀 사진을 다시 여는 걸음이 한도 없이 늘 열려 있어 '사진 빼기'와 같은 시나리오가
+   되고, '물체 되살리기'는 서버 모형에 물체 번호가 없어(판 번호만 오름) '물체 빼기'와 같은 시나리오가 됩니다. 같은 시나리오는 한 번만
+   돌립니다(짝 수와 돌린 시나리오 수를 함께 냄).
+   짝마다 탐색기(explore.js 의 run)를 그대로 써서 조용한 상태·끝 상태의 불변식과 합류(CF)를 봅니다.
+
+   쓰는 법: node pairs.js [--jobs N] [--secs 초] [--max 상태 수] [--only 이름,…] [--json 파일] [--list] [--quiet]
+     --jobs: 함께 돌릴 node 일꾼 수(없으면 환경 변수 PLANTIMG_SYNC_JOBS, 그것도 없으면 min(4, CPU 수)). --max: 시나리오마다 상태 수 한도(60,000)
+     --list: 짝과 시나리오만 적고 돌리지 않음.  --only: 그 시나리오만(이름은 --list 로 봄).
+   끝 줄(JSON): {pairs, scenarios, states, orders, capped, cappedNames, violations: {검사: 곳 수}, cf: {differing}, ms}
+   시나리오마다 한 줄(JSON): {name, pairs, states, orders, capped, violations, codes, cf, ms} */
+const path = require('path');
+const { fork } = require('child_process');
+
+const ACTIONS = [
+  { key: 'change', name: '설정 바꾸기', per: 'toggle' },
+  { key: 'number', name: '숫자 치기', per: 'number' },
+  { key: 'manual', name: '[수동 값]', per: 'pick' },
+  { key: 'scale', name: '축척', per: 'scale' },
+  { key: 'analyze', name: '[분석]', per: 'analyze' },
+  { key: 'exclude', name: '물체 빼기', per: 'edit' },
+  { key: 'include', name: '물체 되살리기', per: 'edit' },
+  { key: 'undo', name: '되돌리기', per: 'undo' },
+  { key: 'redo', name: '다시 하기', per: 'redo' },
+  { key: 'remove', name: '사진 빼기', per: 'remove' },
+  { key: 'reopen', name: '다시 열기', per: 'remove' },
+  { key: 'pick', name: '다른 사진 고르기', per: 'switch' },
+  { key: 'save', name: 'Ctrl+S', per: 'export' },
+  { key: 'other', name: '다른 창의 변경', env: 'other' },
+  { key: 'lose', name: '끊김·다시 이어짐', env: 'lose' },
+  { key: 'error', name: '작업 오류', env: 'err' },
+];
+const STARTS = ['quiet', 'running'];
+const MODES = ['same', 'other'];
+
+/** 짝 하나의 시나리오(탐색기의 꼴). 다른 사진 갈래가 뜻이 없는 짝(한쪽이 사건이거나 앞 동작이 사진 빼기)이면 null */
+function scenarioOf(a, b, mode, start) {
+  const per = {};
+  const order = [];
+  const env = {};
+  const add = (name) => { per[name] = (per[name] || 0) + 1; order.push(name); };
+  if (start === 'running') { add('toggle'); }
+  const users = [a, b].filter((x) => x.per);
+  if (mode === 'other') {
+    if (users.length < 2 || a.per === 'remove') { return null; }
+    add(a.per);
+    add('switch');
+    add(b.per);
+  } else {
+    for (const x of users) { add(x.per); }
+  }
+  for (const x of [a, b]) { if (x.env) { env[x.env] = (env[x.env] || 0) + 1; } }
+  const sc = { client: 'new', maxActs: order.length, per: per, order: order, removeAny: true };
+  Object.assign(sc, env);
+  if (env.other) { sc.tick = true; }          // 다른 창의 변경은 5초 물음으로 압니다(없으면 모르는 것이 정상: must 묶음)
+  sc.name = 'p-' + start + '-' + order.join('-') + (Object.keys(env).length ? '+' + Object.keys(env).sort().map((k) => k + env[k]).join('+') : '');
+  return sc;
+}
+
+/** 짝 전부와 돌릴 시나리오(같은 것은 하나로) */
+function build() {
+  const pairs = [];
+  const byName = new Map();
+  for (const start of STARTS) {
+    for (const mode of MODES) {
+      for (const a of ACTIONS) {
+        for (const b of ACTIONS) {
+          const sc = scenarioOf(a, b, mode, start);
+          if (!sc) { continue; }
+          pairs.push({ a: a.key, b: b.key, mode: mode, start: start, scenario: sc.name });
+          if (!byName.has(sc.name)) { byName.set(sc.name, Object.assign(sc, { pairs: [] })); }
+          byName.get(sc.name).pairs.push(a.key + '>' + b.key + '@' + mode);
+        }
+      }
+    }
+  }
+  return { pairs: pairs, scenarios: Array.from(byName.values()) };
+}
+
+function codes(v) { return Array.from(new Set(Object.keys(v).map((k) => k.split(' ')[0]))).sort(); }
+
+function runOne(sc, secs, max) {
+  const E = require('./explore.js');
+  const t0 = Date.now();
+  const r = E.run(Object.assign({}, sc), { secs: secs, max: max, traces: 1 });
+  const v = {};
+  const traces = {};
+  for (const k of Object.keys(r.violations)) { v[k] = r.violations[k].count; traces[k] = r.violations[k].traces[0] || []; }
+  return { name: sc.name, pairs: sc.pairs.length, states: r.states, orders: r.paths, capped: Boolean(r.capped), violations: v, codes: codes(v),
+    cf: r.cf ? { mode: r.cf.mode, differing: r.cf.differing } : null, traces: traces, ms: Date.now() - t0 };
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const arg = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
+  const all = build();
+  let list = all.scenarios;
+  const only = arg('--only', '');
+  if (only) { const want = only.split(','); list = list.filter((s) => want.indexOf(s.name) >= 0); }
+  if (args.indexOf('--list') >= 0) {
+    for (const s of list) { console.log(JSON.stringify({ name: s.name, pairs: s.pairs })); }
+    console.log(JSON.stringify({ pairs: all.pairs.length, scenarios: list.length }));
+    return;
+  }
+  const jobs = Math.max(1, Number(arg('--jobs', process.env.PLANTIMG_SYNC_JOBS || Math.min(4, require('os').cpus().length))) || 1);
+  const secs = Number(arg('--secs', 20));
+  const max = Number(arg('--max', 60000));
+  const quietOut = args.indexOf('--quiet') >= 0;
+  const t0 = Date.now();
+  const results = [];
+  // 일꾼 jobs 개가 시나리오를 하나씩 받아 돌림(무거운 시나리오가 한 일꾼에 몰리지 않게 그때그때 나눠 줌)
+  let next = 0;
+  let live = 0;
+  const finish = () => {
+    const sum = { pairs: all.pairs.length, scenarios: results.length, states: 0, orders: 0, capped: 0, cappedNames: [], violations: {}, cfDiffering: 0, ms: Date.now() - t0 };
+    let big = BigInt(0);
+    for (const r of results) {
+      sum.states += r.states;
+      if (r.orders) { big += BigInt(r.orders); }
+      if (r.capped) { sum.capped += 1; sum.cappedNames.push(r.name + '(' + r.states + ')'); }
+      for (const k of Object.keys(r.violations)) { sum.violations[k] = (sum.violations[k] || 0) + r.violations[k]; }
+      if (r.cf && r.cf.differing) { sum.cfDiffering += r.cf.differing; }
+    }
+    sum.orders = big.toString();
+    if (arg('--json', '')) { require('fs').writeFileSync(arg('--json', ''), JSON.stringify({ summary: sum, results: results }, null, 1)); }
+    console.log(JSON.stringify(sum));
+  };
+  const startWorker = () => {
+    const w = fork(path.join(__dirname, 'pairs.js'), ['--worker'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    live += 1;
+    const give = () => {
+      if (next >= list.length) { w.send({ stop: true }); return; }
+      w.send({ sc: list[next], secs: secs, max: max });
+      next += 1;
+    };
+    w.on('message', (r) => {
+      results.push(r);
+      if (!quietOut || r.codes.length || r.capped) { console.log(JSON.stringify(Object.assign({}, r, { traces: r.codes.length ? r.traces : undefined }))); }
+      give();
+    });
+    w.on('exit', (code) => {
+      live -= 1;
+      if (code !== 0) { console.error('일꾼이 ' + code + ' 로 끝남'); process.exitCode = 1; }
+      if (live === 0) { finish(); }
+    });
+    give();
+  };
+  for (let i = 0; i < Math.min(jobs, list.length); i += 1) { startWorker(); }
+  if (!list.length) { finish(); }
+}
+
+if (require.main === module) {
+  if (process.argv.indexOf('--worker') >= 0) {
+    process.on('message', (m) => {
+      if (m.stop) { process.exit(0); }
+      process.send(runOne(m.sc, m.secs, m.max));
+    });
+  } else {
+    main();
+  }
+}
+
+module.exports = { ACTIONS, STARTS, MODES, scenarioOf, build, runOne };

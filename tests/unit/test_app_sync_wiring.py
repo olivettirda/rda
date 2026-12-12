@@ -61,7 +61,17 @@ CASES = [
     "R1-01 빼는 중인 보던 사진의 404 가 빼기의 답보다 먼저 닿음", "R1-01 빼는 중인 보던 사진의 404 가 빼기의 답보다 먼저 닿음(goneFirstClears)",
     "R1-06 첫 빼기의 답 전에 누른 둘째 빼기", "R1-06 첫 빼기의 답 전에 누른 둘째 빼기(editDrop)",
     "R1-03 늦은 300 그리기 뒤의 dpi 칸", "R1-03 늦은 300 그리기 뒤의 dpi 칸(dpiSyncAny)",
-    "R1-04 판 충돌로 다시 보낸 축척의 답", "R1-04 판 충돌로 다시 보낸 축척의 답(scaleFirstAnswer)",
+    # 재수정 3차(2026-12-12): R1-04 의 경우는 사진마다 한 줄 규칙으로 판 충돌이 생기지 않으므로 '줄에 선 축척의 답'으로 바꿈(흉내
+    # queuedScaleDrop). R2-01~R2-07 의 화면 쪽(괄호 안은 고친 줄을 되돌린 흉내·규칙 변종)
+    "R2-01 줄에 선 축척의 답", "R2-01 줄에 선 축척의 답(queuedScaleDrop)",
+    "R2-01 편집의 답 전에 친 dpi", "R2-01 되돌리기의 답 전에 친 dpi",
+    "R2-02 이어 내보내기를 걸어 둔 뒤의 빼기", "R2-02 이어 내보내기를 걸어 둔 뒤의 빼기(분석 답 먼저)",
+    "R2-02 이어 내보내기를 걸어 둔 뒤의 빼기(noExported)",
+    "R2-03 늦은 편집의 답 뒤의 Ctrl+Z", "R2-03 늦은 편집의 답 뒤의 Ctrl+Z(noClone+infoWrite)",
+    "R2-04 다른 사진의 축척이 도는 동안 되돌릴 것 없는 사진의 Ctrl+Z",
+    "R2-04 다른 사진의 축척이 도는 동안 되돌릴 것 없는 사진의 Ctrl+Z(변종 noNothingCheck)",
+    "R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림", "R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림(변종 toastRunning)",
+    "R2-07 되돌리기로 분석이 바뀌면 고른 물체를 비움", "R2-07 되돌리기로 분석이 바뀌면 고른 물체를 비움(keepSelection)",
 ]
 
 # 순서와 무관한 구조(PHASE4_PLAN 24장)로 없앤 판정 장치(01b85bf 의 app.js 에 있던 함수와 보기용 사본). 다시 생기면 판정이 둘이 됩니다
@@ -108,11 +118,13 @@ def test_해석기_함수가_app_js_에_있다(js_text):
     assert "PlantimgSync.create(" in js_text
 
 
-def test_배선_시험_서른아홉_경우가_app_js_에서_뗀_함수로_모두_맞다():
+def test_배선_시험_쉰두_경우가_app_js_에서_뗀_함수로_모두_맞다():
     """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종), F9라(흐름 scale_pick_other_window 가 찾은 것: [수동 값]만 골라
     막힌 내보내기의 글이 축척 작업이 도는 동안 지워지면 안 됨. 흉내 unsentOnly 포함), F12(재수정 1차 func-8: 이어 내보내기를 그만두면
     '끝나면 이어서 내보냅니다' 알림을 거둠. 흉내 dropNoHide 포함), 재수정 2차의 R1-01·R1-06·R1-03·R1-04(각각 고친 줄을 되돌린
-    흉내 goneFirstClears·editDrop·dpiSyncAny·scaleFirstAnswer 포함)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
+    흉내 goneFirstClears·editDrop·dpiSyncAny 포함), 재수정 3차의 R2-01~R2-05·R2-07(흉내 queuedScaleDrop·noExported·infoWrite·
+    keepSelection, 규칙 변종 noClone·noNothingCheck·toastRunning 포함. R1-04 의 판 충돌 경우는 줄 규칙으로 생기지 않아 R2-01 의
+    '줄에 선 축척의 답'으로 바꿈)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
     흉내·변종은 같은 걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
     _need_node()
     began = time.monotonic()
@@ -126,7 +138,7 @@ def test_배선_시험_서른아홉_경우가_app_js_에서_뗀_함수로_모두
     bad = [x for x in rows if not x["ok"]]
     assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)[:4000]
     assert [x["case"] for x in rows] == CASES
-    assert summary[0]["total"] == len(CASES) == 39 and summary[0]["ok"] == 39
+    assert summary[0]["total"] == len(CASES) == 52 and summary[0]["ok"] == 52
     assert done.returncode == 0, done.stderr[-2000:]
     assert took < TIME_LIMIT
 
@@ -149,7 +161,8 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
     got = json.loads(done.stdout)
     assert got == {"app:two-gates": [1], "app:dedupe": [1], "app:unsentOnly": [1], "app:dropNoHide": [1], "sync:reloadAny": [1], "sync:exportAll": [1],
                    "sync:noRejectErr": [1], "app:goneFirstClears": [1], "app:editDrop": [1], "app:dpiSyncAny": [1],
-                   "app:scaleFirstAnswer": [1]}
+                   "app:scaleFirstAnswer": [1], "app:queuedScaleDrop": [1], "app:noExported": [1], "app:infoWrite": [1],
+                   "app:keepSelection": [1], "sync:noClone": [1], "sync:noNothingCheck": [1], "sync:toastRunning": [1]}
 
 
 def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):
@@ -158,9 +171,10 @@ def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):
     글(syncNote 의 'gone' 갈래. 재수정 1차 func-4). 재수정 2차(R1-01)부터 'gone' 갈래의 비우기는 goneCurrent 로 옮겼고, 그 함수를
     부르는 곳은 'gone' 갈래와 removeImage(빼는 중에 먼저 닿은 '빠짐'을 빼기가 거절된 뒤에 마저 함) 둘뿐입니다."""
     assert sorted(_code_hits(js_text, r"\badoptInfo\(")) == ["adoptInfo", "showView"]     # 정의 하나와 부르는 곳 하나
-    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=(?!=)")) == ["adoptInfo", "goneCurrent", "loadImage", "removeImage"]
-    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=\s*null\b")) == ["goneCurrent", "loadImage", "removeImage"]
-    assert sorted(_code_hits(js_text, r"\bgoneCurrent\(")) == ["goneCurrent", "removeImage", "syncNote"]   # 정의 하나와 부르는 곳 둘
+    # 재수정 3차 (ㄹ): 빼기도 규칙의 줄 명령이라 보내기와 뒷일은 실행기 sendRemove 가 함(removeImage 는 규칙에 넣기만)
+    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=(?!=)")) == ["adoptInfo", "goneCurrent", "loadImage", "sendRemove"]
+    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=\s*null\b")) == ["goneCurrent", "loadImage", "sendRemove"]
+    assert sorted(_code_hits(js_text, r"\bgoneCurrent\(")) == ["goneCurrent", "sendRemove", "syncNote"]   # 정의 하나와 부르는 곳 둘
     note = [js_text[s:e] for n, s, e in _functions(js_text) if n == "syncNote"][0]
     gone = note.index("cmd.what === 'gone'")
     assert note.count("goneCurrent(cmd.id)") == 1 and note.index("goneCurrent(cmd.id)") > gone   # 'gone' 갈래 안에서만 비움
@@ -225,9 +239,58 @@ def test_되돌리기_다시_하기는_실행기가_보내고_도는_동안에�
     assert "request(" not in code["editRequest"] and "sent.done" in code["editRequest"]
     assert "request(" in code["applyEdit"] and "applyEdit(cmd)" in code["sendEdit"]
     for name in ("undo", "redo"):
-        assert "!historyBusy()" in code[name] and "toast(" not in code[name], name
+        assert "!historyReady()" in code[name] and "toast(" not in code[name], name
     assert "toast(text)" in code["sendEdit"]
-    assert "analysisRunning()" in code["historyBusy"] and "isBusy('edit')" in raw["historyBusy"]
+    # [재수정 3차 (ㄱ)(ㄷ) R2-04] 전역 isBusy·분석 도는 중으로 막지 않음: 지금 보낼지·줄에 둘지·보내지 않을지는 규칙이 그 사진의 줄과
+    # 보내는 순간의 받아들인 되돌리기 기록으로 정함
+    assert "historyBusy" not in js_tokens(js_text)[2]
+    assert "isBusy(" not in code["historyReady"] and "analysisRunning(" not in code["historyReady"]
     assert "isBusy('scale')" not in raw["putScale"]
     assert "isBusy(" not in code["editRequest"]
     assert "cmd.ctx.queued" in code["sendEdit"] and "announce(answer.done_text)" in code["sendEdit"]
+
+
+def test_보이는_사진_정보의_칸을_직접_고치지_않는다(js_text):
+    """재수정 3차 (ㄴ) R2-03: 보이는 사진 정보(state.info)는 규칙의 view 명령으로 통째로만 바뀝니다. 그 칸(version·history·status·loaded 등)을
+    app.js 가 직접 고치면 늦게 닿은 답이 더 새 판을 옛 판으로 되돌리고, 규칙의 장과 같은 물건이면 규칙의 판 번호까지 낮춥니다(예전
+    applyEdit 의 state.info.version = … 와 'loaded' 명령의 state.info.loaded = …). 주석과 글을 뺀 코드에서 state.info.<칸> 에 넣는 곳,
+    Object.assign(state.info, …), delete state.info.<칸> 이 없어야 합니다."""
+    code = js_tokens(js_text)[2]
+    writes = re.findall(r"\bstate\.info(?:\.[A-Za-z_$][\w$]*|\[[^\]]*\])+\s*(?:=(?!=)|\+=|-=|\*=|/=|\+\+|--)", code)
+    assert writes == [], writes
+    assert not re.search(r"Object\.assign\(\s*state\.info\s*,", code)
+    assert not re.search(r"\bdelete\s+state\.info\b", code)
+    # 줄에 선 명령의 답에서도 판·기록은 앞으로만(늦은 답이 더 새 것을 덮지 않음)
+    raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
+    assert "const fresh = !(answer.version < state.version);" in raw["applyEdit"]
+    assert "state.version = Math.max(state.version, answer.version);" in raw["applyEdit"]
+    assert "!(res.version < state.version)" in raw["sendScale"]
+
+
+def test_빼기_되살리기_단추와_Delete_는_같은_길이고_도는_동안_잠그지_않는다(js_text):
+    """재수정 3차 (ㅁ) R2-06: [빼기]·[되살리기] 단추와 Delete 는 같은 함수(excludeSelected·includeSelected)로 규칙에 넣고, 분석·편집이 도는
+    동안에도 잠그지 않습니다(규칙이 그 사진의 줄 뒤에 둠). 내보내는 동안만 잠급니다(P-03). 되돌리기·다시 하기 단추도 도는 동안 잠그지
+    않습니다(Ctrl+Z·Ctrl+Y 와 같은 길). 표가 보이는 사진 정보의 판과 맞지 않으면(새 결과를 받는 중) 빼지 않습니다(tableCurrent)."""
+    raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
+    code = {n: js_tokens(t)[2] for n, t in raw.items()}
+    # 글(문자열)은 js_tokens 가 비우므로 글이 든 단언은 raw 에서, 들지 않은 것은 주석을 뺀 code 에서 봅니다
+    assert "const locked = isBusy('export');" in raw["updateTableTools"]
+    assert "analysisRunning()" not in code["updateTableTools"] and code["updateTableTools"].count("isBusy(") == 1
+    assert "on('exclude-button', 'click', excludeSelected);" in js_text and "on('include-button', 'click', includeSelected);" in js_text
+    assert re.search(r"e\.key === 'Delete'[^}]*excludeSelected\(\)", raw["onGlobalKey"], re.S)
+    for name in ("excludeSelected", "includeSelected"):
+        assert "if (!tableCurrent())" in code[name] and "analysisRunning()" not in code[name] and "isBusy(" not in code[name], name
+        assert "editRequest('/edit'" in raw[name], name
+    actions = code["updateActions"]
+    assert "const locked = !loaded || exporting;" in actions
+
+
+def test_분석이_바뀐_장을_보이면_고른_물체를_비운다(js_text):
+    """재수정 3차 (ㅁ) R2-07: view 명령에 그 장이 가리키는 분석(ana)이 실리고, 같은 사진에서 그 값이 바뀌면 표에서 고른 물체를 비웁니다(물체
+    번호는 분석마다 매기므로). 01b85bf 에서도 결과를 다시 받을 때(adoptResult 의 analysis_id 비교) 비웠으나, 그 결과를 받기 전 사이에
+    누른 Delete 는 옛 번호로 나갔습니다."""
+    raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
+    show = raw["showView"]
+    clear = "applySelection(new Set(), {anchor: null, cursor: null});"   # 행 표시·사진·단추·고른 물체 칸을 함께 비움
+    assert "cmd.ana" in show and clear in show
+    assert show.index("adoptInfo(info)") < show.index(clear) < show.index("loadResult(0)")

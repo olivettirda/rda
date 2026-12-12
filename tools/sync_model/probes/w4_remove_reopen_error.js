@@ -7,8 +7,10 @@ const path = require('path');
 const D = require(path.join(__dirname, 'drive.js'));
 const W = D.world();
 D.open(W, 'w1', 'A');
-D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
+// 재수정 3차: 분석이 도는 동안의 빼기는 그 끝을 기다리므로(사진마다 한 줄) 빼기를 먼저 보내고 그 답 전에 모양 단추를 누릅니다.
+// 서버 쪽 차례(분석이 닿음 → 오류로 끝남 → 빼기가 닿음)는 같습니다
 D.user(W, 'w1', { t: 'remove', id: 'A' }, '목록에서 빼기(A)');
+D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
 D.srv(W, { kind: 'analyze' });
 D.job(W, 'error');
 D.srv(W, { kind: 'remove' });

@@ -79,8 +79,11 @@ def test_O1_묻던_작업이_오류로_끝난_뒤_축척(run):
 
 
 def test_O2_오류로_끝난_분석의_답보다_축척_답이_먼저(run):
-    """hunt3 D:error:rck:put,post:hold-none(01b85bf: 오류 글이 볼 틈 없이 지워짐)."""
+    """hunt3 D:error:rck:put,post:hold-none(01b85bf: 오류 글이 볼 틈 없이 지워짐). 재수정 3차(사진마다 한 줄): 분석 답을 기다리는
+    동안 친 축척은 줄에 서서 그 답 뒤에 나가므로 '축척 답이 먼저'는 더 생기지 않습니다. 붙잡은 동안 나가지 않고, 끝은 O1 과 같습니다."""
     s = step(run, "error_then_scale_answer_first")
+    assert s["scaleSentWhileHeld"] == 0, "분석 답을 기다리는 동안 축척 요청이 나갔습니다"
+    assert s["scaleArrivedAt"] > s["postDeliveredAt"], (s["scaleArrivedAt"], s["postDeliveredAt"])
     _error_then_scale_end(s)
 
 
@@ -95,25 +98,45 @@ def _away_end(s):
     assert_one_asker(s)
 
 
+def _line_waited(s):
+    """재수정 3차(사진마다 한 줄): 분석 답을 기다리는 동안 친 축척은 나가지 않고, 분석 답을 화면에 준 뒤에 나갑니다."""
+    assert s["scaleSentWhileHeld"] == 0, "분석 답을 기다리는 동안 축척 요청이 나갔습니다"
+    assert s["scaleArrivedAt"] > s["postDeliveredAt"], (s["scaleArrivedAt"], s["postDeliveredAt"])
+
+
 def test_O3_떠나_있는_동안_답_축척_먼저(run):
-    """hunt3 F:two:answers-while-away:put,post(01b85bf: 돌아오면 기다리는 표시가 남음)."""
+    """hunt3 F:two:answers-while-away:put,post(01b85bf: 돌아오면 기다리는 표시가 남음). 재수정 3차: 두 답(분석, 줄에 섰다 나간 축척)을
+    모두 B 를 보는 동안 줍니다."""
     s = step(run, "two_answers_while_away_put_post")
     assert s["order"]["post"] == 202 and s["order"]["put"] == 200 and s["lastEnd"] == "done"
+    _line_waited(s)
     _away_end(s)
 
 
 def test_O4_떠나_있는_동안_답_분석_먼저(run):
-    """hunt3 F:two:answers-while-away:post,put."""
+    """hunt3 F:two:answers-while-away:post,put. 재수정 3차: 분석 답은 A 에서, 축척 답만 B 를 보는 동안 줍니다."""
     s = step(run, "two_answers_while_away_post_put")
     assert s["order"]["post"] == 202 and s["order"]["put"] == 200 and s["lastEnd"] == "done"
+    _line_waited(s)
     _away_end(s)
+
+
+def test_O3_O4_떠나_있는_동안_답의_차례가_달라도_끝이_같음(run):
+    keys = ("status", "method", "kernel", "thin", "tableDimmed", "primary", "fileShown", "dpi")
+    ends = [{k: step(run, n)["end"]["look"][k] for k in keys}
+            for n in ("two_answers_while_away_put_post", "two_answers_while_away_post_put")]
+    assert ends[0] == ends[1], ends
 
 
 def test_O5_따르던_작업이_떠나_있는_동안_끝남(run):
     """hunt3 F:two:followers-finish-while-away. 일꾼을 붙잡아 분석 답 뒤의 사진 정보에 S 가 기다리는 작업으로 온 판만 봅니다
     (보려는 끼어듦. 재수정 1차 review-01: 그 전에는 끼어듦 없이도 '만들었음'으로 통과한 판이 있었습니다)."""
     s = step(run, "two_followers_finish_while_away")
-    assert s["seenAfterPost"]["pending"] == s["order"]["S"], s["seenAfterPost"]
+    # 재수정 3차(사진마다 한 줄): 축척은 K 의 끝을 기다렸다 나가므로 분석 답 뒤의 사진 정보에는 K 가 기다리는 작업으로 있고,
+    # 따르던 작업 S(줄에 섰다 나간 축척)가 떠나 있는 동안 끝납니다
+    assert s["seenAfterPost"]["pending"] == s["order"]["K"], s["seenAfterPost"]
+    _line_waited(s)
+    assert s["held"] >= 1, s["held"]
     assert s["sEnd"] == "done" and s["blockerEnd"] == "done", (s["sEnd"], s["blockerEnd"])
     _away_end(s)
 
@@ -180,14 +203,17 @@ def test_D3_거절_답이_타이머_앞이든_뒤든_끝이_같음(run):
 
 
 def test_D4_숫자를_친_뒤_빼기가_거절되면_그_숫자를_보냄(run):
-    """모양 단추의 작업이 도는 동안 세기 3 을 치고 0.5초 안에 빼면 서버가 409 busy 로 거절합니다. 그 뒤 세기 3 을 실은 분석 요청이
-    나가고, 끝은 서버·화면 모두 [정사각형]·세기 3 입니다. 빼기 거절 글은 한 번 뜹니다."""
+    """세기 3 을 치고 0.5초 안에 뺐는데 서버가 409 busy 로 거절하면, 그 뒤 세기 3 을 실은 분석 요청이 나가고 끝은 서버·화면 모두
+    세기 3 입니다. 빼기 거절 글은 한 번 뜹니다. 재수정 3차: 409 busy 는 이 화면이 모르는 다른 창의 작업(축척 300 dpi)으로 만듭니다
+    (내 분석이 도는 동안의 빼기는 그 끝을 기다림). 숫자는 빼기의 답 전에는 나가지 않습니다."""
     s = step(run, "number_then_remove_busy")
     assert (s["remove"]["status"], s["remove"]["code"]) == (409, "busy")
+    assert s["other"]["status"] == 200 and s["other"]["job"], s["other"]
+    assert s["numberSentBeforeRemove"] is False
     resent = [r for r in requests_of(s, "analyze") if (r.get("body") or {}).get("settings", {}).get("thin_iterations") == 3]
     assert len(resent) == 1 and resent[0]["t"] > s["remove"]["t"] - 200, (resent, s["remove"])
     assert "noResend" not in s
-    assert_quiet_end(s, kernel="rect", thin=3)
+    assert_quiet_end(s, kernel="disk", thin=3)
     assert len(shown_errors(s, "remove")) == 1
     assert shown_errors(s) == []
     assert_one_asker(s)
