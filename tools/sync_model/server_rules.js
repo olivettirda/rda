@@ -110,6 +110,7 @@ function info(S, id) {
     settings: clone(img.settings), scale: img.scale, analyzed: img.analyzed,
     loaded: S.opts.trackLoaded ? S.current === img.id : true, list_status: listStatus(img),
     error: img.error ? clone(img.error) : null,
+    history: { can_undo: img.undo.length > 0, can_redo: img.redo.length > 0 },   // 규칙이 줄에 둔 되돌리기를 보낼 때 봄(재수정 1차 func-3)
   };
   if (S.opts.sync) {
     out.sync = {

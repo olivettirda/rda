@@ -293,3 +293,36 @@ def test_func7_오류_글을_닫은_뒤의_첫_누름은_곧바로_보냄(run):
     assert [n for n in s["closedLook"]["notices"] if n["error"]] == [], s["closedLook"]["notices"]
     assert s["firstExported"] is True and s["exportsFirst"] == 1, (s["firstExported"], s["exportsFirst"])
     assert "export-chain" not in [n["source"] for n in s["first"]["notices"] if n["error"]], s["first"]["notices"]
+
+
+# ---------------------------------------------------------------------------
+# func-3: 앞 요청(되돌리기·축척·분석)의 답을 붙잡은 채 누른 둘째 명령(다시 하기·축척·되돌리기)을 버리지 않음. 답을 받고 조용해진
+# 뒤에 누른 차례와 끝이 같음
+# ---------------------------------------------------------------------------
+
+SECOND = {"undo_redo": {"undo": 1, "redo": 1, "scale": 0}, "scale_twice": {"undo": 0, "redo": 0, "scale": 2},
+          "toggle_undo": {"undo": 1, "redo": 0, "scale": 0}}
+
+
+def _second_end(s):
+    look = s["end"]["look"]
+    assert [n for n in look["notices"] if n["error"]] == [], look["notices"]
+    keys = ("status", "kernel", "dpi", "chip", "rows", "tableCount", "tableDimmed", "primary")
+    return {"look": {k: look[k] for k in keys}, "sent": s["sent"]}
+
+
+def test_func3_앞_답을_붙잡은_채_누른_둘째_명령도_서버에_감(run):
+    for what, sent in SECOND.items():
+        s = step(run, "second_command_%s_held" % what)
+        assert s["sent"] == sent, (what, s["sent"])
+
+
+def test_func3_두_차례의_끝에_보이는_것이_같음(run):
+    ends = {}
+    for what in SECOND:
+        held, normal = _second_end(step(run, "second_command_%s_held" % what)), _second_end(step(run, "second_command_%s_normal" % what))
+        assert held == normal, (what, held, normal)
+        ends[what] = held["look"]
+    assert ends["undo_redo"]["kernel"] == "rect", "되돌린 뒤 다시 해 [정사각형]으로 끝납니다"
+    assert ends["scale_twice"]["dpi"] == "450", "나중에 친 450 dpi 로 끝납니다"
+    assert ends["toggle_undo"]["kernel"] != "rect", "[정사각형]을 되돌려 끝납니다"

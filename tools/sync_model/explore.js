@@ -33,6 +33,9 @@ function slotsOf(Client) { return Client.kind === 'old' ? ['method', 'k', 't'] :
 function flatSettings(s) { const g = s.given || s.resolved || {}; return { method: s.method, value: s.value === undefined ? null : s.value, k: g.k, t: g.t }; }
 function isNew(Client) { return Boolean(Client) && Client.kind === 'new'; }
 
+// 앞 요청이 도는 동안 눌러도 규칙이 줄에 두는 사용자 명령(재수정 1차 func-3. 검사 I3q)
+const QUEUED_T = { undo: '되돌리기', redo: '다시 하기', scale: '축척' };
+
 function initialWorld(sc, Client) {
   const S = Server.newServer({ sync: true, trackLoaded: Boolean(sc.loaded || sc.steal || sc.broken) });
   Server.addImage(S, 'A', sc.startAnalyzed !== false);
@@ -562,7 +565,16 @@ function events(W, Client, sc) {
       const c0 = JSON.stringify(X.C);
       ev.list = listOf(X.S);
       const cmds = Client.step(X.C, ev);
-      if (!cmds.length && JSON.stringify(X.C) === c0) { return false; }      // 화면이 받지 않는 동작(잠긴 단추 등)
+      if (!cmds.length && JSON.stringify(X.C) === c0) {
+        // I3q(재수정 1차 func-3): 사진을 다 읽은 뒤 누른 되돌리기·다시 하기·축척은 앞 요청이 도는 중이어도 말없이 버리지 않습니다(보내거나
+        // 줄에 둠). 화면은 도는 동안에도 이 셋을 규칙에 넣습니다(app.js undo·redo·putScale)
+        if (isNew(Client) && QUEUED_T[ev.t] && Client.viewReady(X.C)) {
+          if (after) { after(X); }
+          viol('I3q 앞 요청이 도는 동안 누른 ' + QUEUED_T[ev.t] + '을(를) 말없이 버림');
+          return true;
+        }
+        return false;                                                      // 화면이 받지 않는 동작(잠긴 단추 등)
+      }
       const shownErr = enqueue(X, cmds, viol);
       if (after) { after(X); }
       checkSilentDrop(X, before, Client, exempt ? exempt(before) : null, shownErr, viol);
@@ -1107,6 +1119,8 @@ function run(sc, options) {
       if (isNew(Client)) { terminalVis.set(idx, visKey(W, Client)); }
       if (badHere) { terminalBad += 1; }
       if (W.G.clicks !== W.G.outcomes) { note('I6 누른 내보내기의 끝(내보냄·막힘·그만둠)이 한 번이 아님', idx); }
+      // I3q(재수정 1차 func-3): 쉬는 상태에서는 줄에 둔 사용자 명령이 남아 있지 않습니다(보냈거나, 사진을 옮겨·되돌릴 것이 없어 버림)
+      if (isNew(Client) && W.C.queue && W.C.queue.length) { note('I3q 줄에 둔 사용자 명령이 쉬는 상태에도 남음', idx); }
       // I3n(재수정 1차 func-5, loseLoad 시나리오만): 사용자가 고른 사진의 읽기 답을 끊김에 잃었어도, 연결이 돌아온 뒤 쉬는 상태에서는
       // 그 사진을 보고 있어야 합니다(읽기 답이 끊기기 전에 닿은 차례와 같은 끝)
       if (isNew(Client) && sc.loseLoad && W.G.chosen && !W.C.current && !W.C.loading && !W.S.images[W.G.chosen].removed) {

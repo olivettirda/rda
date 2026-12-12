@@ -968,8 +968,9 @@
     debounce('settings', NUMBER_WAIT_MS, () => runSync({t: 'timer', draft: manualDraftValue()}), id);
   }
 
-  /** 규칙이 낸 명령 하나를 실행합니다. 판정은 하지 않습니다. 빼기·편집 요청은 그 사건을 넣은 removeImage·editRequest 가
-      보내고 뒷일을 합니다(계획 6.2: 지금의 그 함수가 요청과 뒷일을 함). */
+  /** 규칙이 낸 명령 하나를 실행합니다. 판정은 하지 않습니다. 빼기 요청은 그 사건을 넣은 removeImage 가 보내고 뒷일을 합니다
+      (계획 6.2). 편집 요청(되돌리기·다시 하기·빼기·되살리기)은 실행기 sendEdit 가 합니다(규칙이 줄에 두었다가 나중에 보내는
+      되돌리기·다시 하기가 있어서. 재수정 1차 func-3). */
   function syncExec(cmd) {
     if (cmd.c === 'http') {
       if (cmd.kind === 'info') {
@@ -980,6 +981,8 @@
         cmd.done = sendAnalysis(cmd);
       } else if (cmd.kind === 'scale') {
         cmd.done = sendScale(cmd);
+      } else if (cmd.kind === 'undo' || cmd.kind === 'redo' || cmd.kind === 'edit') {
+        cmd.done = sendEdit(cmd);          // 규칙이 줄에 두었다가 보낸 것도 같은 길(재수정 1차 func-3)
       }
     } else if (cmd.c === 'poll') {
       followAnalysis(cmd);
@@ -3108,9 +3111,10 @@
       받았으면 true */
   async function putScale(body) {
     const id = state.currentId;
-    if (!id || !state.info || isBusy('scale') || exportLocked()) {
+    if (!id || !state.info || exportLocked()) {
       return false;
     }
+    // 앞 축척 요청의 답을 기다리는 동안이면 규칙이 줄에 두었다가 그 답 뒤에 보냅니다(예전에는 버림. 재수정 1차 func-3)
     setScaleError(null);
     const sent = runSync({t: 'scale', scale: body}).find((cmd) => cmd.c === 'http' && cmd.kind === 'scale');
     let ok = false;
@@ -3702,19 +3706,41 @@
   // 빼기·되살리기·되돌리기·다시 하기(계획 4장)
   // ---------------------------------------------------------------------------
 
-  /** 편집 요청 하나를 보내고 답의 changed 에 따라 필요한 것만 고칩니다. 돌려주는 값: 서버의 답 또는 null */
+  /** 편집 요청 하나(빼기·되살리기·되돌리기·다시 하기)를 규칙에 넣습니다. 보내기와 뒷일은 실행기 sendEdit 가 합니다. 돌려주는 값:
+      서버의 답 또는 null(보내지 않았거나 규칙이 줄에 둠) */
   async function editRequest(path, body) {
     const id = state.currentId;
-    if (!id || !state.info || isBusy('edit') || exportLocked()) {
+    if (!id || !state.info || exportLocked()) {
       return null;
     }
-    // 판 번호는 규칙이 채웁니다. 분석이 도는 중이거나 사진을 다 읽지 않았으면 규칙이 보내지 않습니다
     const kind = path === '/undo' ? 'undo' : (path === '/redo' ? 'redo' : 'edit');
+    if (kind === 'edit' && isBusy('edit')) {
+      return null;           // 물체 빼기·되살리기는 앞 편집의 답을 기다리는 동안 받지 않습니다(예전 그대로)
+    }
+    // 판 번호는 규칙이 채웁니다. 사진을 다 읽지 않았으면 보내지 않습니다. 되돌리기·다시 하기는 분석·축척·앞 편집이 도는 동안이면
+    // 규칙이 줄에 두었다가 막던 것이 풀리면 보냅니다(그때 실행기 sendEdit 가 보내고 알림을 띄움. 재수정 1차 func-3)
     const sent = runSync(kind === 'edit' ? {t: 'edit', body: body || {}} : {t: kind})
       .find((cmd) => cmd.c === 'http' && cmd.kind === kind);
-    if (!sent) {
-      return null;
+    return sent && sent.done ? sent.done : null;
+  }
+
+  /** 실행기 undo·redo·edit: 편집 요청을 보내고 뒷일을 합니다. 되돌리기·다시 하기가 받아들여지면 알립니다. 돌려주는 값: 서버의 답 또는 null */
+  async function sendEdit(cmd) {
+    const answer = await applyEdit(cmd);
+    if (answer && cmd.kind !== 'edit') {
+      const done = cmd.kind === 'undo' ? '되돌렸습니다' : '다시 했습니다';
+      const text = answer.done_text ? done + '(' + answer.done_text + ').' : done + '.';
+      toast(text);
+      announce(text);
     }
+    return answer;
+  }
+
+  /** 편집 요청 하나를 보내고 답의 changed 에 따라 필요한 것만 고칩니다. 돌려주는 값: 서버의 답 또는 null */
+  async function applyEdit(cmd) {
+    const id = cmd.id;
+    const path = cmd.kind === 'edit' ? '/edit' : '/' + cmd.kind;
+    const sent = cmd;
     busyBegin('edit');
     updateActions();
     let answer = null;
@@ -3807,28 +3833,25 @@
     }
   }
 
+  /** 분석·축척·앞 편집이 도는 중이라 되돌리기·다시 하기 단추가 잠겨 있음: 그래도 눌린 것을 규칙에 넣습니다(규칙이 줄에 두었다가
+      막던 것이 풀리면 보냄. 단추의 되돌릴 것 있음 여부는 아직 바뀌기 전일 수 있어 보지 않음. 재수정 1차 func-3) */
+  function historyBusy() {
+    return Boolean(state.info && state.info.loaded && !state.loadingId)
+      && (analysisRunning() || isBusy('edit') || isBusy('scale'));
+  }
+
   async function undo() {
-    if (exportLocked() || $('undo-button').disabled) {
+    if (exportLocked() || ($('undo-button').disabled && !historyBusy())) {
       return;
     }
-    const answer = await editRequest('/undo');
-    if (answer) {
-      const text = answer.done_text ? '되돌렸습니다(' + answer.done_text + ').' : '되돌렸습니다.';
-      toast(text);
-      announce(text);
-    }
+    await editRequest('/undo');          // 알림은 실행기 sendEdit 가 띄웁니다
   }
 
   async function redo() {
-    if (exportLocked() || $('redo-button').disabled) {
+    if (exportLocked() || ($('redo-button').disabled && !historyBusy())) {
       return;
     }
-    const answer = await editRequest('/redo');
-    if (answer) {
-      const text = answer.done_text ? '다시 했습니다(' + answer.done_text + ').' : '다시 했습니다.';
-      toast(text);
-      announce(text);
-    }
+    await editRequest('/redo');
   }
 
   // ---------------------------------------------------------------------------

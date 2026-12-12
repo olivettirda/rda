@@ -85,6 +85,11 @@ QUICK_MIN = {
     "r6-bad-switch-back": 214,            # 238
     "r7-error-export-twice": 141,         # 157
     "r7b-bad-export-twice": 22,           # 25
+    # func-3(줄에 둔 사용자 명령). 이 고침으로 c3 37,965→42,308, e1 16,476→15,932, r1·r3 482→523, r2 973→1,031, s1 14,567→14,712,
+    # v1 663→695, 화면 둘 m3·y7 48,856→55,320 이 되었습니다(하한은 그대로: 모두 하한 이상)
+    "q3a-scale-twice": 157,               # 175
+    "q3b-toggle-undo-redo": 632,          # 703
+    "q3c-scale-undo-redo-export": 2226,   # 2,474
 }
 QUICK2_MIN = {
     "m3-noHint-ok": 43970,                # 48,856
@@ -99,9 +104,11 @@ D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait"
              "D7-noViewing", "D7-chainDrop", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
 TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
 # 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 변종. 시나리오(와 있으면 이름 붙은 순서)에서 잡혀야 합니다
-R_MUTANTS = ("R-editNoSettle", "R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst")
+R_MUTANTS = ("R-editNoSettle", "R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
+             "R-queueDrop", "R-queueNoDrain")
 # 그 가운데 이름 붙은 순서(replay.js 의 R_ORDERS)가 있는 것
-R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst")
+R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
+                   "R-queueDrop", "R-queueNoDrain")
 R_MUTANT_LIMIT_S = 120.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지

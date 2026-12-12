@@ -186,6 +186,12 @@ const R_ORDERS = [
     steps: ['사용자: 모양 단추(A, K1)', '서버가 받음: 분석 요청(A, k=K1, 판 1, seq 2)', '화면이 답을 받음: 분석 요청(A, k=K1, 판 1, seq 2) → 202 j1',
       '서버가 받음: 사진 정보 물음(A)', '화면이 답을 받음: 사진 정보 물음(A) → 200', '서버: 작업 j1 오류로 끝남(error)', '화면이 작업 j1 의 끝(error)을 받음',
       '서버가 받음: 사진 정보 물음(A)', '화면이 답을 받음: 사진 정보 물음(A)', '사용자: [내보내기] [오류 글 보임: job:j1]'] },
+  // func-3: 앞 축척 요청이 서버에 닿고 그 답이 화면에 닿기 전에 둘째 dpi 를 침. 둘째 dpi 를 줄에 두었다가 보내야 함(버리면 I3q, 줄에서
+  // 꺼내지 않으면 쉬는 상태의 I3q)
+  { name: 'R func-3 앞 축척 답이 오기 전에 친 둘째 dpi 를 버리지 않고 줄에 두었다가 보냄', mutant: 'R-queueDrop', sc: 'q3a-scale-twice',
+    steps: ['사용자: dpi 칸 Enter(A, s1)', '서버가 받음: 축척 요청(A, s1, 판 1)', '사용자: dpi 칸 Enter(A, s2)'] },
+  { name: 'R func-3 줄에 둔 둘째 dpi 를 앞 축척이 끝난 뒤 보냄', mutant: 'R-queueNoDrain', sc: 'q3a-scale-twice',
+    steps: ['사용자: dpi 칸 Enter(A, s1)', '서버가 받음: 축척 요청(A, s1, 판 1)', '사용자: dpi 칸 Enter(A, s2)'] },
 ];
 
 function scenarioOf(name) {

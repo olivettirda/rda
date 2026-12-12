@@ -3,7 +3,7 @@
    설계 기록의 기준 구현(model2/wire.js)과 걸음(model2/probes/v2_lib.js·v2_wiring.js)을 진짜 app.js 로 옮긴 것입니다.
 
    - 떼어 쓰는 것(REAL): runSync·syncExec·syncNote·실행기(fetchInfo·loadImage·sendAnalysis·sendScale·followAnalysis·showView)·
-     adoptInfo·pendingScaleOf·rereadActions·clearErrorOf·selectImage·removeImage·editRequest·onListAnswer·listTicket·refreshList·
+     adoptInfo·pendingScaleOf·rereadActions·clearErrorOf·selectImage·removeImage·editRequest·sendEdit·applyEdit·onListAnswer·listTicket·refreshList·
      pollList·connectionBack·setError·clearError·reportError·debounce 등. 창 하나마다 새로 묶어 따로 둡니다(state 가 창마다 하나).
    - 가짜(FAKES): 화면을 그리는 함수(render*·toast·announce·setScaleError·applyState·loadResult 등)는 불린 차례와 인자만 적습니다.
      request 는 모형 서버로 가는 '가는 중' 목록(W.net)에 넣고, 걸음(srv·rcv·lose)이 정한 차례에 답합니다. followJob 은 읽기 작업이면
@@ -31,7 +31,7 @@ const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)
 /* app.js 에서 글 그대로 떼어 쓰는 함수 */
 const REAL = ['syncShape', 'runSync', 'renderSync', 'syncTimer', 'waitNumber', 'syncExec', 'syncNote', 'clearErrorOf', 'settled',
   'replyOf', 'requestReply', 'syncError', 'syncState', 'fetchInfo', 'sendAnalysis', 'sendScale', 'followAnalysis', 'showView', 'sayDone',
-  'loadImage', 'selectImage', 'rereadImage', 'removeImage', 'editRequest', 'listTicket', 'onListAnswer', 'refreshList', 'pollList',
+  'loadImage', 'selectImage', 'rereadImage', 'removeImage', 'editRequest', 'sendEdit', 'applyEdit', 'listTicket', 'onListAnswer', 'refreshList', 'pollList',
   'connectionBack', 'adoptInfo', 'pendingScaleOf', 'rereadActions', 'setError', 'clearError', 'reportError', 'debounce',
   'cancelDebounce', 'numberWaiting', 'dropExportAfter', 'unsentImages', 'imageBrief', 'isBusy', 'analysisRunning', 'renderWaiting',
   'unsentKey'];

@@ -1631,3 +1631,70 @@ Object.assign(out, res);
     assert (got["closed"]["exports"], got["closed"]["chainNotes"]) == (1, 0), got["closed"]
     assert (got["chainFirst"]["exports"], got["chainThenClosed"]["exports"], got["chainThenClosed"]["chainNotes"]) == (0, 1, 0), got
     assert (got["otherSeen"]["exports"], got["otherSeen"]["chainNotes"]) == (0, 1), "다른 사진의 오류 글을 닫은 것은 이 사진의 오류와 무관합니다"
+
+
+FUNC3_JS = r"""
+function open1(hist) {
+  const st = S.create(ME, RECIPE);
+  const load = only(step(st, { t: 'select', id: 'p1' }), 'http', 'load');
+  const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+  reply(st, ask, Object.assign(info({ rev: 2 }), { history: hist || { can_undo: true, can_redo: false } }));
+  return st;
+}
+const sentOf = (list) => pick(list, 'http').filter((c) => c.kind !== 'info').map((c) => c.kind + ':' + JSON.stringify(c.body));
+const res = {};
+// 축척 두 번: 300 의 답이 오기 전에 450
+let st = open1();
+const s1 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
+res.scaleSecondNow = sentOf(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } }));
+const afterFirst = reply(st, s1, { http: 200, version: 2, job_id: 'j1' });
+res.scaleAfterFirst = sentOf(afterFirst);
+// 앞 축척의 작업이 끝나 판 번호가 3 으로 오른 사진 상태를 받은 뒤에 보냄(옛 판 번호로 보내 409 가 되지 않게)
+res.scaleAfterJob = sentOf(reply(st, only(afterFirst, 'http', 'info'), info({ rev: 4, version: 3,
+  done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } })));
+// 되돌리기 → 다시 하기: 되돌리기 답이 오기 전에 다시 하기
+st = open1();
+const u1 = only(step(st, { t: 'undo' }), 'http', 'undo');
+res.redoNow = sentOf(step(st, { t: 'redo' }));
+const afterUndo = reply(st, u1, { http: 200, version: 2 });
+res.redoAfterUndoAnswer = sentOf(afterUndo);
+const ask = only(afterUndo, 'http', 'info');
+res.redoAfterInfo = sentOf(reply(st, ask, Object.assign(info({ rev: 3, version: 2 }), { history: { can_undo: false, can_redo: true } })));
+// 모양 단추 → 되돌리기: 분석 답이 오기 전에 되돌리기. 작업이 끝난 사진 상태를 받은 뒤 보냄
+st = open1();
+const r = only(change(st, { k: 'K1' }), 'http', 'analyze');
+res.undoWhileRunning = sentOf(step(st, { t: 'undo' }));
+const follow = only(reply(st, r, { http: 202, job_id: 'j1', version: 2 }), 'http', 'info');
+res.undoAfterJobDone = sentOf(reply(st, follow, Object.assign(info({ rev: 4, version: 2, settings: { method: 'otsu', value: null,
+  resolved: { k: 'K1', t: 't0' } }, applied: { w1: r.body.seq }, seen: { w1: r.body.seq },
+  done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }), { history: { can_undo: true, can_redo: false } })));
+// 줄에 둔 되돌리기는 이제 되돌릴 것이 없으면 버림(그때 눌렀을 때 단추가 잠겨 있던 것과 같음)
+st = open1();
+const r2 = only(change(st, { k: 'K1' }), 'http', 'analyze');
+step(st, { t: 'undo' });
+const follow2 = only(reply(st, r2, { http: 202, job_id: 'j1', version: 2 }), 'http', 'info');
+res.undoNothingLeft = sentOf(reply(st, follow2, Object.assign(info({ rev: 4, version: 2, applied: { w1: r2.body.seq },
+  seen: { w1: r2.body.seq }, done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }), { history: { can_undo: false, can_redo: false } })));
+// 사진을 옮기면 줄에 둔 명령을 버림
+st = open1();
+const s2 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
+step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } });
+step(st, { t: 'select', id: 'p2' });
+res.scaleAfterSwitch = sentOf(reply(st, s2, { http: 200, version: 2, job_id: 'j1' }));
+Object.assign(out, res);
+"""
+
+
+def test_func3_앞_요청이_도는_동안_누른_되돌리기_다시_하기_축척은_버리지_않고_줄에_두었다가_보낸다(tmp_path):
+    """앞 요청의 답이 닿기 전에 누른 둘째 명령(되돌리기 뒤 다시 하기, 두 번째 dpi, 모양 단추 뒤 되돌리기)을 예전에는 말없이
+    버렸습니다(답이 먼저 닿으면 보냄: 답의 차례만으로 끝 설정·축척이 다름. 검증 func-3). 이제 규칙이 줄에 두었다가 막던 것이
+    풀리면 보냅니다. 판 번호는 보낼 때의 것입니다. 사진을 옮기면 버리고, 보낼 때 되돌릴(다시 할) 것이 없으면 버립니다."""
+    got = run_js(tmp_path, FUNC3_JS)
+    assert got["scaleSecondNow"] == [] and got["scaleAfterFirst"] == [], "앞 축척의 작업이 끝나기 전에는 보내지 않습니다"
+    assert got["scaleAfterJob"] == ['scale:{"method":"dpi","dpi":450,"base_version":3,"client":"w1","opened":1}'], got
+    assert got["redoNow"] == [] and got["redoAfterUndoAnswer"] == [], "되돌리기의 사진 상태를 받기 전에는 보내지 않습니다"
+    assert got["redoAfterInfo"] == ['redo:{"base_version":2}'], got
+    assert got["undoWhileRunning"] == [] and got["undoAfterJobDone"] == ['undo:{"base_version":2}'], got
+    assert got["undoNothingLeft"] == [], got
+    assert got["scaleAfterSwitch"] == [], got
+

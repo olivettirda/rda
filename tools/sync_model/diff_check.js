@@ -124,6 +124,7 @@ function modelSnap(R, S, jobs) {
     images[id] = Object.assign(tok(v.settings), {
       version: v.version, busy: v.busy, pending: v.pending_job ? jobs.indexOf(v.pending_job) : null, scale: v.scale,
       analyzed: v.analyzed, loaded: v.loaded, status: v.list_status, error: v.error ? v.error.code : null,
+      undo: v.history.can_undo, redo: v.history.can_redo,
       sync: {
         rev: v.sync.rev, opened: v.sync.opened,
         pending: p ? Object.assign(tok(p.settings), { job: jobs.indexOf(p.job_id), kind: p.kind, scale: p.scale,

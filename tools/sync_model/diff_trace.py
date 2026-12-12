@@ -167,6 +167,7 @@ class Run:
                                pending=self.job_index(info["pending_job"]) if info["pending_job"] else None,
                                scale=scale_token(info["scale"]), analyzed=info["analyzed"], loaded=info["loaded"],
                                status=info["status"], error=(info["error"] or {}).get("code"),
+                               undo=info["history"]["can_undo"], redo=info["history"]["can_redo"],
                                sync={"rev": sy["rev"], "opened": sy["opened"], "pending": pend,
                                      "applied": sy["applied"], "seen": sy["seen"], "fails": fails, "done": done})
         jobs = []

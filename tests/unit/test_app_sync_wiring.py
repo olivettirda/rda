@@ -197,3 +197,21 @@ def test_분석_오류_글을_닫으면_규칙에_알린다(js_text):
     guard = close.index("if (item.source === 'analyze' && item.imageId) {")
     assert close.index("runSync({t: 'seen', id: item.imageId})") > guard
     assert js_text.count("t: 'seen'") == 1 == node.count("t: 'seen'")
+
+
+def test_되돌리기_다시_하기는_실행기가_보내고_도는_동안에도_규칙에_넣는다(js_text):
+    """재수정 1차 func-3: 앞 요청이 도는 동안 누른 되돌리기·다시 하기·축척을 규칙이 줄에 두었다가 나중에 보내므로, 편집 요청은
+    실행기(syncExec → sendEdit)가 보내고 알림을 띄웁니다. 화면은 도는 중이라 단추가 잠겨 있어도 이 셋을 규칙에 넣습니다
+    (예전에는 undo·redo 가 잠긴 단추에서, editRequest·putScale 이 isBusy 에서 말없이 버림). 빼기·되살리기는 예전 그대로입니다."""
+    raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
+    code = {n: js_tokens(t)[2] for n, t in raw.items()}
+    assert "cmd.kind === 'undo' || cmd.kind === 'redo' || cmd.kind === 'edit'" in raw["syncExec"]
+    assert "cmd.done = sendEdit(cmd)" in code["syncExec"]
+    assert "request(" not in code["editRequest"] and "sent.done" in code["editRequest"]
+    assert "request(" in code["applyEdit"] and "applyEdit(cmd)" in code["sendEdit"]
+    for name in ("undo", "redo"):
+        assert "!historyBusy()" in code[name] and "toast(" not in code[name], name
+    assert "toast(text)" in code["sendEdit"]
+    assert "analysisRunning()" in code["historyBusy"] and "isBusy('edit')" in raw["historyBusy"]
+    assert "isBusy('scale')" not in raw["putScale"]
+    assert "kind === 'edit' && isBusy('edit')" in raw["editRequest"]

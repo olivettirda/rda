@@ -42,6 +42,8 @@
       fly: {},                // 사진 번호 → 보내고 아직 답을 받지 못한 요청 수(사진 정보 물음 포함)
       wait: null,             // 숫자 칸의 0.5초 기다림이 걸린 사진 번호
       scaleBusy: false,
+      edits: {},              // 사진 번호 → 보낸 되돌리기·다시 하기·편집 가운데 뒤따르는 사진 상태까지 아직 받지 못한 수(재수정 1차 func-3)
+      queue: [],              // [{ev, id, loadSeq}]: 앞 요청이 도는 동안 받지 못한 사용자 명령(되돌리기·다시 하기·축척). 막던 것이 풀리면 차례로 보냄(func-3)
       reloadOnOnline: null,   // 끊김에 답을 잃은 읽기의 사진: 연결이 돌아오면 다시 읽음(재수정 1차 func-5)
       exportAfter: null,      // {id, payload, ids, sent}: 그 사진이 조용해지면 이어서 내보냄(R12)
       view: null,             // {id, rev}: 지금 보는 사진을 고른 뒤 처음 받아들인 장의 rev(그 뒤로 계속 보고 있음. R8 의 watched)
@@ -377,10 +379,81 @@
   }
 
   /** 그 사진이 조용해졌으면(도는 분석·가는 요청·0.5초 기다림 없음) 이어서 내보냅니다(R12) */
+  /* [재수정 1차 func-3] 앞 요청이 도는 동안 누른 되돌리기·다시 하기·축척은 버리지 않고 줄에 두었다가, 그 명령을 막던 것이 풀리면
+     차례대로 보냅니다(예전에는 말없이 버려, 앞 요청의 답이 다음 명령을 누르기 전에 닿았는지에 따라 끝 설정·축척이 달랐음).
+     막는 것은 예전 그대로입니다: 축척은 앞 축척 요청의 답을 기다리는 동안, 되돌리기·다시 하기는 그 사진이 도는 동안(분석·축척)과
+     앞 되돌리기·다시 하기·편집의 사진 상태를 받기 전(예전에는 화면이 편집 답을 기다리는 동안 받지 않았음). 줄에 무엇이 있으면 뒤에
+     누른 것도 줄 뒤에 섭니다(누른 차례대로). 사진을 옮기거나 다시 읽으면(loadSeq 가 바뀜) 버립니다. 보낼 때 되돌릴(다시 할) 것이
+     없으면 버립니다(그때 눌렀다면 단추가 잠겨 있었을 것과 같게). 판 번호는 보낼 때의 것입니다 */
+  function blockedCmd(st, t, id, queued) {
+    // 줄에 둔 축척은 앞 축척의 작업이 끝나고 그 사진 상태를 받은 뒤에 보냅니다(앞 작업이 끝나며 판 번호가 오르므로, 답만 받고 곧바로
+    // 보내면 옛 판 번호라 409 로 거절됨. 답을 받고 조용해진 뒤 누른 차례와 같게)
+    if (t === 'scale') { return st.scaleBusy || Boolean(queued && running(st, id)); }
+    return running(st, id) || (st.edits[id] || 0) > 0;
+  }
+
+  function queuedFor(st, id) {
+    return st.queue.some((q) => q.id === id && q.loadSeq === st.loadSeq);
+  }
+
+  /** 사용자 명령 하나: 지금 보낼 수 있으면 보내고, 막혀 있으면 줄에 둠 */
+  function userCmd(st, ev, out) {
+    if (!viewReady(st)) { return; }
+    if (st.queue.length || blockedCmd(st, ev.t, st.current)) {
+      st.queue.push({ ev: clone(ev), id: st.current, loadSeq: st.loadSeq });
+      return;
+    }
+    sendCmd(st, st.current, ev, out);
+  }
+
+  function sendCmd(st, id, ev, out) {
+    if (ev.t === 'scale') {
+      st.scaleBusy = true;
+      st.mut[id] = (st.mut[id] || 0) + 1;
+      // 축척 본문(method·dpi·points 등)은 맨 위에 펼쳐 싣습니다(서버의 build_scale). 낱말 하나(모형의 축척 표)는 scale 에 둡니다
+      const given = typeof ev.scale === 'object' && ev.scale !== null ? ev.scale : { scale: ev.scale };
+      const b = Object.assign({}, given, { base_version: version(st, id), client: st.me });
+      const sy = st.images[id].snap.sync;
+      if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }   // D5
+      out.push({ c: 'http', kind: 'scale', id: id, body: b, ctx: {} });
+      return;
+    }
+    st.edits[id] = (st.edits[id] || 0) + 1;
+    out.push({ c: 'http', kind: ev.t, id: id, body: { base_version: version(st, id) }, ctx: {} });
+  }
+
+  /** 줄의 앞 명령을 막던 것이 풀렸으면 보냅니다(사건마다 끝에 부름) */
+  function drain(st, out) {
+    const left = [];
+    while (st.queue.length) {
+      const q = st.queue[0];
+      if (q.id !== st.current || q.loadSeq !== st.loadSeq) {       // 사진을 옮겼거나 다시 읽음: 버림
+        st.queue.shift();
+        if (left.indexOf(q.id) < 0) { left.push(q.id); }
+        continue;
+      }
+      if (!viewReady(st) || blockedCmd(st, q.ev.t, q.id, true)) { break; }
+      st.queue.shift();
+      if (q.ev.t === 'undo' || q.ev.t === 'redo') {
+        const h = st.images[q.id].snap.history;
+        if (h && !h[q.ev.t === 'undo' ? 'can_undo' : 'can_redo']) {   // 이제 되돌릴(다시 할) 것이 없음: 버림
+          if (left.indexOf(q.id) < 0) { left.push(q.id); }
+          continue;
+        }
+      }
+      sendCmd(st, q.id, q.ev, out);
+    }
+    for (const id of left) { if (!queuedFor(st, id)) { settle(st, id, out); } }   // 줄 때문에 기다리던 이어 내보내기
+  }
+
+  function unedit(st, id) {
+    if ((st.edits[id] || 0) > 0) { st.edits[id] -= 1; }
+  }
+
   function settle(st, id, out) {
     if (id && st.images[id]) { releaseRej(st, id, st.images[id], out); }   // 기다리던 숫자를 보내지 않고 그만뒀으면 미뤄 둔 거절을 띄움
     const ea = st.exportAfter;
-    if (!ea || ea.id !== id || running(st, id) || st.wait === id) { return; }
+    if (!ea || ea.id !== id || running(st, id) || st.wait === id || queuedFor(st, id)) { return; }
     st.exportAfter = null;
     startExport(st, null, out, ea.payload, ea.ids);
   }
@@ -452,7 +525,7 @@
   /** payload: 내보내기 요청에 그대로 실을 것(규칙은 들여다보지 않음). ids: 내보내려는 사진들(없으면 전부) */
   function startExport(st, draft, out, payload, ids) {
     const cur = st.current;
-    if (cur && running(st, cur)) {
+    if (cur && (running(st, cur) || queuedFor(st, cur))) {          // 줄에 둔 명령도 보낸 뒤에 내보냄(func-3)
       // sent: 누를 때까지 이 사진에 보낸 내 가장 새 분석 요청 번호(R8 의 이어 내보내기 참고)
       st.exportAfter = { id: cur, payload: payload, ids: ids || null, sent: st.images[cur].lastSent };
       out.push({ c: 'note', what: 'toast', source: 'export-after-running', id: cur });
@@ -604,18 +677,7 @@
 
     analyze(st, ev, out) { startAnalysis(st, st.current, ev.draft, out, true); },
 
-    scale(st, ev, out) {
-      const id = st.current;
-      if (!viewReady(st) || st.scaleBusy) { return; }
-      st.scaleBusy = true;
-      st.mut[id] = (st.mut[id] || 0) + 1;
-      // 축척 본문(method·dpi·points 등)은 맨 위에 펼쳐 싣습니다(서버의 build_scale). 낱말 하나(모형의 축척 표)는 scale 에 둡니다
-      const given = typeof ev.scale === 'object' && ev.scale !== null ? ev.scale : { scale: ev.scale };
-      const b = Object.assign({}, given, { base_version: version(st, id), client: st.me });
-      const sy = st.images[id].snap.sync;
-      if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }   // D5
-      out.push({ c: 'http', kind: 'scale', id: id, body: b, ctx: {} });
-    },
+    scale(st, ev, out) { userCmd(st, ev, out); },                  // 앞 축척 요청의 답을 기다리는 동안이면 줄에 둠(func-3)
 
     /** 사진을 고름(R17). ev.force: 지금 보는 사진이어도 다시 읽음(깨진 타일). ev.reload: 파일도 새로 읽음([다시 읽기]).
         ev.resume: 화면을 처음 열 때 서버가 이미 읽어 둔 사진을 읽기 요청 없이 되살림 */
@@ -655,23 +717,16 @@
       out.push({ c: 'http', kind: 'remove', id: ev.id, ctx: { hadWait: hadWait } });
     },
 
-    undo(st, ev, out) {
-      const id = st.current;
-      if (!viewReady(st) || running(st, id)) { return; }
-      out.push({ c: 'http', kind: 'undo', id: id, body: { base_version: version(st, id) }, ctx: {} });
-    },
+    undo(st, ev, out) { userCmd(st, { t: 'undo' }, out); },        // 도는 중이면 줄에 둠(func-3)
 
-    redo(st, ev, out) {
-      const id = st.current;
-      if (!viewReady(st) || running(st, id)) { return; }
-      out.push({ c: 'http', kind: 'redo', id: id, body: { base_version: version(st, id) }, ctx: {} });
-    },
+    redo(st, ev, out) { userCmd(st, { t: 'redo' }, out); },
 
     /** 내 창의 물체 편집(빼기·되살리기). ev.body: 편집 본문(뺄·되살릴 물체). 판 번호는 규칙이 채웁니다 */
     edit(st, ev, out) {
       const id = st.current;
       if (!viewReady(st) || running(st, id)) { return; }
       const b = Object.assign({}, ev.body || {}, { base_version: version(st, id) });
+      st.edits[id] = (st.edits[id] || 0) + 1;                        // 뒤에 누른 되돌리기·다시 하기는 이 편집 뒤에 섬(func-3)
       out.push({ c: 'http', kind: 'edit', id: id, body: b, ctx: {} });
     },
 
@@ -739,6 +794,7 @@
         if (req.kind === 'info' && ctx.mut) { st.mut[id] -= 1; }
         if (req.kind === 'analyze') { st.mut[id] -= 1; }
         if (req.kind === 'scale') { st.scaleBusy = false; st.mut[id] -= 1; }
+        if ((req.kind === 'info' && ctx.edited) || ['undo', 'redo', 'edit'].indexOf(req.kind) >= 0) { unedit(st, id); }
         if (!im.gone && im.rev > 0 && ok2 && ['analyze', 'scale', 'undo', 'redo', 'edit'].indexOf(req.kind) >= 0) {
           out.push({ c: 'http', kind: 'info', id: id, ctx: { sure: true } });
         }
@@ -750,6 +806,7 @@
       }
       if (req.kind === 'info') {
         if (ctx.mut) { st.mut[id] -= 1; }
+        if (ctx.edited) { unedit(st, id); }                          // 되돌리기·다시 하기·편집 뒤의 사진 상태(func-3)
         if (http === 200) {
           // 이 물음을 보낼 때 이 사진을 보고 있었고 읽기가 끝나 있었으며 그 뒤 다시 고르지 않았을 때만 loaded 를 믿습니다(R17)
           const trusted = id === st.current && !st.loading && ctx.ld !== undefined && ctx.ld === st.loadSeq;
@@ -885,8 +942,9 @@
         forget(st, id, out);
       } else if (req.kind === 'undo' || req.kind === 'redo' || req.kind === 'edit') {
         if (http === 200) {
-          out.push({ c: 'http', kind: 'info', id: id, ctx: {} });
+          out.push({ c: 'http', kind: 'info', id: id, ctx: { edited: true } });
         } else {
+          unedit(st, id);
           if (http === 409 && res.state) { adoptConflict(st, res.state, out, ctx.ask); }
           out.push({ c: 'note', what: 'error', source: 'edit', id: id, status: http, error: res.error || null });
           // 409 의 사진 상태가 걸어 둔 이어 내보내기의 작업 끝을 담고 있을 수 있습니다: 축척 갈래와 같게 조용해졌으면 내보냅니다
@@ -905,6 +963,7 @@
     const fn = on[ev.t];
     if (!fn) { throw new Error('모르는 사건: ' + ev.t); }
     fn(st, ev, out);
+    drain(st, out);                                                  // 줄에 둔 사용자 명령(func-3)
     for (const cmd of out) {
       if (cmd.c === 'http') {
         const im = st.images[cmd.id];

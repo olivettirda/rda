@@ -2087,6 +2087,83 @@ STEPS.push({ name: 'error_export_press_first', group: 'refix', fn: (ctx) => erro
 STEPS.push({ name: 'error_export_error_first', group: 'refix', fn: (ctx) => errorExport(ctx, 'error_first') });
 STEPS.push({ name: 'error_export_closed', group: 'refix', fn: (ctx) => errorExport(ctx, 'closed') });
 
+/* R9. second_command_*(func-3, 검증 B3·K4·M4): 앞 요청의 답을 화면 앞에서 붙잡은 채 둘째 명령을 누름('held') / 앞 답을 받고
+       조용해진 뒤 누름('normal'). 서버 쪽 차례는 같습니다(첫 요청·둘째 요청이 차례대로 서버에 닿음).
+       undo_redo: 사진 A(분석함)에서 모양 단추 [정사각형] → 조용해진 뒤 Ctrl+Z(되돌리기 답을 붙잡음) → Ctrl+Y.
+       scale_twice: dpi 300 Enter(축척 답을 붙잡음) → dpi 450 Enter.
+       toggle_undo: 모양 단추 [정사각형](분석 답을 붙잡음) → Ctrl+Z.
+       단언(파이썬): 두 갈래의 끝(모양 단추·dpi·표의 물체 수·알림)이 같고, 둘째 명령의 요청이 두 갈래 모두 서버에 감.
+       고치기 전(func-3 앞)에는 'held' 에서 둘째 명령을 말없이 버렸습니다(되돌린 [원형]·300 dpi·[원형]으로 끝남). */
+async function secondCommand(ctx, what, order) {
+  const w = ctx.w;
+  const out = { what: what, order: order };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const count = async (re) => { await w.rec.flush(); return w.rec.requests.filter((r) => re.test(r.path)).length; };
+  const before = { undo: await count(/\/undo$/), redo: await count(/\/redo$/), scale: await count(/\/scale$/) };
+  const press = async (key) => {
+    await w.page.focus(sel('object-table'));
+    await w.page.keyboard.press(key);
+  };
+  if (what === 'undo_redo') {
+    await act.kernel(w, 'rect');
+    await calm(w);
+    const hold = order === 'held' ? w.rig.plan('edit', { holdScreen: true }) : null;
+    await press('Control+z');
+    if (hold) {
+      await within(hold.answered.p, WAIT_MS, '되돌리기 요청의 답');
+      await press('Control+y');
+      await sleep(200);
+      out.whileHeld = await look(w.page);
+      hold.toScreen.open();
+      await within(hold.delivered.p, WAIT_MS, '되돌리기 답을 화면에 줌');
+    } else {
+      await calm(w);
+      await press('Control+y');
+    }
+  } else if (what === 'scale_twice') {
+    const hold = order === 'held' ? w.rig.plan('scale', { holdScreen: true }) : null;
+    await act.dpi(w, 300);
+    if (hold) {
+      await within(hold.answered.p, WAIT_MS, '첫 축척 요청의 답');
+      await act.dpi(w, 450);
+      await sleep(200);
+      out.whileHeld = await look(w.page);
+      hold.toScreen.open();
+      await within(hold.delivered.p, WAIT_MS, '첫 축척 답을 화면에 줌');
+    } else {
+      await calm(w);
+      await act.dpi(w, 450);
+    }
+  } else {
+    const hold = order === 'held' ? w.rig.plan('analyze', { holdScreen: true }) : null;
+    await act.kernel(w, 'rect');
+    if (hold) {
+      await within(hold.answered.p, WAIT_MS, '분석 요청의 답');
+      await press('Control+z');
+      await sleep(200);
+      out.whileHeld = await look(w.page);
+      hold.toScreen.open();
+      await within(hold.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+    } else {
+      await calm(w);
+      await press('Control+z');
+    }
+  }
+  await sleep(300);
+  await calm(w);
+  out.sent = { undo: await count(/\/undo$/) - before.undo, redo: await count(/\/redo$/) - before.redo,
+               scale: await count(/\/scale$/) - before.scale };
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const what of ['undo_redo', 'scale_twice', 'toggle_undo']) {
+  for (const order of ['held', 'normal']) {
+    STEPS.push({ name: 'second_command_' + what + '_' + order, group: 'refix', fn: (ctx) => secondCommand(ctx, what, order) });
+  }
+}
+
 module.exports = { STEPS: STEPS };
 
 if (require.main === module) {
