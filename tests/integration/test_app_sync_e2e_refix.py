@@ -7,6 +7,8 @@ tools/phase4_sync_e2e.js 의 --group refix). 하는 일과 원칙은 test_app_sy
 이 파일만 몇 걸음 돌리려면 PLANTIMG_SYNC_E2E_ONLY 에 걸음 이름을 쉼표로 주십시오.
 """
 
+import re
+
 import pytest
 
 from tests.integration.test_app_sync_e2e import (FILE_LIMIT, NODE_DEADLINE, ONLY, STEP_LIMIT, assert_clean_watch,
@@ -248,3 +250,46 @@ def test_func6_네_차례의_끝에_보이는_것이_같음(run):
     ends = {when: _bad_away_end(step(run, "bad_value_away_" + when)) for when in BAD_AWAY}
     for when in BAD_AWAY:
         assert ends[when] == ends["before_leave"], (when, ends[when], ends["before_leave"])
+
+
+# ---------------------------------------------------------------------------
+# func-7: 분석 오류를 화면이 알기 전에 누른 Ctrl+S 와 안 뒤에 누른 Ctrl+S 의 끝 글이 같음(첫 누름은 막고, 둘째 누름은 보냄)
+# ---------------------------------------------------------------------------
+
+def _error_export(s):
+    """오류 글(사진 파일 이름은 걸음마다 다르므로 'A.png' 로 바꿈)"""
+    assert s["kEnd"] == "error", s["kEnd"]
+    name = lambda text: re.sub(r"'[^']*\.png'", "'A.png'", text)
+    errors = lambda g: sorted((n["source"], name(n["text"])) for n in g["notices"] if n["error"])
+    return {"first": errors(s["first"]), "second": errors(s["second"]), "exports": (s["exportsFirst"], s["exportsSecond"])}
+
+
+def test_func7_첫_누름은_두_차례_모두_내보내지_않고_이어_내보내기_글(run):
+    for order in ("press_first", "error_first"):
+        s = step(run, "error_export_" + order)
+        e = _error_export(s)
+        assert e["exports"][0] == 0, (order, e)
+        assert [src for src, _ in e["first"]] == ["analyze", "export-chain"], (order, e["first"])
+    assert step(run, "error_export_press_first")["afterPress"]["exportAfter"], "Ctrl+S 가 이어 내보내기로 걸리지 않았습니다(보려는 순서가 아님)"
+
+
+def test_func7_둘째_누름은_두_차례_모두_보냄(run):
+    for order in ("press_first", "error_first"):
+        s = step(run, "error_export_" + order)
+        e = _error_export(s)
+        assert e["exports"] == (0, 1) and s["exported"] is True, (order, e)
+        assert s["export"] is not None and s["export"]["status"] == "error", (order, s["export"])
+
+
+def test_func7_두_차례의_끝에_보이는_것이_같음(run):
+    a, b = step(run, "error_export_press_first"), step(run, "error_export_error_first")
+    assert _error_export(a) == _error_export(b)
+
+
+def test_func7_오류_글을_닫은_뒤의_첫_누름은_곧바로_보냄(run):
+    """사용자가 분석 오류 글을 [닫기]로 닫았으면 오류를 확인한 것이므로 첫 누름도 막지 않습니다(사용자 행동이 다른 길)."""
+    s = step(run, "error_export_closed")
+    assert s["kEnd"] == "error", s["kEnd"]
+    assert [n for n in s["closedLook"]["notices"] if n["error"]] == [], s["closedLook"]["notices"]
+    assert s["firstExported"] is True and s["exportsFirst"] == 1, (s["firstExported"], s["exportsFirst"])
+    assert "export-chain" not in [n["source"] for n in s["first"]["notices"] if n["error"]], s["first"]["notices"]

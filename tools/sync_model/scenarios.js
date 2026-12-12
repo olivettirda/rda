@@ -158,6 +158,10 @@ refix.push({ name: 'r5b-switch-lose-load-late', maxActs: 1, per: { switch: 1 }, 
 // func-6: 맞지 않는 값의 거절이 사진을 떠나기 전·떠난 동안·돌아온 뒤에 닿음(I5a, I2 의 면제)
 refix.push({ name: 'r6-bad-switch-back', maxActs: 3, per: { bad: 1, switch: 2 } });
 refix.push({ name: 'r6b-bad-number-switch-back', maxActs: 4, per: { bad: 1, number: 1, switch: 2 } });
+// func-7: 내 분석 오류·요청 거절을 화면이 알기 전·안 뒤에 [내보내기]를 누름(두 번까지). I6e·I6
+refix.push({ name: 'r7-error-export-twice', maxActs: 3, per: { toggle: 1, export: 2 }, err: 1 });
+refix.push({ name: 'r7b-bad-export-twice', maxActs: 3, per: { bad: 1, export: 2 } });
+refix.push({ name: 'r7c-error-switch-export', maxActs: 4, per: { toggle: 1, switch: 2, export: 1 }, err: 1 });
 for (const sc of refix) { out.push(Object.assign({ group: 'refix-new', client: 'new' }, sc)); }
 
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
@@ -165,7 +169,7 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   'k8-toggle-number', 'c1-toggle-number-error', 'c1b-toggle2-error', 'c2-clear', 'c3-undo-error', 'c5-export-error', 'c7a-number-other-error-tick',
   'c10-bad-value-error', 's1-any2-error', 's7-lost-connection', 'f2-unanalyzed-other-undo', 'f2b-other-undo-error', 'e1-edit-undo-redo',
   'v1-undo-other', 'l3-list-late-reopen', 'r1-undo-toggle-export', 'r2-edit-toggle-export', 'r3-undo-analyze-export-unanalyzed', 'r5-switch-lose-load', 'r5b-switch-lose-load-late',
-  'r6-bad-switch-back'];
+  'r6-bad-switch-back', 'r7-error-export-twice', 'r7b-bad-export-twice'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };

@@ -2004,6 +2004,78 @@ for (const when of ['before_leave', 'on_b', 'back_loading', 'back_ready']) {
   STEPS.push({ name: 'bad_value_away_' + when, group: 'refix', fn: (ctx) => badValueAway(ctx, when) });
 }
 
+/* R8. error_export_*(func-7, 검증 B2): 사진 A(분석함)의 사본 파일을 바꿔 둠 → 모양 단추 [정사각형](202 K, 답은 화면 앞에서 붙잡음) →
+       K 가 서버에서 오류로 끝남(source_changed). 'press_first': 붙잡은 202 를 주기 전에 Ctrl+S(분석 요청이 가는 중이라 이어 내보내기로
+       걸어 둠) → 202 를 줌. 'error_first': 202 를 주고 화면이 오류 글을 띄운 뒤 Ctrl+S. 그다음 두 갈래 모두 Ctrl+S 를 한 번 더 누름.
+       서버 쪽 차례는 두 갈래가 같습니다(분석 202·오류). 단언(파이썬): 첫 누름 뒤에는 두 갈래 모두 내보내기 요청 없이 '다시 분석하지
+       못해 내보내지 않았습니다' 글(export-chain), 둘째 누름은 두 갈래 모두 내보내기 요청 하나(서버가 정함: 바뀐 파일이라 내보내기 오류).
+       두 갈래의 보이는 끝이 같음. 고치기 전(33f1ef4 까지)에는 error_first 의 첫 누름이 곧바로 내보내기 요청을 보냈습니다.
+       'closed': error_first 와 같되 Ctrl+S 앞에 사용자가 분석 오류 글을 [닫기]로 닫음(사건 seen) → 첫 누름이 곧바로 내보내기 요청을
+       보냄(오류를 확인했으므로 막지 않음. 사용자 행동이 다른 길이라 앞 두 갈래와 끝이 달라도 됨). */
+async function errorExport(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const restore = breakFile(a.file);
+  const exportsNow = async () => { await w.rec.flush(); return w.rec.requests.filter((r) => r.kind === 'export').length; };
+  try {
+    const post = w.rig.plan('analyze', { holdScreen: true });
+    await act.kernel(w, 'rect');
+    const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+    out.K = pr.json && pr.json.job_id;
+    if (pr.status !== 202 || !out.K) {
+      throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + pr.status);
+    }
+    out.kEnd = await serverJobEnd(w, out.K, 15000);
+    if (out.kEnd !== 'error') {
+      throw new NotMade('K 가 오류로 끝나지 않았습니다: ' + out.kEnd);
+    }
+    if (order === 'press_first') {
+      await w.page.keyboard.press('Control+s');
+      await sleep(150);
+      out.afterPress = await look(w.page);
+      post.toScreen.open();
+      await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+      await waitAnalyzeError(w);
+    } else {
+      post.toScreen.open();
+      await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+      await waitAnalyzeError(w);
+      await calm(w);
+      if (order === 'closed') {
+        // 사용자가 오류 글을 [닫기]로 닫음: 오류를 확인했으므로 첫 누름도 막지 않습니다(사용자 행동의 차례가 다른 길)
+        await w.page.click(lib.sel('notice-list') + ' .notice.is-error[data-source="analyze"] .notice-close');
+        await calm(w);
+        out.closedLook = await look(w.page);
+      }
+      await w.page.keyboard.press('Control+s');
+    }
+    if (order === 'closed') {
+      out.firstExported = await exportAnswered(w, 8000);
+      await calm(w);
+    }
+    await sleep(300);
+    await calm(w);
+    out.first = await look(w.page);
+    out.exportsFirst = await exportsNow();
+    await w.page.keyboard.press('Control+s');
+    out.exported = await exportAnswered(w, 8000);
+    await calm(w);
+    out.export = await exportedOf(w);
+    out.second = await look(w.page);
+    out.exportsSecond = await exportsNow();
+    out.end = await endOf(w);
+  } finally {
+    restore();
+  }
+  return out;
+}
+
+STEPS.push({ name: 'error_export_press_first', group: 'refix', fn: (ctx) => errorExport(ctx, 'press_first') });
+STEPS.push({ name: 'error_export_error_first', group: 'refix', fn: (ctx) => errorExport(ctx, 'error_first') });
+STEPS.push({ name: 'error_export_closed', group: 'refix', fn: (ctx) => errorExport(ctx, 'closed') });
+
 module.exports = { STEPS: STEPS };
 
 if (require.main === module) {

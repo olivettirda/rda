@@ -784,6 +784,10 @@
                                 onclick: (e) => {
                                   keepFocus(e.currentTarget);
                                   clearError(item.source);
+                                  // 분석 오류 글을 닫으면 규칙에 알립니다: 오류를 확인했으므로 다음 [내보내기]를 막지 않습니다(func-7)
+                                  if (item.source === 'analyze' && item.imageId) {
+                                    runSync({t: 'seen', id: item.imageId});
+                                  }
                                   restoreFocus();
                                 }},
       el('span', {class: 'icon icon-close', 'aria-hidden': 'true'}));

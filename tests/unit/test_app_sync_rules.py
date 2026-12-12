@@ -1529,3 +1529,105 @@ for (const v of ['onA', 'onB', 'backLoading', 'backReady']) { out[v] = run(v); }
     for v in ("onA", "onB", "backLoading", "backReady"):
         assert got[v]["slot"] is None, (v, got[v])
         assert (got[v]["ov"], got[v]["unsent"], got[v]["running"]) == (got["onA"]["ov"], got["onA"]["unsent"], False), (v, got[v])
+
+
+def test_func7_오류가_보이는_채로_누른_내보내기는_이어_내보내기가_그만둘_때와_같이_한_번_막는다(tmp_path):
+    """내 분석이 오류로 끝나거나(job) 서버가 요청을 거절함(reject). [내보내기]를 화면이 그것을 알기 전에 누름(pressFirst: 이어 내보내기를
+    걸었다가 오류로 그만둠) / 안 뒤에 누름(errorFirst). 두 차례 모두 첫 누름은 내보내지 않고 'export-chain' 글을 띄우며, 다시 누르면
+    내보냅니다. 오류를 안 뒤 다른 사진에 갔다 와도(away: 화면은 오류 글을 지우지만 규칙의 기록은 남음, PLAN 24.9 의 10) 오류가 사진을
+    옮기기 전에 닿든 뒤에 닿든 같게 첫 누름은 막습니다. 고치기 전에는 errorFirst 의 첫 누름이
+    곧바로 내보내(서버의 내보내기 오류 글) 두 차례의 끝 글이 달랐습니다(검증 func-7, B2)."""
+    got = run_js(tmp_path, r"""
+function openTwo() {
+  const st = S.create(ME, RECIPE);
+  for (const id of ['p2', 'p1']) {
+    const load = only(step(st, { t: 'select', id }), 'http', 'load');
+    const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+    reply(st, ask, info({ id, rev: 2 }));
+  }
+  return st;
+}
+function press(st) {
+  const c = step(st, { t: 'export', draft: null, payload: { n: 1 } });
+  return { exports: pick(c, 'export').length, chainNotes: pick(c, 'note', 'error').filter((n) => n.source === 'export-chain').length,
+           toast: pick(c, 'note', 'toast').length, after: Boolean(S.exportAfterOf(st)) };
+}
+function run(kind, order) {
+  const st = openTwo();
+  const r = only(change(st, { k: 'K1' }), 'http', 'analyze');
+  const notes = [];
+  const keep = (list) => { for (const n of pick(list, 'note', 'error')) { notes.push(n.source); } return list; };
+  const fail = () => {
+    if (kind === 'reject') { keep(reply(st, r, { http: 400, error: { code: 'bad_settings' } })); return; }
+    const ask = only(reply(st, r, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info');
+    keep(reply(st, ask, info({ rev: 4, fails: [{ job_id: 'j1', rev: 4, error: { code: 'x' }, lost: { w1: r.body.seq },
+      by: ['w1'], since: 3, analyzed: true }] })));
+  };
+  const presses = [];
+  if (order === 'pressFirst') { presses.push(press(st)); fail(); }
+  else { fail(); }
+  if (order === 'away') {
+    const l2 = only(step(st, { t: 'select', id: 'p2' }), 'http', 'load');
+    reply(st, only(reply(st, l2, { http: 200, state: 'done' }), 'http', 'info'), info({ id: 'p2', rev: 2 }));
+    const l1 = only(step(st, { t: 'select', id: 'p1' }), 'http', 'load');
+    reply(st, only(reply(st, l1, { http: 200, state: 'done' }), 'http', 'info'), info({ id: 'p1', rev: 4 }));
+  }
+  if (order !== 'pressFirst') { const p = press(st); notes.push(...(p.chainNotes ? ['export-chain'] : [])); presses.push(p); }
+  else { presses[0].chainNotes += notes.filter((n) => n === 'export-chain').length; }
+  presses.push(press(st));
+  return { first: presses[0], second: presses[1] };
+}
+for (const kind of ['job', 'reject']) {
+  for (const order of ['pressFirst', 'errorFirst', 'away']) { out[kind + ':' + order] = run(kind, order); }
+}
+""")
+    for kind in ("job", "reject"):
+        for order in ("pressFirst", "errorFirst", "away"):
+            s = got[kind + ":" + order]
+            assert (s["first"]["exports"], s["first"]["chainNotes"]) == (0, 1), (kind, order, s)
+            assert (s["second"]["exports"], s["second"]["chainNotes"], s["second"]["after"]) == (1, 0, False), (kind, order, s)
+
+
+def test_func7_오류_글을_닫은_뒤에_누른_내보내기는_막지_않는다(tmp_path):
+    """오류를 확인하라고 한 번 막는 것이므로, 사용자가 그 오류 글을 [닫기]로 닫았으면(사건 seen) 다음 누름은 곧바로 내보냅니다.
+    이어 내보내기가 그 오류로 그만둔 뒤(pressFirst)에도 같습니다. 닫지 않은 다른 사진의 오류는 그대로 막습니다(seen 은 그 사진만)."""
+    got = run_js(tmp_path, r"""
+function openTwo() {
+  const st = S.create(ME, RECIPE);
+  for (const id of ['p2', 'p1']) {
+    const load = only(step(st, { t: 'select', id }), 'http', 'load');
+    const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+    reply(st, ask, info({ id, rev: 2 }));
+  }
+  return st;
+}
+function press(st) {
+  const c = step(st, { t: 'export', draft: null, payload: { n: 1 } });
+  return { exports: pick(c, 'export').length, chainNotes: pick(c, 'note', 'error').filter((n) => n.source === 'export-chain').length };
+}
+function failNow(st) {
+  const r = only(change(st, { k: 'K1' }), 'http', 'analyze');
+  return () => reply(st, r, { http: 400, error: { code: 'bad_settings' } });
+}
+const res = {};
+let st = openTwo();
+failNow(st)();
+const seenOut = step(st, { t: 'seen', id: 'p1' });
+res.seenOut = seenOut.length;
+res.closed = press(st);
+st = openTwo();
+const fail = failNow(st);
+res.chainFirst = press(st);
+fail();
+step(st, { t: 'seen', id: 'p1' });
+res.chainThenClosed = press(st);
+st = openTwo();
+failNow(st)();
+step(st, { t: 'seen', id: 'p2' });
+res.otherSeen = press(st);
+Object.assign(out, res);
+""")
+    assert got["seenOut"] == 0, "닫기는 명령을 내지 않습니다"
+    assert (got["closed"]["exports"], got["closed"]["chainNotes"]) == (1, 0), got["closed"]
+    assert (got["chainFirst"]["exports"], got["chainThenClosed"]["exports"], got["chainThenClosed"]["chainNotes"]) == (0, 1, 0), got
+    assert (got["otherSeen"]["exports"], got["otherSeen"]["chainNotes"]) == (0, 1), "다른 사진의 오류 글을 닫은 것은 이 사진의 오류와 무관합니다"

@@ -83,7 +83,7 @@ const ONE = [
   { name: 'D7-noViewing', expect: ['CF'], expectOrder: ['CF'], scenario: 'c7a-number-other-error-tick', d: 'D7', why: '줄곧 보고 있던 사진의 남의 작업 오류를 기다림을 본 때만 알림',
     edits: [{ find: '          const watched = prev > 0 && (prev >= f.since || viewing);', replace: '          const watched = prev > 0 && prev >= f.since;' }] },
   { name: 'D7-chainDrop', expect: ['CF'], expectOrder: ['CF'], scenario: 'c5-export-error', d: 'D7', why: '누르기 전에 보낸 더 새 요청이 다시 실어 가도 이어 내보내기를 그만둠',
-    edits: [{ find: '          if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) { dropExportAfter(st, id, true, out); }', replace: '          dropExportAfter(st, id, true, out);' }] },
+    edits: [{ find: '          if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) {', replace: '          if (true) {' }] },
   { name: 'D7-noAgain', expect: ['I2'], slow: true, expectOrder: ['I2'], scenario: 'c4-lost-error', d: 'D7', why: '덮였던 오류의 칸을 되돌릴 때 그 글을 다시 띄우지 않음',
     edits: [{ find: '    if (out && lost.length && top && top === im.err', replace: '    if (false && out && lost.length && top && top === im.err' }] },
   { name: 'D7-relNoRevert', expect: ['CF'], expectOrder: ['CF'], scenario: 'd7a-bad-toggle-number-pick', d: 'D7', why: '미뤄 둔 거절을 기다리던 숫자를 그만둘 때 띄우면서 그 칸을 되돌리지 않음',
@@ -109,6 +109,9 @@ const ONE = [
   { name: 'R-awayRejectShown', expect: ['I5a'], expectOrder: ['I5a'], scenario: 'r6-bad-switch-back', r: 'func-6',
     why: '보낸 뒤 떠났던 사진(또는 보지 않는 사진)의 요청 거절 글을 띄움',
     edits: [{ find: '    if (r.away || id !== st.current) {', replace: '    if (false) {' }] },
+  { name: 'R-errorExportFirst', expect: ['I6e'], expectOrder: ['I6e'], scenario: 'r7-error-export-twice', r: 'func-7',
+    why: '오류 글이 보이는 채로 처음 누른 [내보내기]를 막지 않고 보냄(이어 내보내기는 그 오류로 그만둠)',
+    edits: [{ find: '    if (im && !im.gone && im.err && !im.err.refused) {', replace: '    if (false) {' }] },
 ];
 
 const TWO = [

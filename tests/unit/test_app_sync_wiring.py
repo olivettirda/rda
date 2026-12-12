@@ -184,3 +184,16 @@ def test_목록과_다시_맞추기는_규칙의_사건으로(js_text):
     assert "pollList()" in code["ping"]
     assert "onListAnswer(st, listTicket())" in code["init"]
     assert "cmd.c === 'list'" in raw["syncExec"] and "cmd.c === 'relist'" in raw["syncExec"]
+
+
+def test_분석_오류_글을_닫으면_규칙에_알린다(js_text):
+    """재수정 1차 func-7: 오류 글이 보이는 채로 누른 [내보내기]는 한 번 막습니다(오류를 확인하라는 뜻). 사용자가 분석 오류 글을
+    [닫기]로 닫았으면 확인한 것이므로, 닫기 단추는 그 글이 딸린 사진 번호로 사건 seen 을 규칙에 넣습니다. 이 사건을 부르는 곳은
+    닫기 단추 하나입니다."""
+    raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
+    node = raw["errorNode"]
+    close = node[node.index("notice-close"):]
+    assert "clearError(item.source)" in close
+    guard = close.index("if (item.source === 'analyze' && item.imageId) {")
+    assert close.index("runSync({t: 'seen', id: item.imageId})") > guard
+    assert js_text.count("t: 'seen'") == 1 == node.count("t: 'seen'")

@@ -14,7 +14,8 @@
      flying 이 화면이 보내고 아직 답을 받지 못한 분석 요청의 번호들. ok: 202 를 받은 분석 요청 번호 가운데 가장 큰 것.
      sent   [D2] 아직 받아들여졌을 수 있는 내 분석 요청마다 실어 보낸 칸들 {seq, vals, away}. 거절된 요청의 칸을 되돌릴 때 이 값으로 돌립니다.
             away: 보낸 뒤 사용자가 이 사진을 떠났음(또는 이 사진을 보지 않을 때 보냄). 그 요청의 거절 글은 띄우지 않습니다(재수정 1차 func-6).
-     err    보이고 있는 분석 오류 글 {job, rev, mine, covered, need, user, analyzed, request}.
+     err    보이고 있는 분석 오류 글 {job, rev, mine, covered, need, user, analyzed, request, refused}.
+            refused: 이 글 때문에 [내보내기]를 한 번 막았음(이어 내보내기를 그만둠 포함. 재수정 1차 func-7).
      rej    [D3] 더 새 요청이 가는 중이라 미뤄 둔 거절 {seq, status, error, analyzed}. rjx: 글을 띄운 거절 가운데 가장 큰 번호.
      vask   [D6] 지금 보이는 장을 물은 차례(같은 rev 의 장은 더 나중에 물은 답만 보입니다).
      epoch  목록에서 뺄 때마다 +1. 빼기 전에 보낸 요청의 답을 가려냅니다(R14).
@@ -311,7 +312,10 @@
           // 가는 중이면 그 요청의 결과를 기다립니다(그 요청도 오류·거절이면 그때 그만둠). 오류가 화면에 닿는 때가 누르기 전이든
           // 뒤든 같게 하려는 것입니다(D7)
           const ea = st.exportAfter;
-          if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) { dropExportAfter(st, id, true, out); }
+          if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) {
+            if (ea && ea.id === id) { im.err.refused = true; }       // 이 오류로 [내보내기]를 막았음: 다시 누르면 보냄(func-7)
+            dropExportAfter(st, id, true, out);
+          }
           // 오류로 버려진 내 변경은 오류 글과 함께 되돌립니다(그때 분석한 사진이었을 때. 분석 전 사진은 다음 [분석]에 다시 실음)
           if (L > 0 && !covered && f.analyzed) { dropUpTo(im, L); }
           if (L > 0) { im.cover = covered ? { need: L, analyzed: f.analyzed } : null; }
@@ -464,6 +468,16 @@
       }
       st.exportAfter = null;
     }
+    // [재수정 1차 func-7] 이 사진의 분석이 오류로 끝났거나 서버가 요청을 거절해 그 글이 보이는 채로 누르면, 처음 한 번은 내보내지 않고
+    // 이어 내보내기가 그 오류로 그만둘 때와 같은 글을 띄웁니다('오류를 확인한 뒤 다시 내보내 주십시오'). 다시 누르면 보냅니다(서버가 정함).
+    // 화면이 오류를 알기 전에 눌렀든(이어 내보내기가 그만둠) 안 뒤에 눌렀든 끝에 남는 글과 내보낸 것이 같게 하려는 것입니다. 사진을 옮겨
+    // 화면의 오류 글이 지워졌어도(PLAN 24.9 의 10) 규칙의 오류 기록이 남아 있으면 같습니다(오류가 사진을 옮기기 전에 닿든 뒤에 닿든 같게)
+    const im = cur ? st.images[cur] : null;
+    if (im && !im.gone && im.err && !im.err.refused) {
+      im.err.refused = true;
+      out.push({ c: 'note', what: 'error', source: 'export-chain', id: cur, refused: true });
+      return;
+    }
     const left = unsent(st, ids || null);
     if (left.length) {
       out.push({ c: 'note', what: 'error', source: 'export-unsent', ids: left });
@@ -513,6 +527,7 @@
     }
     pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost },
       { c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error }, out);
+    if (st.exportAfter && st.exportAfter.id === id) { im.err.refused = true; }   // 이 거절로 [내보내기]를 막았음(func-7)
     dropExportAfter(st, id, true, out);
   }
 
@@ -620,6 +635,13 @@
     },
 
     export(st, ev, out) { startExport(st, ev.draft, out, ev.payload, ev.ids || null); },
+
+    /** 사용자가 이 사진의 분석 오류 글을 [닫기]로 닫음. ev: {id}. 그 오류를 확인했으므로 다음 [내보내기]를 그 오류로 막지
+        않습니다(재수정 1차 func-7: 막는 것은 오류를 확인하라는 뜻이므로, 닫은 뒤에 한 번 더 누르게 하지 않음) */
+    seen(st, ev, out) {
+      const im = st.images[ev.id];
+      if (im && !im.gone && im.err) { im.err.refused = true; }
+    },
 
     /** 규칙 밖에서 받은 사진 상태 한 장(규칙의 요청이 아닌 것의 409 state 등)을 같은 판정에 넣습니다 */
     snap(st, ev, out) {

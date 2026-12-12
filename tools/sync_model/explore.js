@@ -119,6 +119,9 @@ function enqueue(W, cmds, viol) {
         if (cmd.source === 'scale' && cmd.id) { W.G.scaleErr = Object.assign({}, W.G.scaleErr, { [cmd.id]: true }); }
         if (cmd.source === 'export-unsent') { W.G.outcomes += 1; }
         if (cmd.source === 'export-chain') { W.G.chainNoted = true; }   // I6q: 이 걸음에서 이어 내보내기를 글과 함께 그만둠(applyEvent 가 지움)
+        if (cmd.source === 'export-chain' && cmd.refused) { W.G.outcomes += 1; }   // 누른 [내보내기]를 오류 때문에 한 번 막음(func-7)
+        // I6e(재수정 1차 func-7): 이 오류 글 때문에 [내보내기]를 한 번 막았음(이어 내보내기를 그만둠 포함)
+        if (cmd.source === 'export-chain' && cmd.id && W.G.errText[cmd.id]) { W.G.refusedFor = Object.assign({}, W.G.refusedFor, { [cmd.id]: W.G.errText[cmd.id] }); }
         if (isNew(ACTIVE)) {
           if (cmd.source === 'analyze') { W.G.errText[cmd.id] = 'job:' + cmd.job; }
           if (cmd.source === 'analyze-request' && cmd.status !== 0) { W.G.errText[cmd.id] = 'request:' + cmd.status + ':' + (cmd.error ? cmd.error.code : ''); }
@@ -131,7 +134,7 @@ function enqueue(W, cmds, viol) {
         if (cmd.job) { W.G.doneNoted[cmd.job] = (W.G.doneNoted[cmd.job] || 0) + 1; if (W.G.doneNoted[cmd.job] > 1) { viol('I8 같은 작업의 끝남 알림을 두 번 냄'); } }
       } else if (cmd.what === 'done' && cmd.clearError) {
         if (cmd.job) { W.G.doneNoted[cmd.job] = (W.G.doneNoted[cmd.job] || 0) + 1; if (W.G.doneNoted[cmd.job] > 1) { viol('I8 같은 작업의 끝남 알림을 두 번 냄'); } }
-        if (isNew(ACTIVE)) { W.G.errText[cmd.id] = null; }
+        if (isNew(ACTIVE)) { W.G.errText[cmd.id] = null; forgetShown(W, cmd.id); }
         // '끝남'이 분석 오류 글을 지움. 그 사진의 글만 지웁니다. 볼 틈 없이 지워진 것은 '본 것'으로 치지 않으므로,
         // 그 오류로 잃은 값이 있으면 조용한 상태의 I2(말없이 잃음)에서 잡힙니다
         const ids = isNew(ACTIVE) ? [cmd.id] : ['A', 'B'];
@@ -155,9 +158,14 @@ function enqueue(W, cmds, viol) {
           if (W.G.errVisible[id] && cmd.byUser !== false) { W.G.errSeen[W.G.errVisible[id]] = true; }
           W.G.errVisible[id] = null;
         }
-        if (isNew(ACTIVE)) { W.G.errText[cmd.id] = null; }
+        if (isNew(ACTIVE)) { W.G.errText[cmd.id] = null; forgetShown(W, cmd.id); }
       }
     } else if (cmd.c === 'export') {
+      // I6e(재수정 1차 func-7): 오류 글이 보이는 채로 누른 [내보내기]는 처음 한 번 막혀야 합니다(이어 내보내기가 그 오류로 그만둘 때와 같게)
+      const ec = W.C.current;
+      if (isNew(ACTIVE) && W.G.pressing && ec && W.G.errText[ec] && (W.G.refusedFor || {})[ec] !== W.G.errText[ec]) {
+        viol('I6e 오류 글이 보이는 채로 처음 누른 내보내기가 나감(이어 내보내기가 그 오류로 그만둘 때와 끝이 다름)');
+      }
       W.G.outcomes += 1;
       W.G.exports = (W.G.exports || 0) + 1;
       const cur = W.C.current;
@@ -501,6 +509,11 @@ function markLeft(X, id) {
   if (X.G.rejSeqs[id].some((r) => !r.away)) { X.G.rejSeqs[id] = X.G.rejSeqs[id].map((r) => ({ seq: r.seq, away: true })); }
 }
 
+/* 오류 글이 지워짐: 그 글에 딸린 '한 번 막음' 기록도 지웁니다(func-7. 같은 글자의 새 거절이 오면 다시 한 번 막아야 함) */
+function forgetShown(W, id) {
+  if (W.G.refusedFor && W.G.refusedFor[id]) { const r = Object.assign({}, W.G.refusedFor); delete r[id]; W.G.refusedFor = r; }
+}
+
 /* 토큰의 칸(K: 모양 단추 k, T·X: 숫자 칸 t, V: 수동 값 value, 그 밖: method) */
 function tokSlot(t) {
   const c = String(t)[0];
@@ -626,8 +639,8 @@ function events(W, Client, sc) {
     if (can('export')) {
       // clickSent: 누른 걸음(기다리던 숫자를 밀어 보냄 포함)까지 내가 이 사진에 보낸 가장 새 분석 요청 번호(I6)
       userStep('사용자: [내보내기]', { t: 'export', draft: DRAFT },
-        (X) => { spend(X, 'export'); X.G.clicks += 1; X.G.clickSent = X.C.exportAfter ? (X.G.sentMax[cur] || 0) : 0; }, null,
-        (X) => { X.G.failSinceClick = false; if (X.C.exportAfter) { X.G.outcomes += 1; } });
+        (X) => { spend(X, 'export'); X.G.clicks += 1; X.G.clickSent = X.C.exportAfter ? (X.G.sentMax[cur] || 0) : 0; delete X.G.pressing; }, null,
+        (X) => { X.G.failSinceClick = false; if (X.C.exportAfter) { X.G.outcomes += 1; } X.G.pressing = true; });
     }
     if (can('undo')) {
       userStep('사용자: 되돌리기(' + cur + ')', { t: 'undo' }, (X) => { spend(X, 'undo'); X.G.undone = true; });
