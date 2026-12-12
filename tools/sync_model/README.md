@@ -14,7 +14,7 @@
 | `explore2.js` | 화면 둘 탐색기(두 창이 같은 서버를 봄) |
 | `scenarios.js` | 화면 하나 시나리오(사용자 동작의 몫·서버 쪽 사건의 몫)와 묶음 이름: `QUICK`(51)·`QUICK2`(4)·`DEEP`·`DEEP2`·`MUST_VIOLATE`·`MUST_VIOLATE2` |
 | `suite.js` | 묶음을 돌려 시나리오마다 JSON 한 줄을 냄(시험이 읽음) |
-| `pairs.js` | 짝 시험(재수정 3차, 재수정 4차 R3-08 에서 넓힘): 사용자 동작 열여섯의 (앞, 뒤) 짝 1,395 개를 같은 사진·다른 사진(사건 짝 포함), 세 시작(조용함·분석 중·줄 명령이 가는 중 `line`)으로 나눠 시나리오로 만들고, Ctrl+S 가 든 시나리오마다 내보내기 요청이 가는 동안의 차례도 보는 판(`+flight`)을 더해 시나리오 1,041 개(같은 시나리오는 한 번). 일꾼 여럿(`--jobs`)으로 탐색기를 돌려 불변식과 합류를 봄. 시나리오마다 60,000 상태 한도(시험 `tests/unit/test_app_sync_pairs.py`) |
+| `pairs.js` | 짝 시험(재수정 3차, 재수정 4차·5차 R3-08 에서 넓힘): 사용자 동작 열일곱(재수정 5차에 '다른 창이 사진 빼기')의 (앞, 뒤) 짝 1,686 개(재수정 4차 1,395)를 같은 사진·다른 사진(사건 짝 포함), 세 시작(조용함·분석 중·줄 명령이 가는 중 `line`)으로 나눠 시나리오로 만들고, Ctrl+S 가 든 시나리오마다 내보내기 요청이 가는 동안의 차례도 보는 판(`+flight`)을 더해 시나리오 1,041 개(같은 시나리오는 한 번). 재수정 5차: 다른 사진 갈래의 다른 창 사건이 옮겨 간 사진 B 에서 일어나는 판(`+onB` 72), 세 동작 꼴(`t3-` 87), 끊김이 편집·되돌리기·다시 하기·빼기·내보내기 요청에도(`loseAll`), 빼기 뒤의 다른 사진 갈래. 시나리오 1,329 개. 일꾼 여럿(`--jobs`)으로 탐색기를 돌려 불변식과 합류를 봄. 시나리오마다 60,000 상태 한도(시험 `tests/unit/test_app_sync_pairs.py`) |
 | `mutants.js` | 변종: 규칙 파일의 글자 한 군데를 바꾼 사본으로 돌려 탐색기가 잡는지 봄(설계·D 항목 31개, 재수정 1차·2차의 R 항목 14개, 재수정 3차의 R3 항목 9개, 화면 둘 5개) |
 | `replay.js` | 이름 붙은 순서: 알려진 나쁜 순서 15개(`ORDERS`), 메운 순서 14개(`D_ORDERS`), 재수정 1차·2차에서 찾은 순서 13개(`R_ORDERS`)를 걸음대로 밟음 |
 | `old_rules.js` | 01b85bf 와 그 앞 판의 app.js 규칙을 옮긴 모형(깃발 `OLD`·`PRE_RCK`·`PRE_FUNC2`·`PRE_RC2`·`PRE_RC1`·`PRE_VFUNC`). 탐색기가 알려진 순서를 잡는지 보는 데만 씀 |
@@ -80,12 +80,21 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
 - I9s(재수정 4차 R3-03): 같은 사진에서 앞서 누른 줄 명령보다 뒤에 누른 변경(분석 요청 포함)이 먼저 서버에 닿지 않음
 - I3f(재수정 4차 R3-06): 줄에 섰던 명령이 누를 때 보지 못한 다른 창의 변경 위에서 받아들여지지 않음(누를 때의 판 `_o` 도장)
 - I4r(재수정 4차 R3-04): 목록에서 빼기를 누른 뒤 그 사진의 0.5초 기다림이 남지 않음
+- I-lock(재수정 5차 R4-01·R4-03·R4-04): 내보내기 잠금 동안(규칙의 `fencedOf`) 누른 바꾸는 입력(설정·숫자·[분석]·축척·편집·되돌리기·
+  다시 하기·목록 빼기)은 받지 않는다는 글('export-locked')을 띄우고 요청·줄·상태를 바꾸지 않음. 잠기지 않았는데 그 글을 띄우면 어김.
+  잠긴 동안 누른 사용자 걸음의 이름에는 ' (잠김)' 이 붙어 합류 검사에서 다른 동작으로 칩니다(화면이 잠금을 보이므로). 고치기 전 규칙
+  (글 'export-locked' 가 없는 sync.js)에서는 이 검사와 꼬리표를 쓰지 않습니다(`LOCK_SHOWN`)
+- I4g(재수정 5차 R4-06): 다른 창이 목록에서 뺀 사진에 보낸 분석·축척·편집·되돌리기·다시 하기의 404 `not_found_image` 답으로 오류 글을 띄우지 않음
+- I6u(재수정 5차에 넓힘): 줄에 둔 사용자 명령이 남은 채 내보내지 않음. 재수정 4차의 '울타리가 미룬 명령'(`q.after`) 면제는 없앰(미룸이 없어짐)
 - I7: 다른 열기(빼기 전)에 보낸 요청이 다시 연 사진에 받아들여지지 않음(D5)
 - I8·I9: 끝남 알림이 작업마다 한 번, 목록에서 빠진 사진이 남지 않음
 - ACC·ACC2: 서버가 받아들인 설정이 보낼 때의 화면과 같음(재수정 4차: 줄에 섰다 나간 분석은 누를 때의 화면과 견줌. `noteAnaShown`)
 - CF(합류, D7): 사용자 동작과 서버 쪽 사건의 차례가 같으면 답이 닿는 차례가 달라도 끝 상태의 보이는 것이 같음. 재수정 4차부터 끝 상태에
   사진마다 내보낸 내용(설정·축척·뺀 물체·판)이 듦. 다른 창이 바꾼 사진의 내용은 가림(두 창이 서버에 닿는 차례는 순서 문제가 아님.
-  사용자 결정 2026-12-11. 내보낸 사진 묶음은 견줌)
+  사용자 결정 2026-12-11. 내보낸 사진 묶음은 견줌). 재수정 5차: 다른 창이 목록에서 뺀 사진은 묶음에 들었는지도 견주지 않음(그 빼기와
+  내보내기 요청 가운데 어느 것이 서버에 먼저 닿는지로 정해짐), 끝 상태에 사진마다 서버의 되돌리기·다시 하기 기록 수(`hist`)가 듦,
+  목록 표시(`list`)는 지금 사진만 견줌(목록 표시는 목록 답으로 그림), 읽기만 하는 요청(사진 정보 물음)이 서버에 닿는 걸음도 자유로운
+  걸음(`FREE`), 줄 명령의 걸음 이름에서 판 번호를 뺌(서버가 P1 로 창마다 판정하므로 같은 누름이 같은 이름)
 
 내보내기는 보통 나가는 걸음에 서버에 닿고 답합니다(합류가 '내보냄/그만둠' 길을 견줌). 시나리오에 `exportFlight: true` 를 주면(u 시나리오
 일부와 짝의 `+flight` 판) 요청이 가는 중·서버에 닿음·답을 받음 세 걸음으로 나눠 그 사이에 누른 것의 차례를 봅니다(`FLIGHT`).
@@ -98,9 +107,9 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
 
 | 묶음 | 내용 | 한도 |
 |---|---|---|
-| 빠른 묶음(늘) | `QUICK` 63개(재수정 1차의 r·q 13개, 재수정 2차의 q4 넷, 재수정 3차의 t 13개, 재수정 4차의 u 12개 포함) + `QUICK2` 4개: 어김 0, 끝까지 돎, 상태 수 ≥ 하한(처음 잰 수의 90 %) | 시나리오 20초(c10 과 화면 둘 m3·y7 은 40초), 묶음 90초. node 를 셋까지 함께 띄움(`PLANTIMG_SYNC_JOBS`) |
+| 빠른 묶음(늘) | `QUICK` 74개(재수정 1차의 r·q 13개, 재수정 2차의 q4 넷, 재수정 3차의 t 13개, 재수정 4차의 u 12개, 재수정 5차의 n 11개 포함) + `QUICK2` 4개: 어김 0, 끝까지 돎, 상태 수 ≥ 하한(처음 잰 수의 90 %) | 시나리오 20초(c10 과 화면 둘 m3·y7 은 40초), 묶음 90초. node 를 셋까지 함께 띄움(`PLANTIMG_SYNC_JOBS`) |
 | 어김이 나와야 하는 한도(늘) | k2-toggle-other·x7-two-windows-notick → I3o | - |
-| 변종(늘) | PLAN 18.3 의 17개, D1~D8 을 되돌린 14개(시나리오와 이름 붙은 순서 모두에서), 재수정 1차·2차의 R 14개(시나리오에서. R-editNoSettle 밖의 13개는 이름 붙은 순서 `R_ORDERS` 에서도), 재수정 3차의 R3 9개(짝 시험과 같은 한도의 t·u 시나리오에서. 묶음 90초), 재수정 4차의 R4 7개(u 시나리오와 r7 에서. 묶음 90초) | 변종 하나 20초(`secs` 를 적은 것은 그 값), 묶음마다 120초 |
+| 변종(늘) | PLAN 18.3 의 17개, D1~D8 을 되돌린 14개(시나리오와 이름 붙은 순서 모두에서), 재수정 1차·2차의 R 14개(시나리오에서. R-editNoSettle 밖의 13개는 이름 붙은 순서 `R_ORDERS` 에서도), 재수정 3차의 R3 9개(짝 시험과 같은 한도의 t·u 시나리오에서. 묶음 90초), 재수정 4차의 R4 6개(u 시나리오와 r7 에서. 묶음 90초), 재수정 5차의 R5 7개(n·u 시나리오에서. 묶음 90초) | 변종 하나 20초(`secs` 를 적은 것은 그 값), 묶음마다 120초 |
 | 이름 붙은 순서·걸음 도구(늘) | 새 규칙 어김 0, 옛 규칙은 PLAN 16장 표대로 | - |
 | 깊은 묶음(`PLANTIMG_SYNC_DEEP=1`) | `DEEP`(화면 하나 나머지 전부)·`DEEP2`(화면 둘 x·y·z)·변종 m1~m5(m3 은 어김 0, m4 는 화면 둘로 잡히지 않는 것이 알려진 변종이라 알리기만) | 화면 하나 240초, 화면 둘 110초, 상태 150만. node 둘(`PLANTIMG_SYNC_JOBS`). 한도에서 멈춘 것은 경고로 알림. `PLANTIMG_SYNC_DEEP_LOG=파일` 로 결과를 JSON 줄로 |
 
@@ -147,6 +156,7 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
 | `q4` | 재수정 2차: 앞 편집의 답 전에 누른 둘째 빼기(R1-06), 다른 사진의 줄이 남은 채 누른 [내보내기]와 그 사진의 오류(R1-02) | `q4a-edit-twice`, `q4b-edit-twice-toggle`, `q4c-toggle-undo-switch-export`, `q4d-toggle-undo-switch-export-error` |
 | `t` | 재수정 3차: 짝 시험이 고치기 전 규칙(163a0ad)에서 찾은 순서(R2-01~R2-05, R3-01~R3-03)를 짝 시험과 같은 한도로. 빠른 묶음 | `t1-edit-scale`(R2-01), `t2d-switch-analyze-export-remove`(R2-02), `t3-edit-undo`(R2-03), `t4-scale-switch-undo`(R2-04), `t5-scale-export`(R2-05), `t6-toggle-edit`(R3-01), `t7-toggle-pick-switch-export`(R3-02), `t8-toggle-export-switch-export`(R3-03) 등 13개 |
 | `u` | 재수정 4차: 지적 R3-01~R3-06 의 꼴(u1~u8)과 넓힌 짝 시험이 고친 규칙에서 찾은 꼴(u9·u10), R3-unsentNoFresh 변종 자리(u11). 빠른 묶음 | `u1-edit-export-edit`(R3-01), `u2-toggle-export-toggle`(R3-02), `u3-toggle-number-remove`(R3-04), `u5-edit-undo-toggle`(R3-03), `u6-edit-undo-other`(R3-06), `u7-toggle-export-remove-b`(R3-05·R2-02), `u9-scale-switch-export`, `u11-other-pick-switch-export` 등 12개 |
+| `n` | 재수정 5차: 재확인 4차가 찾은 꼴(Y2·Y3b·Y4·Y9·Y10·Y14·X9a·X9b). 빠른 묶음. 고치기 전 규칙(2f0dad0)에서는 n1b 밖의 열 개가 어김 | `n1-toggle-export-export`(R4-04), `n2b-edit-bad-switch-switch`(R4-02), `n3-edit-export-edit-lose`(R4-01), `n4-edit-export-undo-other`(R4-03), `n5-toggle-undo-other`·`n7-edit-scale-other`(R4-05), `n6b-toggle-analyze-otherremove`(R4-06), `n8-edit-undo-other-lose`(R3-06) 등 11개 |
 | `d4x`·`d4y`·`d4z`·`r1x` | 재수정 3차: 빼기·편집의 409(busy) 갈래(D4·func-1·SUITE-01)는 이제 이 화면이 모르는 다른 창의 작업이 있을 때만 닿아, 다른 창의 축척 바꿈과 5초 물음을 넣은 한도. 깊은 묶음과 변종 D4-noRewait·D4-noAwaySend·R-d4BackNoSend·R-editNoSettle 의 시나리오 | `d4x-number-remove-other`, `r1x-edit-export-other` |
 
 `k2-toggle-other`(화면 하나)와 `x7-two-windows-notick`(화면 둘)은 5초 물음이 없는 한도라 다른 창의 변경을 모르는 것이 정상이고,
@@ -249,20 +259,37 @@ R-queueDrop·noCover 는 바뀐 줄에 같은 뜻으로 글자를 맞춤. R3-uns
 | `R4-noFenceChange` | R3-02 | `u2-toggle-export-toggle` | I9e | 누른 뒤의 설정 분석만 미루지 않음 |
 | `R4-anaNoLine` | R3-03 | `u5-edit-undo-toggle` | I9s | 분석 요청이 그 사진의 줄을 보지 않고 바로 나감 |
 | `R4-removeKeepsWait` | R3-04 | `u3-toggle-number-remove` | I4r | 목록 빼기를 누를 때 0.5초 기다림을 지우지 않음 |
-| `R4-baseNow` | R3-06 | `u6-edit-undo-other` | I3f | 줄에 섰던 명령을 보내는 때의 판으로 보냄 |
 | `R4-exportReplace` | R3-08 | `r7-error-export-twice` | I6r | 울타리 동안 다시 누른 [내보내기]가 앞 것을 대신함(재수정 3차 뜻) |
 | `R4-otherMine` | 짝 시험 | `u9-scale-switch-export` | CF | 내가 건 분석이 도는 다른 사진을 [내보내기]가 기다리지 않음 |
 
+재수정 5차에 바꾼 것: `R4-baseNow`(줄 명령을 보내는 때의 판으로 보냄)는 없앴습니다. 서버가 P1 로 창마다 판정해 화면이 싣는 판 번호를 보지
+않으므로 같은 뜻이 되었습니다. 그 자리를 `R5-P1off`(서버 모형의 판정을 끔)가 잇습니다. `R3-removeNoDefer`·`R4-noFenceChange` 는 잠금의
+거절을 함께 빼고(걸린 검사 I-lock·I6s·I9e / I-lock·I9e), `R4-noFence`·`R4-anaNoLine`·`R4-removeKeepsWait`·`R4-exportReplace` 는 바뀐 줄에
+같은 뜻으로 글자를 맞췄습니다. 기대를 바꾼 것: `dropOnHeld` ACC·CF·I2·I2n, `D8-poll404` CF·I1·I1s·I3b·I4, `R-editNoQueue`·`R3-lineIgnored` I9s,
+`R-scaleNoResend` 는 P1 에서 이름 붙은 축척 요청이 판 번호로 거절되지 않아 같은 뜻(어김 0, `ok: true`. 시험은 어김 0 을 봄).
+
+재수정 5차의 R5 변종 7개(`test_재수정_5차에서_고친_줄을_되돌린_변종이_그_지적의_시나리오에서_잡힌다`). 같은 시나리오에서 고치기 전 규칙(2f0dad0)도 어김을 냅니다(PLAN 24.16).
+
+| 변종 | 지적 | 시나리오 | 걸린 검사 | 되돌린 것 |
+|---|---|---|---|---|
+| `R5-P1off` | R3-06·R4-05 | `u6-edit-undo-other` | I3f | 서버 모형(`server_rules.js`)이 다른 창의 바꿈 뒤 맞닿지 않은 창의 줄 명령을 거절하지 않음(`file: 'server'`) |
+| `R5-lockSilent` | R4-01·R4-03·R4-04 | `u2-toggle-export-toggle` | I-lock·I2 | 잠금 동안 누른 입력을 글 없이 버림 |
+| `R5-goneErr` | R4-06 | `n6b-toggle-analyze-otherremove` | I4g | 404 `not_found_image` 답을 빠짐으로 보지 않고 오류 글을 띄움 |
+| `R5-leaveNotAway` | R4-02 | `n2b-edit-bad-switch-switch` | CF·I5a | 떠날 때 줄에 선 분석에 '떠났음'을 적지 않음 |
+| `R5-cmdNoLock` | R4-01 | `n3-edit-export-edit-lose` | I-lock·I9e | 잠금 동안 누른 줄 명령(축척·빼기·되살리기·되돌리기·다시 하기)을 받지 않는 줄을 뺌 |
+| `R5-cmdNoLockU` | R4-03 | `n4-edit-export-undo-other` | I-lock·I9e | 같은 줄을 뺌(잠금 동안의 Ctrl+Z) |
+| `R5-chainHidden` | R4-04 | `n1-toggle-export-export` | CF | 이어 내보내기를 기다리는 동안 잠김을 보이지 않음(`fencedOf` 가 내보내기 요청이 가는 동안만 참. 탐색기는 `fencedOf` 로 둘째 [내보내기]의 이름을 가름) |
+
 `im.ended` 만 보지 않게 한 변종은 넣지 않았습니다: 짝 540 시나리오에서 상태·차례 수까지 같고 어김 0 인 같은 뜻의 변종입니다(받아들인 장에 그 작업이 기다리는 중으로 남아 `running` 이 같은 때를 막음).
 
-## 배선 경우(`wiring.js`, 60)
+## 배선 경우(`wiring.js`, 64)
 
-`app.js` 에서 글 그대로 떼어 내는 함수(`REAL`, 58개. `sendEdit`·`applyEdit` 는 재수정 1차 func-3, `goneCurrent`·`renderDpiField`·`takeDpiSync` 는 재수정 2차, `sendRemove`·`putScale`·`takeScaleWaiter`·`settleScaleWaiters` 는 재수정 3차, `settleFenceWaiters`·`afterFence`·`exportFenceOn`·`exportLocked` 는 재수정 4차): `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`, `syncExec`,
+`app.js` 에서 글 그대로 떼어 내는 함수(`REAL`, 61개. `sendEdit`·`applyEdit` 는 재수정 1차 func-3, `goneCurrent`·`renderDpiField`·`takeDpiSync` 는 재수정 2차, `sendRemove`·`putScale`·`takeScaleWaiter`·`settleScaleWaiters` 는 재수정 3차, `exportFenceOn`·`exportLocked` 는 재수정 4차, `syncExportFence`·`exportLockOn`·`openLocked` 는 재수정 5차(재수정 4차의 `settleFenceWaiters`·`afterFence` 는 미룸이 없어져 뺌)): `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`, `syncExec`,
 `syncNote`, `clearErrorOf`, `settled`, `replyOf`, `requestReply`, `syncError`, `syncState`, `fetchInfo`, `sendAnalysis`, `sendScale`,
 `followAnalysis`, `showView`, `sayDone`, `loadImage`, `selectImage`, `rereadImage`, `removeImage`, `editRequest`, `sendEdit`, `applyEdit`, `listTicket`,
 `onListAnswer`, `refreshList`, `pollList`, `connectionBack`, `adoptInfo`, `pendingScaleOf`, `rereadActions`, `setError`, `clearError`,
 `reportError`, `debounce`, `cancelDebounce`, `numberWaiting`, `dropExportAfter`, `unsentImages`, `imageBrief`, `isBusy`,
-`analysisRunning`, `renderWaiting`, `unsentKey`, `goneCurrent`, `renderDpiField`, `takeDpiSync`, `sendRemove`, `putScale`, `takeScaleWaiter`, `settleScaleWaiters`, `settleFenceWaiters`, `afterFence`, `exportFenceOn`, `exportLocked`. 그리기 함수(재수정 3차부터 `applySelection` 가짜 포함)와 `fetch` 는 가짜이고(재수정 2차부터 `renderScale` 가짜는
+`analysisRunning`, `renderWaiting`, `unsentKey`, `goneCurrent`, `renderDpiField`, `takeDpiSync`, `sendRemove`, `putScale`, `takeScaleWaiter`, `settleScaleWaiters`, `exportFenceOn`, `exportLocked`, `syncExportFence`, `exportLockOn`, `openLocked`. 그리기 함수(재수정 3차부터 `applySelection` 가짜 포함)와 `fetch` 는 가짜이고(재수정 2차부터 `renderScale` 가짜는
 `renderDpiField` 를 부르고, 결과 받기를 붙잡을 수 있음) 서버는 `server_rules.js` 입니다. `app.js` 에서 이
 함수의 이름을 바꾸거나 나누면 `wiring.js` 의 `REAL` 과 `tests/unit/test_app_sync_wiring.py` 를 함께 고칩니다(시험이 '함수가 없음'으로
 알려 줌).
@@ -292,15 +319,18 @@ R-queueDrop·noCover 는 바뀐 줄에 같은 뜻으로 글자를 맞춤. R3-uns
 | R1-03 | 초점이 있는 dpi 칸이 늦은 300 그리기 뒤에도 450 | 흉내 `dpiSyncAny`(표시가 참·거짓) |
 | R2-01 줄에 선 축척의 답 | (재수정 2차의 R1-04 경우를 바꿈: 이제 판 충돌이 생기지 않음) 줄에 섰다가 나간 축척의 답이 누른 곳의 결과(true), 판 충돌 0 | 흉내 `queuedScaleDrop`(누른 곳에 넘기지 않아 false) |
 | R2-01 편집·되돌리기의 답 전에 친 dpi | 줄에 섰다가 새 판으로 나가 판 충돌 0, 축척 오류 글 없음(둘) | - |
-| R2-02 | 이어 내보내기를 걸어 둔 뒤의 빼기: '빼는 중'을 보이고, 내보내기 답 뒤에 보냄, A·B 를 내보냄(분석 답이 먼저인 차례 포함 둘) | 흉내 `noExported`('exported' 사건을 규칙에 넣지 않음) |
+| R2-02 | 이어 내보내기를 걸어 둔 뒤의 빼기: [재수정 5차] 내보내기 잠금 동안이라 받지 않고 알림 하나('내보낼 내용을 정하는 중이라…'), A·B 를 내보냄, 답 뒤에 다시 빼면 나감(분석 답이 먼저인 차례 포함 둘. 재수정 3·4차에는 '빼는 중'을 보이고 답 뒤로 미룸) | 흉내 `noExported`('exported' 사건을 규칙에 넣지 않음) |
 | R2-03 | 늦은 편집의 답 뒤의 Ctrl+Z 가 가장 새 판으로 나가 받아들여짐 | 흉내 `infoWrite` + 변종 `noClone` |
 | R2-04 | 다른 사진의 축척이 도는 동안 되돌릴 것 없는 사진의 Ctrl+Z 를 보내지 않음 | 변종 `noNothingCheck` |
 | R2-05 | 편집의 답만 기다리는 이어 내보내기의 알림이 '앞서 누른 작업이 끝나면…' | 변종 `toastRunning` |
 | R2-07 | 되돌리기로 분석이 바뀌면 고른 물체를 비움 | 흉내 `keepSelection` |
 | R3-05(재수정 4차) | [내보내기]를 누른 뒤 세 때(요청이 가는 동안·요청의 답 뒤 작업 중·끝난 뒤)의 목록 빼기가 거절되지 않고, 답 앞이면 미뤘다가 내보낸 뒤 빠짐(가짜 `sendExport` 가 진짜처럼 'export' 바쁨을 켬) | 흉내 `removeLocked`(예전 `removeImage` 의 내보내는 동안 잠금) |
 | R3-07(재수정 4차) | 결과 물음의 404 `not_found_image` 에 오류 글 대신 목록을 다시 받음(그사이 다른 사진으로 옮겼으면 아무것도 안 함). `loadResult` 만 떼어 가짜 요청으로 돌림 | 흉내 `resultErr`(예전 catch) |
+| R3-05(재수정 5차에 바꿈) | 위 R3-05 의 '요청이 가는 동안' 빼기는 미루지 않고 받지 않으며 알림 하나('내보낼 내용을 정하는 중이라…'), 답 뒤·끝난 뒤는 바로 빠짐 | 흉내 `removeLocked` |
+| R4-04(재수정 5차) | 분석이 도는 동안 Ctrl+S(이어 내보내기를 걺) 뒤 또 Ctrl+S: 울타리 동안 '내보내는 중'(busy 'export')과 칸 잠금(`renderLocks`)이 보이고, 둘째 누름은 받지 않는다는 글, 내보내기 한 번, 끝나면 꺼짐 | 흉내 `fenceHidden`(재수정 4차처럼 요청을 보낸 뒤에만 '내보내는 중') |
+| R4-06(재수정 5차) | 다른 창이 뺀 사진의 물체 빼기가 404 `not_found_image` 로 답하면 오류 글 없이 빠짐으로 봄(규칙의 'gone') | 흉내 `edit404Err`(예전 catch: 오류 글) |
 
-바른 경우 31(F6·R2-01 둘째 줄·R2-02 는 차례 둘)에 흉내·변종 21경우(R2-03 은 흉내와 변종을 함께 넣은 한 경우)를 더해 52경우입니다. 흉내(`two-gates`·`dedupe`·`unsentOnly`·`dropNoHide`·`goneFirstClears`·`editDrop`·`dpiSyncAny`·`queuedScaleDrop`·`noExported`·`infoWrite`·`keepSelection`. `scaleFirstAnswer` 는 글만 남아 있음)는 `app.js` 의
+바른 경우 38 에 흉내·변종 26경우(R2-03 은 흉내와 변종을 함께 넣은 한 경우)를 더해 64경우입니다(재수정 3차 52, 4차 60, 5차에 R4-04·R4-06 의 넷을 더함). 흉내(`two-gates`·`dedupe`·`unsentOnly`·`dropNoHide`·`goneFirstClears`·`editDrop`·`dpiSyncAny`·`queuedScaleDrop`·`noExported`·`infoWrite`·`keepSelection`·`removeLocked`·`resultErr`·`fenceHidden`·`edit404Err`. `scaleFirstAnswer` 는 글만 남아 있음)는 `app.js` 의
 글을, 규칙 변종(`noReload`·`reloadAny`·`noRejectErr`·`exportAll`·`D4-noRewait`·`D5-noOpened`·`D6-anyAsk`·`noClone`·`noNothingCheck`·`toastRunning`)은 `sync.js` 의 글을 바꿔
 만들고, 바꿀 글이 꼭 한 번 있는지를 시험이 먼저 봅니다. 흉내·변종은 같은 걸음에서 다른 끝을 내야 '맞음'입니다.
 
