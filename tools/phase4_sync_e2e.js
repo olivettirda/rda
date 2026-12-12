@@ -1935,6 +1935,75 @@ async function loadLostThenOnline(ctx, order) {
 STEPS.push({ name: 'load_lost_then_online_lost', group: 'refix', fn: (ctx) => loadLostThenOnline(ctx, 'lost') });
 STEPS.push({ name: 'load_lost_then_online_normal', group: 'refix', fn: (ctx) => loadLostThenOnline(ctx, 'normal') });
 
+/* R7. bad_value_away_*(func-6, 검증 L7): 사진 B·A(A 를 봄). 최소 면적 칸에 서버가 받지 않는 값('0.0.5')을 넣고 Enter(400 답은 화면 앞에서
+       붙잡음) → B 를 고름 → A 를 고름. 붙잡은 거절 답을 주는 때: 'before_leave' B 를 고르기 전(보통 차례), 'on_b' B 를 보는 동안,
+       'back_loading' A 로 돌아와 읽는 중(A 의 읽기 답을 붙잡음), 'back_ready' A 를 다 읽은 뒤. 서버 쪽 차례는 넷이 같습니다(분석 400).
+       단언(파이썬): 넷의 끝에 보이는 것(오류 글, 최소 면적 칸 값, 흐림)이 같고 거절 글이 남지 않음. 'on_b' 는 B 를 보는 동안 A 의 거절
+       글이 뜨지 않음. 고치기 전(7c8ce34 까지)에는 back_* 에서 글이 끝까지 남고 on_b 에서 B 를 보는 동안 A 의 글이 떴습니다. */
+async function badValueAway(ctx, when) {
+  const w = ctx.w;
+  const out = { when: when };
+  w.watch.allow(400, 'POST', /\/analyze$/);
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  out.before = await look(w.page);
+  const post = w.rig.plan('analyze', { holdScreen: true });
+  await w.page.fill(sel('min-area-input'), '0.0.5');
+  await w.page.keyboard.press('Enter');
+  const r = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  out.post = { status: r.status, code: r.json && r.json.error ? r.json.error.code : null };
+  if (r.status !== 400) {
+    throw new NotMade('서버가 그 값을 400 으로 거절하지 않았습니다: ' + JSON.stringify(out.post));
+  }
+  // 거절 답을 붙잡은 동안은 화면이 '조용함'(lib.settle)에 이르지 않으므로, 고른 사진을 다 읽을 때까지만 기다립니다
+  const shown = (id) => w.page.waitForFunction((want) => window.PlantimgApp.getState().currentId === want
+    && !window.PlantimgApp.getState().loading && ['ready', 'analyzed', 'stale'].indexOf(document.body.dataset.status) >= 0, id,
+  { timeout: WAIT_MS });
+  const held = () => !post.delivered.fired;
+  const deliver = async () => {
+    post.toScreen.open();
+    await within(post.delivered.p, WAIT_MS, '거절 답을 화면에 줌');
+    await sleep(150);
+    return look(w.page);
+  };
+  if (when === 'before_leave') {
+    out.afterDeliver = await deliver();
+  }
+  await goTo(w, two.b.id, !held());
+  if (held()) {
+    await shown(two.b.id);
+  }
+  if (when === 'on_b') {
+    out.afterDeliver = await deliver();
+  }
+  if (when === 'back_loading') {
+    const loadPath = '/api/images/' + encodeURIComponent(two.a.id) + '/load';
+    const ld = w.rig.plan('load', { holdScreen: true, when: (q) => pathOf(q) === loadPath });
+    await goTo(w, two.a.id, false);
+    await within(ld.answered.p, WAIT_MS, 'A 의 읽기 답');
+    out.afterDeliver = await deliver();
+    out.loadingAtDeliver = out.afterDeliver.loading;
+    ld.toScreen.open();
+    await within(ld.delivered.p, WAIT_MS, 'A 의 읽기 답을 화면에 줌');
+    await shown(two.a.id);
+  } else {
+    await goTo(w, two.a.id, !held());
+    if (held()) {
+      await shown(two.a.id);
+    }
+  }
+  if (when === 'back_ready') {
+    out.afterDeliver = await deliver();
+  }
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const when of ['before_leave', 'on_b', 'back_loading', 'back_ready']) {
+  STEPS.push({ name: 'bad_value_away_' + when, group: 'refix', fn: (ctx) => badValueAway(ctx, when) });
+}
+
 module.exports = { STEPS: STEPS };
 
 if (require.main === module) {

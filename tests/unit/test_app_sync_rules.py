@@ -1478,3 +1478,54 @@ for (const v of ['lost', 'picked', 'failed']) { out[v] = run(v); }
                              "ready": True}, got["picked"]
     assert got["failed"] == {"lost": {"current": None, "ready": False}, "loads": [], "secondOnlineLoads": 0, "current": None,
                              "ready": False}, got["failed"]
+
+
+def test_func6_보낸_뒤_떠났던_사진의_거절_글은_답이_언제_닿든_띄우지_않는다(tmp_path):
+    """사진 p2·p1(p1 을 봄). 최소 면적 칸에 맞지 않는 값(X3)을 쳐서 분석 요청 → 400 이 닿는 때: p1 에서 떠나기 전(onA), p2 를 보는 중(onB),
+    p1 로 돌아와 읽는 중(backLoading), 다 읽은 뒤(backReady). 화면의 분석 오류 자리는 사진을 읽기 시작할 때 비웁니다(PLAN 24.9 의 10.
+    여기서는 load 명령에서 비움). 어느 차례든 끝에 보이는 거절 글이 없고(onA 는 떠나기 전에 한 번 뜸), 칸은 같은 값으로 되돌아가며,
+    p2 를 보는 동안 p1 의 거절 글이 뜨지 않습니다. 고치기 전에는 backLoading·backReady 에서 글이 끝까지 남고 onB 에서 p2 를 보는 동안
+    p1 의 글이 떴습니다(검증 func-6, L7)."""
+    got = run_js(tmp_path, r"""
+function openTwo() {
+  const st = S.create(ME, RECIPE);
+  for (const id of ['p2', 'p1']) {
+    const load = only(step(st, { t: 'select', id }), 'http', 'load');
+    const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+    reply(st, ask, info({ id, rev: 2 }));
+  }
+  return st;
+}
+function run(variant) {
+  const st = openTwo();
+  const notes = [];
+  let slot = null;                        // 화면의 분석 오류 자리(app.js: 사진을 읽기 시작할 때 비움)
+  const see = (list) => {
+    for (const c of list) {
+      if (c.c === 'http' && c.kind === 'load') { slot = null; }
+      if (c.c === 'note' && c.what === 'error' && c.source === 'analyze-request' && c.status) {
+        notes.push({ id: c.id, viewing: st.current }); slot = c.id;
+      }
+    }
+    return list;
+  };
+  const bad = only(see(change(st, { t: 'X3' })), 'http', 'analyze');
+  const r400 = () => see(reply(st, bad, { http: 400, error: { code: 'bad_min_area' } }));
+  if (variant === 'onA') { r400(); }
+  const ldB = only(see(step(st, { t: 'select', id: 'p2' })), 'http', 'load');
+  see(reply(st, only(see(reply(st, ldB, { http: 200, state: 'done' })), 'http', 'info'), info({ id: 'p2', rev: 2 })));
+  if (variant === 'onB') { r400(); }
+  const ldA = only(see(step(st, { t: 'select', id: 'p1' })), 'http', 'load');
+  if (variant === 'backLoading') { r400(); }
+  see(reply(st, only(see(reply(st, ldA, { http: 200, state: 'done' })), 'http', 'info'), info({ id: 'p1', rev: 2 })));
+  if (variant === 'backReady') { r400(); }
+  return { notes: notes, slot: slot, ov: ovOf(st, 'p1'), unsent: S.unsent(st, null), running: S.running(st, 'p1') };
+}
+for (const v of ['onA', 'onB', 'backLoading', 'backReady']) { out[v] = run(v); }
+""")
+    assert got["onA"]["notes"] == [{"id": "p1", "viewing": "p1"}], got["onA"]
+    for v in ("onB", "backLoading", "backReady"):
+        assert got[v]["notes"] == [], (v, got[v])
+    for v in ("onA", "onB", "backLoading", "backReady"):
+        assert got[v]["slot"] is None, (v, got[v])
+        assert (got[v]["ov"], got[v]["unsent"], got[v]["running"]) == (got["onA"]["ov"], got["onA"]["unsent"], False), (v, got[v])

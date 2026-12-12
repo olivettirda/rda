@@ -48,8 +48,13 @@ function initialWorld(sc, Client) {
       removedByMe: {}, touchedByOther: { A: false, B: false },
       appliedToks: { A: [], B: [] }, lostToks: { A: [], B: [] }, cleared: { A: {}, B: {} },
       viewRev: { A: 0, B: 0 }, errText: { A: null, B: null }, doneNoted: {}, jobEpoch: {}, needOnline: false,
-      sentToks: { A: [], B: [] }, recvAsk: { A: null, B: null } },
+      sentToks: { A: [], B: [] }, recvAsk: { A: null, B: null }, rejSeqs: { A: [], B: [] } },
   };
+  // 재수정 1차 func-6: '떠난 뒤 거절된 요청'을 적는 것은 사진을 옮기고 분석 요청이 거절될 수 있는(맞지 않는 값, 다른 창이나 내 다른
+  // 동작이 판 번호를 올림) 시나리오에서만 합니다. 적으면 상태 수가 늘어 넓은 시나리오의 변종이 한도 안에 잡히지 않습니다(d4c 에서
+  // 12.8만 → 16.9만 상태). 적지 않는 시나리오에서 거절 글을 띄우지 않은 되돌림이 생기면 I2 로 드러납니다(말없이 지나가지 않음)
+  const per = sc.per || {};
+  W.G.trackAway = Boolean(per.switch && (per.bad || per.scale || per.undo || per.redo || per.edit || sc.other || sc.otherUndo || sc.steal));
   ACTIVE = Client;
   // 처음 상태: 화면이 A 를 골라 읽고 사진 상태를 받은 뒤(가는 요청 없음)
   deliverAll(W, Client, Client.step(W.C, { t: 'select', id: 'A', draft: DRAFT, list: listOf(W.S) }));
@@ -72,6 +77,7 @@ function enqueue(W, cmds, viol) {
       const m = { phase: 'req', kind: cmd.kind, id: cmd.id, body: cmd.body || null, ctx: cmd.ctx || {} };
       if ((cmd.kind === 'analyze' || cmd.kind === 'scale') && W.S.images[cmd.id]) { m.openedAtSend = W.S.images[cmd.id].opened; }
       if (cmd.kind === 'analyze' && m.body && typeof m.body.seq === 'number') { W.G.sentMax[cmd.id] = Math.max(W.G.sentMax[cmd.id] || 0, m.body.seq); }
+      if (W.G.trackAway && cmd.kind === 'analyze' && W.C.current !== cmd.id) { m.awaySent = true; }   // 그 사진을 보지 않을 때 보냄(I5a, 재수정 1차 func-6)
       if (cmd.kind === 'analyze' && isNew(ACTIVE)) {
         m.shownAtSend = ACTIVE.shownFlat(W.C, cmd.id);
         m.clearedAtSend = clone(W.G.cleared[cmd.id]);          // 보낼 때 사용자가 비워 둔 칸(그 칸은 서버 값을 따름)
@@ -108,6 +114,8 @@ function enqueue(W, cmds, viol) {
           W.G.errVisible[cmd.id] = cmd.job;
         }
         if (cmd.source === 'analyze-request') { W.G.rejected[cmd.id] = true; }
+        // I5a(재수정 1차 func-6): 다른 사진을 보는 동안 이 사진의 요청 거절 글을 띄우지 않습니다
+        if (isNew(ACTIVE) && cmd.source === 'analyze-request' && cmd.status && W.C.current !== cmd.id) { viol('I5a 다른 사진을 보는 동안 요청 거절 글을 띄움'); }
         if (cmd.source === 'scale' && cmd.id) { W.G.scaleErr = Object.assign({}, W.G.scaleErr, { [cmd.id]: true }); }
         if (cmd.source === 'export-unsent') { W.G.outcomes += 1; }
         if (cmd.source === 'export-chain') { W.G.chainNoted = true; }   // I6q: 이 걸음에서 이어 내보내기를 글과 함께 그만둠(applyEvent 가 지움)
@@ -399,7 +407,7 @@ function checkQuiet(W, id, Client, sc, viol) {
     for (const slot of Object.keys(W.G.latest[id])) {
       const tok = W.G.latest[id][slot];
       if (truth[slot] === tok || Client.overlaySlot(C, id, slot) === tok) { continue; }
-      const explained = W.G.rejected[id] || W.G.failedMine.some((job) => S.jobs[job].image === id && W.G.errSeen[job]);
+      const explained = W.G.rejected[id] || awayRejected(W, id) || W.G.failedMine.some((job) => S.jobs[job].image === id && W.G.errSeen[job]);
       if (!explained) { viol('I2 고른 값이 서버에도 보낼 설정에도 없는데 오류 글이 없음(말없이 잃음)'); break; }
     }
   }
@@ -470,11 +478,27 @@ function checkSilentDrop(W, before, Client, exemptSlots, errorShown, viol) {
       // 값으로 바꿨으면(그 칸의 마지막 값이 아님) 그 옛 값이 나중에 ov 에서 빠지는 것은 잃음이 아닙니다. 마지막 값은 끝 상태의 I2 가 봄
       if (isNew(ACTIVE) && W.G.latest[id][tokSlot(t)] !== undefined && W.G.latest[id][tokSlot(t)] !== t) { continue; }
       // 거절 오류 글을 본 사진에서, 거절된 요청이 실었던 값을 되돌림(D3: 더 새 거절의 글이 먼저 떴으면 옛 거절은 글 없이 되돌림)
-      if (isNew(ACTIVE) && W.G.rejected[id] && W.G.rejToks && (W.G.rejToks[id] || []).indexOf(t) >= 0) { continue; }
+      if (isNew(ACTIVE) && (W.G.rejected[id] || awayRejected(W, id)) && W.G.rejToks && (W.G.rejToks[id] || []).indexOf(t) >= 0) { continue; }
       viol('I2 서버가 받지 않은 변경을 말없이 버림');
       return;
     }
   }
+}
+
+/* 재수정 1차 func-6: 그 사진에 보낸 뒤 사용자가 그 사진을 떠난(또는 보지 않을 때 보낸) 요청이 거절됨. 규칙은 그 거절 글을 띄우지 않고
+   (떠나기 전에 뜬 거절 글은 사진을 옮길 때 지워지므로 끝이 같게) 칸만 되돌립니다. 그래서 거절 글이 뜬 사진처럼 그 요청이 실었던 값의
+   되돌림을 '말없이 잃음(I2)'으로 치지 않습니다 */
+function awayRejected(W, id) {
+  return ((W.G.rejSeqs || {})[id] || []).some((r) => r.away);
+}
+
+/* 사용자가 그 사진을 떠남: 가는 중인(답을 아직 받지 않은) 그 사진의 분석 요청과 이미 받은 거절에 '떠났음'을 적습니다(I5a·I2) */
+function markLeft(X, id) {
+  if (!X.G.trackAway) { return; }
+  for (const m of X.net) {
+    if (m.kind === 'analyze' && m.id === id && !m.awaySent) { m.awaySent = true; }
+  }
+  if (X.G.rejSeqs[id].some((r) => !r.away)) { X.G.rejSeqs[id] = X.G.rejSeqs[id].map((r) => ({ seq: r.seq, away: true })); }
 }
 
 /* 토큰의 칸(K: 모양 단추 k, T·X: 숫자 칸 t, V: 수동 값 value, 그 밖: method) */
@@ -630,7 +654,11 @@ function events(W, Client, sc) {
   if (can('switch')) {
     const to = cur === 'A' ? 'B' : 'A';
     if (!S.images[to].removed && cur) {
-      userStep('사용자: 사진 ' + to + ' 고름', { t: 'select', id: to, draft: DRAFT }, (X) => { spend(X, 'switch'); if (sc.loseLoad) { X.G.chosen = to; } });
+      userStep('사용자: 사진 ' + to + ' 고름', { t: 'select', id: to, draft: DRAFT }, (X) => {
+        spend(X, 'switch');
+        if (sc.loseLoad) { X.G.chosen = to; }
+        markLeft(X, cur);                                // 떠날 때까지(기다리던 숫자를 밀어 보낸 것 포함) 보낸 요청(I5a·I2, 재수정 1차 func-6)
+      });
     } else if (!cur && W.G.loadFailed && !C.loading) {
       // 사진 읽기가 실패해 보는 사진이 없음(D8): 사용자가 사진을 다시 고름
       for (const id of ['A', 'B']) {
@@ -832,12 +860,21 @@ function clientStep(X, Client, ev, viol, lost, late) {
     if (!X.G.rejToks) { X.G.rejToks = { A: [], B: [] }; }
     for (const t of bodyToks(ev.req.body)) { if (X.G.rejToks[ev.req.id].indexOf(t) < 0) { X.G.rejToks[ev.req.id].push(t); } }
     X.G.rejToks[ev.req.id].sort();
+    // 떠난 요청을 적는 시나리오에서만 적습니다(initialWorld 의 trackAway)
+    if (X.G.trackAway && ev.req.body && typeof ev.req.body.seq === 'number') {
+      X.G.rejSeqs[ev.req.id] = X.G.rejSeqs[ev.req.id].concat([{ seq: ev.req.body.seq, away: Boolean(ev.req.awaySent) }]);
+    }
   }
+  // I5a(재수정 1차 func-6): 보낸 뒤 사용자가 그 사진을 떠났던 요청의 거절 글은 띄우지 않습니다(돌아와 있어도)
+  const awayReply = isNew(Client) && ev.t === 'reply' && ev.req.kind === 'analyze' && ev.res.http >= 400 && Boolean(ev.req.awaySent);
   // I3e(D8): 지금 읽던 사진의 읽기 실패 답(작업 상태 'error')을 받으면 그 사진을 보는 사진으로 두지 않습니다(실행기가 글을 띄움)
   const failedLoad = isNew(Client) && ev.t === 'reply' && ev.req.kind === 'load' && ev.res.http === 200 && ev.res.state === 'error'
     && ev.req.ctx && ev.req.ctx.loadSeq === X.C.loadSeq;
   const cmds = Client.step(X.C, ev);
   if (failedLoad && X.C.current === ev.req.id) { viol('I3e 사진 읽기 실패 답을 받고도 그 사진을 보는 사진으로 둠'); }
+  if (awayReply && cmds.some((c) => c.c === 'note' && c.what === 'error' && c.source === 'analyze-request' && c.id === ev.req.id && c.status)) {
+    viol('I5a 보낸 뒤 떠났던 사진의 요청 거절 글을 띄움');
+  }
   if (ev.t === 'reply') { noteAnswer(X, ev.req, ev.res); }
   const shownErr = enqueue(X, cmds, viol);
   checkSilentDrop(X, before, Client, null, shownErr, viol);

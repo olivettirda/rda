@@ -205,3 +205,46 @@ def test_func5_읽기_답을_끊김에_잃어도_연결이_돌아오면_고른_�
 def test_func5_두_차례의_끝에_보이는_것이_같음(run):
     a, b = step(run, "load_lost_then_online_lost"), step(run, "load_lost_then_online_normal")
     assert _loaded_end(a) == _loaded_end(b)
+
+
+# ---------------------------------------------------------------------------
+# func-6: 맞지 않는 값의 거절 답이 A 를 떠나기 전·B 를 보는 동안·A 로 돌아와 읽는 중·다 읽은 뒤 어느 때 닿아도 끝이 같음
+# ---------------------------------------------------------------------------
+
+BAD_AWAY = ("before_leave", "on_b", "back_loading", "back_ready")
+
+
+def _bad_away_end(s):
+    look = s["end"]["look"]
+    assert s["post"]["status"] == 400, s["post"]
+    assert look["currentId"] == s["ids"]["A"], (look["currentId"], s["ids"])
+    keys = ("status", "minArea", "kernel", "thin", "tableDimmed", "primary", "rows", "tableCount", "fileShown")
+    return {"notices": [(n["source"], n["error"], n["text"]) for n in look["notices"]], "look": {k: look[k] for k in keys},
+            "unsent": look["sync"]["unsent"]}
+
+
+def test_func6_떠난_뒤에_닿은_거절은_글을_남기지_않음(run):
+    for when in ("back_loading", "back_ready"):
+        end = _bad_away_end(step(run, "bad_value_away_" + when))
+        assert [n for n in end["notices"] if n[1]] == [], (when, end["notices"])
+    s = step(run, "bad_value_away_back_loading")
+    assert s["loadingAtDeliver"], "거절 답을 줄 때 A 를 읽는 중이 아니었습니다(보려는 순서가 아님)"
+
+
+def test_func6_B_를_보는_동안_A_의_거절_글이_뜨지_않음(run):
+    s = step(run, "bad_value_away_on_b")
+    g = s["afterDeliver"]
+    assert g["currentId"] == s["ids"]["B"], g["currentId"]
+    assert [n for n in g["notices"] if n["error"]] == [], g["notices"]
+
+
+def test_func6_보통_차례는_떠나기_전에_거절_글을_보임(run):
+    s = step(run, "bad_value_away_before_leave")
+    errors = [n for n in s["afterDeliver"]["notices"] if n["error"]]
+    assert len(errors) == 1 and errors[0]["source"] == "analyze", s["afterDeliver"]["notices"]
+
+
+def test_func6_네_차례의_끝에_보이는_것이_같음(run):
+    ends = {when: _bad_away_end(step(run, "bad_value_away_" + when)) for when in BAD_AWAY}
+    for when in BAD_AWAY:
+        assert ends[when] == ends["before_leave"], (when, ends[when], ends["before_leave"])

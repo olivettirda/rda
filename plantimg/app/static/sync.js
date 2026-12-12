@@ -12,7 +12,8 @@
      ov     아직 서버에 '적용되지 않은' 변경. 칸(reset, method, value, s:<설정 이름>)마다 {v: 값, seq: 바꾼 차례}.
      hint   답에서 본 가장 큰 판 번호. 다음 요청의 base_version = max(snap.version, hint).
      flying 이 화면이 보내고 아직 답을 받지 못한 분석 요청의 번호들. ok: 202 를 받은 분석 요청 번호 가운데 가장 큰 것.
-     sent   [D2] 아직 받아들여졌을 수 있는 내 분석 요청마다 실어 보낸 칸들 {seq, vals}. 거절된 요청의 칸을 되돌릴 때 이 값으로 돌립니다.
+     sent   [D2] 아직 받아들여졌을 수 있는 내 분석 요청마다 실어 보낸 칸들 {seq, vals, away}. 거절된 요청의 칸을 되돌릴 때 이 값으로 돌립니다.
+            away: 보낸 뒤 사용자가 이 사진을 떠났음(또는 이 사진을 보지 않을 때 보냄). 그 요청의 거절 글은 띄우지 않습니다(재수정 1차 func-6).
      err    보이고 있는 분석 오류 글 {job, rev, mine, covered, need, user, analyzed, request}.
      rej    [D3] 더 새 요청이 가는 중이라 미뤄 둔 거절 {seq, status, error, analyzed}. rjx: 글을 띄운 거절 가운데 가장 큰 번호.
      vask   [D6] 지금 보이는 장을 물은 차례(같은 rev 의 장은 더 나중에 물은 답만 보입니다).
@@ -350,6 +351,7 @@
 
   /** 사진을 (다시) 읽습니다. reread 면 파일을 새로 읽습니다([다시 읽기]). ov·묻던 작업·epoch 는 그대로 둡니다(R17) */
   function reload(st, id, out, reread) {
+    if (st.current && st.current !== id) { leave(st.images[st.current]); }
     st.loadSeq += 1;
     st.loading = id;
     if (st.current !== id) { st.view = null; }
@@ -360,6 +362,14 @@
     const im = img(st, id);
     if (im.gone || isNew) { im.gone = false; st.openGen += 1; }
     out.push({ c: 'http', kind: 'load', id: id, body: reread ? { reload: true } : null, ctx: { loadSeq: st.loadSeq } });
+  }
+
+  /** 사용자가 그 사진을 떠남: 그때까지 보낸 분석 요청과 미뤄 둔 거절에 '떠났음'을 적습니다. 그 거절은 답이 언제 닿든 글을 띄우지
+      않습니다(떠나기 전에 뜬 거절 글은 사진을 옮길 때 지워지므로 끝이 같게. 재수정 1차 func-6) */
+  function leave(im) {
+    if (!im) { return; }
+    for (const e of im.sent) { e.away = true; }
+    if (im.rej) { im.rej.away = true; }
   }
 
   /** 그 사진이 조용해졌으면(도는 분석·가는 요청·0.5초 기다림 없음) 이어서 내보냅니다(R12) */
@@ -376,14 +386,15 @@
     out.push({ c: 'http', kind: 'info', id: id, ctx: { mut: true } });
   }
 
-  /** 분석 요청 하나를 보냅니다. 요청마다 새 번호를 매기고, 실어 보낸 칸을 적어 둡니다(D2) */
-  function sendAnalysis(st, id, attempt, out) {
+  /** 분석 요청 하나를 보냅니다. 요청마다 새 번호를 매기고, 실어 보낸 칸을 적어 둡니다(D2). away: 판 충돌로 다시 보내는 요청이
+      앞 요청의 '떠났음'을 이어받음(재수정 1차 func-6) */
+  function sendAnalysis(st, id, attempt, out, away) {
     st.seq += 1;
     st.mut[id] = (st.mut[id] || 0) + 1;
     const im = st.images[id];
     im.flying.push(st.seq);
     im.lastSent = st.seq;
-    im.sent.push({ seq: st.seq, vals: clone(im.ov) });
+    im.sent.push({ seq: st.seq, vals: clone(im.ov), away: Boolean(away) || id !== st.current });
     // 오류·거절로 잃은 내 칸을 이 요청이 다 다시 실어 가면(분석 전 사진은 그 변경이 ov 에 남아 있음. 분석한 사진은 사용자가 그 칸에
     // 새 값을 쳤을 때) 그 글은 이 요청이 적용될 때 지웁니다(R9 의 covered. D3·D7: 글이 이 요청을 보내기 전에 닿든 뒤에 닿든 같게)
     eachErr(im, (e) => {
@@ -493,6 +504,13 @@
     const applied = im.snap && im.snap.sync ? (im.snap.sync.applied[st.me] || 0) : 0;
     const lost = Object.keys(r.vals || {}).filter((slot) => r.vals[slot].seq > applied && (!im.ov[slot] || im.ov[slot].v !== r.vals[slot].v));
     im.rjx = Math.max(im.rjx, r.seq);
+    if (r.away || id !== st.current) {
+      // 그 요청을 보낸 뒤 사용자가 이 사진을 떠났으면(떠나 있거나 돌아와 있음) 거절 글을 띄우지 않습니다. 떠나기 전에 닿아 뜬 거절 글은
+      // 사진을 옮길 때 지워지므로(PLAN 24.9 의 10), 답이 언제 닿든 끝에 남는 글이 같게 맞춥니다. 다른 사진을 보는 동안 이 사진의 거절 글도
+      // 띄우지 않습니다. 칸은 부른 쪽이 이미 되돌렸고 걸어 둔 이어 내보내기는 글과 함께 그만둡니다(재수정 1차 func-6)
+      dropExportAfter(st, id, true, out);
+      return;
+    }
     pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost },
       { c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error }, out);
     dropExportAfter(st, id, true, out);
@@ -761,7 +779,7 @@
           if (http === 409 && res.state && (code === 'stale_request' || (known && acked > seq))) {
             // 이 화면의 더 새 요청을 서버가 이미 받았거나(그 요청이 다 실어 감) 다른 열기의 사진에 보낸 요청(D5): 할 일이 없습니다
           } else if (http === 409 && code === 'version_conflict' && ctx.attempt === 0 && res.state && known) {
-            sendAnalysis(st, id, 1, out);                            // 판 번호 충돌: 요청 사슬마다 한 번만 다시 보냅니다
+            sendAnalysis(st, id, 1, out, Boolean(entry && entry.away));   // 판 번호 충돌: 요청 사슬마다 한 번만 다시 보냅니다
           } else {
             // 받아들여지지 않음(또는 연결 끊김): 이 요청만 실었던 칸을 되돌립니다(분석한 사진일 때). 더 새 내 분석 요청이 가는
             // 중이거나 202 를 받았으면 되돌리지 않습니다(그 요청이 다시 실어 감. F13)
@@ -781,7 +799,7 @@
               // 정해 줍니다(settle). 답을 [내보내기]보다 먼저 잃었을 때와 같은 길입니다(재수정 1차 func-2)
             } else if (im && !im.gone) {
               const r = { seq: seq, status: http, error: res.error || null, analyzed: Boolean(im.snap && im.snap.analyzed),
-                vals: entry ? entry.vals : {} };
+                vals: entry ? entry.vals : {}, away: Boolean(entry && entry.away) };
               if (newer) {
                 if (!im.rej || im.rej.seq < seq) { im.rej = r; }       // D3: 더 새 요청의 결과를 보고 정함
               } else if (im.rjx < seq) {

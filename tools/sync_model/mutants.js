@@ -10,6 +10,8 @@
         slow: 그렇게 돌리면 20초 한도에 걸리는 변종. 시험은 이것만 어김을 하나 찾으면 멈추게 돌리고(--first), 걸린 검사가 expect
               안에 있는지 봅니다. slow 가 아닌 변종은 끝까지 돌려 걸린 검사가 expect 와 같은지 봅니다.
         expectOrder: D 항목의 이름 붙은 순서(replay.js 의 D_ORDERS)를 같은 사본으로 밟았을 때 걸린 검사.
+        secs: 이 변종만의 시간 한도(--secs 보다 길 때만 씀). 넓은 시나리오에서 어김을 찾는 데 20초 가까이 걸려, 다른 일과 함께 돌면
+              한도를 넘는 변종(R-d4BackNoSend: 혼자 약 19초)에 줍니다(재수정 1차).
    TWO: 화면 둘 탐색기(explore2.js)로 돌리는 것(m1~m5). ok: true 는 바꿔도 어김이 없어야 하는 변종(m3: 판 번호 힌트는 409 를 줄이는
         것일 뿐 끝 상태는 같음).
    쓰는 법: node mutants.js [이름,이름…|all|one|two] [--secs 20] [--first | --auto] [--json]
@@ -95,7 +97,7 @@ const ONE = [
   // ---- 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 것. r: 지적 번호 ----
   { name: 'R-editNoSettle', expect: ['CF', 'I6'], scenario: 'r1-undo-toggle-export', r: 'SUITE-01', why: '편집·되돌리기의 409 갈래가 settle 을 부르지 않음(409 가 작업 끝보다 먼저 닿으면 이어 내보내기가 남음)',
     edits: [{ find: '          // (이 답이 작업 끝보다 먼저 닿든 나중에 닿든 끝이 같게. 재수정 1차 SUITE-01)\n          settle(st, id, out);\n', replace: '' }] },
-  { name: 'R-d4BackNoSend', expect: ['I4w'], slow: true, expectOrder: ['I4w'], scenario: 'd4c-toggle-number-remove-switch-back', r: 'func-1', why: '빼기 409 가 A 로 돌아와 읽는 중에 닿으면 그만둔 숫자를 보내지도 다시 기다리지도 않음',
+  { name: 'R-d4BackNoSend', expect: ['I4w'], slow: true, secs: 60, expectOrder: ['I4w'], scenario: 'd4c-toggle-number-remove-switch-back', r: 'func-1', why: '빼기 409 가 A 로 돌아와 읽는 중에 닿으면 그만둔 숫자를 보내지도 다시 기다리지도 않음',
     edits: [{ find: '          if (ctx.hadWait && (id !== st.current || !viewReady(st))', replace: '          if (ctx.hadWait && id !== st.current' }] },
   { name: 'R-lostAnalyzeDrops', expect: ['I6q'], expectOrder: ['I6q'], scenario: 's7-lost-connection', r: 'func-2', why: '분석 답을 잃으면(http 0) 걸어 둔 이어 내보내기를 말없이 거둠',
     edits: [{ find: '              // 정해 줍니다(settle). 답을 [내보내기]보다 먼저 잃었을 때와 같은 길입니다(재수정 1차 func-2)\n',
@@ -104,6 +106,9 @@ const ONE = [
     edits: [{ find: '            if (http !== 0) { dropExportAfter(st, id, true, out); }', replace: '            dropExportAfter(st, id, http !== 0, out);' }] },
   { name: 'R-lostLoadNoReload', expect: ['I3n'], expectOrder: ['I3n'], scenario: 'r5-switch-lose-load', r: 'func-5', why: '읽기 답을 끊김에 잃어도 연결이 돌아올 때 다시 읽지 않음',
     edits: [{ find: '        if (http === 0) { st.reloadOnOnline = id; }\n', replace: '' }] },
+  { name: 'R-awayRejectShown', expect: ['I5a'], expectOrder: ['I5a'], scenario: 'r6-bad-switch-back', r: 'func-6',
+    why: '보낸 뒤 떠났던 사진(또는 보지 않는 사진)의 요청 거절 글을 띄움',
+    edits: [{ find: '    if (r.away || id !== st.current) {', replace: '    if (false) {' }] },
 ];
 
 const TWO = [
@@ -211,7 +216,7 @@ if (require.main === module) {
   const picked = want === 'all' ? all : want === 'one' ? all.filter((m) => m.explorer === 'one') : want === 'two' ? all.filter((m) => m.explorer === 'two')
     : all.filter((m) => want.split(',').indexOf(m.name) >= 0);
   for (const m of picked) {
-    const r = runOne(m, secs, first || (auto && Boolean(m.slow)));
+    const r = runOne(m, Math.max(secs, m.secs || 0), first || (auto && Boolean(m.slow)));
     if (args.indexOf('--json') >= 0) { console.log(JSON.stringify(r)); continue; }
     const total = Object.values(r.violations).reduce((a, b) => a + b, 0);
     console.log([m.name, m.scenario, '상태 ' + r.states, '어김 ' + total, '검사 ' + (r.codes.join(',') || '-'), r.ms + 'ms', r.stopped ? '멈춤: ' + r.stopped : '끝까지',
