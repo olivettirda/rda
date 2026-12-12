@@ -114,10 +114,13 @@ const ONE = [
     edits: [{ find: '    if (im && !im.gone && im.err && !im.err.refused) {', replace: '    if (false) {' }] },
   { name: 'R-queueDrop', expect: ['I3q'], expectOrder: ['I3q'], scenario: 'q3a-scale-twice', r: 'func-3',
     why: '앞 요청이 도는 동안 누른 되돌리기·다시 하기·축척을 줄에 두지 않고 버림(고치기 전과 같음)',
-    edits: [{ find: '      st.queue.push({ ev: clone(ev), id: st.current, loadSeq: st.loadSeq });\n', replace: '' }] },
+    edits: [{ find: '      st.queue.push({ ev: clone(ev), id: st.current, epoch: st.images[st.current].epoch });\n', replace: '' }] },
   { name: 'R-queueNoDrain', expect: ['I3q'], expectOrder: ['I3q'], scenario: 'q3a-scale-twice', r: 'func-3',
     why: '줄에 둔 명령을 막던 것이 풀려도 보내지 않음',
     edits: [{ find: '    drain(st, out);                                                  // 줄에 둔 사용자 명령(func-3)\n', replace: '' }] },
+  { name: 'R-queueSwitchDrop', expect: ['I3q'], expectOrder: ['I3q'], scenario: 'q3d-toggle-undo-switch', r: 'func-3',
+    why: '줄에 둔 명령을 다른 사진으로 옮길 때 버림(func-3 첫 고침과 같음: 앞 작업의 끝이 옮기기 뒤에 닿으면 보내지 않음)',
+    edits: [{ find: '      if (!im || im.gone || im.epoch !== q.epoch) {', replace: '      if (!im || im.gone || im.epoch !== q.epoch || q.id !== st.current) {' }] },
 ];
 
 const TWO = [

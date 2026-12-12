@@ -3,11 +3,10 @@
 검증이 '답이 화면에 닿는 차례만 다른데 조용해진 뒤 보이는 것이 다름'을 찾은 순서를 실제 서버·브라우저에서 만듭니다(같은 도구
 tools/phase4_sync_e2e.js 의 --group refix). 하는 일과 원칙은 test_app_sync_e2e.py 와 같습니다(답을 지어내지 않고 요청이 서버에
 닿는 때와 진짜 답이 화면에 닿는 때만 바꿈, 보려는 순서가 만들어지지 않으면 세 번까지 다시 만들고 그래도 안 되면 실패).
-걸음마다 고치기 전 판(d7ebeac)에서 실패하는 것을 먼저 보았습니다(docs/PHASE4_PLAN.md 24.12).
+걸음마다 고치기 전 판(d7ebeac)에서 실패하는 것을 먼저 보았습니다(docs/PHASE4_PLAN.md 24.12). func-6·func-7·func-3 의 걸음은 한 파일의
+180초 한도에 들게 넷째 파일 test_app_sync_e2e_refix2.py(--group refix2)에 있습니다.
 이 파일만 몇 걸음 돌리려면 PLANTIMG_SYNC_E2E_ONLY 에 걸음 이름을 쉼표로 주십시오.
 """
-
-import re
 
 import pytest
 
@@ -207,122 +206,3 @@ def test_func5_읽기_답을_끊김에_잃어도_연결이_돌아오면_고른_�
 def test_func5_두_차례의_끝에_보이는_것이_같음(run):
     a, b = step(run, "load_lost_then_online_lost"), step(run, "load_lost_then_online_normal")
     assert _loaded_end(a) == _loaded_end(b)
-
-
-# ---------------------------------------------------------------------------
-# func-6: 맞지 않는 값의 거절 답이 A 를 떠나기 전·B 를 보는 동안·A 로 돌아와 읽는 중·다 읽은 뒤 어느 때 닿아도 끝이 같음
-# ---------------------------------------------------------------------------
-
-BAD_AWAY = ("before_leave", "on_b", "back_loading", "back_ready")
-
-
-def _bad_away_end(s):
-    look = s["end"]["look"]
-    assert s["post"]["status"] == 400, s["post"]
-    assert look["currentId"] == s["ids"]["A"], (look["currentId"], s["ids"])
-    keys = ("status", "minArea", "kernel", "thin", "tableDimmed", "primary", "rows", "tableCount", "fileShown")
-    return {"notices": [(n["source"], n["error"], n["text"]) for n in look["notices"]], "look": {k: look[k] for k in keys},
-            "unsent": look["sync"]["unsent"]}
-
-
-def test_func6_떠난_뒤에_닿은_거절은_글을_남기지_않음(run):
-    for when in ("back_loading", "back_ready"):
-        end = _bad_away_end(step(run, "bad_value_away_" + when))
-        assert [n for n in end["notices"] if n[1]] == [], (when, end["notices"])
-    s = step(run, "bad_value_away_back_loading")
-    assert s["loadingAtDeliver"], "거절 답을 줄 때 A 를 읽는 중이 아니었습니다(보려는 순서가 아님)"
-
-
-def test_func6_B_를_보는_동안_A_의_거절_글이_뜨지_않음(run):
-    s = step(run, "bad_value_away_on_b")
-    g = s["afterDeliver"]
-    assert g["currentId"] == s["ids"]["B"], g["currentId"]
-    assert [n for n in g["notices"] if n["error"]] == [], g["notices"]
-
-
-def test_func6_보통_차례는_떠나기_전에_거절_글을_보임(run):
-    s = step(run, "bad_value_away_before_leave")
-    errors = [n for n in s["afterDeliver"]["notices"] if n["error"]]
-    assert len(errors) == 1 and errors[0]["source"] == "analyze", s["afterDeliver"]["notices"]
-
-
-def test_func6_네_차례의_끝에_보이는_것이_같음(run):
-    ends = {when: _bad_away_end(step(run, "bad_value_away_" + when)) for when in BAD_AWAY}
-    for when in BAD_AWAY:
-        assert ends[when] == ends["before_leave"], (when, ends[when], ends["before_leave"])
-
-
-# ---------------------------------------------------------------------------
-# func-7: 분석 오류를 화면이 알기 전에 누른 Ctrl+S 와 안 뒤에 누른 Ctrl+S 의 끝 글이 같음(첫 누름은 막고, 둘째 누름은 보냄)
-# ---------------------------------------------------------------------------
-
-def _error_export(s):
-    """오류 글(사진 파일 이름은 걸음마다 다르므로 'A.png' 로 바꿈)"""
-    assert s["kEnd"] == "error", s["kEnd"]
-    name = lambda text: re.sub(r"'[^']*\.png'", "'A.png'", text)
-    errors = lambda g: sorted((n["source"], name(n["text"])) for n in g["notices"] if n["error"])
-    return {"first": errors(s["first"]), "second": errors(s["second"]), "exports": (s["exportsFirst"], s["exportsSecond"])}
-
-
-def test_func7_첫_누름은_두_차례_모두_내보내지_않고_이어_내보내기_글(run):
-    for order in ("press_first", "error_first"):
-        s = step(run, "error_export_" + order)
-        e = _error_export(s)
-        assert e["exports"][0] == 0, (order, e)
-        assert [src for src, _ in e["first"]] == ["analyze", "export-chain"], (order, e["first"])
-    assert step(run, "error_export_press_first")["afterPress"]["exportAfter"], "Ctrl+S 가 이어 내보내기로 걸리지 않았습니다(보려는 순서가 아님)"
-
-
-def test_func7_둘째_누름은_두_차례_모두_보냄(run):
-    for order in ("press_first", "error_first"):
-        s = step(run, "error_export_" + order)
-        e = _error_export(s)
-        assert e["exports"] == (0, 1) and s["exported"] is True, (order, e)
-        assert s["export"] is not None and s["export"]["status"] == "error", (order, s["export"])
-
-
-def test_func7_두_차례의_끝에_보이는_것이_같음(run):
-    a, b = step(run, "error_export_press_first"), step(run, "error_export_error_first")
-    assert _error_export(a) == _error_export(b)
-
-
-def test_func7_오류_글을_닫은_뒤의_첫_누름은_곧바로_보냄(run):
-    """사용자가 분석 오류 글을 [닫기]로 닫았으면 오류를 확인한 것이므로 첫 누름도 막지 않습니다(사용자 행동이 다른 길)."""
-    s = step(run, "error_export_closed")
-    assert s["kEnd"] == "error", s["kEnd"]
-    assert [n for n in s["closedLook"]["notices"] if n["error"]] == [], s["closedLook"]["notices"]
-    assert s["firstExported"] is True and s["exportsFirst"] == 1, (s["firstExported"], s["exportsFirst"])
-    assert "export-chain" not in [n["source"] for n in s["first"]["notices"] if n["error"]], s["first"]["notices"]
-
-
-# ---------------------------------------------------------------------------
-# func-3: 앞 요청(되돌리기·축척·분석)의 답을 붙잡은 채 누른 둘째 명령(다시 하기·축척·되돌리기)을 버리지 않음. 답을 받고 조용해진
-# 뒤에 누른 차례와 끝이 같음
-# ---------------------------------------------------------------------------
-
-SECOND = {"undo_redo": {"undo": 1, "redo": 1, "scale": 0}, "scale_twice": {"undo": 0, "redo": 0, "scale": 2},
-          "toggle_undo": {"undo": 1, "redo": 0, "scale": 0}}
-
-
-def _second_end(s):
-    look = s["end"]["look"]
-    assert [n for n in look["notices"] if n["error"]] == [], look["notices"]
-    keys = ("status", "kernel", "dpi", "chip", "rows", "tableCount", "tableDimmed", "primary")
-    return {"look": {k: look[k] for k in keys}, "sent": s["sent"]}
-
-
-def test_func3_앞_답을_붙잡은_채_누른_둘째_명령도_서버에_감(run):
-    for what, sent in SECOND.items():
-        s = step(run, "second_command_%s_held" % what)
-        assert s["sent"] == sent, (what, s["sent"])
-
-
-def test_func3_두_차례의_끝에_보이는_것이_같음(run):
-    ends = {}
-    for what in SECOND:
-        held, normal = _second_end(step(run, "second_command_%s_held" % what)), _second_end(step(run, "second_command_%s_normal" % what))
-        assert held == normal, (what, held, normal)
-        ends[what] = held["look"]
-    assert ends["undo_redo"]["kernel"] == "rect", "되돌린 뒤 다시 해 [정사각형]으로 끝납니다"
-    assert ends["scale_twice"]["dpi"] == "450", "나중에 친 450 dpi 로 끝납니다"
-    assert ends["toggle_undo"]["kernel"] != "rect", "[정사각형]을 되돌려 끝납니다"

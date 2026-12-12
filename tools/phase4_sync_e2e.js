@@ -18,7 +18,7 @@
 
    쓰는 법
      NODE_PATH=$(npm root -g) node tools/phase4_sync_e2e.js --config <설정.json> --report <보고.json>
-       [--group plan|orders] [--only 이름,이름] [--deadline 초]
+       [--group plan|orders|refix|refix2] [--only 이름,이름] [--deadline 초]
      --group plan 은 계획 10장 ㄴ 의 아홉 걸음(test_app_sync_e2e.py), orders 는 그 밖의 순서(test_app_sync_e2e_orders.py)입니다.
    설정(JSON)
      url     서버 주소(python -m plantimg.app --no-browser --port 0 --results <폴더>)
@@ -1617,7 +1617,8 @@ STEPS.push({ name: 'post_before_remove_reaches_reopened', group: 'orders', fn: a
 } });
 
 // ---------------------------------------------------------------------------
-// 재수정 1차(2026-12-12): 독립 검증이 찾은 순서(group 'refix', tests/integration/test_app_sync_e2e_refix.py)
+// 재수정 1차(2026-12-12): 독립 검증이 찾은 순서(group 'refix', tests/integration/test_app_sync_e2e_refix.py. 파일 하나의 180초 한도에
+// 들게 func-6·func-7·func-3 의 걸음은 group 'refix2', tests/integration/test_app_sync_e2e_refix2.py)
 // ---------------------------------------------------------------------------
 
 /** 내보내기 요청의 답이 화면에 닿을 때까지 ms 기다립니다. 돌려주는 값: 닿았으면 true */
@@ -1719,7 +1720,9 @@ STEPS.push({ name: 'undo_409_before_job_end', group: 'refix', fn: (ctx) => editC
 /* R2. number_remove_back_loading(func-1, D4 의 셋째 순서): 큰 사진 C(분석하지 않음)와 사진 B·A. C 에 다른 창의 분석을 넣어 일꾼을
        붙잡음 → A 에서 모양 단추 [정사각형](202 K, 줄에서 기다림) → 세기 칸에 3(0.5초 기다림) → 0.5초 안에 A 를 목록에서 뺌(409 busy,
        답은 화면 앞에서 붙잡음) → B 를 고름 → A 를 고름(A 의 읽기 요청은 서버 앞에서 붙잡음) → 빼기 409 를 화면에 줌(A 를 읽는 중)
-       → A 의 읽기를 풂. 조건: 빼기 409. 단언(파이썬): 세기 3 을 실은 분석 요청이 나가고, 끝에 서버·화면 모두 [정사각형]·세기 3,
+       → A 의 읽기를 풂. 조건: 빼기 409, 세기 3 을 실은 분석 요청이 서버에 닿을 때 K 가 아직 끝나지 않음(K 가 먼저 끝나 판 번호가
+       오르면 그 요청은 409 version_conflict 로 한 번 더 보내집니다. 서버 쪽 차례가 다른 것이라 다시 만듦. 전체 시험 안에서 한 번
+       그렇게 된 판이 있었음). 단언(파이썬): 세기 3 을 실은 분석 요청이 나가고, 끝에 서버·화면 모두 [정사각형]·세기 3,
        표가 흐리지 않음. */
 STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx) => {
   const w = ctx.w;
@@ -1751,6 +1754,15 @@ STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx)
   await within(load.arrived.p, WAIT_MS, 'A 의 읽기 요청이 나가지 않았습니다');
   out.loadingAtDeliver = await w.page.evaluate(() => window.PlantimgApp.getState().loading);
   out.currentAtDeliver = await currentId(w.page);
+  const thin3 = (q) => {
+    try {
+      const b = q.postDataJSON();
+      return Boolean(b && b.settings && b.settings.thin_iterations === 3);
+    } catch (e) {
+      return false;
+    }
+  };
+  const resend = w.rig.plan('analyze', { when: thin3 });
   rem.toScreen.open();
   await within(rem.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
   await sleep(200);
@@ -1765,6 +1777,13 @@ STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx)
   })(), 6000, '세기 3 을 실은 분석 요청이 나가지 않았습니다').catch((e) => {
     out.noResend = String(e.message);
   });
+  if (!out.noResend) {
+    const rs = await within(resend.answered.p, WAIT_MS, '세기 3 을 실은 분석 요청의 답');
+    out.resend = { status: rs.status, code: rs.json && rs.json.error ? rs.json.error.code : null };
+    if (rs.status === 409 && out.resend.code === 'version_conflict') {
+      throw new NotMade('K 가 세기 3 을 실은 요청보다 먼저 서버에서 끝나 판 번호가 어긋남(서버 쪽 차례가 다름)');
+    }
+  }
   await sleep(300);
   await calm(w);
   out.end = await endOf(w, [two.a.id]);
@@ -2012,7 +2031,7 @@ async function badValueAway(ctx, when) {
 }
 
 for (const when of ['before_leave', 'on_b', 'back_loading', 'back_ready']) {
-  STEPS.push({ name: 'bad_value_away_' + when, group: 'refix', fn: (ctx) => badValueAway(ctx, when) });
+  STEPS.push({ name: 'bad_value_away_' + when, group: 'refix2', fn: (ctx) => badValueAway(ctx, when) });
 }
 
 /* R8. error_export_*(func-7, 검증 B2): 사진 A(분석함)의 사본 파일을 바꿔 둠 → 모양 단추 [정사각형](202 K, 답은 화면 앞에서 붙잡음) →
@@ -2083,9 +2102,9 @@ async function errorExport(ctx, order) {
   return out;
 }
 
-STEPS.push({ name: 'error_export_press_first', group: 'refix', fn: (ctx) => errorExport(ctx, 'press_first') });
-STEPS.push({ name: 'error_export_error_first', group: 'refix', fn: (ctx) => errorExport(ctx, 'error_first') });
-STEPS.push({ name: 'error_export_closed', group: 'refix', fn: (ctx) => errorExport(ctx, 'closed') });
+STEPS.push({ name: 'error_export_press_first', group: 'refix2', fn: (ctx) => errorExport(ctx, 'press_first') });
+STEPS.push({ name: 'error_export_error_first', group: 'refix2', fn: (ctx) => errorExport(ctx, 'error_first') });
+STEPS.push({ name: 'error_export_closed', group: 'refix2', fn: (ctx) => errorExport(ctx, 'closed') });
 
 /* R9. second_command_*(func-3, 검증 B3·K4·M4): 앞 요청의 답을 화면 앞에서 붙잡은 채 둘째 명령을 누름('held') / 앞 답을 받고
        조용해진 뒤 누름('normal'). 서버 쪽 차례는 같습니다(첫 요청·둘째 요청이 차례대로 서버에 닿음).
@@ -2160,8 +2179,66 @@ async function secondCommand(ctx, what, order) {
 
 for (const what of ['undo_redo', 'scale_twice', 'toggle_undo']) {
   for (const order of ['held', 'normal']) {
-    STEPS.push({ name: 'second_command_' + what + '_' + order, group: 'refix', fn: (ctx) => secondCommand(ctx, what, order) });
+    STEPS.push({ name: 'second_command_' + what + '_' + order, group: 'refix2', fn: (ctx) => secondCommand(ctx, what, order) });
   }
+}
+
+/* R10. second_command_toggle_undo_switch_*(func-3 뒤따름): 사진 A 에서 모양 단추 [정사각형](분석 답을 화면 앞에서 붙잡음) → Ctrl+Z
+       (도는 중이라 규칙이 줄에 둠). 'held': 분석 답을 붙잡은 채 사진 B 로 옮기고 B 를 다 읽은 뒤 답을 줌 / 'normal': 답을 주고 A 의
+       작업 끝과 줄에 둔 되돌리기를 받아 조용해진 뒤 B 로 옮김. 서버 쪽 차례는 같습니다(분석 → 작업 끝 → A 의 되돌리기).
+       단언(파이썬): 두 갈래 모두 A 에 되돌리기 요청이 한 번 가고 서버의 A 가 [원형]으로 돌아오며, B 를 보고 끝남.
+       고치기 전(128880d)에는 'held' 에서 B 로 옮길 때 줄에 둔 되돌리기를 버려 A 가 [정사각형]으로 남았습니다. */
+async function secondCommandSwitch(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const undoPath = '/api/images/' + encodeURIComponent(two.a.id) + '/undo';
+  const undos = async () => { await w.rec.flush(); return w.rec.requests.filter((r) => r.path === undoPath).length; };
+  const before = await undos();
+  out.serverBefore = await serverInfo(w, two.a.id);
+  const hold = w.rig.plan('analyze', { holdScreen: true });
+  await act.kernel(w, 'rect');
+  const r = await within(hold.answered.p, WAIT_MS, '분석 요청의 답');
+  if (r.status !== 202) {
+    throw new NotMade('분석 요청이 202 가 아닙니다: ' + r.status);
+  }
+  await w.page.focus(sel('object-table'));
+  await w.page.keyboard.press('Control+z');
+  await sleep(200);
+  out.whileHeld = await look(w.page);
+  out.undoWhileHeld = (await undos()) - before;
+  if (order === 'held') {
+    await goTo(w, two.b.id, false);
+    await w.page.waitForFunction((want) => window.PlantimgApp.getState().currentId === want
+      && !window.PlantimgApp.getState().loading && ['ready', 'analyzed', 'stale'].indexOf(document.body.dataset.status) >= 0, two.b.id,
+    { timeout: WAIT_MS });
+    out.undoBeforeDeliver = (await undos()) - before;
+    hold.toScreen.open();
+    await within(hold.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+  } else {
+    hold.toScreen.open();
+    await within(hold.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+    await calm(w);
+    await goTo(w, two.b.id);
+  }
+  await calm(w);
+  // 서버에서 A 의 되돌리기가 끝날 때까지(되돌리기가 다시 분석을 부르면 그 작업까지) 기다립니다
+  const t0 = Date.now();
+  let srv = await serverInfo(w, two.a.id);
+  while (srv.pending && Date.now() - t0 < WAIT_MS) {
+    await sleep(100);
+    srv = await serverInfo(w, two.a.id);
+  }
+  await calm(w);
+  out.undoSent = (await undos()) - before;
+  out.serverA = await serverInfo(w, two.a.id);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'second_command_toggle_undo_switch_' + order, group: 'refix2', fn: (ctx) => secondCommandSwitch(ctx, order) });
 }
 
 module.exports = { STEPS: STEPS };

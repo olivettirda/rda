@@ -828,7 +828,10 @@ def test_V2_02_사진에_딸린_오류는_번호를_적어_두고_그_사진을_
     rejected = note.split("} else if (cmd.source === 'analyze-request') {")[1].split("} else if")[0]
     assert "reportError('analyze', syncError(cmd), {imageId: cmd.id});" in rejected
     assert "{imageId: id}" in function_body(js, "dropExportAfter"), "이어 내보내기를 그만둔 글도 그 사진에 딸립니다"
-    assert "reportError('edit', e, {imageId: id});" in function_body(js, "editRequest")
+    # 편집 요청은 실행기(sendEdit → applyEdit)가 보냅니다(재수정 1차 func-3: 도는 동안 누른 되돌리기·다시 하기를 규칙이 줄에 두었다가
+    # 보내므로 editRequest 밖으로 옮김. id 는 cmd.id 를 받은 지역 변수)
+    assert "reportError('edit', e, {imageId: id});" in function_body(js, "applyEdit")
+    assert "const id = cmd.id;" in function_body(js, "applyEdit")
     assert "reportError('tiles', e, {imageId: id," in function_body(js, "onViewerTileError")
     remove = function_body(js, "removeImage")
     keep = remove.index("state.errors = state.errors.filter((item) => item.imageId !== id")

@@ -5,7 +5,7 @@ tools/sync_model/ 의 탐색기(explore.js 화면 하나, explore2.js 화면 둘
 차례와 상관없이 끝 상태가 같음)를 봅니다. 이 파일이 보는 것:
 
 - 탐색기가 sync.js 를 사본 없이 그 경로에서 부른다.
-- 빠른 묶음(늘 돎): 화면 하나 24개(재수정 1차의 r1~r3 포함)·화면 둘 4개가 어김 0 으로 끝까지 돌고, 상태 수가 하한 이상이다. 시나리오 하나 20초 한도
+- 빠른 묶음(늘 돎): 화면 하나 34개(재수정 1차의 r·q 시나리오 13개 포함)·화면 둘 4개가 어김 0 으로 끝까지 돌고, 상태 수가 하한 이상이다. 시나리오 하나 20초 한도
   (c10-bad-value-error 와 화면 둘 m3-noHint-ok·y7-undo-then-change 는 40초), 묶음 전체 90초 한도. 묶음은 node 를 몇 개 함께 띄워 나눠 돌립니다(PLANTIMG_SYNC_JOBS 로 개수).
 - 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(k2·x7)는 어김이 나온다(검사가 실제로 본다는 증거).
 - 변종(늘 돎): 규칙 파일의 글자 한 군데를 바꾼 사본으로 돌리면 어김이 나오고, 걸린 검사가 적어 둔 것과 같다. PLAN 18.3 의 17개와
@@ -90,6 +90,9 @@ QUICK_MIN = {
     "q3a-scale-twice": 157,               # 175
     "q3b-toggle-undo-redo": 632,          # 703
     "q3c-scale-undo-redo-export": 2226,   # 2,474
+    # func-3 뒤따름(줄에 둔 명령을 다른 사진으로 옮겨도 그 사진에 보냄)
+    "q3d-toggle-undo-switch": 1352,       # 1,503
+    "q3e-scale-twice-switch": 1746,       # 1,941
 }
 QUICK2_MIN = {
     "m3-noHint-ok": 43970,                # 48,856
@@ -105,10 +108,10 @@ D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait"
 TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
 # 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 변종. 시나리오(와 있으면 이름 붙은 순서)에서 잡혀야 합니다
 R_MUTANTS = ("R-editNoSettle", "R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
-             "R-queueDrop", "R-queueNoDrain")
+             "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop")
 # 그 가운데 이름 붙은 순서(replay.js 의 R_ORDERS)가 있는 것
 R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
-                   "R-queueDrop", "R-queueNoDrain")
+                   "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop")
 R_MUTANT_LIMIT_S = 120.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지

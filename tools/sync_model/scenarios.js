@@ -166,6 +166,9 @@ refix.push({ name: 'r7c-error-switch-export', maxActs: 4, per: { toggle: 1, swit
 refix.push({ name: 'q3a-scale-twice', maxActs: 2, per: { scale: 2 } });
 refix.push({ name: 'q3b-toggle-undo-redo', maxActs: 3, per: { toggle: 1, undo: 1, redo: 1 } });
 refix.push({ name: 'q3c-scale-undo-redo-export', maxActs: 4, per: { scale: 1, undo: 1, redo: 1, export: 1 } });
+// func-3 뒤따름: 줄에 둔 명령을 둔 채 다른 사진으로 옮김(앞 작업의 끝이 옮기기 앞에 닿든 뒤에 닿든 그 사진에 보냄). I3q(줄에서 말없이 버림)
+refix.push({ name: 'q3d-toggle-undo-switch', maxActs: 3, per: { toggle: 1, undo: 1, switch: 1 } });
+refix.push({ name: 'q3e-scale-twice-switch', maxActs: 3, per: { scale: 2, switch: 1 } });
 for (const sc of refix) { out.push(Object.assign({ group: 'refix-new', client: 'new' }, sc)); }
 
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
@@ -174,7 +177,7 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   'c10-bad-value-error', 's1-any2-error', 's7-lost-connection', 'f2-unanalyzed-other-undo', 'f2b-other-undo-error', 'e1-edit-undo-redo',
   'v1-undo-other', 'l3-list-late-reopen', 'r1-undo-toggle-export', 'r2-edit-toggle-export', 'r3-undo-analyze-export-unanalyzed', 'r5-switch-lose-load', 'r5b-switch-lose-load-late',
   'r6-bad-switch-back', 'r7-error-export-twice', 'r7b-bad-export-twice', 'q3a-scale-twice', 'q3b-toggle-undo-redo',
-  'q3c-scale-undo-redo-export'];
+  'q3c-scale-undo-redo-export', 'q3d-toggle-undo-switch', 'q3e-scale-twice-switch'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };

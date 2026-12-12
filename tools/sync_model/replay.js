@@ -192,6 +192,10 @@ const R_ORDERS = [
     steps: ['사용자: dpi 칸 Enter(A, s1)', '서버가 받음: 축척 요청(A, s1, 판 1)', '사용자: dpi 칸 Enter(A, s2)'] },
   { name: 'R func-3 줄에 둔 둘째 dpi 를 앞 축척이 끝난 뒤 보냄', mutant: 'R-queueNoDrain', sc: 'q3a-scale-twice',
     steps: ['사용자: dpi 칸 Enter(A, s1)', '서버가 받음: 축척 요청(A, s1, 판 1)', '사용자: dpi 칸 Enter(A, s2)'] },
+  // func-3 뒤따름: 모양 단추 → 되돌리기(도는 중이라 줄에 둠) → 사진 B 로 옮김. 그 뒤 어느 차례로 와도 A 에 되돌리기를 보내야 함(옮길 때
+  // 버리면 I3q)
+  { name: 'R func-3 줄에 둔 되돌리기를 다른 사진으로 옮겨도 버리지 않음', mutant: 'R-queueSwitchDrop', sc: 'q3d-toggle-undo-switch',
+    steps: ['사용자: 모양 단추(A, K1)', '사용자: 되돌리기(A)', '사용자: 사진 B 고름'] },
 ];
 
 function scenarioOf(name) {

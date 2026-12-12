@@ -43,7 +43,7 @@
       wait: null,             // 숫자 칸의 0.5초 기다림이 걸린 사진 번호
       scaleBusy: false,
       edits: {},              // 사진 번호 → 보낸 되돌리기·다시 하기·편집 가운데 뒤따르는 사진 상태까지 아직 받지 못한 수(재수정 1차 func-3)
-      queue: [],              // [{ev, id, loadSeq}]: 앞 요청이 도는 동안 받지 못한 사용자 명령(되돌리기·다시 하기·축척). 막던 것이 풀리면 차례로 보냄(func-3)
+      queue: [],              // [{ev, id, epoch}]: 앞 요청이 도는 동안 받지 못한 사용자 명령(되돌리기·다시 하기·축척). 막던 것이 풀리면 사진마다 차례로 보냄(func-3)
       reloadOnOnline: null,   // 끊김에 답을 잃은 읽기의 사진: 연결이 돌아오면 다시 읽음(재수정 1차 func-5)
       exportAfter: null,      // {id, payload, ids, sent}: 그 사진이 조용해지면 이어서 내보냄(R12)
       view: null,             // {id, rev}: 지금 보는 사진을 고른 뒤 처음 받아들인 장의 rev(그 뒤로 계속 보고 있음. R8 의 watched)
@@ -383,8 +383,9 @@
      차례대로 보냅니다(예전에는 말없이 버려, 앞 요청의 답이 다음 명령을 누르기 전에 닿았는지에 따라 끝 설정·축척이 달랐음).
      막는 것은 예전 그대로입니다: 축척은 앞 축척 요청의 답을 기다리는 동안, 되돌리기·다시 하기는 그 사진이 도는 동안(분석·축척)과
      앞 되돌리기·다시 하기·편집의 사진 상태를 받기 전(예전에는 화면이 편집 답을 기다리는 동안 받지 않았음). 줄에 무엇이 있으면 뒤에
-     누른 것도 줄 뒤에 섭니다(누른 차례대로). 사진을 옮기거나 다시 읽으면(loadSeq 가 바뀜) 버립니다. 보낼 때 되돌릴(다시 할) 것이
-     없으면 버립니다(그때 눌렀다면 단추가 잠겨 있었을 것과 같게). 판 번호는 보낼 때의 것입니다 */
+     누른 것도 줄 뒤에 섭니다(사진마다 누른 차례대로). 다른 사진으로 옮겨도 버리지 않고 누른 사진에 보냅니다(옮기기 앞에 작업 끝이
+     화면에 닿았으면 보냈을 것이므로, 닿는 때와 상관없이 같은 끝이 되게. 재수정 1차 func-3 뒤따름). 그 사진이 목록에서 빠지면(epoch 가
+     바뀜) 버립니다. 보낼 때 되돌릴(다시 할) 것이 없으면 버립니다(그때 눌렀다면 단추가 잠겨 있었을 것과 같게). 판 번호는 보낼 때의 것입니다 */
   function blockedCmd(st, t, id, queued) {
     // 줄에 둔 축척은 앞 축척의 작업이 끝나고 그 사진 상태를 받은 뒤에 보냅니다(앞 작업이 끝나며 판 번호가 오르므로, 답만 받고 곧바로
     // 보내면 옛 판 번호라 409 로 거절됨. 답을 받고 조용해진 뒤 누른 차례와 같게)
@@ -393,14 +394,14 @@
   }
 
   function queuedFor(st, id) {
-    return st.queue.some((q) => q.id === id && q.loadSeq === st.loadSeq);
+    return st.queue.some((q) => q.id === id);
   }
 
   /** 사용자 명령 하나: 지금 보낼 수 있으면 보내고, 막혀 있으면 줄에 둠 */
   function userCmd(st, ev, out) {
     if (!viewReady(st)) { return; }
-    if (st.queue.length || blockedCmd(st, ev.t, st.current)) {
-      st.queue.push({ ev: clone(ev), id: st.current, loadSeq: st.loadSeq });
+    if (queuedFor(st, st.current) || blockedCmd(st, ev.t, st.current)) {
+      st.queue.push({ ev: clone(ev), id: st.current, epoch: st.images[st.current].epoch });
       return;
     }
     sendCmd(st, st.current, ev, out);
@@ -422,27 +423,36 @@
     out.push({ c: 'http', kind: ev.t, id: id, body: { base_version: version(st, id) }, ctx: {} });
   }
 
-  /** 줄의 앞 명령을 막던 것이 풀렸으면 보냅니다(사건마다 끝에 부름) */
+  /** 줄의 명령을 막던 것이 풀렸으면 보냅니다(사건마다 끝에 부름). 사진마다 누른 차례를 지키고, 막힌 사진의 명령은 다른 사진의
+      명령을 막지 않습니다. 보는 사진의 명령은 그 사진을 다 읽은 뒤에, 보지 않는 사진의 명령은 그 사진 상태를 들고 있으면 보냅니다 */
   function drain(st, out) {
     const left = [];
-    while (st.queue.length) {
-      const q = st.queue[0];
-      if (q.id !== st.current || q.loadSeq !== st.loadSeq) {       // 사진을 옮겼거나 다시 읽음: 버림
-        st.queue.shift();
+    const stuck = [];
+    const keep = [];
+    for (const q of st.queue) {
+      const im = st.images[q.id];
+      if (!im || im.gone || im.epoch !== q.epoch) {                  // 그 사진이 목록에서 빠짐: 버림
         if (left.indexOf(q.id) < 0) { left.push(q.id); }
         continue;
       }
-      if (!viewReady(st) || blockedCmd(st, q.ev.t, q.id, true)) { break; }
-      st.queue.shift();
+      const ready = Boolean(im.snap) && (q.id !== st.current || viewReady(st));
+      if (stuck.indexOf(q.id) >= 0 || !ready || blockedCmd(st, q.ev.t, q.id, true)) {
+        stuck.push(q.id);
+        keep.push(q);
+        continue;
+      }
       if (q.ev.t === 'undo' || q.ev.t === 'redo') {
-        const h = st.images[q.id].snap.history;
+        const h = im.snap.history;
         if (h && !h[q.ev.t === 'undo' ? 'can_undo' : 'can_redo']) {   // 이제 되돌릴(다시 할) 것이 없음: 버림
           if (left.indexOf(q.id) < 0) { left.push(q.id); }
           continue;
         }
       }
       sendCmd(st, q.id, q.ev, out);
+      // 보낸 뒤로 이 사진은 그 답의 사진 상태를 받을 때까지 막힙니다(blockedCmd). 같은 사진의 다음 명령은 다음 사건에서 봅니다
+      stuck.push(q.id);
     }
+    st.queue = keep;
     for (const id of left) { if (!queuedFor(st, id)) { settle(st, id, out); } }   // 줄 때문에 기다리던 이어 내보내기
   }
 

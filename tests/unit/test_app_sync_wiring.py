@@ -103,9 +103,10 @@ def test_해석기_함수가_app_js_에_있다(js_text):
     assert "PlantimgSync.create(" in js_text
 
 
-def test_배선_시험_스물아홉_경우가_app_js_에서_뗀_함수로_모두_맞다():
+def test_배선_시험_서른한_경우가_app_js_에서_뗀_함수로_모두_맞다():
     """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종), F9라(흐름 scale_pick_other_window 가 찾은 것: [수동 값]만 골라
-    막힌 내보내기의 글이 축척 작업이 도는 동안 지워지면 안 됨. 흉내 unsentOnly 포함)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
+    막힌 내보내기의 글이 축척 작업이 도는 동안 지워지면 안 됨. 흉내 unsentOnly 포함), F12(재수정 1차 func-8: 이어 내보내기를 그만두면
+    '끝나면 이어서 내보냅니다' 알림을 거둠. 흉내 dropNoHide 포함)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
     흉내·변종은 같은 걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
     _need_node()
     began = time.monotonic()

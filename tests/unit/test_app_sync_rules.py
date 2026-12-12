@@ -1675,7 +1675,7 @@ step(st, { t: 'undo' });
 const follow2 = only(reply(st, r2, { http: 202, job_id: 'j1', version: 2 }), 'http', 'info');
 res.undoNothingLeft = sentOf(reply(st, follow2, Object.assign(info({ rev: 4, version: 2, applied: { w1: r2.body.seq },
   seen: { w1: r2.body.seq }, done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }), { history: { can_undo: false, can_redo: false } })));
-// 사진을 옮기면 줄에 둔 명령을 버림
+// 사진을 옮겨도 앞 축척의 작업이 끝나기 전에는 보내지 않음(끝난 뒤 그 사진에 보내는 것은 아래 FUNC3_SWITCH_JS)
 st = open1();
 const s2 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
 step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } });
@@ -1688,7 +1688,7 @@ Object.assign(out, res);
 def test_func3_앞_요청이_도는_동안_누른_되돌리기_다시_하기_축척은_버리지_않고_줄에_두었다가_보낸다(tmp_path):
     """앞 요청의 답이 닿기 전에 누른 둘째 명령(되돌리기 뒤 다시 하기, 두 번째 dpi, 모양 단추 뒤 되돌리기)을 예전에는 말없이
     버렸습니다(답이 먼저 닿으면 보냄: 답의 차례만으로 끝 설정·축척이 다름. 검증 func-3). 이제 규칙이 줄에 두었다가 막던 것이
-    풀리면 보냅니다. 판 번호는 보낼 때의 것입니다. 사진을 옮기면 버리고, 보낼 때 되돌릴(다시 할) 것이 없으면 버립니다."""
+    풀리면 보냅니다. 판 번호는 보낼 때의 것입니다. 보낼 때 되돌릴(다시 할) 것이 없으면 버립니다(사진을 옮긴 때는 다음 시험)."""
     got = run_js(tmp_path, FUNC3_JS)
     assert got["scaleSecondNow"] == [] and got["scaleAfterFirst"] == [], "앞 축척의 작업이 끝나기 전에는 보내지 않습니다"
     assert got["scaleAfterJob"] == ['scale:{"method":"dpi","dpi":450,"base_version":3,"client":"w1","opened":1}'], got
@@ -1698,3 +1698,74 @@ def test_func3_앞_요청이_도는_동안_누른_되돌리기_다시_하기_축
     assert got["undoNothingLeft"] == [], got
     assert got["scaleAfterSwitch"] == [], got
 
+
+
+FUNC3_SWITCH_JS = r"""
+const HIST = { can_undo: true, can_redo: false };
+function openTwo() {
+  const st = S.create(ME, RECIPE);
+  for (const id of ['p2', 'p1']) {
+    const load = only(step(st, { t: 'select', id }), 'http', 'load');
+    const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+    reply(st, ask, Object.assign(info({ id, rev: 2 }), { history: HIST }));
+  }
+  return st;
+}
+const sentOf = (list) => pick(list, 'http').filter((c) => c.kind !== 'info' && c.kind !== 'load').map((c) => c.kind + '@' + c.id + ':' + JSON.stringify(c.body));
+function toB(st, log) {
+  const load = only(step(st, { t: 'select', id: 'p2' }), 'http', 'load');
+  const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+  log.push(...sentOf(reply(st, ask, Object.assign(info({ id: 'p2', rev: 2 }), { history: HIST }))));
+}
+const doneInfo = (r, extra) => Object.assign(info(Object.assign({ rev: 4, version: 2, settings: { method: 'otsu', value: null,
+  resolved: { k: 'K1', t: 't0' } }, applied: { w1: r.body.seq }, seen: { w1: r.body.seq },
+  done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }, extra || {})), { history: HIST });
+// 모양 단추 → 되돌리기(도는 중이라 줄에 둠) → B 로 옮김. 작업 끝이 화면에 옮기기 앞에 닿든(jobFirst) 뒤에 닿든(switchFirst)
+function undoSwitch(jobFirst) {
+  const st = openTwo();
+  const log = [];
+  const r = only(change(st, { k: 'K1' }), 'http', 'analyze');
+  log.push(...sentOf(step(st, { t: 'undo' })));
+  if (!jobFirst) { toB(st, log); }
+  const follow = only(reply(st, r, { http: 202, job_id: 'j1', version: 2 }), 'http', 'info');
+  log.push(...sentOf(reply(st, follow, doneInfo(r))));
+  if (jobFirst) { toB(st, log); }
+  return { log: log, current: st.current, queue: st.queue.length };
+}
+const res = { jobFirst: undoSwitch(true), switchFirst: undoSwitch(false) };
+// 축척 두 번(앞 축척 답 전에 450) → B 로 옮김 → 앞 축척의 작업이 끝난 사진 상태(판 3)
+let st = openTwo();
+const s1 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
+step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } });
+const log = [];
+toB(st, log);
+const afterFirst = reply(st, s1, { http: 200, version: 2, job_id: 'j1' });
+log.push(...sentOf(afterFirst));
+log.push(...sentOf(reply(st, only(afterFirst, 'http', 'info'), Object.assign(info({ rev: 4, version: 3,
+  done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }), { history: HIST }))));
+res.scaleSwitch = { log: log, queue: st.queue.length };
+// 줄에 둔 사진이 목록에서 빠지면(다른 창이 뺌: 사진 정보 404) 버림
+st = openTwo();
+const r3 = only(change(st, { k: 'K1' }), 'http', 'analyze');
+step(st, { t: 'undo' });
+const log3 = [];
+toB(st, log3);
+const follow3 = only(reply(st, r3, { http: 202, job_id: 'j1', version: 2 }), 'http', 'info');
+log3.push(...sentOf(reply(st, follow3, { http: 404, error: { code: 'not_found' } })));
+res.gone = { log: log3, queue: st.queue.length };
+Object.assign(out, res);
+"""
+
+
+def test_func3_줄에_둔_명령은_사진을_옮겨도_버리지_않고_그_사진에_보낸다(tmp_path):
+    """도는 동안 누른 되돌리기·축척을 줄에 둔 채 다른 사진으로 옮겨도, 그 명령은 누른 사진에 보냅니다. 예전(func-3 첫 고침)에는
+    옮길 때 버려, 앞 작업의 끝이 옮기기 앞에 화면에 닿으면 보내고 뒤에 닿으면 버렸습니다(답이 닿는 차례만으로 그 사진의 끝 설정이
+    다름). 그 사진이 목록에서 빠지면 버립니다."""
+    got = run_js(tmp_path, FUNC3_SWITCH_JS)
+    want = ['undo@p1:{"base_version":2}']
+    assert got["jobFirst"]["log"] == want and got["jobFirst"]["current"] == "p2", got["jobFirst"]
+    assert got["switchFirst"]["log"] == want, "작업 끝이 옮긴 뒤에 닿아도 줄에 둔 되돌리기를 p1 에 보내야 합니다: %s" % got["switchFirst"]
+    assert got["jobFirst"]["queue"] == got["switchFirst"]["queue"] == 0
+    assert got["scaleSwitch"]["log"] == ['scale@p1:{"method":"dpi","dpi":450,"base_version":3,"client":"w1","opened":1}'], got["scaleSwitch"]
+    assert got["scaleSwitch"]["queue"] == 0
+    assert got["gone"]["log"] == [] and got["gone"]["queue"] == 0, got["gone"]

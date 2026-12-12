@@ -74,6 +74,7 @@ function listOf(S) {
 
 /* 명령을 '가는 중인 요청'으로 바꾸고, 알림은 적어 둡니다. 돌려주는 값: 이 걸음에서 오류 글이 보였는지 */
 function enqueue(W, cmds, viol) {
+  if (isNew(ACTIVE) && W.C.queue) { checkQueue(W, cmds, viol); }
   let errorShown = false;
   for (const cmd of cmds) {
     if (cmd.c === 'http') {
@@ -539,6 +540,36 @@ function flickers(W, Client) {
     if (held[slot] === tok && sh[slot] !== tok) { return true; }
   }
   return false;
+}
+
+/* I3q(재수정 1차 func-3 뒤따름): 규칙의 줄(C.queue)에서 빠진 사용자 명령은 이 걸음에 보냈거나, 그 사진이 목록에서 빠졌거나,
+   막힘이 풀렸는데 되돌릴(다시 할) 것이 없어 버린 것이어야 합니다. 다른 사진으로 옮겼다고 버리면, 앞 작업의 끝이 옮기기 앞에 화면에
+   닿았는지에 따라 보내기도 하고 버리기도 해 끝이 달라집니다(서버 쪽 사건이 달라지므로 합류 검사 CF 로는 묶이지 않아 따로 봅니다) */
+function checkQueue(W, cmds, viol) {
+  const prev = W.G.qPrev || [];                         // 지난 걸음 끝의 줄: [{id, t, epoch(그때 그 사진의 빼기 세대)}]
+  const now = W.C.queue.map((q) => ({ id: q.id, t: q.ev.t, epoch: W.C.images[q.id] ? W.C.images[q.id].epoch : null }));
+  const count = (list) => { const m = {}; for (const q of list) { const k = q.id + '|' + q.t; m[k] = (m[k] || 0) + 1; } return m; };
+  const before = count(prev);
+  const after = count(now);
+  const sent = {};
+  const sentFor = {};
+  for (const c of cmds) {
+    if (c.c === 'http' && QUEUED_T[c.kind]) { const k = c.id + '|' + c.kind; sent[k] = (sent[k] || 0) + 1; sentFor[c.id] = true; }
+  }
+  for (const k of Object.keys(before)) {
+    const left = before[k] - (after[k] || 0) - (sent[k] || 0);
+    if (left <= 0) { continue; }
+    const id = k.slice(0, k.indexOf('|'));
+    const t = k.slice(k.indexOf('|') + 1);
+    const im = W.C.images[id];
+    const was = prev.find((q) => q.id === id);
+    const removed = !im || im.gone || !im.snap || (was && was.epoch !== im.epoch);
+    // 되돌릴(다시 할) 것이 없어 버림: 막힘이 풀린 때여야 합니다. 같은 걸음에 그 사진의 줄 명령을 보냈으면 버림은 그 앞(막힘이 풀린 때)입니다
+    const free = sentFor[id] || (!ACTIVE.indicators(W.C, id).running && !((W.C.edits || {})[id] > 0));
+    const nothing = t !== 'scale' && !removed && free && im.snap.history && !im.snap.history[t === 'undo' ? 'can_undo' : 'can_redo'];
+    if (!removed && !nothing) { viol('I3q 줄에 둔 ' + QUEUED_T[t] + '을(를) 말없이 버림'); }
+  }
+  W.G.qPrev = now;
 }
 
 /* 지금 상태에서 일어날 수 있는 사건들. 돌려주는 값: [{label, run(W, viol)}] (run 은 W 를 그 자리에서 고침) */
