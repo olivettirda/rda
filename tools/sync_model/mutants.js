@@ -102,6 +102,8 @@ const ONE = [
       replace: '              dropExportAfter(st, id, false, out);\n' }] },
   { name: 'R-lostScaleDrops', expect: ['I6q'], expectOrder: ['I6q'], scenario: 's7-lost-connection', r: 'func-2', why: '축척 답을 잃으면(http 0) 걸어 둔 이어 내보내기를 말없이 거둠',
     edits: [{ find: '            if (http !== 0) { dropExportAfter(st, id, true, out); }', replace: '            dropExportAfter(st, id, http !== 0, out);' }] },
+  { name: 'R-lostLoadNoReload', expect: ['I3n'], expectOrder: ['I3n'], scenario: 'r5-switch-lose-load', r: 'func-5', why: '읽기 답을 끊김에 잃어도 연결이 돌아올 때 다시 읽지 않음',
+    edits: [{ find: '        if (http === 0) { st.reloadOnOnline = id; }\n', replace: '' }] },
 ];
 
 const TWO = [

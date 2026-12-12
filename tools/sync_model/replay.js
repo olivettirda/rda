@@ -174,6 +174,8 @@ const R_ORDERS = [
       '연결 끊김(답을 받지 못함): 분석 요청(A, k=K1, 판 1, seq 2)'] },
   { name: 'R func-2 축척 답을 [내보내기] 뒤에 잃어도 이어 내보내기를 걸어 둔 채 다시 물음', mutant: 'R-lostScaleDrops', sc: 's7-lost-connection',
     steps: ['사용자: dpi 칸 Enter(A, s1)', '서버가 받음: 축척 요청(A, s1, 판 1)', '사용자: [내보내기]', '연결 끊김(답을 받지 못함): 축척 요청(A, s1, 판 1)'] },
+  { name: 'R func-5 고른 사진의 읽기 답을 끊김에 잃어도 연결이 돌아오면 다시 읽음', mutant: 'R-lostLoadNoReload', sc: 'r5-switch-lose-load',
+    steps: ['사용자: 사진 B 고름', '서버가 받음: 사진 읽기(B)', '연결 끊김(답을 받지 못함): 사진 읽기(B)'] },
 ];
 
 function scenarioOf(name) {

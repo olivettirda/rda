@@ -152,13 +152,16 @@ const refix = [
 // 깊은 묶음에서 돌고, 그 순서는 이름 붙은 순서 R_ORDERS 가 늘 밟음)
 refix.push({ name: 'd4c-toggle-number-remove-switch-back', maxActs: 5, per: { toggle: 1, number: 1, remove: 1, switch: 2 },
   order: ['toggle', 'number', 'remove', 'switch', 'switch'] });
+// func-5: 사진 B 를 고른 뒤 그 읽기 답(또는 요청)을 끊김에 잃음. loseLoad 는 이 시나리오에서만 읽기 요청도 끊을 수 있게 하고 I3n 을 봅니다
+refix.push({ name: 'r5-switch-lose-load', maxActs: 2, per: { toggle: 1, switch: 2 }, lose: 1, loseLoad: true });
+refix.push({ name: 'r5b-switch-lose-load-late', maxActs: 1, per: { switch: 1 }, lose: 1, loseLoad: true, lateOnline: true, tick: true });
 for (const sc of refix) { out.push(Object.assign({ group: 'refix-new', client: 'new' }, sc)); }
 
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
 const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-error', 'k5-toggle-toggle', 'k6-number-scale', 'k7-pick-scale',
   'k8-toggle-number', 'c1-toggle-number-error', 'c1b-toggle2-error', 'c2-clear', 'c3-undo-error', 'c5-export-error', 'c7a-number-other-error-tick',
   'c10-bad-value-error', 's1-any2-error', 's7-lost-connection', 'f2-unanalyzed-other-undo', 'f2b-other-undo-error', 'e1-edit-undo-redo',
-  'v1-undo-other', 'l3-list-late-reopen', 'r1-undo-toggle-export', 'r2-edit-toggle-export', 'r3-undo-analyze-export-unanalyzed'];
+  'v1-undo-other', 'l3-list-late-reopen', 'r1-undo-toggle-export', 'r2-edit-toggle-export', 'r3-undo-analyze-export-unanalyzed', 'r5-switch-lose-load', 'r5b-switch-lose-load-late'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };

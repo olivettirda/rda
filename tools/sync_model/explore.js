@@ -630,7 +630,7 @@ function events(W, Client, sc) {
   if (can('switch')) {
     const to = cur === 'A' ? 'B' : 'A';
     if (!S.images[to].removed && cur) {
-      userStep('사용자: 사진 ' + to + ' 고름', { t: 'select', id: to, draft: DRAFT }, (X) => { spend(X, 'switch'); });
+      userStep('사용자: 사진 ' + to + ' 고름', { t: 'select', id: to, draft: DRAFT }, (X) => { spend(X, 'switch'); if (sc.loseLoad) { X.G.chosen = to; } });
     } else if (!cur && W.G.loadFailed && !C.loading) {
       // 사진 읽기가 실패해 보는 사진이 없음(D8): 사용자가 사진을 다시 고름
       for (const id of ['A', 'B']) {
@@ -713,7 +713,7 @@ function events(W, Client, sc) {
           return true;
         } });
       }
-      if (W.B.lose > 0 && (m.kind === 'analyze' || m.kind === 'scale' || m.kind === 'info')) {
+      if (W.B.lose > 0 && (m.kind === 'analyze' || m.kind === 'scale' || m.kind === 'info' || (sc.loseLoad && m.kind === 'load'))) {
         // 연결 끊김: 요청이 서버에 닿지 못함. 화면은 실패를 알고, 연결이 돌아오면 사진 상태를 다시 받습니다(resync)
         out.push({ label: '연결 끊김(서버에 닿지 못함): ' + describe(m), run: (X, viol) => {
           X.B.lose -= 1; X.G.netLost = true;
@@ -733,7 +733,7 @@ function events(W, Client, sc) {
         if (msg.kind === 'remove' && msg.res.http !== 200) { delete X.G.removedByMe[msg.id]; }
         return done;
       } });
-      if (W.B.lose > 0 && (m.kind === 'analyze' || m.kind === 'scale' || m.kind === 'info')) {
+      if (W.B.lose > 0 && (m.kind === 'analyze' || m.kind === 'scale' || m.kind === 'info' || (sc.loseLoad && m.kind === 'load'))) {
         out.push({ label: '연결 끊김(답을 받지 못함): ' + describe(m), run: (X, viol) => {
           X.B.lose -= 1; X.G.netLost = true;
           const msg = X.net.splice(i, 1)[0];
@@ -1057,6 +1057,11 @@ function run(sc, options) {
       if (isNew(Client)) { terminalVis.set(idx, visKey(W, Client)); }
       if (badHere) { terminalBad += 1; }
       if (W.G.clicks !== W.G.outcomes) { note('I6 누른 내보내기의 끝(내보냄·막힘·그만둠)이 한 번이 아님', idx); }
+      // I3n(재수정 1차 func-5, loseLoad 시나리오만): 사용자가 고른 사진의 읽기 답을 끊김에 잃었어도, 연결이 돌아온 뒤 쉬는 상태에서는
+      // 그 사진을 보고 있어야 합니다(읽기 답이 끊기기 전에 닿은 차례와 같은 끝)
+      if (isNew(Client) && sc.loseLoad && W.G.chosen && !W.C.current && !W.C.loading && !W.S.images[W.G.chosen].removed) {
+        note('I3n 고른 사진의 읽기 답을 끊김에 잃은 뒤 연결이 돌아와도 보는 사진이 빈 채 남음', idx);
+      }
       for (const id of ['A', 'B']) {
         if (!quiet(W, id, Client, sc)) { note('멈춤: 더 일어날 일이 없는데 조용하지 않음', idx); }
       }

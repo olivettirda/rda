@@ -179,3 +179,29 @@ def test_func4_두_차례의_끝에_보이는_것이_같음(run):
     assert _removed_end(a) == _removed_end(b)
     for s in (a, b):
         assert s["end"]["look"]["currentId"] == s["ids"]["B"]
+
+
+# ---------------------------------------------------------------------------
+# func-5: 고른 사진의 읽기 답을 끊김에 잃어도, 연결이 돌아오면 그 사진을 다시 읽어 답이 끊기기 전에 닿은 때와 같이 끝남
+# ---------------------------------------------------------------------------
+
+def _loaded_end(s):
+    look = s["end"]["look"]
+    assert look["currentId"] == s["ids"]["B"], ("고른 사진 B 를 보이지 않습니다", look["currentId"], s["ids"])
+    assert look["loading"] in (None, False) and look["offline"] is False and look["offlineAlert"] == "", look
+    assert [n for n in look["notices"] if n["error"]] == [], look["notices"]
+    role = {s["ids"]["A"]: "A", s["ids"]["B"]: "B"}
+    files = [(role[f["id"]], f["current"]) for f in look["files"] if f["id"] in role]
+    keys = ("status", "kernel", "thin", "tableDimmed", "primary", "rows", "tableCount", "fileShown", "version")
+    return {"notices": [n["text"] for n in look["notices"]], "files": files, "look": {k: look[k] for k in keys}}
+
+
+def test_func5_읽기_답을_끊김에_잃어도_연결이_돌아오면_고른_사진을_보임(run):
+    s = step(run, "load_lost_then_online_lost")
+    assert s["load"] == 202 and s["afterLoss"]["offline"] is True, (s.get("load"), s["afterLoss"]["offline"])
+    _loaded_end(s)
+
+
+def test_func5_두_차례의_끝에_보이는_것이_같음(run):
+    a, b = step(run, "load_lost_then_online_lost"), step(run, "load_lost_then_online_normal")
+    assert _loaded_end(a) == _loaded_end(b)

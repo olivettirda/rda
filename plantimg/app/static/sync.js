@@ -40,6 +40,7 @@
       fly: {},                // 사진 번호 → 보내고 아직 답을 받지 못한 요청 수(사진 정보 물음 포함)
       wait: null,             // 숫자 칸의 0.5초 기다림이 걸린 사진 번호
       scaleBusy: false,
+      reloadOnOnline: null,   // 끊김에 답을 잃은 읽기의 사진: 연결이 돌아오면 다시 읽음(재수정 1차 func-5)
       exportAfter: null,      // {id, payload, ids, sent}: 그 사진이 조용해지면 이어서 내보냄(R12)
       view: null,             // {id, rev}: 지금 보는 사진을 고른 뒤 처음 받아들인 장의 rev(그 뒤로 계속 보고 있음. R8 의 watched)
       listRev: 0,             // 받아들인 목록 답 가운데 가장 큰 rev
@@ -463,6 +464,7 @@
   /** 그 사진이 목록에서 빠짐(R14: 내가 뺐거나, 사진 정보 물음이 404, 목록에 없음) */
   function forget(st, id, out) {
     const im = st.images[id];
+    if (st.reloadOnOnline === id) { st.reloadOnOnline = null; }   // 빠진 사진은 돌아와도 다시 읽지 않음(func-5)
     if (im) {
       if (im.err) { out.push({ c: 'note', what: 'clear', source: 'analyze', id: id, byUser: false, gone: true }); }
       const rev = im.rev;                                            // rev 는 남겨 둡니다(다시 열어도 옛 답을 버리게)
@@ -594,6 +596,7 @@
         return;
       }
       if (id === st.current && viewReady(st) && !ev.force && !ev.reload) { return; }
+      st.reloadOnOnline = null;                                       // 사용자가 고른 사진이 이깁니다(재수정 1차 func-5)
       if (st.wait) { startAnalysis(st, st.wait, ev.draft, out, false); }    // 기다리던 숫자는 사진을 바꾸기 전에 보냄
       reload(st, id, out, Boolean(ev.reload));
     },
@@ -657,6 +660,9 @@
 
     /** 끊긴 연결이 돌아옴(R13) */
     online(st, ev, out) {
+      const again = st.reloadOnOnline;                               // 끊김에 답을 잃은 읽기(재수정 1차 func-5)
+      st.reloadOnOnline = null;
+      if (again && !st.current && !st.loading && st.images[again] && !st.images[again].gone) { reload(st, again, out, false); }
       for (const id of Object.keys(st.images)) {
         const im = st.images[id];
         if (im.gone) { continue; }
@@ -814,6 +820,9 @@
           return;
         }
         st.loading = null;
+        // 답을 잃었으면(http 0) 서버가 읽었는지 모릅니다: 연결이 돌아올 때 그 사진을 다시 읽습니다(그사이 다른 사진을 고르면 버림.
+        // 답이 끊기기 전에 닿은 차례와 끝이 같게. 재수정 1차 func-5)
+        if (http === 0) { st.reloadOnOnline = id; }
         if (http !== 200 || res.state === 'error') { st.current = null; st.view = null; return; }   // 읽기 실패(D8): 글은 실행기가 띄움
         out.push({ c: 'http', kind: 'info', id: id, ctx: { view: st.loadSeq } });
       } else if (req.kind === 'remove') {

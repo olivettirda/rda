@@ -1894,6 +1894,47 @@ async function otherWindowRemoves(ctx, order) {
 STEPS.push({ name: 'other_window_removes_answer_first', group: 'refix', fn: (ctx) => otherWindowRemoves(ctx, 'answer_first') });
 STEPS.push({ name: 'other_window_removes_remove_first', group: 'refix', fn: (ctx) => otherWindowRemoves(ctx, 'remove_first') });
 
+/* R6. load_lost_then_online_*(func-5, 검증 K5 o2): 사진 B·A(A 를 봄). 'lost': 목록에서 B 를 고름 → B 의 읽기 요청은 서버에 보내고(202)
+       그 답은 화면에 끊김으로 줌 → 화면이 끊김을 알고, 2초 뒤 살아 있음 물음이 닿으면 연결이 돌아옴. 'normal': 같은 B 를 그냥 고름.
+       서버 쪽 차례는 두 갈래가 같습니다(B 읽기). 단언(파이썬): 두 갈래 모두 끝에 B 를 보이고(읽는 중 아님, 끊김 알림·오류 글 없음)
+       보이는 것이 같음. 고치기 전(7c8ce34)에는 'lost' 에서 연결이 돌아와도 보는 사진이 빈 채 남았습니다. */
+async function loadLostThenOnline(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order, lost: [] };
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const loadPath = '/api/images/' + encodeURIComponent(two.b.id) + '/load';
+  if (order === 'lost') {
+    const slot = w.rig.plan('load', { lose: true, when: (r) => pathOf(r) === loadPath });
+    out.lost.push(loadPath);
+    await w.page.click('.file-item[data-image-id="' + two.b.id + '"]');
+    const r = await within(slot.answered.p, WAIT_MS, '읽기 요청의 답');
+    out.load = r.status;
+    if (r.status !== 202) {
+      throw new NotMade('B 의 읽기 요청이 받아들여지지 않았습니다: ' + r.status);
+    }
+    await within(slot.delivered.p, WAIT_MS, '끊김을 화면에 줌');
+    await sleep(100);
+    out.afterLoss = await look(w.page);
+    if (!out.afterLoss.offline) {
+      throw new NotMade('화면이 끊김을 알지 못했습니다');
+    }
+    await w.page.waitForFunction((want) => {
+      const st = window.PlantimgApp.getState();
+      return !st.offline && st.currentId === want && !st.loading
+        && ['ready', 'analyzed', 'stale'].indexOf(document.body.dataset.status) >= 0;
+    }, two.b.id, { timeout: 12000 }).catch(() => null);
+  } else {
+    await goTo(w, two.b.id);
+  }
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+STEPS.push({ name: 'load_lost_then_online_lost', group: 'refix', fn: (ctx) => loadLostThenOnline(ctx, 'lost') });
+STEPS.push({ name: 'load_lost_then_online_normal', group: 'refix', fn: (ctx) => loadLostThenOnline(ctx, 'normal') });
+
 module.exports = { STEPS: STEPS };
 
 if (require.main === module) {

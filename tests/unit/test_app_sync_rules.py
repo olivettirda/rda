@@ -1444,3 +1444,37 @@ def test_func8_보이는_차이가_있는_변종을_잡는_경우들(tmp_path):
     assert got["D4"] == {"analyzeOnClick": 1, "wait": None, "timerAnalyze": 0}, got["D4"]
     assert got["D2"] == {"beforeApply": {"method": "manual", "value": 120}, "afterApply": {"method": "manual", "value": 120},
                          "unsent": []}, got["D2"]
+
+
+def test_func5_읽기_답을_끊김에_잃으면_연결이_돌아올_때_그_사진을_다시_읽는다(tmp_path):
+    """사진 p2 를 고름 → 읽기 답을 끊김으로 잃음(http 0, 서버는 읽었을 수 있음) → 연결이 돌아옴: 그 사진의 읽기 요청이 하나 다시 나가고
+    그 답과 사진 정보를 받으면 p2 를 봅니다(읽기 답이 끊기기 전에 닿은 차례와 같은 끝). 그사이 다른 사진을 골랐거나(picked) 진짜
+    읽기 실패(500)면 다시 읽지 않습니다. 고치기 전에는 돌아와도 읽기 요청이 없어 보는 사진이 빈 채 남았습니다(검증 func-5)."""
+    got = run_js(tmp_path, r"""
+function run(variant) {
+  const a = open({ rev: 2 });
+  const ld = only(step(a.st, { t: 'select', id: 'p2' }), 'http', 'load');
+  reply(a.st, ld, variant === 'failed' ? { http: 500, error: { code: 'internal' } } : { http: 0 });
+  const lost = { current: a.st.current, ready: S.viewReady(a.st) };
+  if (variant === 'picked') {
+    const l1 = only(step(a.st, { t: 'select', id: 'p1' }), 'http', 'load');
+    const ask = only(reply(a.st, l1, { http: 200, state: 'done' }), 'http', 'info');
+    reply(a.st, ask, info({ id: 'p1', rev: 3 }));
+  }
+  const back = step(a.st, { t: 'online' });
+  const loads = pick(back, 'http', 'load').map((c) => c.id);
+  const again = pick(step(a.st, { t: 'online' }), 'http', 'load').length;     // 한 번 더 돌아와도 또 읽지 않음
+  if (loads.length === 1) {
+    const ask = only(reply(a.st, pick(back, 'http', 'load')[0], { http: 200, state: 'done' }), 'http', 'info');
+    reply(a.st, ask, info({ id: 'p2', rev: 2 }));
+  }
+  return { lost: lost, loads: loads, secondOnlineLoads: again, current: a.st.current, ready: S.viewReady(a.st) };
+}
+for (const v of ['lost', 'picked', 'failed']) { out[v] = run(v); }
+""")
+    assert got["lost"] == {"lost": {"current": None, "ready": False}, "loads": ["p2"], "secondOnlineLoads": 0, "current": "p2",
+                           "ready": True}, got["lost"]
+    assert got["picked"] == {"lost": {"current": None, "ready": False}, "loads": [], "secondOnlineLoads": 0, "current": "p1",
+                             "ready": True}, got["picked"]
+    assert got["failed"] == {"lost": {"current": None, "ready": False}, "loads": [], "secondOnlineLoads": 0, "current": None,
+                             "ready": False}, got["failed"]
