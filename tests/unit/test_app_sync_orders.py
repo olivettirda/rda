@@ -5,13 +5,13 @@ tools/sync_model/ 의 탐색기(explore.js 화면 하나, explore2.js 화면 둘
 차례와 상관없이 끝 상태가 같음)를 봅니다. 이 파일이 보는 것:
 
 - 탐색기가 sync.js 를 사본 없이 그 경로에서 부른다.
-- 빠른 묶음(늘 돎): 화면 하나 21개·화면 둘 4개가 어김 0 으로 끝까지 돌고, 상태 수가 하한 이상이다. 시나리오 하나 20초 한도
-  (c10-bad-value-error 만 40초), 묶음 전체 90초 한도. 묶음은 node 를 몇 개 함께 띄워 나눠 돌립니다(PLANTIMG_SYNC_JOBS 로 개수).
+- 빠른 묶음(늘 돎): 화면 하나 24개(재수정 1차의 r1~r3 포함)·화면 둘 4개가 어김 0 으로 끝까지 돌고, 상태 수가 하한 이상이다. 시나리오 하나 20초 한도
+  (c10-bad-value-error 와 화면 둘 m3-noHint-ok·y7-undo-then-change 는 40초), 묶음 전체 90초 한도. 묶음은 node 를 몇 개 함께 띄워 나눠 돌립니다(PLANTIMG_SYNC_JOBS 로 개수).
 - 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(k2·x7)는 어김이 나온다(검사가 실제로 본다는 증거).
 - 변종(늘 돎): 규칙 파일의 글자 한 군데를 바꾼 사본으로 돌리면 어김이 나오고, 걸린 검사가 적어 둔 것과 같다. PLAN 18.3 의 17개와
-  이번에 메운 순서(D1~D8)를 되돌린 14개. 바꿀 글자가 규칙 파일에 꼭 한 번 있어야 한다.
+  이번에 메운 순서(D1~D8)를 되돌린 14개, 재수정 1차에서 고친 줄을 되돌린 R 변종. 바꿀 글자가 규칙 파일에 꼭 한 번 있어야 한다.
 - 이름 붙은 순서(늘 돎): replay.js 의 15개는 새 규칙에서 어김 0, 옛 규칙 모형에서는 PLAN 16장의 표대로 어김. D 항목 14개는 새 규칙에서
-  어김 0. 걸음 도구(probes/) 넷의 결과가 새 규칙·1판 규칙에서 표와 같다.
+  어김 0, 재수정 1차의 R 순서(R_ORDERS)도 새 규칙에서 어김 0. 걸음 도구(probes/) 넷의 결과가 새 규칙·1판 규칙에서 표와 같다.
 - 깊은 묶음(PLANTIMG_SYNC_DEEP=1 일 때만): 빠른 묶음에 없는 화면 하나 시나리오 전부(240초), 화면 둘 x·y·z(110초), 화면 둘 변종
   m1~m5(110초). 시나리오마다 상태 150만 한도. 한도에서 멈춘 것도 통과로 치되 이름과 상태 수를 경고로 알립니다.
   PLANTIMG_SYNC_DEEP_LOG=파일 을 주면 시나리오마다의 결과를 JSON 줄로 씁니다.
@@ -43,8 +43,9 @@ DEEP = os.environ.get("PLANTIMG_SYNC_DEEP") == "1"
 QUICK_FILE_LIMIT_S = 90.0
 QUICK_SCENARIO_S = 20
 # 진짜 sync.js 로는 c10 의 상태가 78,011 개(설계 모형은 31,256 개)라 이 PC 에서 혼자 돌려도 19.5초쯤 걸립니다. 20초 한도에서는
-# 끝까지 돌지 못할 때가 있어 이것만 40초로 둡니다(보고의 deviations).
-QUICK_SCENARIO_OWN_S = {"c10-bad-value-error": 40}
+# 끝까지 돌지 못할 때가 있어 40초로 둡니다(보고의 deviations). 화면 둘 m3·y7 도 두 코어 부하에서 20초 한도의 0.5~0.6 을 써서
+# (검증 SUITE-03) 같은 40초로 둡니다. 화면 하나·화면 둘 이름이 겹치지 않아 한 표에 둡니다(PLAN 24.9 의 9)
+QUICK_SCENARIO_OWN_S = {"c10-bad-value-error": 40, "m3-noHint-ok": 40, "y7-undo-then-change": 40}
 MUTANT_LIMIT_S = 120.0
 MUTANT_S = 20
 DEEP_ONE_S = 240
@@ -232,10 +233,10 @@ def test_변종의_바꿀_글자가_규칙_파일에_꼭_한_번_있고_아니�
 
 def test_빠른_묶음이_어김_없이_끝까지_돌고_상태_수가_하한_이상이다():
     _need_node()
-    names = [n + ("@%d" % QUICK_SCENARIO_OWN_S[n] if n in QUICK_SCENARIO_OWN_S else "") for n in QUICK_MIN]
-    names += ["two:" + n for n in QUICK2_MIN]
-    weights = dict({n + ("@%d" % QUICK_SCENARIO_OWN_S[n] if n in QUICK_SCENARIO_OWN_S else ""): v for n, v in QUICK_MIN.items()},
-                   **{"two:" + n: v for n, v in QUICK2_MIN.items()})
+    own = lambda n: "@%d" % QUICK_SCENARIO_OWN_S[n] if n in QUICK_SCENARIO_OWN_S else ""
+    names = [n + own(n) for n in QUICK_MIN]
+    names += ["two:" + n + own(n) for n in QUICK2_MIN]
+    weights = dict({n + own(n): v for n, v in QUICK_MIN.items()}, **{"two:" + n + own(n): v for n, v in QUICK2_MIN.items()})
     got, took = _run_suite(names, _jobs(3), QUICK_FILE_LIMIT_S, weights)
     bad = []
     for name, low in list(QUICK_MIN.items()) + [("two:" + n, v) for n, v in QUICK2_MIN.items()]:

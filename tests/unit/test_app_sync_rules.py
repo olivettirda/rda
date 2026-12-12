@@ -1180,6 +1180,7 @@ def test_이어_내보내기는_도는_중을_먼저_보고_두_갈래_모두_�
                지금 보내지 않음(검증 R2-01)
       running  도는 중 → 끝나면 누를 때의 payload 로 내보냄
       waiting  숫자 기다림 → 그 숫자를 보내고, 그 분석이 끝나면 누를 때의 payload 로 내보냄
+      again    숫자 기다림 → P1 로 누름 → 도는 사이 P2 로 다시 누름 → 나중에 누른 P2 로 한 번만 내보냄(검증 review-02)
       dropped  걸어 둔 사진의 분석이 오류로 끝남 → 그 걸음이 끝났을 때 걸어 둔 것이 비고 알림(export-chain)이 그 사진 번호와
                함께 나옴(검증 R2-03. 실행기는 그 알림으로 잠깐 알림을 거둠)"""
     got = run_js(tmp_path, DRIVE + r"""
@@ -1206,7 +1207,7 @@ payloads = [];
 D.user(W, 'w1', { t: 'export', payload: P1, ids: null }, '내보내기');
 D.drain(W);
 out.running = payloads;
-// waiting: 숫자를 보내고 그 분석이 끝나면 내보냄. 그사이 정의를 바꿔 다시 눌러도 처음 누른 것 하나
+// waiting: 숫자를 보내고 그 분석이 끝나면 내보냄(한 번 누름. 다시 누르는 경우는 아래 again)
 W = D.world(); D.open(W, 'w1', 'A');
 D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T2' } }, wait: true }, '숫자');
 payloads = [];
@@ -1215,6 +1216,15 @@ const toast = W.notes.filter((n) => n.what === 'toast').map((n) => n.source);
 const sent = W.net.filter((m) => m.kind === 'analyze').map((m) => m.body.settings);
 D.drain(W);
 out.waiting = { toast: toast, sent: sent, payloads: payloads, after: S.exportAfterOf(W.clients.w1) };
+// again: 숫자를 기다리는 중에 P1 로 누르고, 그 분석이 도는 사이 정의를 바꿔 P2 로 다시 누름 → 나중에 누른 것(P2) 하나만 내보냄
+// (01b85bf 도 걸어 둔 것을 덮어써 나중 것이 이김. 검증 review-02)
+W = D.world(); D.open(W, 'w1', 'A');
+D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T2' } }, wait: true }, '숫자');
+payloads = [];
+D.user(W, 'w1', { t: 'export', payload: P1, ids: null }, '내보내기(P1)');
+D.user(W, 'w1', { t: 'export', payload: P2, ids: null }, '다시 내보내기(P2)');
+D.drain(W);
+out.again = { payloads: payloads, exports: W.notes.filter((n) => n.c === 'export').length, after: S.exportAfterOf(W.clients.w1) };
 // dropped
 W = D.world(); D.open(W, 'w1', 'A');
 D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
@@ -1231,6 +1241,7 @@ out.dropped = { notes: W.notes.slice(before).filter((n) => n.what === 'error').m
     assert got["waiting"] == {"toast": ["export-after-analysis"], "sent": [{"t": "T2"}],
                               "payloads": [{"imageIds": None, "definition": "sg"}], "after": None}
     assert got["dropped"] == {"notes": [["analyze", "A"], ["export-chain", "A"]], "after": None, "exports": 0}
+    assert got["again"] == {"payloads": [{"imageIds": None, "definition": "feret"}], "exports": 1, "after": None}, got["again"]
 
 
 def test_축척_요청의_본문은_서버가_읽는_꼴로_맨_위에_싣는다(tmp_path):
