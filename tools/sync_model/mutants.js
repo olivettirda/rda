@@ -97,6 +97,11 @@ const ONE = [
     edits: [{ find: '          // (이 답이 작업 끝보다 먼저 닿든 나중에 닿든 끝이 같게. 재수정 1차 SUITE-01)\n          settle(st, id, out);\n', replace: '' }] },
   { name: 'R-d4BackNoSend', expect: ['I4w'], slow: true, expectOrder: ['I4w'], scenario: 'd4c-toggle-number-remove-switch-back', r: 'func-1', why: '빼기 409 가 A 로 돌아와 읽는 중에 닿으면 그만둔 숫자를 보내지도 다시 기다리지도 않음',
     edits: [{ find: '          if (ctx.hadWait && (id !== st.current || !viewReady(st))', replace: '          if (ctx.hadWait && id !== st.current' }] },
+  { name: 'R-lostAnalyzeDrops', expect: ['I6q'], expectOrder: ['I6q'], scenario: 's7-lost-connection', r: 'func-2', why: '분석 답을 잃으면(http 0) 걸어 둔 이어 내보내기를 말없이 거둠',
+    edits: [{ find: '              // 정해 줍니다(settle). 답을 [내보내기]보다 먼저 잃었을 때와 같은 길입니다(재수정 1차 func-2)\n',
+      replace: '              dropExportAfter(st, id, false, out);\n' }] },
+  { name: 'R-lostScaleDrops', expect: ['I6q'], expectOrder: ['I6q'], scenario: 's7-lost-connection', r: 'func-2', why: '축척 답을 잃으면(http 0) 걸어 둔 이어 내보내기를 말없이 거둠',
+    edits: [{ find: '            if (http !== 0) { dropExportAfter(st, id, true, out); }', replace: '            dropExportAfter(st, id, http !== 0, out);' }] },
 ];
 
 const TWO = [

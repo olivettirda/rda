@@ -771,7 +771,8 @@
               // 답을 잃었을 때 그 요청이 적용된 것을 보기 전에 덮개를 거두지 않게)
               if (im && !im.gone) { markUnsure(im); im.maybe.push(seq); }
               out.push({ c: 'note', what: 'error', source: 'analyze-request', id: id, status: 0, error: res.error || null });
-              dropExportAfter(st, id, false, out);
+              // 걸어 둔 이어 내보내기는 거두지 않습니다: 모르는 동안(unsure)은 도는 중이므로, 연결이 돌아와 다시 받은 사진 상태가
+              // 정해 줍니다(settle). 답을 [내보내기]보다 먼저 잃었을 때와 같은 길입니다(재수정 1차 func-2)
             } else if (im && !im.gone) {
               const r = { seq: seq, status: http, error: res.error || null, analyzed: Boolean(im.snap && im.snap.analyzed),
                 vals: entry ? entry.vals : {} };
@@ -797,7 +798,9 @@
           if (!(http === 409 && res.error && res.error.code === 'stale_request')) {   // D5: 다른 열기의 사진에 보낸 축척은 조용히
             if (http === 0 && im && !im.gone) { markUnsure(im); }
             out.push({ c: 'note', what: 'error', source: 'scale', id: id, status: http, error: res.error || null });
-            dropExportAfter(st, id, http !== 0, out);               // 축척이 바뀌지 않았으니 이어서 내보내지 않습니다
+            // 거절(409·400 등)이면 축척이 바뀌지 않았으니 이어서 내보내지 않습니다. 답을 잃었으면(http 0) 걸어 둔 채 다시 받은
+            // 사진 상태를 기다립니다(분석 갈래와 같음. 재수정 1차 func-2)
+            if (http !== 0) { dropExportAfter(st, id, true, out); }
           }
         }
         settle(st, id, out);

@@ -1322,3 +1322,34 @@ for (const v of ['onA', 'onB', 'backReady', 'backLoading']) { out[v] = run(v); }
 """)
     for variant, r in got.items():
         assert r == {"sent": [{"thin_iterations": 3}], "unsent": [], "waiting": False, "wait": None}, (variant, r)
+
+
+def test_func2_답을_잃은_분석_축척_뒤의_이어_내보내기는_다시_물은_뒤에_끝난다(tmp_path):
+    """분석(설정 단추) 또는 축척을 보내고 [내보내기](도는 중이라 걸어 둠) → 서버는 받았는데 답을 잃음(http 0) → 연결이 돌아와 다시
+    물음. 잃은 답이 [내보내기]보다 먼저 닿든(before) 뒤에 닿든(after) 걸어 둔 것이 다시 물을 때까지 남고, 다시 물은 뒤 한 번
+    내보냅니다. 요청이 서버에 닿지 못한 경우(reqLost)도 끝이 같습니다(내보냄 한 번). 고치기 전에는 after 에서 걸어 둔 것을 말없이
+    거둬 내보냄 0 이었습니다(검증 func-2. 24.9 #13 을 남은 위험에서 뺌)."""
+    got = run_js(tmp_path, DRIVE + r"""
+function run(kind, when, where) {
+  const W = D.world(); D.open(W, 'w1', 'A');
+  if (kind === 'analyze') { D.user(W, 'w1', { t: 'change', change: { settings: { thin_iterations: 3 } }, wait: false }, '세기 3'); }
+  else { D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi'); }
+  if (where === 'ans') { D.srv(W, { who: 'w1', kind: kind }); }
+  if (when === 'before') { D.lose(W, { who: 'w1', kind: kind }); }
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, '내보내기');
+  if (when === 'after') { D.lose(W, { who: 'w1', kind: kind }); }
+  const mid = look(W, 'w1', 'A');
+  D.online(W, 'w1');
+  D.drain(W);
+  const l = look(W, 'w1', 'A');
+  return { chainKept: mid.chain, exports: l.exports, chain: l.chain, running: l.running,
+    chainNotes: W.notes.filter((n) => n.who === 'w1' && n.source === 'export-chain').length };
+}
+for (const kind of ['analyze', 'scale']) {
+  for (const when of ['before', 'after']) {
+    for (const where of ['ans', 'req']) { out[kind + '-' + when + '-' + where] = run(kind, when, where); }
+  }
+}
+""")
+    for key, r in got.items():
+        assert r == {"chainKept": True, "exports": 1, "chain": False, "running": False, "chainNotes": 0}, (key, r)

@@ -110,6 +110,7 @@ function enqueue(W, cmds, viol) {
         if (cmd.source === 'analyze-request') { W.G.rejected[cmd.id] = true; }
         if (cmd.source === 'scale' && cmd.id) { W.G.scaleErr = Object.assign({}, W.G.scaleErr, { [cmd.id]: true }); }
         if (cmd.source === 'export-unsent') { W.G.outcomes += 1; }
+        if (cmd.source === 'export-chain') { W.G.chainNoted = true; }   // I6q: 이 걸음에서 이어 내보내기를 글과 함께 그만둠(applyEvent 가 지움)
         if (isNew(ACTIVE)) {
           if (cmd.source === 'analyze') { W.G.errText[cmd.id] = 'job:' + cmd.job; }
           if (cmd.source === 'analyze-request' && cmd.status !== 0) { W.G.errText[cmd.id] = 'request:' + cmd.status + ':' + (cmd.error ? cmd.error.code : ''); }
@@ -908,7 +909,15 @@ function applyEvent(W, e, Client, sc, viol, Wstr) {
   const ok = e.run(X, viol);
   if (ok === false) { return null; }
   // 이어서 내보내기가 내보냄·막힘 없이 사라졌으면 '그만둠'으로 한 번 셉니다
-  if (hadExportAfter && !X.C.exportAfter && X.G.outcomes === W.G.outcomes) { X.G.outcomes += 1; }
+  if (hadExportAfter && !X.C.exportAfter && X.G.outcomes === W.G.outcomes) {
+    X.G.outcomes += 1;
+    // I6q(재수정 1차 func-2): 그만둘 때는 글('export-chain')이 남아야 합니다. 말없이 거둬도 되는 것은 그 사진이 목록에서 빠졌을 때뿐입니다
+    // (화면의 알림은 3초 뒤 사라지므로, 글 없이 거두면 사용자는 내보내지 않은 것을 모름)
+    const cid = W.C.exportAfter.id;
+    const gone = cid && X.C.images[cid] && X.C.images[cid].gone;
+    if (isNew(Client) && !X.G.chainNoted && !gone) { viol('I6q 걸어 둔 이어 내보내기를 글 없이 거둠'); }
+  }
+  delete X.G.chainNoted;
   // 화면이 조용해 보이는 동안 오류 글이 보이면 '사용자가 볼 수 있었음'으로 적습니다
   for (const id of ['A', 'B']) {
     if (X.G.errVisible[id] && !X.G.errSeen[X.G.errVisible[id]] && uiQuiet(X, id, Client)) { X.G.errSeen[X.G.errVisible[id]] = true; }

@@ -148,7 +148,7 @@ function bodyOf(request) {
 /** 요청을 붙잡는 틀(걸음마다 새 쪽에 하나). 종류마다 계획(slot)을 미리 넣어 두면, 그 종류의 요청이 오는 차례대로 계획을
     하나씩 씁니다. 계획이 없는 요청은 그대로 지나갑니다.
     slot 의 문: toServer(열리면 서버에 보냄), toScreen(열리면 답을 화면에 줌). lose 이면 서버에 보낸 뒤 화면에는 끊김으로
-    줍니다(route.abort). 일: arrived(요청이 옴), answered(서버가 답함: {status, json}), delivered(화면에 줌).
+    줍니다(route.abort. holdScreen 을 함께 주면 그 끊김을 주는 때를 toScreen 으로 붙잡음). 일: arrived(요청이 옴), answered(서버가 답함: {status, json}), delivered(화면에 줌).
     작업 묻기(GET /api/jobs/<번호>)는 jobHold(번호) 가 참이면 서버에 보내기 전에 줄을 세웁니다(releaseJobs 로 풂). */
 class Rig {
   constructor(page) {
@@ -213,6 +213,9 @@ class Rig {
       }
       slot.answered.fire({ status: response.status(), json: json });
       if (slot.lose) {
+        if (slot.toScreen) {
+          await slot.toScreen.wait;                                // 끊김을 화면에 주는 때도 붙잡을 수 있음(재수정 1차 func-2)
+        }
         await route.abort('connectionreset').catch(() => null);
         slot.delivered.fire(Date.now());
         return;
@@ -1190,8 +1193,8 @@ STEPS.push({ name: 'export_after_lost_answer', group: 'plan', fn: async (ctx) =>
   const ends = {};
   const sEnd = watchEnd(w, out.put.job, ends, 'S');
   await within(put.delivered.p, WAIT_MS, '끊김을 화면에 줌');
-  // 화면이 끊김을 받아 처리한 바로 뒤(서버가 받았는지 모르는 동안)에 누릅니다. 끊김을 처리하기 전에 누르면 R11 이 이어
-  // 내보내기를 그만두므로(연결이 끊겨 그만둠) 그 순서는 이 걸음이 보려는 것이 아닙니다
+  // 화면이 끊김을 받아 처리한 바로 뒤(서버가 받았는지 모르는 동안)에 누릅니다. 끊김을 처리하기 전에 누르는 순서는 group refix 의
+  // scale_lost_after_ctrl_s 가 봅니다(재수정 1차 func-2 부터 두 순서의 끝이 같음: 다시 물은 뒤 한 번 내보냄)
   await scaleIdle(w);
   await w.page.keyboard.press('Control+s');
   out.pressedAt = Date.now() - w.rec.t0;
@@ -1756,6 +1759,51 @@ STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx)
   out.end = await endOf(w, [two.a.id]);
   return out;
 } });
+
+/* R3. *_lost_after_ctrl_s(func-2): 큰 사진 A(분석함). dpi 300 + Enter(축척) 또는 모양 단추 [정사각형](분석) → 그 요청을 서버에
+       닿게 함(200 작업 S 또는 202 작업 K) → Ctrl+S(도는 중이라 걸어 둠) → 그 뒤에 화면에는 끊김으로 줌. 화면은 다음에 성공한
+       답(목록·작업 묻기)에서 연결이 돌아온 것을 알고 사진 정보를 다시 받습니다.
+       조건: 축척 200(작업) 또는 분석 202, 누른 때 걸어 둠. 단언(파이썬): 내보내기 요청 한 번(서버에서 작업이 끝난 뒤), 내보낸
+       결과에 A, 걸어 둔 것이 남지 않음(export_after_lost_answer 의 '끊김을 처리한 뒤 누름'과 끝이 같음). */
+async function lostAfterCtrlS(ctx, kind) {
+  const w = ctx.w;
+  const out = { kind: kind, lost: [] };
+  const a = await prep(ctx, 'big', 'A');
+  out.id = a.id;
+  out.fileName = path.basename(a.file);
+  const slot = w.rig.plan(kind, { lose: true, holdScreen: true });
+  if (kind === 'scale') {
+    await act.dpi(w, 300);
+  } else {
+    await act.kernel(w, 'rect');
+  }
+  const r = await within(slot.answered.p, WAIT_MS, kind + ' 요청의 답');
+  out.job = r.json && r.json.job_id;
+  out.status = r.status;
+  if (!out.job || r.status !== (kind === 'scale' ? 200 : 202)) {
+    throw new NotMade(kind + ' 요청이 작업을 만들지 않았습니다: ' + r.status);
+  }
+  out.lost.push(new URL(slot.request.url()).pathname);
+  const ends = {};
+  const jEnd = watchEnd(w, out.job, ends, 'J');
+  await w.page.keyboard.press('Control+s');
+  out.afterPress = await look(w.page);
+  slot.toScreen.open();
+  await within(slot.delivered.p, WAIT_MS, '끊김을 화면에 줌');
+  out.lostAt = Date.now() - w.rec.t0;
+  await sleep(100);
+  out.afterLoss = await look(w.page);
+  await jEnd;
+  out.ends = ends;
+  out.exported = await exportAnswered(w, 15000);
+  await calm(w);
+  out.export = await exportedOf(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+STEPS.push({ name: 'scale_lost_after_ctrl_s', group: 'refix', fn: (ctx) => lostAfterCtrlS(ctx, 'scale') });
+STEPS.push({ name: 'analyze_lost_after_ctrl_s', group: 'refix', fn: (ctx) => lostAfterCtrlS(ctx, 'analyze') });
 
 module.exports = { STEPS: STEPS };
 

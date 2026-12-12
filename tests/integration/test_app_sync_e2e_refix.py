@@ -109,3 +109,29 @@ def test_func1_빼기_409_가_A_를_다시_읽는_중에_닿아도_친_숫자를
     assert_quiet_end(s, kernel="rect", thin=3)
     assert s["end"]["others"][s["ids"]["A"]]["given"].get("thin_iterations") == 3, s["end"]["others"]
     assert_one_asker(s)
+
+
+# ---------------------------------------------------------------------------
+# func-2: 축척·분석 답을 Ctrl+S 뒤에 잃어도(서버는 받음) 다시 물은 뒤 한 번 내보냄
+# ---------------------------------------------------------------------------
+
+def _lost_after_press(s):
+    assert s["afterPress"]["exportAfter"], "Ctrl+S 가 이어 내보내기로 걸리지 않았습니다(보려는 순서가 아님)"
+    assert s["afterLoss"]["exportAfter"], "끊김을 받자 걸어 둔 이어 내보내기를 거뒀습니다"
+    exports = [r for r in s["requests"] if r["kind"] == "export"]
+    assert len(exports) == 1, exports
+    assert s["ends"]["J"]["state"] == "done", s["ends"]
+    assert exports[0]["t"] > s["ends"]["J"]["t"], (exports[0]["t"], s["ends"])
+    assert s["export"] is not None and s["export"]["status"] == "done" and s["fileName"] in s["export"]["names"], s["export"]
+
+
+def test_func2_축척_답을_Ctrl_S_뒤에_잃어도_한_번_내보냄(run):
+    s = step(run, "scale_lost_after_ctrl_s")
+    _lost_after_press(s)
+    assert_quiet_end(s, dpi=300)
+
+
+def test_func2_분석_답을_Ctrl_S_뒤에_잃어도_한_번_내보냄(run):
+    s = step(run, "analyze_lost_after_ctrl_s")
+    _lost_after_press(s)
+    assert_quiet_end(s, kernel="rect")
