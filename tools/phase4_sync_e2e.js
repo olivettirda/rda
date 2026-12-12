@@ -1702,6 +1702,61 @@ STEPS.push({ name: 'edit_409_before_job_end', group: 'refix', fn: (ctx) => editC
 STEPS.push({ name: 'edit_409_after_job_end', group: 'refix', fn: (ctx) => editConflictChain(ctx, 'edit', 'job') });
 STEPS.push({ name: 'undo_409_before_job_end', group: 'refix', fn: (ctx) => editConflictChain(ctx, 'undo', 'edit') });
 
+/* R2. number_remove_back_loading(func-1, D4 의 셋째 순서): 큰 사진 C(분석하지 않음)와 사진 B·A. C 에 다른 창의 분석을 넣어 일꾼을
+       붙잡음 → A 에서 모양 단추 [정사각형](202 K, 줄에서 기다림) → 세기 칸에 3(0.5초 기다림) → 0.5초 안에 A 를 목록에서 뺌(409 busy,
+       답은 화면 앞에서 붙잡음) → B 를 고름 → A 를 고름(A 의 읽기 요청은 서버 앞에서 붙잡음) → 빼기 409 를 화면에 줌(A 를 읽는 중)
+       → A 의 읽기를 풂. 조건: 빼기 409. 단언(파이썬): 세기 3 을 실은 분석 요청이 나가고, 끝에 서버·화면 모두 [정사각형]·세기 3,
+       표가 흐리지 않음. */
+STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  w.watch.allow(409, 'POST', /\/remove$/);
+  const c = await prep(ctx, 'big', 'C', false);
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id, C: c.id };
+  out.blocker = await occupyWorker(w, c.id);
+  const post = w.rig.plan('analyze', {});
+  await act.kernel(w, 'rect');
+  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  out.K = pr.json && pr.json.job_id;
+  if (pr.status !== 202 || !out.K) {
+    throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + pr.status);
+  }
+  const rem = w.rig.plan('remove', { holdScreen: true });
+  await act.thin(w, 3, false);
+  await act.remove(w, two.a.id);
+  const rr = await within(rem.answered.p, WAIT_MS, '빼기 요청의 답');
+  out.remove = { status: rr.status, code: rr.json && rr.json.error ? rr.json.error.code : null };
+  if (rr.status !== 409) {
+    throw new NotMade('빼기가 거절되지 않았습니다(작업이 이미 끝남): ' + rr.status);
+  }
+  await goTo(w, two.b.id, false);
+  await w.page.waitForFunction(() => !window.PlantimgApp.getState().loading, null, { timeout: WAIT_MS });
+  const load = w.rig.plan('load', { holdServer: true });
+  await w.page.click('.file-item[data-image-id="' + two.a.id + '"]');
+  await within(load.arrived.p, WAIT_MS, 'A 의 읽기 요청이 나가지 않았습니다');
+  out.loadingAtDeliver = await w.page.evaluate(() => window.PlantimgApp.getState().loading);
+  out.currentAtDeliver = await currentId(w.page);
+  rem.toScreen.open();
+  await within(rem.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+  await sleep(200);
+  load.toServer.open();
+  await within(load.delivered.p, WAIT_MS, 'A 의 읽기 답을 화면에 줌');
+  out.kEnd = await serverJobEnd(w, out.K, 20000);
+  await within((async () => {
+    while (!w.rec.requests.some((r) => r.kind === 'analyze' && r.body && r.body.settings
+      && r.body.settings.thin_iterations === 3)) {
+      await sleep(50);
+    }
+  })(), 6000, '세기 3 을 실은 분석 요청이 나가지 않았습니다').catch((e) => {
+    out.noResend = String(e.message);
+  });
+  await sleep(300);
+  await calm(w);
+  out.end = await endOf(w, [two.a.id]);
+  return out;
+} });
+
 module.exports = { STEPS: STEPS };
 
 if (require.main === module) {

@@ -822,8 +822,9 @@
             st.wait = id;
           }
           // [D4] 빼기 답이 오기 전에 다른 사진으로 옮겼으면, 사진을 옮길 때 기다리던 숫자를 먼저 보내는 것(R16)과 같게 지금 보냅니다
-          // (빼기 답이 옮기기 앞에 오든 뒤에 오든 끝이 같게)
-          if (ctx.hadWait && id !== st.current && im && !im.gone && im.snap
+          // (빼기 답이 옮기기 앞에 오든 뒤에 오든 끝이 같게). 옮겼다가 돌아와 그 사진을 아직 읽는 중이어도 같습니다(다시 기다리면
+          // 0.5초 뒤에도 읽는 중일 수 있어 보내지 못함. 재수정 1차 func-1)
+          if (ctx.hadWait && (id !== st.current || !viewReady(st)) && im && !im.gone && im.snap
               && Object.keys(im.ov).some((s) => im.ov[s].seq > im.lastSent)) {
             pushAnalysis(st, id, undefined, out, false);
           }

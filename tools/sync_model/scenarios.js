@@ -148,6 +148,10 @@ const refix = [
   { name: 'r2-edit-toggle-export', maxActs: 3, per: { edit: 1, toggle: 1, export: 1 } },
   { name: 'r3-undo-analyze-export-unanalyzed', startAnalyzed: false, maxActs: 3, per: { undo: 1, analyze: 1, export: 1 } },
 ];
+// func-1: D4 의 셋째 순서. 빼기 답 전에 B 로 갔다가 A 로 돌아와 A 를 아직 읽는 중에 빼기 409 가 닿음(차례를 정해 둠. 탐색이 넓어
+// 깊은 묶음에서 돌고, 그 순서는 이름 붙은 순서 R_ORDERS 가 늘 밟음)
+refix.push({ name: 'd4c-toggle-number-remove-switch-back', maxActs: 5, per: { toggle: 1, number: 1, remove: 1, switch: 2 },
+  order: ['toggle', 'number', 'remove', 'switch', 'switch'] });
 for (const sc of refix) { out.push(Object.assign({ group: 'refix-new', client: 'new' }, sc)); }
 
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */

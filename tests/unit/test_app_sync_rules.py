@@ -1282,3 +1282,43 @@ for (const kind of ['undo', 'redo', 'edit']) {
 """)
     for key, r in got.items():
         assert r == {"http": 409, "exports": 1, "chain": False, "running": False}, (key, r)
+
+
+def test_func1_D4_빼기_409_가_A_로_돌아와_읽는_중에_닿아도_친_숫자를_보낸다(tmp_path):
+    """숫자(0.5초 기다림) → 빼기(답 붙잡음) → B 고름 → A 고름 → 빼기 409. 409 가 닿는 때가 A 에서(onA)·B 에서(onB)·A 로 돌아와
+    다 읽은 뒤(backReady)·A 로 돌아와 읽는 중(backLoading) 어느 것이든 친 숫자를 실은 분석 요청이 나가고, 끝에 보내지 않은 변경·
+    기다리는 표시가 없습니다. 고치기 전에는 backLoading 에서 보내지 않았습니다(검증 func-1. D4 의 셋째 순서)."""
+    got = run_js(tmp_path, r"""
+function openTwo() {
+  const st = S.create(ME, RECIPE);
+  for (const id of ['p2', 'p1']) {
+    const load = only(step(st, { t: 'select', id }), 'http', 'load');
+    const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+    reply(st, ask, info({ id, rev: 2 }));
+  }
+  return st;
+}
+function run(variant) {
+  const st = openTwo();
+  const sent = [];
+  const keep = (list) => { for (const c of pick(list, 'http', 'analyze')) { sent.push(c.body.settings); } return list; };
+  keep(change(st, { thin_iterations: 3 }, true));
+  const rm = only(step(st, { t: 'remove', id: 'p1' }), 'http', 'remove');
+  const r409 = () => keep(reply(st, rm, { http: 409, error: { code: 'busy' } }));
+  if (variant === 'onA') { r409(); }
+  const toB = keep(step(st, { t: 'select', id: 'p2' }));
+  const ldB = pick(toB, 'http', 'load')[0];
+  if (ldB) { const a = only(reply(st, ldB, { http: 200, state: 'done' }), 'http', 'info'); keep(reply(st, a, info({ id: 'p2', rev: 2 }))); }
+  if (variant === 'onB') { r409(); }
+  const toA = keep(step(st, { t: 'select', id: 'p1' }));
+  const ldA = pick(toA, 'http', 'load')[0];
+  if (variant === 'backLoading') { r409(); }
+  if (ldA) { const a = only(reply(st, ldA, { http: 200, state: 'done' }), 'http', 'info'); keep(reply(st, a, info({ id: 'p1', rev: 2 }))); }
+  if (variant === 'backReady') { r409(); }
+  if (S.waitOf(st)) { keep(step(st, { t: 'timer', draft: null })); }
+  return { sent: sent, unsent: S.unsent(st, null), waiting: S.waiting(st, 'p1'), wait: S.waitOf(st) };
+}
+for (const v of ['onA', 'onB', 'backReady', 'backLoading']) { out[v] = run(v); }
+""")
+    for variant, r in got.items():
+        assert r == {"sent": [{"thin_iterations": 3}], "unsent": [], "waiting": False, "wait": None}, (variant, r)

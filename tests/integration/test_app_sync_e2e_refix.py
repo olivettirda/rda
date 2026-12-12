@@ -92,3 +92,20 @@ def test_SUITE01_두_차례의_끝에_보이는_것이_같다(run):
     keys = ("status", "kernel", "thin", "tableDimmed", "primary", "fileShown", "rows")
     assert {k: a["end"]["look"][k] for k in keys} == {k: b["end"]["look"][k] for k in keys}
     assert [n["text"] for n in a["end"]["look"]["notices"]] == [n["text"] for n in b["end"]["look"]["notices"]]
+
+
+# ---------------------------------------------------------------------------
+# func-1: D4 의 셋째 순서(빼기 409 가 A 로 돌아와 읽는 중에 닿음)
+# ---------------------------------------------------------------------------
+
+def test_func1_빼기_409_가_A_를_다시_읽는_중에_닿아도_친_숫자를_보냄(run):
+    s = step(run, "number_remove_back_loading")
+    assert (s["remove"]["status"], s["remove"]["code"]) == (409, "busy"), s["remove"]
+    assert s["currentAtDeliver"] == s["ids"]["A"] and s["loadingAtDeliver"], (s["currentAtDeliver"], s["loadingAtDeliver"])
+    assert "noResend" not in s, s.get("noResend")
+    resent = [r for r in s["requests"] if r["kind"] == "analyze" and (r.get("body") or {}).get("settings", {}).get("thin_iterations") == 3]
+    assert len(resent) == 1, resent
+    assert s["end"]["look"]["currentId"] == s["ids"]["A"]
+    assert_quiet_end(s, kernel="rect", thin=3)
+    assert s["end"]["others"][s["ids"]["A"]]["given"].get("thin_iterations") == 3, s["end"]["others"]
+    assert_one_asker(s)

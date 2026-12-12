@@ -72,7 +72,7 @@ const ONE = [
   { name: 'D4-noRewait', expect: ['I4w'], expectOrder: ['I4w'], scenario: 'd4-toggle-number-remove', d: 'D4', why: '빼기가 거절돼도 그만둔 숫자를 다시 기다리지 않음',
     edits: [{ find: '          if (ctx.hadWait && !st.wait', replace: '          if (false && ctx.hadWait && !st.wait' }] },
   { name: 'D4-noAwaySend', expect: ['I4w'], slow: true, expectOrder: ['I4w'], scenario: 'd4b-toggle-number-remove-switch', d: 'D4', why: '빼기 답이 오기 전에 다른 사진으로 옮겼으면 빼기가 거절돼도 그 숫자를 보내지 않음',
-    edits: [{ find: '          if (ctx.hadWait && id !== st.current', replace: '          if (false && ctx.hadWait && id !== st.current' }] },
+    edits: [{ find: '          if (ctx.hadWait && (id !== st.current', replace: '          if (false && ctx.hadWait && (id !== st.current' }] },
   { name: 'D5-noOpened', expect: ['I7'], slow: true, expectOrder: ['I7'], scenario: 'c9-remove-reopen-error', d: 'D5', why: '분석 요청에 열기 번호를 싣지 않음',
     edits: [{ find: "    if (sy && typeof sy.opened === 'number') { b.opened = sy.opened; }\n", replace: '' }] },
   { name: 'D6-anyAsk', expect: ['I3d'], slow: true, expectOrder: ['I3d'], scenario: 'f5c-steal', d: 'D6', why: '같은 rev 의 먼저 물은 답도 화면에 보임',
@@ -95,6 +95,8 @@ const ONE = [
   // ---- 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 것. r: 지적 번호 ----
   { name: 'R-editNoSettle', expect: ['CF', 'I6'], scenario: 'r1-undo-toggle-export', r: 'SUITE-01', why: '편집·되돌리기의 409 갈래가 settle 을 부르지 않음(409 가 작업 끝보다 먼저 닿으면 이어 내보내기가 남음)',
     edits: [{ find: '          // (이 답이 작업 끝보다 먼저 닿든 나중에 닿든 끝이 같게. 재수정 1차 SUITE-01)\n          settle(st, id, out);\n', replace: '' }] },
+  { name: 'R-d4BackNoSend', expect: ['I4w'], slow: true, expectOrder: ['I4w'], scenario: 'd4c-toggle-number-remove-switch-back', r: 'func-1', why: '빼기 409 가 A 로 돌아와 읽는 중에 닿으면 그만둔 숫자를 보내지도 다시 기다리지도 않음',
+    edits: [{ find: '          if (ctx.hadWait && (id !== st.current || !viewReady(st))', replace: '          if (ctx.hadWait && id !== st.current' }] },
 ];
 
 const TWO = [
@@ -141,7 +143,8 @@ function runOne(m, secs, first) {
   const r = spawnSync(process.execPath, [__filename, '--worker', m.explorer || (TWO.indexOf(m) >= 0 ? 'two' : 'one'), m.scenario, String(secs), first ? 'first' : ''],
     { env: env, encoding: 'utf8', timeout: (secs + 60) * 1000, maxBuffer: 64 * 1024 * 1024 });
   // D 항목의 변종은 이름 붙은 순서(replay.js 의 D_ORDERS)도 같은 사본으로 돌립니다
-  const order = require('./replay.js').D_ORDERS.find((o) => o.mutant === m.name);
+  const RP = require('./replay.js');
+  const order = RP.D_ORDERS.concat(RP.R_ORDERS).find((o) => o.mutant === m.name);
   const r2 = order ? spawnSync(process.execPath, [__filename, '--worker', 'replay', order.name, '0'],
     { env: env, encoding: 'utf8', timeout: 120 * 1000, maxBuffer: 64 * 1024 * 1024 }) : null;
   fs.rmSync(files.dir, { recursive: true, force: true });
@@ -158,7 +161,7 @@ function runOne(m, secs, first) {
 function worker(kind, name, secs, first) {
   if (kind === 'replay') {
     const R = require('./replay.js');
-    const r = R.followD(R.D_ORDERS.find((o) => o.name === name));
+    const r = R.followD(R.D_ORDERS.concat(R.R_ORDERS).find((o) => o.name === name));
     const total = Object.values(r.kinds).reduce((a, b) => a + b, 0);
     return { name: name, stopped: r.stopped, violations: r.kinds, codes: codes(r.kinds), total: total };
   }

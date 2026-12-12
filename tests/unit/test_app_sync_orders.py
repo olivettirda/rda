@@ -93,7 +93,9 @@ D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait"
              "D7-noViewing", "D7-chainDrop", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
 TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
 # 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 변종. 시나리오(와 있으면 이름 붙은 순서)에서 잡혀야 합니다
-R_MUTANTS = ("R-editNoSettle",)
+R_MUTANTS = ("R-editNoSettle", "R-d4BackNoSend")
+# 그 가운데 이름 붙은 순서(replay.js 의 R_ORDERS)가 있는 것
+R_ORDER_MUTANTS = ("R-d4BackNoSend",)
 R_MUTANT_LIMIT_S = 120.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
@@ -362,12 +364,16 @@ def test_이름_붙은_순서는_새_규칙에서_어김이_없고_옛_규칙에
     rows = _lines(_node(["replay.js", "--json"], 300))
     old_seen = set()
     d_seen = 0
+    r_seen = []
     bad = []
     for r in rows:
         name = r["order"]
         codes = {k.split(" ")[0] for k in r["kinds"]}
         if r.get("mutant"):
-            d_seen += 1
+            if r.get("refix"):
+                r_seen.append(r["mutant"])
+            else:
+                d_seen += 1
             if r["stopped"] or codes:
                 bad.append("D 순서 %s: 멈춤 %s, 어김 %s" % (name, r["stopped"], r["kinds"]))
             continue
@@ -387,6 +393,7 @@ def test_이름_붙은_순서는_새_규칙에서_어김이_없고_옛_규칙에
         if codes - {"I8"} != expect:
             bad.append("%s(옛 규칙 %s): 검사 %s(16장 표는 %s)" % (name, r["flags"], sorted(codes), sorted(expect)))
     assert d_seen == len(D_MUTANTS), d_seen
+    assert sorted(r_seen) == sorted(R_ORDER_MUTANTS), r_seen
     assert {k for k, _ in old_seen} == set(OLD_EXPECT), sorted(set(OLD_EXPECT) - {k for k, _ in old_seen})
     assert not bad, "\n".join(bad)
 

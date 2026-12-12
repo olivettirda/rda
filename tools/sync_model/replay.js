@@ -4,6 +4,7 @@
    남은 일의 모든 순서를 다 돌려 끝 상태마다 불변식을 봅니다.
    D 항목(이번에 메운 순서)은 D_ORDERS 에 있습니다. 새 규칙에서 어김 0 이어야 하고, 고친 줄을 되돌린 변종(mutants.js 의 이름)에서는
    어김이 나와야 합니다(tests/unit/test_app_sync_orders.py 가 봄).
+   재수정 1차에서 찾은 순서는 R_ORDERS 에 있고 판정은 D_ORDERS 와 같습니다.
    쓰는 법: node replay.js [이름 일부] [--steps] [--json]  */
 const { run, walker } = require('./explore.js');
 const SCENARIOS = require('./scenarios.js');
@@ -159,6 +160,17 @@ const D_ORDERS = [
     steps: ['사용자: 사진 B 고름', '서버가 받음(사진 읽기 실패): 사진 읽기(B)', '화면이 답을 받음: 사진 읽기(B) → 200 읽기 실패'] },
 ];
 
+/* ── 재수정 1차(2026-12-12)의 이름 붙은 순서 ──
+   독립 검증이 찾은 순서. 꼴과 판정은 D_ORDERS 와 같고(새 규칙에서 어김 0, 고친 줄을 되돌린 변종 mutant 에서는 어김), 시험은
+   tests/unit/test_app_sync_orders.py 의 '이름 붙은 순서'와 '재수정 1차' 변종 시험이 봅니다 */
+const R_ORDERS = [
+  { name: 'R func-1 D4 셋째: 빼기 409 가 A 로 돌아와 읽는 중에 닿아도 친 숫자를 보냄', mutant: 'R-d4BackNoSend', sc: 'd4c-toggle-number-remove-switch-back',
+    steps: ['사용자: 모양 단추(A, K1)', '사용자: 세기 칸에 숫자(A, T2, 0.5초 기다림)', '사용자: 목록에서 빼기(A)', '사용자: 사진 B 고름',
+      '서버가 받음: 사진 읽기(B)', '화면이 답을 받음: 사진 읽기(B)', '서버가 받음: 사진 정보 물음(B)', '화면이 답을 받음: 사진 정보 물음(B)',
+      '사용자: 사진 A 고름', '서버가 받음: 분석 요청(A, k=K1, 판 1, seq 2)', '화면이 답을 받음: 분석 요청(A, k=K1, 판 1, seq 2) → 202 j1',
+      '서버가 받음: 목록에서 빼기(A)', '화면이 답을 받음: 목록에서 빼기(A) → 409'] },
+];
+
 function scenarioOf(name) {
   const sc = SCENARIOS.find((s) => s.name === name && s.client === 'new');
   if (!sc) { throw new Error('모르는 시나리오: ' + name); }
@@ -211,7 +223,7 @@ function followD(order) {
     rest: rest ? { states: rest.states, terminals: rest.terminals, capped: rest.capped } : null };
 }
 
-module.exports = { ORDERS, D_ORDERS, follow, followD };
+module.exports = { ORDERS, D_ORDERS, R_ORDERS, follow, followD };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
@@ -241,10 +253,11 @@ if (require.main === module) {
       for (const k of Object.keys(r.kinds)) { console.log('        - ' + k + ' ' + r.kinds[k] + '곳'); }
     }
   }
-  for (const order of D_ORDERS) {
+  for (const order of D_ORDERS.concat(R_ORDERS)) {
     if (want && order.name.indexOf(want) < 0) { continue; }
     const r = followD(order);
-    if (json) { console.log(JSON.stringify(Object.assign({ order: order.name, client: 'new', mutant: order.mutant }, r))); continue; }
+    const refix = R_ORDERS.indexOf(order) >= 0;
+    if (json) { console.log(JSON.stringify(Object.assign({ order: order.name, client: 'new', mutant: order.mutant, refix: refix }, r))); continue; }
     const list = Object.keys(r.kinds).map((k) => k.split(' ')[0] + '×' + r.kinds[k]).join(', ');
     console.log('■ ' + order.name + '\n   새 설계 밟은 걸음 ' + r.taken + (r.stopped ? ' [멈춤: ' + r.stopped + ']' : '')
       + (r.rest ? ' | 그 뒤의 모든 순서: 상태 ' + r.rest.states + ', 끝 상태 ' + r.rest.terminals : '') + ' | 어김 ' + (list || '없음'));
