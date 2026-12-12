@@ -270,16 +270,17 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
   `tests/unit/test_app_sg_ui.py`(20개. 마지막 검증 재수정에서 3개, 재확인 RCK-01 에서 2개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
 
-## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`, 재수정 2차의 `_refix3.py`)
+## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`, 재수정 2차의 `_refix3.py`, 재수정 3차의 `_refix4.py`)
 
 ```
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.py tests/integration/test_app_sync_e2e_orders.py -q
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix.py tests/integration/test_app_sync_e2e_refix2.py -q
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix3.py -q
+PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix4.py -q
 ```
 
 - 화면이 요청을 보낸 차례·서버가 받은 차례·답이 화면에 닿는 차례가 어떻게 섞여도 끝에 보이는 것이 같은지를 실제 서버와 실제
-  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2·refix3)으로 다섯 파일이 나눠 씁니다(걸음이 많아
+  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2·refix3·refix4)으로 여섯 파일이 나눠 씁니다(걸음이 많아
   한 파일의 180초 한도에 들지 않음). SG 흐름 시험과 따로 둡니다(그 흐름의 90초 상한에 걸음을 보태지 않게).
 - 원칙: 답을 지어내지 않습니다. Playwright 의 `page.route` 로 요청이 서버에 닿는 때(`route.fetch` 를 늦춤)와 진짜 답이 화면에
   닿는 때(`route.fulfill` 을 늦춤)만 바꿉니다. 답을 잃게 할 때는 서버에 닿게 한 뒤 끊습니다(`route.abort`). 다른 창이 하는 일은
@@ -290,7 +291,7 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_
   (5400 × 3600, 600 dpi, 분석 1초 넘음. 서버 작업이 기다리는 중이어야 하는 걸음이 씀). 실제 사진이 아닙니다.
 - 한도: 걸음 하나 30초(도구 안), 파일 하나 180초(도구 `--deadline 170` + subprocess timeout 180초). 넘으면 보고의 `stopped` 에
   멈춘 걸음이 적힙니다. `PLANTIMG_SYNC_E2E_ONLY=이름,이름` 이면 그 걸음만 돌고 나머지 걸음의 시험은 건너뜁니다.
-  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2·refix3)에 설정과 보고 JSON 을 남깁니다.
+  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2·refix3·refix4)에 설정과 보고 JSON 을 남깁니다.
 - 판단은 화면에 보이는 것(DOM: 흐림, 주 버튼, 목록 ↻, 설정 칸, 축척 칸과 '다시 분석이 끝나면 쓰입니다' 글, 오류·알림 글이 나타난
   차례)과 서버의 사진 상태로 합니다. 작업마다 화면이 동시에 묻는 것은 하나여야 합니다(`asks[작업].most` ≤ 1).
   `getState().sync`(규칙의 상태)는 따로 `test_규칙_상태가_끝에_조용하다` 하나에서만 봅니다(같은 도구를 고치기 전 판에서도 돌리게).
@@ -332,6 +333,11 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_
   더 새 요청의 0.5초 타이머 앞에 오든 뒤에 오든 끝이 같고 거절 글이 없음), `number_then_remove_busy`(D4, 큰 사진: 세기 3 을 친 뒤
   0.5초 안에 빼기 → 409 busy → 세기 3 을 실은 요청이 나감), `post_before_remove_reaches_reopened`(D5: 빼기 전에 떠난 요청이 다시 연
   사진에 닿으면 409 `stale_request`, 모양이 바뀌지 않음).
+- 재수정 3차(사진마다 한 줄)에 맞춘 것(같은 뜻): 축척·빼기가 그 사진의 분석 요청·작업을 기다리게 되어, `error_then_scale_answer_first` 는
+  분석 답을 붙잡은 동안 축척이 나가지 않고 분석 답 뒤에 서버에 닿는지(`scaleSentWhileHeld` 0), `two_answers_while_away_*`·
+  `two_followers_finish_while_away` 는 축척이 줄에서 기다렸는지를 보고, 떠나 있는 동안 답의 차례가 다른 두 걸음의 끝이 같은지 보는 시험을
+  더했습니다(16 → 17). D1·D5 는 빼기를 먼저 누르고(서버 앞에서 붙잡음) 모양 단추를 뒤에, D4 는 빼기의 409 busy 를 이 화면의 작업 대신
+  다른 창의 축척 작업(`page.request` 로 `PUT /scale`)으로 만듭니다(이 화면의 작업으로는 빼기가 기다려 409 가 생기지 않음).
 
 잰 값(Python 3.13, 이 PC, 2026-12-11)입니다.
 - 두 파일을 차례로 세 번 잇달아 돌린 결과(skipped 0, 다시 만든 걸음 없음):
@@ -360,11 +366,13 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_
   붙잡은 채 [정사각형] → Ctrl+S(걸어 둠) → 작업 끝 → 붙잡은 편집 요청이 옛 판이라 409. 409 가 작업 끝보다 먼저 닿든 나중에 닿든
   내보내기 한 번, 걸어 둔 것이 남지 않음.
 - `number_remove_back_loading`(func-1, D4 셋째): 세기 3 을 친 뒤 0.5초 안에 A 를 뺌(409 busy, 답을 붙잡음) → B → A(읽는 중) → 409 를 줌.
-  세기 3 을 실은 분석 요청이 나가고 끝에 서버·화면 [정사각형]·세기 3. 작업 K 가 그 요청보다 먼저 서버에서 끝나 409
-  `version_conflict` 가 나면 서버 쪽 차례가 다른 것이라 '만들어지지 않음'으로 다시 만듭니다.
+  세기 3 을 실은 분석 요청이 나가고 끝에 서버 모양 단추 그대로·세기 3. 재수정 3차부터 409 busy 는 다른 창의 축척 작업(`PUT /scale`)으로
+  만들고(이 화면의 작업으로는 빼기가 기다림), 그 작업이 세기 3 의 요청보다 먼저 끝나 409 `version_conflict` 가 나면(서버 쪽 차례가
+  다른 것) 화면이 받은 판으로 다시 보낸 202 까지 봅니다.
 - `scale_lost_after_ctrl_s`·`analyze_lost_after_ctrl_s`(func-2, 큰 사진): 축척·분석 요청을 서버에 닿게 한 뒤 Ctrl+S → 그 답을 끊김으로 줌.
   서버에서 작업이 끝난 뒤 내보내기 한 번.
 - `scale_held_ctrl_s_conflict`(func-10): 축척 요청을 붙잡은 채 Ctrl+S → 다른 창 분석 → 축척 409. 내보내기 0, '내보내지 않았습니다' 글.
+  누를 때의 알림은 재수정 3차부터 '앞서 누른 작업이 끝나면 이어서 내보냅니다.'(축척 요청의 답만 기다림).
 - `other_window_removes_answer_first`·`other_window_removes_remove_first`(func-4): 다른 창이 보던 사진을 뺀 것을 답 먼저/빼기 먼저 알아도
   오류 글이 없고 보던 사진이 비워지며 두 갈래의 보이는 것이 같음.
 - `load_lost_then_online_lost`·`load_lost_then_online_normal`(func-5): 고른 사진의 읽기 답을 끊김으로 잃어도 연결이 돌아오면 그 사진을 보임.
@@ -391,20 +399,49 @@ func-2 2 failed → 통과, func-4 2~3 failed → 통과, func-5 2 failed → �
 두 갈래의 끝이 같고 기대한 값인지 봅니다. 지적 번호와 고친 것은 `docs/PHASE4_PLAN.md` 24.13 에 있습니다. 서버는 파일 하나에 하나라
 앞 걸음의 사진도 목록·내보내기에 남으므로, 단언은 그 걸음의 사진(A·B)만 봅니다. 잠깐 알림은 `#toast-box` 를 지켜보아 차례대로 적습니다.
 
-- `remove_current_404_first`·`_normal`(R1-01): 사진 B·A(A 를 봄). [정사각형](202) 뒤의 A 사진 정보 물음을 서버 앞에서 붙잡고, 작업이 끝난
-  뒤 A 를 뺌. 'first' 는 빼기의 답을 붙잡고 404 를 먼저 줌. 두 갈래 모두 B 를 보고 '뺐습니다' 알림만 있고 '빠졌습니다' 알림이 없음.
+- `remove_current_404_first`·`_normal`(R1-01): 사진 B·A(A 를 봄). A 의 사진 정보 물음을 서버 앞에서 붙잡고(재수정 3차부터는 다른 창의
+  물체 빼기 뒤의 5초 물음. 이 화면의 요청이 가는 동안은 5초 물음이 그 사진을 묻지 않고, 빼기는 이 화면의 분석을 기다리므로) A 를 뺌. 'first' 는 빼기의 답을 붙잡고 404 를 먼저 줌. 두 갈래 모두 B 를 보고 '뺐습니다' 알림만 있고 '빠졌습니다' 알림이 없음.
 - `undo_queued_export_held`·`_normal`(R1-02): A 에서 [정사각형] → Ctrl+Z(줄에 둠) → B 로 옮겨 Ctrl+S. 'held' 는 분석 답을 붙잡은 채 누름.
   누를 때 내보내기가 나가지 않고 '분석이 끝나면 이어서 내보냅니다.' 알림, 내보내기 한 번, 내보낸 `분석조건.json` 의 A 모양 단추가 처음 값.
 - `scale_twice_late_result_held`·`_normal`(R1-03, 큰 사진): dpi 칸에 초점을 둔 채 300 Enter(답을 붙잡음) → 450 Enter(줄에 둠). 'held' 는
   300 끝 뒤의 결과 받기와 450 뒤의 사진 정보 물음을 붙잡아 300 을 늦게 그림. 초점을 둔 채 읽은 칸이 두 갈래 모두 '450', 서버 450 dpi.
-- `scale_twice_info_held_held`·`_normal`(R1-04): dpi 300(200) → 서버에서 작업이 끝남 → 450. 'held' 는 300 뒤의 사진 정보와 작업 묻기를
-  붙잡아 450 이 옛 판 번호로 가 409, 규칙이 한 번 다시 보냄. 두 갈래 모두 서버 450 dpi, 축척 오류 글 없음, 칸 450.
+- `scale_twice_info_held_held`·`_normal`(R1-04): dpi 300(200) → 서버에서 작업이 끝남 → 450. 'held' 는 300 뒤의 작업 묻기를 붙잡음.
+  재수정 3차부터는 450 이 그 작업의 끝과 판이 오른 사진 상태를 기다렸다 새 판으로 나가므로(줄이 먼저 막고 다시 보내기는 둘째 겹),
+  붙잡은 동안 450 이 나가지 않고 한 번에 200, 다시 보내지 않음. 두 갈래 모두 서버 450 dpi, 축척 오류 글 없음, 칸 450.
 - `delete_twice_held`·`_normal`(R1-06): 물체 2 를 누르고 Delete → 물체 4 를 누르고 Delete. 'held' 는 첫 빼기의 답을 붙잡은 채 둘째를 누름.
   두 갈래 모두 빼기 요청 둘, 표에 빠진 물체 [2, 4], 오류 글 없음.
 
 잰 값(Python 3.13, 이 PC, 2026-12-12): 15 passed 61.08초(도구 56.9초, 다시 만든 걸음 0). 고치기 전 판(c0c98e1)에 같은 도구·시험을 넣으면
 9 failed, 6 passed(R1-01 '빠졌습니다' 알림과 빈 화면, R1-02 누르자마자 내보내 A 가 [정사각형], R1-03 두 갈래 모두 칸 '300'(큰 사진이라 보통
 차례에서도 늦은 그리기가 남), R1-04 409 축척 오류 글과 서버 300 dpi, R1-06 빠진 물체 [2]).
+
+## 재수정 3차의 흐름 시험(`test_app_sync_e2e_refix4.py`, 2026-12-12)
+
+같은 도구의 `--group refix4`(걸음 14, 시험 18)입니다. 재수정 2차의 독립 재검증이 찾은 R2-01~R2-07 마다 두 갈래('held': 앞 요청의 답을
+화면 앞에서 붙잡은 채 다음 동작을 누름 / 'normal': 앞 답을 받고 조용해진 뒤 누름)를 돌려, 두 갈래의 끝이 같고 기대한 값인지 봅니다.
+지적 번호와 고친 것은 `docs/PHASE4_PLAN.md` 24.14 에 있습니다. 앞 걸음의 사진도 목록·내보내기에 남으므로 단언은 그 걸음의 사진만 봅니다.
+
+- `delete_then_dpi_held`·`_normal`(R2-01): 물체 2 를 누르고 Delete → dpi 300. 'held' 는 빼기의 답을 붙잡은 채 침(축척은 그 사진의 줄에 섬).
+  두 갈래 모두 축척 요청 한 번 200(409 없음), 서버 300 dpi, 같은 표.
+- `ctrl_s_then_remove_held`·`_normal`(R2-02): 사진 B·A. A 에서 [정사각형] → Ctrl+S(분석을 기다림) → 목록에서 A 를 뺌. 'held' 는 분석 답을
+  붙잡음, 'normal' 은 작업 묻기를 붙잡음. 두 갈래 모두 누른 뒤 A 에 '빼는 중', 내보내기 한 번에 A·B, 그 뒤 A 가 빠지고 B 를 봄.
+- `late_edit_then_undo_held`·`_normal`(R2-03, 지적의 최소 재현): 물체 2 를 누르고 Delete → [정사각형](다시 분석) → 작업이 끝나고 판이 오른
+  사진 상태를 받음 → Ctrl+Z. 'held' 는 빼기 답을 붙잡았다가 더 새 판을 받아들인 뒤에 줌(모양 단추의 분석 요청은 옛 판이라 409 뒤 한 번
+  다시 감). 두 갈래 모두 Ctrl+Z 한 번 200, 모양 [원형]으로 돌아옴, 오류 글 없음.
+- `undo_b_while_a_scale_held`·`_normal`(R2-04): 사진 B(열기만 함)·A. A 에서 dpi 300 → B 를 고름 → Ctrl+Z. 'held' 는 A 의 축척 답을 붙잡음.
+  두 갈래 모두 B 에 되돌리기가 나가지 않고 오류 글 없음.
+- `export_toast_edit`·`export_toast_analysis`(R2-05): Delete(답을 붙잡음) → Ctrl+S 는 '앞서 누른 작업이 끝나면 이어서 내보냅니다.',
+  [정사각형](답을 붙잡음) → Ctrl+S 는 '분석이 끝나면 이어서 내보냅니다.'. 둘 다 내보내기 한 번.
+- `exclude_button_while_edit_held`·`_normal`(R2-06): 물체 2 Delete → 물체 4 [빼기] 단추. 'held' 는 첫 답을 붙잡은 채 누름. 두 갈래 모두
+  단추가 잠기지 않았고 빼기 요청 둘, 빠진 물체 [2, 4].
+- `select_undo_delete_held`·`_normal`(R2-07): [정사각형] → 물체 2 를 누름 → Ctrl+Z → Delete. 'held' 는 되돌리기 답을 붙잡음(줄에 선 빼기를
+  분석이 바뀌어 보내지 않음), 'normal' 은 되돌리기 답과 사진 상태를 받은 뒤 바뀐 결과 표의 답을 붙잡은 채 누름(고른 행이 이미 0).
+  두 갈래 모두 빼기 요청 0, 빠진 물체 없음.
+
+잰 값(Python 3.13, 이 PC, 2026-12-12): 18 passed 76.28초(다시 만든 걸음 0). 고치기 전 판(163a0ad 의 sync.js·app.js·app.css)에 같은 도구·
+시험을 넣으면 12 failed, 6 passed(R2-01~R2-06 의 두 시험씩과 콘솔 409. R2-01 409·서버 600 dpi, R2-02 붙잡은 동안 빼기를 보내 내보내지
+않음, R2-03 되돌리기 409·[정사각형]에 남음, R2-04 B 에 되돌리기·오류 글, R2-05 '분석이 끝나면' 글, R2-06 단추 잠김·빠진 물체 [2]).
+R2-07 의 'normal' 갈래(결과 표를 붙잡음)는 고치기 전 판에서 2 failed(고른 행 1·빼기 1번).
 
 ## 레시피 설정 흐름 시험(`test_app_recipe_reset_e2e.py`, 합치기 검증 재수정 SEAM-U1)
 
