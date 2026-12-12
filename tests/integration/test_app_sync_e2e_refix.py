@@ -135,3 +135,19 @@ def test_func2_분석_답을_Ctrl_S_뒤에_잃어도_한_번_내보냄(run):
     s = step(run, "analyze_lost_after_ctrl_s")
     _lost_after_press(s)
     assert_quiet_end(s, kernel="rect")
+
+
+# ---------------------------------------------------------------------------
+# func-10: 축척 요청이 가는 중의 Ctrl+S 는 걸어 두고, 축척이 거절되면 내보내지 않고 글을 띄움(01b85bf 와 달라진 동작. PLAN 24.8)
+# ---------------------------------------------------------------------------
+
+def test_func10_축척_요청이_가는_중의_Ctrl_S_는_걸어_두고_축척이_거절되면_내보내지_않음(run):
+    s = step(run, "scale_held_ctrl_s_conflict")
+    assert s["exportsAtPress"] == 0, s["exportsAtPress"]
+    assert s["afterPress"]["exportAfter"] and "분석이 끝나면 이어서 내보냅니다." in s["afterPress"]["toast"], s["afterPress"]
+    assert s["other"]["status"] == 202 and s["otherEnd"] == "done" and s["put"]["status"] == 409, (s["other"], s["otherEnd"], s["put"])
+    assert s["exported"] is False and [r for r in s["requests"] if r["kind"] == "export"] == []
+    notices = s["end"]["look"]["notices"]
+    assert [n["source"] for n in notices if n["error"] and n["source"] == "export-chain"] == ["export-chain"], notices
+    assert "이어서 내보냅니다" not in s["end"]["look"]["toast"], s["end"]["look"]["toast"]
+    assert s["end"]["look"]["exportAfter"] in (None, False)

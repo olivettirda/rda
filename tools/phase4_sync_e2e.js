@@ -1805,6 +1805,43 @@ async function lostAfterCtrlS(ctx, kind) {
 STEPS.push({ name: 'scale_lost_after_ctrl_s', group: 'refix', fn: (ctx) => lostAfterCtrlS(ctx, 'scale') });
 STEPS.push({ name: 'analyze_lost_after_ctrl_s', group: 'refix', fn: (ctx) => lostAfterCtrlS(ctx, 'analyze') });
 
+/* R4. scale_held_ctrl_s_conflict(func-10, 검증 GS10): 사진 A(분석함). dpi 300 + Enter(요청은 서버 앞에서 붙잡음) → Ctrl+S →
+       다른 창이 A 에 분석을 넣어 끝남(판 번호가 오름) → 붙잡은 축척 요청을 서버에 보냄(옛 판이라 409).
+       조건: 누른 때 축척 요청이 붙잡혀 있음, 다른 창의 분석 202·done, 축척 409. 단언(파이썬): 누를 때 내보내기 요청 없이 '분석이 끝나면
+       이어서 내보냅니다' 알림, 축척이 거절된 뒤에도 내보내기 요청 0, '내보내지 않았습니다' 글(export-chain), 걸어 둔 것이 남지 않음
+       (01b85bf 는 누르자마자 옛 축척으로 내보냄. PLAN 24.8). */
+STEPS.push({ name: 'scale_held_ctrl_s_conflict', group: 'refix', fn: async (ctx) => {
+  const w = ctx.w;
+  const out = {};
+  w.watch.allow(409, 'PUT', /\/scale$/);
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  const put = w.rig.plan('scale', { holdServer: true });
+  await act.dpi(w, 300);
+  await within(put.arrived.p, WAIT_MS, '축척 요청이 나가지 않았습니다');
+  await w.page.keyboard.press('Control+s');
+  await sleep(200);
+  out.afterPress = await look(w.page);
+  out.exportsAtPress = w.rec.requests.filter((r) => r.kind === 'export').length;
+  const o = await outside(w, 'POST', '/analyze', { settings: { fill: false } }, a.id);
+  out.other = { status: o.status, job: o.job };
+  if (o.status !== 202 || !o.job) {
+    throw new NotMade('다른 창의 분석이 받아들여지지 않았습니다: ' + o.status);
+  }
+  out.otherEnd = await serverJobEnd(w, o.job, 20000);
+  put.toServer.open();
+  const r = await within(put.answered.p, WAIT_MS, '축척 요청의 답');
+  out.put = { status: r.status, code: r.json && r.json.error ? r.json.error.code : null };
+  if (r.status !== 409) {
+    throw new NotMade('축척 요청이 409 가 아닙니다: ' + JSON.stringify(out.put));
+  }
+  await within(put.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
+  out.exported = await exportAnswered(w, 2500);
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+} });
+
 module.exports = { STEPS: STEPS };
 
 if (require.main === module) {

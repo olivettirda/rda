@@ -160,6 +160,8 @@ const APP_VARIANTS = {
       + "    return runSync({t: 'tick', revs: revs});" }],
   unsentOnly: [{ find: '    if (!unsentImages().length && !state.images.some((img) => PlantimgSync.overlayOf(state.sync, img.id) !== null)) {',
     replace: '    if (!unsentImages().length) {' }],
+  // dropNoHide(재수정 1차 func-8 의 A07): 이어 내보내기를 그만둬도 '끝나면 이어서 내보냅니다' 알림을 거두지 않음
+  dropNoHide: [{ find: '    hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning]);\n', replace: '' }],
 };
 
 /* 규칙 변종 가운데 mutants.js 에 없는 것(설계 기록 sync_core.js 의 깃발과 같은 뜻으로 글을 바꿈).
@@ -899,6 +901,29 @@ async function d6(variant) {
       : (early.res.http === 409 && sameRev && shownLate === late.res.served && s.info.served === late.res.served) };
 }
 
+/* F12(재수정 1차 func-8): 분석이 도는 동안 [내보내기](걸어 두고 '분석이 끝나면 이어서 내보냅니다' 알림) → 그 분석이 오류로 끝남.
+   배선 쪽: 규칙의 export-chain 글 명령이 dropExportAfter 로 가서 그 알림을 바로 거두고 '내보내지 않았습니다' 글을 띄움.
+   흉내 dropNoHide 는 알림을 거두지 않음(오류 글 옆에 '내보냅니다' 알림이 몇 초 더 남음) */
+async function f12(mode) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
+  await act(W, 'w1', { t: 'export', payload: { imageIds: ['A'], definition: null }, ids: ['A'], draft: null }, '[내보내기](도는 중이라 걸어 둠)');
+  const toasted = u.env.toasts.slice();
+  const hidesBefore = u.env.calls.filter((c) => c[0] === 'hideToast').length;
+  await both(W, { who: 'w1', kind: 'analyze' });
+  await both(W, { who: 'w1', kind: 'info' });
+  job(W, 'error');
+  await drain(W);
+  const hid = u.env.calls.filter((c) => c[0] === 'hideToast').slice(hidesBefore);
+  const hidden = hid.some((c) => (c[1] || []).indexOf(toasted[0]) >= 0);
+  const chainErr = u.state.errors.some((x) => x.source === 'export-chain');
+  return { W: W, name: 'F12 이어 내보내기를 그만두면 알림을 거둠' + (mode ? '(' + mode + ')' : ''),
+    obs: { toasted: toasted, hidden: hidden, chainErr: chainErr, exports: u.env.exports.length },
+    ok: toasted.length === 1 && chainErr && u.env.exports.length === 0 && (mode ? !hidden : hidden) };
+}
+
 const CASES = [
   () => f1(''), () => f1('two-gates'), () => f1b(''), () => f1b('two-gates'),
   () => f4(''), () => f4('dedupe'), () => f4b(),
@@ -907,6 +932,7 @@ const CASES = [
   () => f9a(''), () => f9a('noRejectErr'), () => f9b(), () => f9c(), () => f9d(''), () => f9d('unsentOnly'),
   () => f11(''), () => f11('exportAll'),
   () => d4(''), () => d4('D4-noRewait'), () => d5(''), () => d5('D5-noOpened'), () => d6(''), () => d6('D6-anyAsk'),
+  () => f12(''), () => f12('dropNoHide'),
 ];
 
 const UNHANDLED = [];

@@ -6,8 +6,9 @@ pendingScaleOf·rereadActions·clearErrorOf·selectImage·onListAnswer·listTick
 (tools/sync_model/server_rules.js)로 보내 걸음대로 돌립니다(tools/sync_model/wiring.js).
 
 - 경우: 설계 기록의 21경우(F1·F1b·F4·F4b·F5·F5d·F5s·F6 둘·F8·F9가·나·다·F11, 옛 배선 흉내·규칙 변종 포함)와 D4·D5·D6 의
-  배선 쪽(바꾸지 않은 규칙과 그 구멍을 되돌린 변종), F9라(축척 작업이 도는 동안의 내보내기 막힘 글). 옛 배선 흉내(two-gates·dedupe·
-  unsentOnly)는 app.js 의 글을 바꿔 만들고(찾는 글이 꼭 한 번),
+  배선 쪽(바꾸지 않은 규칙과 그 구멍을 되돌린 변종), F9라(축척 작업이 도는 동안의 내보내기 막힘 글), F12(이어 내보내기를 그만두면
+  '끝나면 내보냅니다' 알림을 거둠. 재수정 1차 func-8). 옛 배선 흉내(two-gates·dedupe·unsentOnly)와 알림 흉내(dropNoHide)는 app.js 의
+  글을 바꿔 만들고(찾는 글이 꼭 한 번),
   규칙 변종(noReload·reloadAny·noRejectErr·exportAll·D4-noRewait·D5-noOpened·D6-anyAsk)은 sync.js 의 글을 바꾼 사본입니다.
   흉내·변종은 같은 걸음에서 다른 끝을 내야 맞음입니다(고침이 실제로 그 순서를 막는다는 증거).
 - 정적 단언: adoptInfo 를 부르는 곳은 view 실행기(showView) 하나, state.info 에 값을 넣는 곳은 adoptInfo 하나이고 그 밖은 비우기
@@ -54,6 +55,8 @@ CASES = [
     "D4 빼기가 거절되면 숫자를 다시 기다려 보냄", "D4 빼기가 거절되면 숫자를 다시 기다려 보냄(변종 D4-noRewait)",
     "D5 빼기 전에 떠난 분석 요청", "D5 빼기 전에 떠난 분석 요청(변종 D5-noOpened)",
     "D6 같은 rev 의 먼저 물은 답", "D6 같은 rev 의 먼저 물은 답(변종 D6-anyAsk)",
+    # 재수정 1차 func-8(A07): 이어 내보내기를 그만두면 '끝나면 내보냅니다' 알림을 거둠. 흉내 dropNoHide 는 거두지 않음
+    "F12 이어 내보내기를 그만두면 알림을 거둠", "F12 이어 내보내기를 그만두면 알림을 거둠(dropNoHide)",
 ]
 
 # 순서와 무관한 구조(PHASE4_PLAN 24장)로 없앤 판정 장치(01b85bf 의 app.js 에 있던 함수와 보기용 사본). 다시 생기면 판정이 둘이 됩니다
@@ -116,13 +119,13 @@ def test_배선_시험_스물아홉_경우가_app_js_에서_뗀_함수로_모두
     bad = [x for x in rows if not x["ok"]]
     assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)[:4000]
     assert [x["case"] for x in rows] == CASES
-    assert summary[0]["total"] == len(CASES) == 29 and summary[0]["ok"] == 29
+    assert summary[0]["total"] == len(CASES) == 31 and summary[0]["ok"] == 31
     assert done.returncode == 0, done.stderr[-2000:]
     assert took < TIME_LIMIT
 
 
 def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
-    """옛 배선 흉내(two-gates·dedupe·unsentOnly)와 이 도구가 만드는 규칙 변종의 찾는 글이 app.js·sync.js 에 꼭 한 번 있어야 합니다(글이 바뀌어
+    """옛 배선 흉내(two-gates·dedupe·unsentOnly)·알림 흉내(dropNoHide)와 이 도구가 만드는 규칙 변종의 찾는 글이 app.js·sync.js 에 꼭 한 번 있어야 합니다(글이 바뀌어
     흉내가 조용히 빠지지 않게). 배선 시험이 그 글로 흉내를 만들어 돌리므로 위 시험도 걸리지만, 까닭을 따로 알리려고 둡니다.
     mutants.js 의 변종(noReload·D4·D5·D6)은 test_app_sync_orders.py 가 같은 것을 봅니다."""
     _need_node()
@@ -137,7 +140,7 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
     done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=TIME_LIMIT, cwd=ROOT)
     assert done.returncode == 0, done.stderr
     got = json.loads(done.stdout)
-    assert got == {"app:two-gates": [1], "app:dedupe": [1], "app:unsentOnly": [1], "sync:reloadAny": [1], "sync:exportAll": [1],
+    assert got == {"app:two-gates": [1], "app:dedupe": [1], "app:unsentOnly": [1], "app:dropNoHide": [1], "sync:reloadAny": [1], "sync:exportAll": [1],
                    "sync:noRejectErr": [1]}
 
 

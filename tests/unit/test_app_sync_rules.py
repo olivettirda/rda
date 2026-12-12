@@ -1353,3 +1353,83 @@ for (const kind of ['analyze', 'scale']) {
 """)
     for key, r in got.items():
         assert r == {"chainKept": True, "exports": 1, "chain": False, "running": False, "chainNotes": 0}, (key, r)
+
+
+# 검증 func-8: 보이는 차이가 있는데 상설 시험을 모두 지나던 변종(S05·S10·S15·S19·S24)을 잡는 경우. 경우마다 그 변종을 넣은
+# sync.js 사본에서 실패하는 것을 보았습니다(docs/PHASE4_PLAN.md 24.12)
+FUNC8 = r"""
+const ERR400 = { code: 'bad_settings', message: '받을 수 없는 값입니다.' };
+/* R6(S05): 도는 중(요청이 가는 중·서버에서 기다리는 중)에는 받지 않은 변경이 있어도 흐리게 하지 않음 */
+{
+  const a = open({ rev: 2 });
+  const r = only(change(a.st, { k: 'k9' }), 'http', 'analyze');
+  const flying = S.waiting(a.st, 'p1');
+  const ask = only(reply(a.st, r, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info');
+  reply(a.st, ask, info({ rev: 3, pending: pending({ settings: Object.assign(clone(BASE), { resolved: { k: 'k9', t: 't0' } }) }),
+    seen: { w1: r.body.seq } }));
+  out.R6 = { flying: flying, pendingRunning: S.running(a.st, 'p1'), pendingWaiting: S.waiting(a.st, 'p1'), ov: ovOf(a.st) };
+}
+/* R11(S10)·func-10: 축척 요청이 가는 중의 [내보내기]는 걸어 두고(내보내지 않고 '끝나면 내보냅니다' 알림), 축척이 409·400 으로
+   거절되면 이어 내보내기를 글과 함께 그만둠(내보내지 않음) */
+for (const http of [409, 400]) {
+  const a = open({ rev: 2 });
+  const sc = only(step(a.st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
+  const press = step(a.st, { t: 'export', payload: { images: ['p1'] }, draft: null });
+  const res = http === 409 ? { http: 409, error: { code: 'version_conflict' }, state: snap({ rev: 3, version: 2 }) } : { http: 400, error: ERR400 };
+  const back = reply(a.st, sc, res);
+  out['R11_' + http] = { pressExports: pick(press, 'export').length, pressToast: pick(press, 'note', 'toast').map((n) => n.source),
+    chainAtPress: true, exports: pick(back, 'export').length, chainNote: pick(back, 'note', 'error').filter((n) => n.source === 'export-chain').length,
+    chain: Boolean(S.exportAfterOf(a.st)) };
+}
+/* R16(S15): 숫자를 친 뒤(0.5초 기다림) 그 칸을 비우면 보낼 것이 없으므로 기다림이 없어지고, 타이머가 와도 분석 요청이 없음 */
+{
+  const a = open({ rev: 2 });
+  change(a.st, { t: 'T3' }, true);
+  const waited = S.waitOf(a.st);
+  step(a.st, { t: 'clearSetting', key: 't' });
+  const wait = S.waitOf(a.st);
+  const t = step(a.st, { t: 'timer', draft: null });
+  out.R16 = { waited: waited, wait: wait, timerAnalyze: pick(t, 'http', 'analyze').length, ov: ovOf(a.st) };
+}
+/* D4(S19): 숫자(0.5초 기다림) → 빼기(답 붙잡음) → [분석](숫자를 보냄) → 빼기 409. 숫자는 이미 나갔으므로 다시 기다리지 않고,
+   타이머가 와도 같은 값을 또 보내지 않음 */
+{
+  const a = open({ rev: 2 });
+  change(a.st, { t: 'T3' }, true);
+  const rm = only(step(a.st, { t: 'remove', id: 'p1' }), 'http', 'remove');
+  const an = pick(step(a.st, { t: 'analyze', draft: null }), 'http', 'analyze');
+  if (an[0]) { reply(a.st, an[0], { http: 202, job_id: 'j1', version: 1 }); }
+  reply(a.st, rm, { http: 409, error: { code: 'busy' } });
+  const wait = S.waitOf(a.st);
+  const t = wait ? step(a.st, { t: 'timer', draft: null }) : [];
+  out.D4 = { analyzeOnClick: an.length, wait: wait, timerAnalyze: pick(t, 'http', 'analyze').length };
+}
+/* D2(S24): [수동 값] 120(요청 1, 202) → Otsu(요청 2) → 요청 2 가 400. 요청 1 이 아직 적용되기 전에도 [수동 값]의 값 120 이
+   보이고(앞 요청이 실은 값으로 되살림), 적용된 뒤에도 같음 */
+{
+  const a = open({ rev: 2 });
+  const r1 = only(step(a.st, { t: 'change', change: { method: 'manual', value: 120 }, draft: null }), 'http', 'analyze');
+  reply(a.st, r1, { http: 202, job_id: 'j1', version: 1 });
+  const r2 = only(step(a.st, { t: 'change', change: { method: 'otsu' }, draft: null }), 'http', 'analyze');
+  reply(a.st, r2, { http: 400, error: ERR400 });
+  const sh = S.shown(a.st, 'p1');
+  const before = { method: sh.method, value: sh.value };
+  step(a.st, { t: 'snap', snap: snap({ rev: 4, version: 2, settings: { method: 'manual', value: 120, resolved: { k: 'k0', t: 't0' } },
+    applied: { w1: r1.body.seq }, seen: { w1: r2.body.seq } }) });
+  const sh2 = S.shown(a.st, 'p1');
+  out.D2 = { beforeApply: before, afterApply: { method: sh2.method, value: sh2.value }, unsent: S.unsent(a.st, null) };
+}
+"""
+
+
+def test_func8_보이는_차이가_있는_변종을_잡는_경우들(tmp_path):
+    """R6·R11(func-10 포함)·R16·D4·D2 의 보이는 끝을 단언합니다. 검증 func-8 의 변종 S05·S10·S15·S19·S24 에서 각각 실패합니다."""
+    got = run_js(tmp_path, FUNC8)
+    assert got["R6"] == {"flying": False, "pendingRunning": True, "pendingWaiting": False, "ov": {"k": "k9"}}, got["R6"]
+    for http in (409, 400):
+        assert got["R11_%d" % http] == {"pressExports": 0, "pressToast": ["export-after-running"], "chainAtPress": True,
+                                        "exports": 0, "chainNote": 1, "chain": False}, (http, got["R11_%d" % http])
+    assert got["R16"] == {"waited": "p1", "wait": None, "timerAnalyze": 0, "ov": None}, got["R16"]
+    assert got["D4"] == {"analyzeOnClick": 1, "wait": None, "timerAnalyze": 0}, got["D4"]
+    assert got["D2"] == {"beforeApply": {"method": "manual", "value": 120}, "afterApply": {"method": "manual", "value": 120},
+                         "unsent": []}, got["D2"]
