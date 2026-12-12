@@ -1248,3 +1248,37 @@ out.token = only(step(a.st, { t: 'scale', scale: 's9' }), 'http', 'scale').body;
     assert got["points"] == {"method": "points", "points": [[0, 0], [3, 4]], "real_length_mm": 5, "base_version": 1,
                              "client": "w1", "opened": 3}
     assert got["token"] == {"scale": "s9", "base_version": 1, "client": "w1", "opened": 3}
+
+
+# ---------------------------------------------------------------------------
+# 재수정 1차(2026-12-12): 독립 검증이 찾은 순서. 경우마다 고치기 전 sync.js 에서 실패하는 것을 먼저 보았습니다
+# (docs/PHASE4_PLAN.md 24.12).
+# ---------------------------------------------------------------------------
+
+def test_SUITE01_편집_되돌리기의_409_가_작업_끝보다_먼저_닿아도_이어_내보내기가_끝난다(tmp_path):
+    """되돌리기(또는 물체 빼기) → [분석] → [내보내기](도는 중이라 걸어 둠) → 분석 202 → 사진 정보(기다리는 작업 j1) → 서버에서 j1
+    이 끝남 → 서버가 옛 판의 되돌리기를 409 로 거절. 서버 쪽 차례는 같고, 화면에 409 가 작업 끝(jobEnd)보다 먼저 닿든(edit) 나중에
+    닿든(job) 이어 내보내기가 한 번 나가고 걸어 둔 것이 남지 않아야 합니다. 고치기 전에는 409 갈래가 settle 을 부르지 않아 edit 차례에서
+    내보내기 0, 걸어 둔 것이 남았습니다(검증 SUITE-01)."""
+    got = run_js(tmp_path, DRIVE + r"""
+function run(kind, first) {
+  const W = D.world({ analyzedA: false }); D.open(W, 'w1', 'A');
+  D.user(W, 'w1', kind === 'undo' ? { t: 'undo' } : kind === 'redo' ? { t: 'redo' } : { t: 'edit', body: {} }, kind);
+  D.user(W, 'w1', { t: 'analyze' }, '분석');
+  D.user(W, 'w1', { t: 'export', payload: PAY, ids: null }, '내보내기');
+  D.both(W, { who: 'w1', kind: 'analyze' });
+  D.both(W, { who: 'w1', kind: 'info' });
+  D.job(W, 'done');
+  const r = D.srv(W, { who: 'w1', kind: kind });
+  if (first === 'edit') { D.rcv(W, { who: 'w1', kind: kind }); D.end(W, 'w1', 'j1'); }
+  else { D.end(W, 'w1', 'j1'); D.rcv(W, { who: 'w1', kind: kind }); }
+  D.drain(W);
+  const l = look(W, 'w1', 'A');
+  return { http: r.http, exports: l.exports, chain: l.chain, running: l.running };
+}
+for (const kind of ['undo', 'redo', 'edit']) {
+  for (const first of ['edit', 'job']) { out[kind + '-' + first] = run(kind, first); }
+}
+""")
+    for key, r in got.items():
+        assert r == {"http": 409, "exports": 1, "chain": False, "running": False}, (key, r)

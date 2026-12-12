@@ -75,6 +75,10 @@ QUICK_MIN = {
     "e1-edit-undo-redo": 14828,           # 16,476
     "v1-undo-other": 596,                 # 663
     "l3-list-late-reopen": 8415,          # 9,350
+    # 재수정 1차(2026-12-12)에서 보탠 것(고친 sync.js 로 잰 수의 90 %)
+    "r1-undo-toggle-export": 433,         # 482
+    "r2-edit-toggle-export": 875,         # 973
+    "r3-undo-analyze-export-unanalyzed": 433,  # 482
 }
 QUICK2_MIN = {
     "m3-noHint-ok": 43970,                # 48,856
@@ -88,6 +92,9 @@ PLAN_MUTANTS = ("noRev", "noAckDrop", "dropAllOnDone", "noMut", "noStale", "drop
 D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait", "D4-noAwaySend", "D5-noOpened", "D6-anyAsk",
              "D7-noViewing", "D7-chainDrop", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
 TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
+# 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 변종. 시나리오(와 있으면 이름 붙은 순서)에서 잡혀야 합니다
+R_MUTANTS = ("R-editNoSettle",)
+R_MUTANT_LIMIT_S = 120.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
 # 않음. PLAN 18.8). 깃발이 PRE_* 인 순서는 01b85bf(OLD) 에서는 이미 고쳐져 있어 어김이 없어야 합니다.
@@ -212,7 +219,7 @@ def test_변종의_바꿀_글자가_규칙_파일에_꼭_한_번_있고_아니�
     with open(SERVER_PATH, encoding="utf-8") as f:
         server_text = f.read()
     names = [m["name"] for m in mutants]
-    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS:
+    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS:
         assert names.count(want) == 1, want
     for m in mutants:
         text = server_text if m["file"] == "server" else sync_text
@@ -316,6 +323,33 @@ def test_메운_순서_D1_D8_을_되돌린_변종이_시나리오와_이름_붙�
                        % (name, order["total"], order["codes"], meta[name]["expectOrder"]))
     assert not bad, "\n".join(bad)
     assert took < MUTANT_LIMIT_S, "D 변종 14개가 %.1f초 걸림(한도 %.0f초)" % (took, MUTANT_LIMIT_S)
+
+
+def test_재수정_1차에서_고친_줄을_되돌린_변종이_잡힌다():
+    """R 변종: 고친 줄을 되돌린 사본으로 돌리면 시나리오에서 적어 둔 검사로 잡히고, 이름 붙은 순서가 있는 변종은 그 순서에서도
+    적어 둔 검사로 잡힙니다(PLAN 24.12)."""
+    _need_node()
+    got, meta, took = _mutants(R_MUTANTS, R_MUTANT_LIMIT_S)
+    bad = []
+    for name in R_MUTANTS:
+        if name not in got:
+            bad.append("%s: 결과가 없음" % name)
+            continue
+        r = got[name]
+        bad += _check_mutant(name, r, meta[name])
+        want = meta[name]["expectOrder"]
+        order = r.get("order")
+        if want is None:
+            continue
+        if not order:
+            bad.append("%s: 이름 붙은 순서가 없음" % name)
+            continue
+        if order["stopped"]:
+            bad.append("%s: 이름 붙은 순서를 끝까지 밟지 못함: %s" % (name, order["stopped"]))
+        if order["total"] < 1 or order["codes"] != want:
+            bad.append("%s: 이름 붙은 순서의 어김 %d, 검사 %s(적어 둔 것 %s)" % (name, order["total"], order["codes"], want))
+    assert not bad, "\n".join(bad)
+    assert took < R_MUTANT_LIMIT_S, "R 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R_MUTANTS), took, R_MUTANT_LIMIT_S)
 
 
 def _prefix_match(name, table):

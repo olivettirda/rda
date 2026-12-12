@@ -92,6 +92,9 @@ const ONE = [
     edits: [{ find: '      if (p && p.job_id === ev.job) {', replace: '      if (p && p.job_id === ev.job && !(ev.view && ev.view.status === 404)) {' }] },
   { name: 'D8-broken', expect: ['I3e'], slow: true, expectOrder: ['I3e'], scenario: 'd8b-switch-broken', d: 'D8', why: '사진 읽기 실패(state error)를 읽힌 것으로 봄',
     edits: [{ find: "        if (http !== 200 || res.state === 'error') { st.current = null; st.view = null; return; }", replace: "        if (http !== 200) { st.current = null; st.view = null; return; }" }] },
+  // ---- 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 것. r: 지적 번호 ----
+  { name: 'R-editNoSettle', expect: ['CF', 'I6'], scenario: 'r1-undo-toggle-export', r: 'SUITE-01', why: '편집·되돌리기의 409 갈래가 settle 을 부르지 않음(409 가 작업 끝보다 먼저 닿으면 이어 내보내기가 남음)',
+    edits: [{ find: '          // (이 답이 작업 끝보다 먼저 닿든 나중에 닿든 끝이 같게. 재수정 1차 SUITE-01)\n          settle(st, id, out);\n', replace: '' }] },
 ];
 
 const TWO = [

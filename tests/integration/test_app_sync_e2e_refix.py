@@ -1,0 +1,94 @@
+"""순서와 무관한 설정 맞추기의 흐름 시험(셋째 파일): 재수정 1차(2026-12-12)에서 독립 검증이 찾은 순서.
+
+검증이 '답이 화면에 닿는 차례만 다른데 조용해진 뒤 보이는 것이 다름'을 찾은 순서를 실제 서버·브라우저에서 만듭니다(같은 도구
+tools/phase4_sync_e2e.js 의 --group refix). 하는 일과 원칙은 test_app_sync_e2e.py 와 같습니다(답을 지어내지 않고 요청이 서버에
+닿는 때와 진짜 답이 화면에 닿는 때만 바꿈, 보려는 순서가 만들어지지 않으면 세 번까지 다시 만들고 그래도 안 되면 실패).
+걸음마다 고치기 전 판(d7ebeac)에서 실패하는 것을 먼저 보았습니다(docs/PHASE4_PLAN.md 24.12).
+이 파일만 몇 걸음 돌리려면 PLANTIMG_SYNC_E2E_ONLY 에 걸음 이름을 쉼표로 주십시오.
+"""
+
+import pytest
+
+from tests.integration.test_app_sync_e2e import (FILE_LIMIT, NODE_DEADLINE, ONLY, STEP_LIMIT, assert_clean_watch,
+                                                 assert_one_asker, assert_quiet_end, run_tool, step)
+
+GROUP = "refix"
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory):
+    return run_tool(tmp_path_factory, GROUP, ONLY)
+
+
+def test_흐름_도구가_한도_안에_끝까지_갔다(run):
+    report = run["report"]
+    assert run["node_exit"] == 0, (run["node_exit"], report.get("error"), run["node_stderr"][-2000:])
+    assert report["stopped"] is None, "시간 한도로 멈춘 걸음: %s" % report["stopped"]
+    assert report["seconds"] < NODE_DEADLINE + 5, report["seconds"]
+    assert run["seconds"] < FILE_LIMIT, run["seconds"]
+
+
+def test_걸음마다_30초_안이다(run):
+    slow = {name: s["seconds"] for name, s in run["steps"].items() if s["seconds"] is None or s["seconds"] >= STEP_LIMIT}
+    assert slow == {}, slow
+
+
+def test_원본_사진은_그대로다(run):
+    assert run["after"] == run["before"]
+
+
+def test_걸음마다_콘솔_오류와_실패한_요청이_없다(run):
+    for name, s in run["steps"].items():
+        if s.get("watch"):
+            assert_clean_watch(s)
+
+
+def test_규칙_상태가_끝에_조용하다(run):
+    """getState().sync: 끝에 도는 중·기다리는 숫자·보내지 않은 변경·걸어 둔 이어 내보내기가 없습니다."""
+    for name, s in run["steps"].items():
+        if not s.get("end"):
+            continue
+        look = s["end"]["look"]
+        sync = look["sync"]
+        assert sync is not None, name
+        assert sync["running"] is False and sync["wait"] is None and sync["pendingJob"] is None, (name, sync)
+        assert sync["overlay"] is None and sync["unsent"] == [] and sync["waiting"] is False, (name, sync)
+        assert sync["scaleChanging"] is False, (name, sync)
+        assert look["exportAfter"] in (None, False), (name, look["exportAfter"])
+
+
+# ---------------------------------------------------------------------------
+# SUITE-01: 편집·되돌리기의 409 가 작업 끝보다 먼저 화면에 닿아도 이어 내보내기가 끝남
+# ---------------------------------------------------------------------------
+
+def _edit_chain_end(s):
+    assert s["K"] and s["kEnd"] == "done" and s["edit"]["status"] == 409, (s.get("K"), s.get("kEnd"), s.get("edit"))
+    assert s["afterPress"]["exportAfter"], "Ctrl+S 가 이어 내보내기로 걸리지 않았습니다(보려는 순서가 아님)"
+    assert s["exported"] is True, "내보내기 요청이 나가지 않았습니다"
+    assert s["export"] is not None and s["export"]["status"] == "done" and s["fileName"] in s["export"]["names"], s["export"]
+    assert len([r for r in s["requests"] if r["kind"] == "export"]) == 1, [r for r in s["requests"] if r["kind"] == "export"]
+    assert_quiet_end(s, kernel="rect")
+    assert_one_asker(s)
+
+
+def test_SUITE01_빼기의_409_가_작업_끝보다_먼저_닿음(run):
+    s = step(run, "edit_409_before_job_end")
+    assert s["heldAtRelease"] >= 1, "409 를 줄 때 작업 묻기를 붙잡고 있지 않았습니다(보려는 순서가 아님)"
+    _edit_chain_end(s)
+
+
+def test_SUITE01_빼기의_409_가_작업_끝보다_나중에_닿음(run):
+    _edit_chain_end(step(run, "edit_409_after_job_end"))
+
+
+def test_SUITE01_되돌리기의_409_가_작업_끝보다_먼저_닿음(run):
+    s = step(run, "undo_409_before_job_end")
+    assert s["heldAtRelease"] >= 1
+    _edit_chain_end(s)
+
+
+def test_SUITE01_두_차례의_끝에_보이는_것이_같다(run):
+    a, b = step(run, "edit_409_before_job_end"), step(run, "edit_409_after_job_end")
+    keys = ("status", "kernel", "thin", "tableDimmed", "primary", "fileShown", "rows")
+    assert {k: a["end"]["look"][k] for k in keys} == {k: b["end"]["look"][k] for k in keys}
+    assert [n["text"] for n in a["end"]["look"]["notices"]] == [n["text"] for n in b["end"]["look"]["notices"]]

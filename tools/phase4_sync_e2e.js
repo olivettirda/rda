@@ -153,7 +153,7 @@ function bodyOf(request) {
 class Rig {
   constructor(page) {
     this.page = page;
-    this.slots = { analyze: [], scale: [], remove: [], load: [], info: [], list: [], export: [] };
+    this.slots = { analyze: [], scale: [], remove: [], load: [], info: [], list: [], export: [], edit: [] };
     this.jobHold = null;
     this.jobQueue = [];
     this.handler = null;
@@ -1601,6 +1601,106 @@ STEPS.push({ name: 'post_before_remove_reaches_reopened', group: 'orders', fn: a
   out.end = await endOf(w, [two.a.id]);
   return out;
 } });
+
+// ---------------------------------------------------------------------------
+// 재수정 1차(2026-12-12): 독립 검증이 찾은 순서(group 'refix', tests/integration/test_app_sync_e2e_refix.py)
+// ---------------------------------------------------------------------------
+
+/** 내보내기 요청의 답이 화면에 닿을 때까지 ms 기다립니다. 돌려주는 값: 닿았으면 true */
+async function exportAnswered(w, ms) {
+  try {
+    await within((async () => {
+      while (!w.rec.answers.some((r) => r.kind === 'export')) {
+        await sleep(50);
+      }
+    })(), ms, '내보내기 요청이 나가지 않았습니다');
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 마지막 내보내기 작업의 끝(서버에 물음): {status, images} 또는 null */
+async function exportedOf(w) {
+  await w.rec.flush();
+  const exp = w.rec.answers.filter((r) => r.kind === 'export').pop();
+  if (!exp || !exp.job) {
+    return null;
+  }
+  await serverJobEnd(w, exp.job, 20000);
+  const res = await w.page.request.get(new URL('/api/jobs/' + encodeURIComponent(exp.job), w.url).toString());
+  const job = await res.json();
+  return { status: job.status, names: ((job.result || {}).images || []).map((im) => im.name), folder: Boolean((job.result || {}).folder) };
+}
+
+/* R1. edit_409_*(SUITE-01): 큰 사진 A(분석함). 표의 물체 하나를 고르고(되돌리기 차례는 먼저 물체 하나를 빼 둠) → [빼기] 또는
+       Ctrl+Z(요청은 서버 앞에서 붙잡음) → 모양 단추 [정사각형](202 K, 작업 묻기는 붙잡음) → Ctrl+S(도는 중이라 걸어 둠) → K 가
+       서버에서 끝남 → 붙잡은 편집 요청을 서버에 보냄(옛 판이라 409). first: 'edit' 이면 409 를 화면에 준 뒤 작업 묻기를 풂,
+       'job' 이면 작업 묻기를 풀어 화면이 끝을 받은 뒤 409 를 줌. 서버 쪽 차례는 두 갈래가 같습니다.
+       조건: K 202·done, 편집 409. 단언(파이썬): 두 갈래 모두 내보내기 한 번, 걸어 둔 것이 남지 않음. */
+async function editConflictChain(ctx, kind, first) {
+  const w = ctx.w;
+  const out = { kind: kind, first: first };
+  w.watch.allow(409, 'POST', /\/(edit|undo|redo)$/);
+  const a = await prep(ctx, 'big', 'A');
+  out.id = a.id;
+  out.fileName = path.basename(a.file);
+  await w.page.click('[id="object-table-body"] tr:nth-child(2)');
+  if (kind === 'undo') {
+    await w.page.click(sel('exclude-button'));
+    await lib.settle(w.page, w.watch, WAIT_MS);
+    await w.page.waitForFunction(() => !document.getElementById('undo-button').disabled, null, { timeout: WAIT_MS });
+  }
+  const ed = w.rig.plan('edit', { holdServer: true });
+  const post = w.rig.plan('analyze', {});
+  if (kind === 'undo') {
+    await w.page.click(sel('undo-button'));
+  } else {
+    await w.page.click(sel('exclude-button'));
+  }
+  await within(ed.arrived.p, WAIT_MS, '편집 요청이 나가지 않았습니다');
+  await act.kernel(w, 'rect');
+  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  out.K = pr.json && pr.json.job_id;
+  if (pr.status !== 202 || !out.K) {
+    throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + pr.status);
+  }
+  w.rig.jobHold = (n) => n === out.K;
+  await w.page.keyboard.press('Control+s');
+  out.afterPress = await look(w.page);
+  out.kEnd = await serverJobEnd(w, out.K, 15000);
+  if (out.kEnd !== 'done') {
+    throw new NotMade('K 가 끝나지 않았습니다: ' + out.kEnd);
+  }
+  if (first === 'job') {
+    await waitHeld(w, out.K, 4000);
+    w.rig.releaseJobs();
+    await w.page.waitForFunction(() => window.PlantimgApp.getState().sync && !window.PlantimgApp.getState().sync.pendingJob,
+      null, { timeout: WAIT_MS }).catch(() => null);
+    await sleep(300);
+  }
+  ed.toServer.open();
+  const er = await within(ed.answered.p, WAIT_MS, '편집 요청의 답');
+  out.edit = { status: er.status, code: er.json && er.json.error ? er.json.error.code : null };
+  if (er.status !== 409) {
+    throw new NotMade('편집 요청이 409 가 아닙니다: ' + JSON.stringify(out.edit));
+  }
+  await within(ed.delivered.p, WAIT_MS, '편집 답을 화면에 줌');
+  if (first === 'edit') {
+    await sleep(300);
+    out.heldAtRelease = w.rig.held(out.K).length;
+    w.rig.releaseJobs();
+  }
+  out.exported = await exportAnswered(w, 7000);
+  await calm(w);
+  out.export = await exportedOf(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+STEPS.push({ name: 'edit_409_before_job_end', group: 'refix', fn: (ctx) => editConflictChain(ctx, 'edit', 'edit') });
+STEPS.push({ name: 'edit_409_after_job_end', group: 'refix', fn: (ctx) => editConflictChain(ctx, 'edit', 'job') });
+STEPS.push({ name: 'undo_409_before_job_end', group: 'refix', fn: (ctx) => editConflictChain(ctx, 'undo', 'edit') });
 
 module.exports = { STEPS: STEPS };
 

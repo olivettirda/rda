@@ -140,12 +140,21 @@ const dset = [
   { name: 'd7b-number-toggle-bad-pick', maxActs: 4, per: { bad: 1, toggle: 1, number: 1, pick: 1 }, order: ['number', 'toggle', 'bad', 'pick'] },
 ];
 for (const sc of dset) { out.push(Object.assign({ group: 'd-new', client: 'new' }, sc)); }
+// [재수정 1차] 독립 검증이 찾은 순서를 담은 작은 한도(빠른 묶음에 넣어 늘 돎).
+// SUITE-01/02: 편집·되돌리기와 분석을 부르는 변경과 내보내기를 함께 가진 3동작(483~974 상태). 깊은 묶음의 w1·w3 는 150만 상태
+// 한도 안에서 이 순서에 닿지 못했습니다
+const refix = [
+  { name: 'r1-undo-toggle-export', maxActs: 3, per: { undo: 1, toggle: 1, export: 1 } },
+  { name: 'r2-edit-toggle-export', maxActs: 3, per: { edit: 1, toggle: 1, export: 1 } },
+  { name: 'r3-undo-analyze-export-unanalyzed', startAnalyzed: false, maxActs: 3, per: { undo: 1, analyze: 1, export: 1 } },
+];
+for (const sc of refix) { out.push(Object.assign({ group: 'refix-new', client: 'new' }, sc)); }
 
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
 const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-error', 'k5-toggle-toggle', 'k6-number-scale', 'k7-pick-scale',
   'k8-toggle-number', 'c1-toggle-number-error', 'c1b-toggle2-error', 'c2-clear', 'c3-undo-error', 'c5-export-error', 'c7a-number-other-error-tick',
   'c10-bad-value-error', 's1-any2-error', 's7-lost-connection', 'f2-unanalyzed-other-undo', 'f2b-other-undo-error', 'e1-edit-undo-redo',
-  'v1-undo-other', 'l3-list-late-reopen'];
+  'v1-undo-other', 'l3-list-late-reopen', 'r1-undo-toggle-export', 'r2-edit-toggle-export', 'r3-undo-analyze-export-unanalyzed'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };

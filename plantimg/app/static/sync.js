@@ -836,6 +836,9 @@
         } else {
           if (http === 409 && res.state) { adoptConflict(st, res.state, out, ctx.ask); }
           out.push({ c: 'note', what: 'error', source: 'edit', id: id, status: http, error: res.error || null });
+          // 409 의 사진 상태가 걸어 둔 이어 내보내기의 작업 끝을 담고 있을 수 있습니다: 축척 갈래와 같게 조용해졌으면 내보냅니다
+          // (이 답이 작업 끝보다 먼저 닿든 나중에 닿든 끝이 같게. 재수정 1차 SUITE-01)
+          settle(st, id, out);
         }
       }
     },
