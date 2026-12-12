@@ -72,6 +72,7 @@
     removeFromList: '목록에서 빼기',                                       // 파일 목록의 X 버튼(U-09)
     sourceKept: '원본 파일은 그대로입니다.',                                 // 목록에서 뺀 뒤의 알림(U-09)
     reopenRestores: '다시 열면 분석과 뺀 물체가 돌아옵니다.',                   // 분석한 사진을 뺐을 때 덧붙임(U-09)
+    goneCurrent: '보던 사진이 목록에서 빠졌습니다(다른 창에서 뺐을 수 있습니다).',  // 보던 사진이 목록에 없어 화면을 비울 때(재수정 1차 func-4)
     restored: '분석과 뺀 물체를 되살렸습니다.',                               // 뺐던 사진을 다시 열었을 때(U-09)
     // 아래는 SG 화면 단계 B(2026-12-10, 사용자 결정 '헷갈리지 않게')에서 더한 글입니다.
     sgTitle: 'SmartGrain 논문 정의(Tanabata 등 2012)',                      // [SG] 단추와 고른 물체의 'SG' 소제목 풍선 글
@@ -1054,6 +1055,31 @@
         announce(TEXT.exportAfterAnalysis);
       }
     } else if (cmd.what === 'gone') {
+      clearErrorOf('load', cmd.id);       // 빠진 사진을 읽거나 묻다가 생긴 글은 남기지 않습니다(재수정 1차 func-4)
+      if (cmd.id === state.currentId) {
+        // 보던 사진이 목록에서 빠짐(다른 창이 뺌 등). 규칙은 그 사진을 이미 잊어 보는 사진이 없으므로 화면도 내가 뺄 때(removeImage)와
+        // 같이 비웁니다. 빠진 사진의 표·설정이 남으면, 그 사진의 마지막 답이 빠지기 전에 닿았는지에 따라 다르게 보입니다(재수정 1차 func-4)
+        state.seq.load += 1;
+        leaveRuler();
+        state.currentId = null;
+        state.loadingId = null;
+        state.info = null;
+        state.version = 0;
+        state.history = null;
+        state.scaleError = null;
+        dropResult();
+        viewerCall('setImage', null);
+        state.notes = state.notes.filter((item) => item.imageId !== cmd.id);
+        state.errors = state.errors.filter((item) => item.imageId !== cmd.id);
+        dropRereadAction(cmd.id);
+        if (state.tilesFailed === cmd.id) {
+          state.tilesFailed = null;
+        }
+        clearError('tiles', true);
+        renderAll();
+        toast(TEXT.goneCurrent + ' ' + TEXT.sourceKept);
+        announce(TEXT.goneCurrent + ' ' + TEXT.sourceKept);
+      }
       refreshList();
     }
   }
@@ -1074,7 +1100,11 @@
     try {
       res = await requestReply('GET', '/api/images/' + encodeURIComponent(id));
     } catch (e) {
-      reportError('load', e, {imageId: id});
+      // 404(다른 창이 그 사진을 뺌)는 규칙이 '빠짐'으로 처리합니다(목록에서 지우고 잊음). 5초 목록 물음이 먼저 알았을 때와 끝이 같도록
+      // '사진 번호를 찾지 못했습니다' 글을 띄우지 않습니다(재수정 1차 func-4)
+      if (!(e instanceof ApiError && e.status === 404)) {
+        reportError('load', e, {imageId: id});
+      }
       res = replyOf(e);
     }
     const cmds = runSync({t: 'reply', req: cmd, res: res});

@@ -1842,6 +1842,58 @@ STEPS.push({ name: 'scale_held_ctrl_s_conflict', group: 'refix', fn: async (ctx)
   return out;
 } });
 
+/* R5. other_window_removes_*(func-4, 검증 B5): 사진 B·A(A 를 봄). 모양 단추 [정사각형](202 K, 답은 화면 앞에서 붙잡음) → K 가 서버에서
+       끝남 → order 'remove_first': 다른 창이 A 를 뺌 → 6초(5초 목록 물음이 지나감) → 붙잡은 202 를 화면에 줌(뒤따르는 사진 정보가 404).
+       'answer_first': 202 를 먼저 주고 화면이 사진 정보를 받은 뒤 다른 창이 A 를 뺌 → 6초.
+       서버 쪽 차례는 두 갈래가 같습니다(분석 202 → K 끝 → 빼기). 단언(파이썬): 빠진 뒤(afterGone) 오류 글이 없고(특히 '사진 번호 …을
+       찾지 못했습니다. 화면을 새로 고쳐 주십시오.'가 남지 않음), 보던 사진이 비워지며(내가 뺄 때와 같음), 두 갈래의 보이는 것이 같음.
+       그 뒤 B 를 골라 끝 상태(end)를 봅니다. */
+async function otherWindowRemoves(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  w.watch.allow(404, 'GET', /\/api\/images\/[^/]+$/);           // 빠진 사진의 정보 물음(remove_first 에서 생김)
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const post = w.rig.plan('analyze', { holdScreen: true });
+  await act.kernel(w, 'rect');
+  const pr = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  out.K = pr.json && pr.json.job_id;
+  if (pr.status !== 202 || !out.K) {
+    throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + pr.status);
+  }
+  out.kEnd = await serverJobEnd(w, out.K, 20000);
+  const removeA = async () => {
+    const o = await outside(w, 'POST', '/remove', {}, two.a.id);
+    out.removed = o.status;
+    if (o.status !== 200) {
+      throw new NotMade('다른 창의 빼기가 받아들여지지 않았습니다: ' + o.status);
+    }
+  };
+  if (order === 'remove_first') {
+    await removeA();
+    await sleep(6000);
+    post.toScreen.open();
+    await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+  } else {
+    const t = Date.now() - w.rec.t0;
+    post.toScreen.open();
+    await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+    await waitInfoAnswer(w, (a) => a.path === '/api/images/' + two.a.id && a.t >= t, WAIT_MS, '분석 뒤 사진 정보 답이 오지 않았습니다');
+    await removeA();
+    await sleep(6000);
+  }
+  await sleep(500);
+  await w.page.waitForFunction((id) => window.PlantimgApp.getState().currentId !== id, two.a.id, { timeout: 8000 }).catch(() => null);
+  out.afterGone = await look(w.page);
+  await goTo(w, two.b.id);
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+STEPS.push({ name: 'other_window_removes_answer_first', group: 'refix', fn: (ctx) => otherWindowRemoves(ctx, 'answer_first') });
+STEPS.push({ name: 'other_window_removes_remove_first', group: 'refix', fn: (ctx) => otherWindowRemoves(ctx, 'remove_first') });
+
 module.exports = { STEPS: STEPS };
 
 if (require.main === module) {

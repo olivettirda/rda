@@ -146,10 +146,14 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
 
 def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):
     """F1 의 문 하나: adoptInfo 를 부르는 곳은 view 실행기(showView) 하나, state.info 에 값을 넣는 곳은 adoptInfo 하나이고 그 밖은
-    비우기(state.info = null)만 읽기 시작(loadImage)과 지금 보던 사진을 뺄 때(removeImage)."""
+    비우기(state.info = null)만 읽기 시작(loadImage)과 지금 보던 사진을 뺄 때(removeImage), 보던 사진이 목록에서 빠졌다는 규칙의
+    글(syncNote 의 'gone' 갈래. 재수정 1차 func-4)."""
     assert sorted(_code_hits(js_text, r"\badoptInfo\(")) == ["adoptInfo", "showView"]     # 정의 하나와 부르는 곳 하나
-    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=(?!=)")) == ["adoptInfo", "loadImage", "removeImage"]
-    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=\s*null\b")) == ["loadImage", "removeImage"]
+    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=(?!=)")) == ["adoptInfo", "loadImage", "removeImage", "syncNote"]
+    assert sorted(_code_hits(js_text, r"\bstate\.info\s*=\s*null\b")) == ["loadImage", "removeImage", "syncNote"]
+    note = [js_text[s:e] for n, s, e in _functions(js_text) if n == "syncNote"][0]
+    gone = note.index("cmd.what === 'gone'")
+    assert note.count("state.info = null") == 1 and note.index("state.info = null") > gone   # 'gone' 갈래 안에서만 비움
     show = [js_text[s:e] for n, s, e in _functions(js_text) if n == "showView"][0]
     assert "loaded: cmd.loaded" in show              # loaded 는 장에 든 값이 아니라 규칙이 믿는 값(R17)
 

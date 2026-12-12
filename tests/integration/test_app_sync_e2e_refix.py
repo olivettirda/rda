@@ -151,3 +151,31 @@ def test_func10_축척_요청이_가는_중의_Ctrl_S_는_걸어_두고_축척�
     assert [n["source"] for n in notices if n["error"] and n["source"] == "export-chain"] == ["export-chain"], notices
     assert "이어서 내보냅니다" not in s["end"]["look"]["toast"], s["end"]["look"]["toast"]
     assert s["end"]["look"]["exportAfter"] in (None, False)
+
+
+# ---------------------------------------------------------------------------
+# func-4: 이 창의 분석 답을 붙잡은 사이 다른 창이 A 를 빼도, 답이 빼기 앞에 닿든 뒤에 닿든 끝에 오류 글이 없음
+# ---------------------------------------------------------------------------
+
+def _removed_end(s):
+    """빠진 뒤 보이는 것(사진 번호는 걸음마다 다르므로 A·B 의 자리로 바꿈)"""
+    assert s["kEnd"] == "done" and s["removed"] == 200, (s["kEnd"], s["removed"])
+    g = s["afterGone"]
+    assert [n for n in g["notices"] if n["error"]] == [], g["notices"]
+    assert g["currentId"] is None, g["currentId"]                  # 보던 사진을 비움(내가 뺄 때와 같음)
+    role = {s["ids"]["A"]: "A", s["ids"]["B"]: "B"}
+    files = [role[f["id"]] for f in g["files"] if f["id"] in role]
+    assert files == ["B"], files
+    keys = ("status", "kernel", "thin", "tableDimmed", "primary", "rows", "tableCount")
+    return {"notices": [n["text"] for n in g["notices"]], "files": files, "look": {k: g[k] for k in keys}}
+
+
+def test_func4_다른_창이_뺀_뒤에_분석_답이_닿아도_오류_글이_남지_않음(run):
+    _removed_end(step(run, "other_window_removes_remove_first"))
+
+
+def test_func4_두_차례의_끝에_보이는_것이_같음(run):
+    a, b = step(run, "other_window_removes_answer_first"), step(run, "other_window_removes_remove_first")
+    assert _removed_end(a) == _removed_end(b)
+    for s in (a, b):
+        assert s["end"]["look"]["currentId"] == s["ids"]["B"]
