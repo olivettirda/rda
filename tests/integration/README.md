@@ -276,17 +276,18 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
   `tests/unit/test_app_sg_ui.py`(20개. 마지막 검증 재수정에서 3개, 재확인 RCK-01 에서 2개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
 
-## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`, 재수정 2차의 `_refix3.py`, 재수정 3차의 `_refix4.py`)
+## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`, 재수정 2차의 `_refix3.py`, 재수정 3차의 `_refix4.py`, 재수정 4차의 `_refix5.py`)
 
 ```
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.py tests/integration/test_app_sync_e2e_orders.py -q
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix.py tests/integration/test_app_sync_e2e_refix2.py -q
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix3.py -q
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix4.py -q
+PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix5.py -q
 ```
 
 - 화면이 요청을 보낸 차례·서버가 받은 차례·답이 화면에 닿는 차례가 어떻게 섞여도 끝에 보이는 것이 같은지를 실제 서버와 실제
-  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2·refix3·refix4)으로 여섯 파일이 나눠 씁니다(걸음이 많아
+  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2·refix3·refix4·refix5)으로 일곱 파일이 나눠 씁니다(걸음이 많아
   한 파일의 180초 한도에 들지 않음). SG 흐름 시험과 따로 둡니다(그 흐름의 90초 상한에 걸음을 보태지 않게).
 - 원칙: 답을 지어내지 않습니다. Playwright 의 `page.route` 로 요청이 서버에 닿는 때(`route.fetch` 를 늦춤)와 진짜 답이 화면에
   닿는 때(`route.fulfill` 을 늦춤)만 바꿉니다. 답을 잃게 할 때는 서버에 닿게 한 뒤 끊습니다(`route.abort`). 다른 창이 하는 일은
@@ -297,7 +298,7 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_
   (5400 × 3600, 600 dpi, 분석 1초 넘음. 서버 작업이 기다리는 중이어야 하는 걸음이 씀). 실제 사진이 아닙니다.
 - 한도: 걸음 하나 30초(도구 안), 파일 하나 180초(도구 `--deadline 170` + subprocess timeout 180초). 넘으면 보고의 `stopped` 에
   멈춘 걸음이 적힙니다. `PLANTIMG_SYNC_E2E_ONLY=이름,이름` 이면 그 걸음만 돌고 나머지 걸음의 시험은 건너뜁니다.
-  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2·refix3·refix4)에 설정과 보고 JSON 을 남깁니다.
+  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2·refix3·refix4·refix5)에 설정과 보고 JSON 을 남깁니다.
 - 판단은 화면에 보이는 것(DOM: 흐림, 주 버튼, 목록 ↻, 설정 칸, 축척 칸과 '다시 분석이 끝나면 쓰입니다' 글, 오류·알림 글이 나타난
   차례)과 서버의 사진 상태로 합니다. 작업마다 화면이 동시에 묻는 것은 하나여야 합니다(`asks[작업].most` ≤ 1).
   `getState().sync`(규칙의 상태)는 따로 `test_규칙_상태가_끝에_조용하다` 하나에서만 봅니다(같은 도구를 고치기 전 판에서도 돌리게).
@@ -449,6 +450,30 @@ func-2 2 failed → 통과, func-4 2~3 failed → 통과, func-5 2 failed → �
 않음, R2-03 되돌리기 409·[정사각형]에 남음, R2-04 B 에 되돌리기·오류 글, R2-05 '분석이 끝나면' 글, R2-06 단추 잠김·빠진 물체 [2]).
 R2-07 의 'normal' 갈래(결과 표를 붙잡음)는 고치기 전 판에서 2 failed(고른 행 1·빼기 1번).
 
+## 재수정 4차의 흐름 시험(`test_app_sync_e2e_refix5.py`, 2026-12-12)
+
+같은 도구의 `--group refix5`(걸음 4, 시험 9)입니다. 재수정 3차의 독립 재검증이 찾은 R3-01·R3-05·R3-06 을 두 갈래로 돌려, 두 갈래의
+끝(과 내보낸 내용)이 같고 기대한 값인지 봅니다. 지적 번호와 고친 것은 `docs/PHASE4_PLAN.md` 24.15 에 있습니다.
+
+- `ctrl_s_then_delete_held`·`_normal`(R3-01·R3-05): 물체 2 를 누르고 Delete → Ctrl+S → 물체 4 를 누르고 Delete. 'held' 는 첫 빼기의 답을
+  붙잡아 Ctrl+S 가 '앞서 누른 작업이 끝나면…'으로 기다리는 동안, 'normal' 은 첫 답을 받은 뒤 내보내기 요청을 서버 앞에서 붙잡은 동안
+  둘째 Delete 를 누름. 두 갈래 모두 둘째 Delete 때 '내보내기 요청을 보낸 뒤에 적용합니다…', 내보낸 행 수가 물체 수 - 1(2번만 빠짐),
+  둘째 빼기는 내보내기 요청의 답 뒤에 200, 끝에 [2, 4](화면·서버).
+- `undo_queued_other_held`·`_normal`(R3-06): 물체 2 를 누르고 Delete(서버에 닿음) → 다른 창이 물체 5 를 뺌(이 창은 5초 물음을 붙잡아
+  모름) → Ctrl+Z. 'held' 는 빼기 답을 붙잡은 채 Ctrl+Z(줄에 섬). 두 갈래 모두 되돌리기 한 번 409, 서버·화면 [2, 5], 판 충돌 글 하나.
+  이 걸음만 되돌리기의 409 를 받아 둡니다(`w.watch.allow`).
+
+잰 값(Python 3.13, 이 PC, 2026-12-12): 9 passed 24.44초. 고치기 전 판(dfa2867 의 sync.js·app.js)에 같은 도구·시험을 넣으면 4 failed,
+5 passed(R3-01 'held' 는 내보낸 행 19(4번도 빠짐)·'normal' 은 '내보내는 중에는 바꿀 수 없습니다'로 거절되어 끝이 [2], R3-06 'held' 는
+되돌리기 200 으로 다른 창이 뺀 5 를 되살림). 기존 걸음 `export_lock`(`test_app_e2e.py`)은 내보내는 동안의 Delete 를 거절하던 단언을
+'거절하지 않고, 내보낸 표에는 5번이 있고, 끝에는 5번이 빠짐'으로 바꿨습니다(24.8 의 36·37. 고친 도구를 고치기 전 판에 넣으면 그
+걸음에서 5번이 빠지지 않아 멈춥니다).
+
+분석 요청이 줄 뒤에 서면서(24.8 의 40) 맞춘 기존 걸음 넷: SG 흐름의 `scale_put_late`, 순서 흐름의 `scale_then_toggle_post_first`·
+`_put_first`, refix 의 SUITE01 셋(`edit_409_*`·`undo_409_before_job_end`), refix4 의 `late_edit_then_undo_held`. 줄 명령의 답을 붙잡은
+동안 분석 요청이 나가던 차례는 더 생기지 않으므로, '붙잡은 동안 나가지 않음, 답을 준 뒤에 나감'을 더 보고 끝의 기대값은 그대로
+둡니다(SUITE01 은 편집보다 먼저 닿는 분석을 다른 창이 넣음). 고친 까닭과 고치기 전 값은 `docs/PHASE4_PLAN.md` 24.15 의 '시험 쪽을 바꾼 것'.
+
 ## 레시피 설정 흐름 시험(`test_app_recipe_reset_e2e.py`, 합치기 검증 재수정 SEAM-U1)
 
 - 레시피 파일에 settings 가 적혀 있을 때의 [기본값 쓰기]를 봅니다. 지금 앱이 부르는 기본 레시피(`seed_shape.json`)는 settings 가
@@ -481,7 +506,7 @@ PLANTIMG_SYNC_DEEP=1 python -m pytest tests/unit/test_app_sync_orders.py -q    #
 - 탐색기(`explore.js` 화면 하나, `explore2.js` 화면 둘)는 화면 규칙 `plantimg/app/static/sync.js` 를 사본 없이 그 경로에서 불러,
   사용자 동작·서버 쪽 사건·답이 닿는 차례의 모든 순서를 돌리고 조용한 상태·끝 상태마다 불변식과 합류(같은 사용자 동작이면 답의
   차례와 상관없이 끝이 같음)를 봅니다. 서버는 진짜 `Session` 과 차등 시험을 거친 모형(`server_rules.js`)입니다.
-- 빠른 묶음: 화면 하나 34개(재수정 1차의 r·q 13개 포함) + 화면 둘 4개가 어김 0 으로 끝까지 돌고 상태 수가 하한(처음 잰 수의 90 %)
+- 빠른 묶음: 화면 하나 63개(재수정 1차의 r·q, 3차의 t, 4차의 u 시나리오 포함) + 화면 둘 4개가 어김 0 으로 끝까지 돌고 상태 수가 하한(처음 잰 수의 90 %)
   이상이어야 합니다. 시나리오 하나 20초(`c10-bad-value-error` 와 화면 둘 `m3-noHint-ok`·`y7-undo-then-change` 는 40초), 묶음 90초. node 를 셋까지 함께 띄웁니다(`PLANTIMG_SYNC_JOBS`).
 - 늘 도는 나머지: 5초 물음이 없는 한도(`k2-toggle-other`·`x7-two-windows-notick`)는 어김이 나와야 함, 변종 31개와 재수정 1차의 R 변종 10개(규칙 글자 한
   곳을 바꾼 사본)가 모두 잡힘, 이름 붙은 순서 15개 + D 순서 14개 + R 순서 9개가 새 규칙에서 어김 0 이고 옛 규칙·변종에서는 표대로 어김,
@@ -501,8 +526,8 @@ node tools/sync_model/wiring.js [-v 경우 이름 앞부분]
 ```
 
 - `plantimg/app/static/app.js` 의 해석기 함수(규칙의 명령을 요청·그리기로 옮기는 함수)를 글 그대로 떼어, 진짜 규칙(`sync.js`)과
-  서버 모형과 함께 돌립니다. 그리기 함수와 `fetch` 는 가짜입니다. 브라우저 없이 31경우를 30초 안에 봅니다.
-- 떼는 함수(`tools/sync_model/wiring.js` 의 `REAL`, 47개. `sendEdit`·`applyEdit` 는 재수정 1차 func-3): `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`,
+  서버 모형과 함께 돌립니다. 그리기 함수와 `fetch` 는 가짜입니다. 브라우저 없이 60경우(재수정 4차까지)를 30초 안에 봅니다.
+- 떼는 함수(`tools/sync_model/wiring.js` 의 `REAL`, 처음 47개. `sendEdit`·`applyEdit` 는 재수정 1차 func-3. 재수정 2~4차에 더한 것까지 58개는 `tools/sync_model/README.md` 의 '배선 경우'): `syncShape`, `runSync`, `renderSync`, `syncTimer`, `waitNumber`,
   `syncExec`, `syncNote`, `clearErrorOf`, `settled`, `replyOf`, `requestReply`, `syncError`, `syncState`, `fetchInfo`,
   `sendAnalysis`, `sendScale`, `followAnalysis`, `showView`, `sayDone`, `loadImage`, `selectImage`, `rereadImage`, `removeImage`,
   `editRequest`, `sendEdit`, `applyEdit`, `listTicket`, `onListAnswer`, `refreshList`, `pollList`, `connectionBack`, `adoptInfo`, `pendingScaleOf`,
