@@ -239,6 +239,29 @@ const refix4 = [
 // 나가는 걸음에 서버에 닿고 답합니다(합류 CF 가 내보내기가 나간 길과 그만둔 길을 견줌)
 for (const sc of refix4) { out.push(Object.assign({ group: 'refix4-new', client: 'new', exportFlight: true }, sc)); }
 
+// [재수정 5차] 재확인 4차가 브라우저에서 찾은 꼴(Y2·Y3b·Y4·Y9·Y10·Y14, X9a·X9b 의 o2)과 넓힌 짝 생성기의 꼴을 이름 붙은 차례로 둡니다.
+// 내보내기는 POST·서버 도착·답 세 걸음(exportFlight). 잠금 동안 누른 것은 이름에 ' (잠김)' 이 붙고 I-lock 이 봅니다
+const refix5 = [
+  // n1: 내보내기가 나가는 걸음에 서버에 닿아야(exportFlight 아님) 합류가 '앞 내보내기가 누름 앞에 나간 길'과 '뒤에 나간 길'을 견줌
+  { name: 'n1-toggle-export-export', maxActs: 3, per: { toggle: 1, export: 2 }, order: ['toggle', 'export', 'export'], exportFlight: false }, // R4-04(Y9)
+  { name: 'n1b-toggle-export-export-flight', maxActs: 3, per: { toggle: 1, export: 2 }, order: ['toggle', 'export', 'export'] },  // R4-04(Y9, 가는 동안)
+  { name: 'n2-export-bad-switch-switch', maxActs: 4, per: { export: 1, bad: 1, switch: 2 }, order: ['export', 'bad', 'switch', 'switch'] }, // R4-02(Y2)
+  { name: 'n2b-edit-bad-switch-switch', maxActs: 4, per: { edit: 1, bad: 1, switch: 2 }, order: ['edit', 'bad', 'switch', 'switch'],
+    exportFlight: false },                                                                                                          // R4-02(줄 갈래)
+  { name: 'n3-edit-export-edit-lose', maxActs: 3, per: { edit: 2, export: 1 }, order: ['edit', 'export', 'edit'], lose: 1, loseAll: true,
+    lateOnline: true },                                                                                                             // R4-01(Y3b)
+  { name: 'n4-edit-export-undo-other', maxActs: 3, per: { edit: 1, export: 1, undo: 1 }, order: ['edit', 'export', 'undo'], other: 1, tick: true }, // R4-03(Y4)
+  { name: 'n5-toggle-undo-other', maxActs: 2, per: { toggle: 1, undo: 1 }, order: ['toggle', 'undo'], other: 1, tick: true,
+    exportFlight: false },                                                                                                          // R4-05(Y10)
+  { name: 'n6-export-toggle-otherremove', maxActs: 2, per: { export: 1, toggle: 1 }, order: ['export', 'toggle'], otherRemove: 1, tick: true }, // R4-06(Y14)
+  { name: 'n6b-toggle-analyze-otherremove', maxActs: 2, per: { toggle: 1, analyze: 1 }, order: ['toggle', 'analyze'], otherRemove: 1, tick: true,
+    exportFlight: false },                                                                                                          // R4-06(분석 404)
+  { name: 'n7-edit-scale-other', maxActs: 2, per: { edit: 1, scale: 1 }, order: ['edit', 'scale'], other: 1, tick: true, exportFlight: false }, // R4-05(X9a)
+  { name: 'n8-edit-undo-other-lose', maxActs: 2, per: { edit: 1, undo: 1 }, order: ['edit', 'undo'], other: 1, tick: true, lose: 1, loseAll: true,
+    exportFlight: false },                                                                                                          // R3-06(X9b)+끊김
+];
+for (const sc of refix5) { out.push(Object.assign({ group: 'refix5-new', client: 'new', exportFlight: true }, sc)); }
+
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
 const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-error', 'k5-toggle-toggle', 'k6-number-scale', 'k7-pick-scale',
   'k8-toggle-number', 'c1-toggle-number-error', 'c1b-toggle2-error', 'c2-clear', 'c3-undo-error', 'c5-export-error', 'c7a-number-other-error-tick',
@@ -252,10 +275,17 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   't8-toggle-export-switch-export',
   'u1-edit-export-edit', 'u2-toggle-export-toggle', 'u2b-toggle-export-number', 'u3-toggle-number-remove', 'u4-edit-number-undo',
   'u5-edit-undo-toggle', 'u6-edit-undo-other', 'u7-toggle-export-remove-b', 'u8-edit-export-undo', 'u9-scale-switch-export',
-  'u10-edit-analyze-number', 'u11-other-pick-switch-export'];
+  'u10-edit-analyze-number', 'u11-other-pick-switch-export',
+  // [재수정 5차] 재확인 4차가 찾은 꼴(Y2·Y3b·Y4·Y9·Y10·Y14·X9a·X9b)
+  'n1-toggle-export-export', 'n1b-toggle-export-export-flight', 'n2-export-bad-switch-switch', 'n2b-edit-bad-switch-switch',
+  'n3-edit-export-edit-lose', 'n4-edit-export-undo-other', 'n5-toggle-undo-other', 'n6-export-toggle-otherremove',
+  'n6b-toggle-analyze-otherremove', 'n7-edit-scale-other', 'n8-edit-undo-other-lose'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
-const MUST_VIOLATE = { 'k2-toggle-other': ['I3o'] };
+// [재수정 5차] k2 는 CF 도 나옵니다. 사진 정보 물음이 서버에 닿는 걸음을 자유로운 걸음으로 바꾸어(explore.js 의 FREE), 그 물음이 다른 창의
+// 변경 앞에 닿은 길과 뒤에 닿은 길을 합류 검사가 견주게 되었고, 5초 물음이 없으면 앞에 닿은 길의 화면은 끝까지 그 변경을 모르기 때문입니다
+// (I3o 와 같은 한계. 고치기 전 규칙 2f0dad0 으로 돌려도 같은 CF·I3o 가 나옴)
+const MUST_VIOLATE = { 'k2-toggle-other': ['CF', 'I3o'] };
 // 깊은 묶음: 빠른 묶음에 없는 화면 하나 시나리오 전부(D 시나리오 포함), 화면 둘 x·y·z
 const DEEP = out.filter((s) => s.client === 'new' && QUICK.indexOf(s.name) < 0 && !MUST_VIOLATE[s.name]).map((s) => s.name);
 const DEEP2 = ['x1-redo-after-error', 'x2-undo-redo-error', 'x3-two-windows-unanalyzed', 'x4-two-windows-toggle', 'x5-two-windows-mixed',

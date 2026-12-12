@@ -18,7 +18,7 @@
 
    쓰는 법
      NODE_PATH=$(npm root -g) node tools/phase4_sync_e2e.js --config <설정.json> --report <보고.json>
-       [--group plan|orders|refix|refix2|refix3|refix4|refix5] [--only 이름,이름] [--deadline 초]
+       [--group plan|orders|refix|refix2|refix3|refix4|refix5|refix6] [--only 이름,이름] [--deadline 초]
      --group plan 은 계획 10장 ㄴ 의 아홉 걸음(test_app_sync_e2e.py), orders 는 그 밖의 순서(test_app_sync_e2e_orders.py)입니다.
      refix·refix2 는 재수정 1차, refix3 은 재수정 2차에서 찾은 순서입니다(test_app_sync_e2e_refix*.py).
    설정(JSON)
@@ -2729,10 +2729,12 @@ for (const order of ['held', 'normal']) {
 }
 
 /* T2. ctrl_s_then_remove_*(R2-02): 사진 B·A(분석함, A 를 봄). A 에서 모양 단추 [정사각형](202) → Ctrl+S(분석을 기다림) → 목록에서
-       A 를 뺌(내보내기 뒤로 미룸. 목록에 '빼는 중'). 'held': 분석 답을 화면 앞에서 붙잡은 채 Ctrl+S·빼기를 누른 뒤 답을 줌 /
-       'normal': 분석 답은 받되 작업 묻기를 붙잡아 화면이 끝을 모르는 채 누른 뒤 풂. 서버 쪽 차례(분석 → 끝 → 내보내기 → 빼기)는 같습니다.
-       단언(파이썬): 두 갈래 모두 내보내기가 한 번이고 내보낸 사진이 A·B 둘, 그 뒤 A 가 빠지고 B 를 보며, 빼기를 누른 때 A 에 '빼는 중'.
-       고치기 전(163a0ad)에는 빼기가 바로 나가(분석이 끝난 뒤) 내보낸 사진이 차례에 따라 B 하나이거나 내보내기가 사라졌습니다. */
+       A 를 뺌. 'held': 분석 답을 화면 앞에서 붙잡은 채 Ctrl+S·빼기를 누른 뒤 답을 줌 / 'normal': 분석 답은 받되 작업 묻기를 붙잡아
+       화면이 끝을 모르는 채 누른 뒤 풂. 서버 쪽 차례(분석 → 끝 → 내보내기)는 같습니다.
+       [재수정 5차] 이어 내보내기를 기다리는 동안은 내보내기 잠금이라 빼기를 받지 않고 '내보낼 내용을 정하는 중이라 받지 않았습니다…'를
+       알립니다(재수정 3·4차에는 내보내기 뒤로 미루고 '빼는 중'. PLAN 24.8 의 46). 내보낸 뒤 사용자가 다시 빼면 빠집니다.
+       단언(파이썬): 두 갈래 모두 내보내기가 한 번이고 내보낸 사진이 A·B 둘, 잠금 동안의 빼기는 나가지 않고 알림, 다시 뺀 뒤 A 가 빠지고
+       B 를 봄. 고치기 전(163a0ad)에는 빼기가 바로 나가(분석이 끝난 뒤) 내보낸 사진이 차례에 따라 B 하나이거나 내보내기가 사라졌습니다. */
 async function ctrlSThenRemove(ctx, order) {
   const w = ctx.w;
   const out = { order: order };
@@ -2773,6 +2775,12 @@ async function ctrlSThenRemove(ctx, order) {
     w.rig.releaseJobs();
   }
   out.exported = await exportAnswered(w, 15000);
+  await calm(w);
+  // [재수정 5차] 잠금 동안의 빼기는 받지 않았으므로 내보낸 뒤 다시 뺌(사용자가 '잠긴 칸이 풀리면 다시 해 주십시오'를 따름)
+  out.removeSentBeforeRetry = await sentTo(w, removePath);
+  out.listedBeforeRetry = await w.page.evaluate((id) => Boolean(document.querySelector('.file-item[data-image-id="' + id + '"]')), two.a.id);
+  await w.page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') < 0, null, { timeout: WAIT_MS });
+  await act.remove(w, two.a.id);
   await calm(w);
   await serverIdle(w, two.b.id);
   await calm(w);
@@ -3082,8 +3090,9 @@ async function tableRows(w) {
 /* X1. ctrl_s_then_delete_*(R3-01·R3-05): 사진 A(분석함). 물체 2 를 누르고 Delete → Ctrl+S → 물체 4 를 누르고 Delete.
        'held': 첫 빼기의 답을 화면 앞에서 붙잡아 Ctrl+S 가 '앞서 누른 작업이 끝나면…' 으로 기다리는 동안 둘째 Delete 를 누름 → 답을 줌 /
        'normal': 첫 빼기의 답을 받고 조용해진 뒤 Ctrl+S(내보내기 요청은 서버 앞에서 붙잡음) → 둘째 Delete → 요청을 서버에 보냄.
-       서버 쪽 차례(빼기 2 → 내보내기 → 빼기 4)는 두 갈래가 같습니다. 단언(파이썬): 두 갈래 모두 내보낸 행 수가 물체 수 - 1(2번만 빠짐),
-       둘째 빼기는 내보내기 요청의 답 뒤에 한 번 나가 200, 끝에 2·4 가 빠지고, 둘째 Delete 를 누른 때 '내보내기 요청을 보낸 뒤에 적용합니다…'.
+       서버 쪽 차례(빼기 2 → 내보내기)는 두 갈래가 같습니다. 단언(파이썬): 두 갈래 모두 내보낸 행 수가 물체 수 - 1(2번만 빠짐).
+       [재수정 5차] 둘째 Delete 는 내보내기 잠금 동안이라 받지 않고(보내지 않음) '내보낼 내용을 정하는 중이라 받지 않았습니다…' 를
+       알리며, 끝에 2 만 빠짐(재수정 4차에는 내보내기 요청의 답 뒤에 보내 2·4 가 빠졌음).
        고치기 전(dfa2867)에는 'held' 의 둘째 빼기가 이어 내보내기보다 먼저 나가 내보낸 파일에서 4 도 빠졌고(R3-01), 'normal' 은
        '내보내는 중에는 바꿀 수 없습니다' 로 거절되어 끝에 4 가 빠지지 않았습니다(R3-05 와 같은 잠금). */
 async function ctrlSThenDelete(ctx, order) {
@@ -3218,6 +3227,238 @@ async function undoQueuedOther(ctx, order) {
 
 for (const order of ['held', 'normal']) {
   STEPS.push({ name: 'undo_queued_other_' + order, group: 'refix5', fn: (ctx) => undoQueuedOther(ctx, order) });
+}
+
+// ---------------------------------------------------------------------------
+// 재수정 5차(2026-12-12): R4-02·R4-04·R4-06 의 걸음(group 'refix6', tests/integration/test_app_sync_e2e_refix6.py).
+// R4-01·R4-03(잠금 동안 누른 Delete·Ctrl+Z)은 refix5 의 ctrl_s_then_delete_* 와 test_app_e2e 의 export_lock 이, R3-06·R4-05 는
+// refix5 의 undo_queued_other_* 와 서버 시험(test_app_sync_api)이 봅니다. 걸음마다 고치기 전 판(2f0dad0)에서 실패하는 것을 먼저
+// 보았습니다(docs/PHASE4_PLAN.md 24.16).
+// ---------------------------------------------------------------------------
+
+/** 화면이 '내보내는 중'을 보이는지(busy 에 export) */
+async function exportingShown(w) {
+  return w.page.evaluate(() => window.PlantimgApp.getState().busy.indexOf('export') >= 0);
+}
+
+/** 화면이 '내보내는 중'을 보이지 않게 될 때까지(사용자가 끝난 것을 보고 다시 누를 수 있는 때) */
+async function notExporting(w, ms) {
+  await w.page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') < 0
+    && !document.getElementById('export-button').disabled, null, { timeout: ms || 20000 });
+}
+
+/* Y9. ctrl_s_twice_*(R4-04): 사진 A(분석함). 모양 단추 [정사각형](202, 그 작업은 서버에서 끝남) → Ctrl+S → 화면이 '내보내는 중'을
+       보이지 않게 되면 Ctrl+S 한 번 더(사용자는 보이는 것을 보고 누름). 'held': 202 를 화면 앞에서 붙잡은 채 첫 Ctrl+S(이어 내보내기를
+       걸음) / 'normal': 202 를 받고 조용해진 뒤 첫 Ctrl+S(바로 내보냄). 단언(파이썬): 두 갈래 모두 첫 Ctrl+S 바로 뒤 '내보내는 중'이
+       보이고(이어 내보내기를 기다리는 동안도), 내보내기는 두 번, 끝에 보이는 것이 같음. 고치기 전(2f0dad0)에는 'held' 에서 이어
+       내보내기를 기다리는 동안 '내보내는 중'이 보이지 않아 사용자가 다시 누르면 받지 않았고(앞서 누른 내보내기를 처리하는 중…)
+       내보내기가 한 번뿐이었습니다(재확인 4차 Y9 o1). */
+async function ctrlSTwice(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  const a = await prep(ctx, 'base', 'A');
+  out.id = a.id;
+  await installToastLog(w.page);
+  const held = order === 'held';
+  const post = w.rig.plan('analyze', { holdScreen: held });
+  await act.kernel(w, 'rect');
+  const r = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  out.K = r.json && r.json.job_id;
+  if (r.status !== 202 || !out.K) {
+    throw new NotMade('분석 요청이 받아들여지지 않았습니다: ' + r.status);
+  }
+  out.kEnd = await serverJobEnd(w, out.K, 20000);
+  if (!held) {
+    await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+    await calm(w);
+  }
+  await w.page.focus(sel('object-table'));
+  await w.page.keyboard.press('Control+s');
+  await sleep(400);
+  out.shownAfterFirst = await exportingShown(w);
+  out.exportAnsweredAtCheck = (await (async () => { await w.rec.flush(); return w.rec.answers.filter((x) => x.kind === 'export').length; })()) > 0;
+  if (held && !out.shownAfterFirst) {
+    // 화면이 '내보내는 중'을 보이지 않으므로 사용자는 끝난 것으로 보고 다시 누름(고치기 전 판의 길)
+    await w.page.keyboard.press('Control+s');
+    await sleep(300);
+    out.secondPressedWhileHeld = true;
+  }
+  if (held) {
+    post.toScreen.open();
+    await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+  }
+  if (!out.secondPressedWhileHeld) {
+    await notExporting(w);
+    await sleep(300);
+    await w.page.focus(sel('object-table'));
+    await w.page.keyboard.press('Control+s');
+    await sleep(400);
+  }
+  await notExporting(w);
+  await quiet(w);
+  await calm(w);
+  await w.rec.flush();
+  out.exports = w.rec.requests.filter((q) => q.kind === 'export').length;
+  out.toasts = await toastsOf(w.page).catch(() => null);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'ctrl_s_twice_' + order, group: 'refix6', fn: (ctx) => ctrlSTwice(ctx, order) });
+}
+
+/* lock_time(24.8 의 45 의 잰 값): 사진 A(분석함). (가) 조용한 사진에서 Ctrl+S, (나) 모양 단추를 누르고 곧바로 Ctrl+S(분석을 기다리는
+       이어 내보내기). 잠금은 누른 때부터 내보내기 요청의 답이 화면에 닿을 때까지이므로, 누른 때와 그 답이 닿은 때(쪽이 적은 시각)의
+       차이를 잽니다(ms). 단언은 둘 다 10초 안인 것만 봅니다(잰 값은 문서에 적음). */
+async function lockTime(ctx) {
+  const w = ctx.w;
+  const out = {};
+  await prep(ctx, 'base', 'A');
+  const measure = async (before) => {
+    const t0 = Date.now() - w.rec.t0;
+    await w.page.focus(sel('object-table'));
+    await w.page.keyboard.press('Control+s');
+    await notExporting(w);
+    await w.rec.flush();
+    const ans = w.rec.answers.filter((x) => x.kind === 'export' && x.t >= t0).shift();
+    if (!ans) {
+      throw new NotMade('내보내기 요청의 답이 적히지 않았습니다');
+    }
+    return { lockMs: Math.round(ans.t - t0), before: before };
+  };
+  out.quiet = await measure('quiet');
+  await calm(w);
+  await act.kernel(w, 'rect');
+  out.analysis = await measure('analysis');
+  await quiet(w);
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+STEPS.push({ name: 'lock_time', group: 'refix6', fn: (ctx) => lockTime(ctx) });
+
+/* Y14. other_removed_analyze_*(R4-06): 사진 B·A(A 를 봄). 모양 단추 [정사각형] → 그 분석 요청을 서버 앞에서 붙잡은 동안 다른 창이 A 를
+       목록에서 뺌 → 요청을 서버에 보냄(404 not_found_image). 'held': 빠진 것을 목록 물음으로 알기 전에 404 를 받음 / 'list_first':
+       5초 목록 물음으로 빠진 것을 먼저 안 뒤에 404 를 받음. 서버 쪽 차례(빼기 → 분석 404)는 두 갈래가 같습니다. 단언(파이썬): 두 갈래
+       모두 404 를 받은 뒤 2.5초 동안 오류 글이 한 번도 보이지 않고, 보던 사진이 비워지며(목록에 A 없음) 끝에 보이는 것이 같음.
+       고치기 전(2f0dad0)에는 'held' 에서 '사진 번호 …을 찾지 못했습니다' 오류 글이 목록 물음까지(약 1.8초) 보였습니다. */
+async function otherRemovedAnalyze(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  w.watch.allow(404, 'POST', /\/analyze$/);
+  w.watch.allow(404, 'GET', /\/api\/images\/[^/]+$/);
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const post = w.rig.plan('analyze', { holdServer: true });
+  await act.kernel(w, 'rect');
+  await within(post.arrived.p, WAIT_MS, '분석 요청이 나감');
+  const o = await outside(w, 'POST', '/remove', {}, two.a.id);
+  out.removed = o.status;
+  if (o.status !== 200) {
+    throw new NotMade('다른 창의 빼기가 받아들여지지 않았습니다: ' + o.status);
+  }
+  if (order === 'list_first') {
+    await w.page.waitForFunction((id) => !document.querySelector('.file-item[data-image-id="' + id + '"]'), two.a.id,
+      { timeout: 9000 }).catch(() => null);
+    out.goneBeforeAnswer = await w.page.evaluate((id) => !document.querySelector('.file-item[data-image-id="' + id + '"]'), two.a.id);
+    if (!out.goneBeforeAnswer) {
+      throw new NotMade('목록 물음으로 빠진 것을 알지 못했습니다');
+    }
+  }
+  post.toServer.open();
+  const r = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+  out.post = { status: r.status, code: r.json && r.json.error ? r.json.error.code : null };
+  if (r.status !== 404) {
+    throw new NotMade('빠진 사진의 분석 요청이 404 가 아닙니다: ' + JSON.stringify(out.post));
+  }
+  await within(post.delivered.p, WAIT_MS, '분석 답을 화면에 줌');
+  out.errorsSeen = [];
+  for (let i = 0; i < 25; i += 1) {
+    const l = await look(w.page);
+    for (const n of l.notices) {
+      if (n.error && out.errorsSeen.indexOf(n.text) < 0) {
+        out.errorsSeen.push(n.text);
+      }
+    }
+    await sleep(100);
+  }
+  out.afterGone = await look(w.page);
+  await goTo(w, two.b.id);
+  await calm(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'list_first']) {
+  STEPS.push({ name: 'other_removed_analyze_' + order, group: 'refix6', fn: (ctx) => otherRemovedAnalyze(ctx, order) });
+}
+
+/* Y2 의 줄 갈래. bad_line_away_*(R4-02): 사진 B·A(A 를 봄). 물체 2 를 누르고 Delete → 최소 면적 칸에 서버가 받지 않는 값('0.0.5')을
+       넣고 Enter → B 를 고름 → A 로 돌아옴. 'held': Delete 의 답을 화면 앞에서 붙잡아 값의 분석 요청이 그 사진의 줄에 선 채 떠났다가
+       돌아온 뒤 답을 줌(줄이 풀려 분석 요청이 나가 400) / 'normal': Delete 의 답을 받고 조용해진 뒤 값을 넣음(400 을 A 에서 받고 떠남).
+       서버 쪽 차례(빼기 → 분석 400)는 두 갈래가 같습니다. 단언(파이썬): 끝에 거절 글이 남지 않고, 최소 면적 칸 값과 보이는 것이 같음.
+       고치기 전(2f0dad0)에는 'held' 에서 돌아온 뒤 닿은 거절의 글이 끝까지 남았습니다. */
+async function badLineAway(ctx, order) {
+  const w = ctx.w;
+  const out = { order: order };
+  w.watch.allow(400, 'POST', /\/analyze$/);
+  const two = await prepTwo(ctx, 'base');
+  out.ids = { A: two.a.id, B: two.b.id };
+  const held = order === 'held';
+  const e1 = w.rig.plan('edit', { holdScreen: held });
+  await w.page.click(rowSel(2));
+  await w.page.keyboard.press('Delete');
+  const r1 = await within(e1.answered.p, WAIT_MS, '빼기 요청의 답');
+  out.editStatus = r1.status;
+  if (!held) {
+    await within(e1.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+    await calm(w);
+  }
+  const post = w.rig.plan('analyze', {});
+  const analyzeBefore = await sentTo(w, infoPath(two.a.id) + '/analyze');    // 연 뒤의 첫 분석(prep)은 빼고 셈
+  await w.page.fill(sel('min-area-input'), '0.0.5');
+  await w.page.keyboard.press('Enter');
+  await sleep(400);
+  out.analyzeAtType = (await sentTo(w, infoPath(two.a.id) + '/analyze')) - analyzeBefore;
+  if (held && out.analyzeAtType !== 0) {
+    throw new NotMade('빼기 답을 붙잡았는데 분석 요청이 줄에 서지 않고 나갔습니다');
+  }
+  if (!held) {
+    const r = await within(post.answered.p, WAIT_MS, '분석 요청의 답');
+    out.post = r.status;
+    await within(post.delivered.p, WAIT_MS, '거절 답을 화면에 줌');
+    await sleep(200);
+    out.onA = await look(w.page);
+  }
+  const shown = (id) => w.page.waitForFunction((want) => window.PlantimgApp.getState().currentId === want
+    && !window.PlantimgApp.getState().loading && ['ready', 'analyzed', 'stale'].indexOf(document.body.dataset.status) >= 0, id,
+  { timeout: WAIT_MS });
+  await goTo(w, two.b.id, !held);
+  if (held) {
+    await shown(two.b.id);
+  }
+  await goTo(w, two.a.id, !held);
+  if (held) {
+    await shown(two.a.id);
+    e1.toScreen.open();
+    await within(e1.delivered.p, WAIT_MS, '빼기 답을 화면에 줌');
+    const r = await within(post.answered.p, WAIT_MS, '줄이 풀린 분석 요청의 답');
+    out.post = r.status;
+    await within(post.delivered.p, WAIT_MS, '거절 답을 화면에 줌');
+  }
+  if (out.post !== 400) {
+    throw new NotMade('서버가 그 값을 400 으로 거절하지 않았습니다: ' + out.post);
+  }
+  await calm(w);
+  out.excluded = await excludedLabels(w);
+  out.end = await endOf(w);
+  return out;
+}
+
+for (const order of ['held', 'normal']) {
+  STEPS.push({ name: 'bad_line_away_' + order, group: 'refix6', fn: (ctx) => badLineAway(ctx, order) });
 }
 
 module.exports = { STEPS: STEPS };

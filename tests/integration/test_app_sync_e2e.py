@@ -286,8 +286,11 @@ def test_4_오류_뒤_다음_요청이_모두_실어_감과_다시_읽기(run):
     assert s["errorNotice"]["source"] == "analyze"
     assert any(b.endswith("다시 읽기") for b in s["errorNotice"]["buttons"]), s["errorNotice"]
     assert len(shown_errors(s)) == 1, shown_errors(s)
-    reloads = [r for r in requests_of(s, "load") if r.get("body") == {"reload": True}]
+    # [재수정 5차 P1] 읽기 요청은 창 이름(client)도 싣습니다(PLAN 24.8 의 48). 그 밖의 본문은 예전과 같아야 합니다
+    reloads = [r for r in requests_of(s, "load")
+               if {k: v for k, v in (r.get("body") or {}).items() if k != "client"} == {"reload": True}]
     assert len(reloads) == 1 and s["reload"]["status"] == 202, (reloads, s["reload"])
+    assert reloads[0]["body"].get("client"), reloads[0]
     assert_quiet_end(s)
     info, look = s["end"]["info"], s["end"]["look"]
     assert (info["method"], info["value"]) == ("manual", 120)

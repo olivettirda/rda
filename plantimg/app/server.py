@@ -396,10 +396,12 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
     @app.route("/api/images/<image_id>/load", methods=["POST"])
     def load(image_id):
         # 본문은 없어도 됩니다. {'reload': true} 이면 지금 보는 사진이어도 파일을 다시 읽습니다(검증 U-02).
-        reload = body_json().get("reload", False)
+        data = body_json()
+        reload = data.get("reload", False)
         if not isinstance(reload, bool):
             raise SessionError("bad_request", *ERRORS["bad_request"], status=400)
-        return ok(session.request_load(image_id, reload=reload), 202)
+        # 'client'(화면 이름)는 선택 값입니다(재수정 5차 P1: 그 화면이 이 사진에 맞닿음)
+        return ok(session.request_load(image_id, reload=reload, client=data.get("client")), 202)
 
     @app.route("/api/images/<image_id>")
     def image_info(image_id):
@@ -419,7 +421,7 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
     @app.route("/api/images/<image_id>/scale/apply-folder", methods=["POST"])
     def apply_folder(image_id):
         data = body_json()
-        return ok(session.apply_scale_to_folder(image_id, data.get("base_version")))
+        return ok(session.apply_scale_to_folder(image_id, data.get("base_version"), client=data.get("client")))
 
     @app.route("/api/images/<image_id>/analyze", methods=["POST"])
     def analyze(image_id):
@@ -443,11 +445,13 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
 
     @app.route("/api/images/<image_id>/undo", methods=["POST"])
     def undo(image_id):
-        return ok(session.undo(image_id, body_json().get("base_version")))
+        data = body_json()
+        return ok(session.undo(image_id, data.get("base_version"), client=data.get("client")))
 
     @app.route("/api/images/<image_id>/redo", methods=["POST"])
     def redo(image_id):
-        return ok(session.redo(image_id, body_json().get("base_version")))
+        data = body_json()
+        return ok(session.redo(image_id, data.get("base_version"), client=data.get("client")))
 
     @app.route("/api/images/<image_id>/remove", methods=["POST"])
     def remove(image_id):

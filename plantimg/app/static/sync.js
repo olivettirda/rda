@@ -109,8 +109,8 @@
   /** 받지 않은 변경을 지금 화면(app.js)의 overlay 꼴로: {reset?, method?, value?, settings: {이름: 값}}. 없으면 null */
   function overlayOf(st, id) {
     const im = st.images[id];
-    const ov = viewOv(st, id);
-    if (!im || !Object.keys(ov).length) { return null; }
+    if (!im || !Object.keys(im.ov).length) { return null; }
+    const ov = im.ov;
     const out = { settings: {} };
     for (const slot of Object.keys(ov)) {
       if (slot.slice(0, 2) === 's:') { out.settings[slot.slice(2)] = ov[slot].v; } else { out[slot] = ov[slot].v; }
@@ -133,27 +133,12 @@
     for (const key of Object.keys(c.settings || {})) { ov['s:' + key] = { v: c.settings[key], seq: seq }; }
   }
 
-  /** [재수정 4차 (가)] 화면에 보일 받지 않은 변경: ov 위에 내보내기 울타리 동안 누르고 미뤄 둔 설정 바꾸기·칸 비우기를 누른 차례대로
-      얹습니다(사용자가 친 값이 칸에 그대로 보이게. 그 값은 내보낸 뒤에 보냄) */
-  function viewOv(st, id) {
-    const im = st.images[id];
-    if (!im) { return {}; }
-    const later = st.queue.filter((q) => q.after && q.id === id && q.epoch === im.epoch);
-    if (!later.length) { return im.ov; }
-    const ov = clone(im.ov);
-    for (const q of later) {
-      if (q.ev.t === 'change') { putChange(st, ov, q.ev.change, Infinity); }
-      if (q.ev.t === 'clearSetting') { delete ov['s:' + q.ev.key]; }
-    }
-    return ov;
-  }
-
   /** 화면에 보일 설정(R5) = 서버의 설정(기다리는 요청이 있으면 그 설정) 위에 받지 않은 변경. [기본값 쓰기] 뒤의 바탕은
       엔진 기본값(recipe.defaults) 위에 레시피 파일의 값(recipe.settings)입니다(지금의 shownSettings 와 같음) */
   function shown(st, id) {
     const im = st.images[id];
     if (!im || !im.snap) { return null; }
-    const ov = viewOv(st, id);
+    const ov = im.ov;
     const p = pendingOf(im);
     const recipe = st.recipe || {};
     const base = ov.reset
@@ -413,7 +398,7 @@
 
   /** 사진을 (다시) 읽습니다. reread 면 파일을 새로 읽습니다([다시 읽기]). ov·묻던 작업·epoch 는 그대로 둡니다(R17) */
   function reload(st, id, out, reread) {
-    if (st.current && st.current !== id) { leave(st.images[st.current]); }
+    if (st.current && st.current !== id) { leave(st, st.current); }
     st.loadSeq += 1;
     st.loading = id;
     if (st.current !== id) { st.view = null; }
@@ -423,15 +408,20 @@
     const isNew = !st.images[id];
     const im = img(st, id);
     if (im.gone || isNew) { im.gone = false; st.openGen += 1; }
-    out.push({ c: 'http', kind: 'load', id: id, body: reread ? { reload: true } : null, ctx: { loadSeq: st.loadSeq } });
+    // [재수정 5차 P1] 읽기 요청에 화면 이름을 실어 서버가 이 화면이 그 사진에 맞닿았음을 압니다
+    out.push({ c: 'http', kind: 'load', id: id, body: reread ? { reload: true, client: st.me } : { client: st.me }, ctx: { loadSeq: st.loadSeq } });
   }
 
   /** 사용자가 그 사진을 떠남: 그때까지 보낸 분석 요청과 미뤄 둔 거절에 '떠났음'을 적습니다. 그 거절은 답이 언제 닿든 글을 띄우지
-      않습니다(떠나기 전에 뜬 거절 글은 사진을 옮길 때 지워지므로 끝이 같게. 재수정 1차 func-6) */
-  function leave(im) {
+      않습니다(떠나기 전에 뜬 거절 글은 사진을 옮길 때 지워지므로 끝이 같게. 재수정 1차 func-6).
+      [재수정 5차 R4-02] 그 사진의 줄에 서 있는 분석(아직 보내지 않음)도 '떠났음'으로 적습니다. 줄이 풀려 보낸 뒤의 거절은 이미 보낸
+      요청의 거절과 같게 글을 띄우지 않고, 돌아와서 바꾼 설정은 그 항목에 합치지 않고 새 항목으로 섭니다(queueAnalysis) */
+  function leave(st, id) {
+    const im = st.images[id];
     if (!im) { return; }
     for (const e of im.sent) { e.away = true; }
     if (im.rej) { im.rej.away = true; }
+    for (const q of st.queue) { if (q.id === id && q.ev.t === 'ana') { q.away = true; } }
   }
 
   /** 그 사진이 조용해졌으면(도는 분석·가는 요청·0.5초 기다림 없음) 이어서 내보냅니다(R12) */
@@ -469,14 +459,16 @@
   /** 줄에 그 사진의 명령이 있는지. forExport: 이어 내보내기가 기다릴 것만(그 [내보내기]를 누른 뒤에 누른 빼기는 내보내기 뒤로 미룬
       것이므로 셈하지 않음. 세면 서로 기다리게 됨) */
   function queuedFor(st, id, forExport) {
-    return st.queue.some((q) => q.id === id && !q.after && !(forExport && q.ev.t === 'remove' && !q.pre));
+    return st.queue.some((q) => q.id === id && !(forExport && q.ev.t === 'remove' && !q.pre));
   }
 
   /** [재수정 4차 (가)] 내보내기 울타리: [내보내기]를 누른 뒤(이어 내보내기를 걸었거나 요청을 보냄) 그 요청의 답(exported)을 받기 전.
-      서버는 내보내기 요청이 닿을 때 내보낼 사진과 내용을 정하므로, 이 동안 누른 바꾸는 입력은 그 답을 받은 뒤로 미룹니다(누른 차례대로).
-      그래서 [내보내기]는 답이 닿는 차례와 상관없이 누를 때까지 누른 것만 싣습니다(R3-01·R3-02. 예전에는 앞 답이 늦으면 누른 뒤의 명령이
-      먼저 나가 내보낸 파일에 들어감). 화면은 이 동안 칸을 잠그지 않습니다(재수정 4차: 예전 P-03 의 거절은 누른 때가 POST 앞이냐 뒤냐에
-      따라 거절·미룸으로 갈렸음. R3-05) */
+      서버는 내보내기 요청이 닿을 때 내보낼 사진과 내용을 정하므로, 이 동안 누른 바꾸는 입력이 먼저 나가면 내보낸 파일에 들어갑니다
+      (R3-01·R3-02).
+      [재수정 5차] 이 동안 누른 바꾸는 입력은 미루지 않고 받지 않습니다(refuse: 알림 'export-locked'). 화면은 이 동안을 '내보내는 중'으로
+      보이고 칸을 잠급니다(app.js 의 busy 'export'·FENCE_LOCK_IDS). 재수정 4차는 미뤄 두었다가 답 뒤에 풀었는데, 미룬 동안 연결이 끊기거나
+      (R4-01) 사진을 떠났다 돌아오거나(R4-02) 다른 창이 바꾸거나(R4-03) 사진이 빠지면(R4-06) 답이 닿는 차례에 따라 끝이 갈렸습니다.
+      잠금은 보이는 동안만이라(누르기 전에 '내보내는 중'이 보임) 사용자가 누를 수 있는 차례가 하나입니다(docs/PHASE4_PLAN.md 24.8 의 45) */
   function fenced(st) { return Boolean(st.exportAfter) || st.exporting > 0; }
 
   /** 줄 명령(되돌리기·다시 하기·물체 빼기·축척)을 줄에 둘 때 적는 것: 누를 때 화면이 알던 판 번호(v0)와 그때까지 내 것으로 오른 판의
@@ -490,106 +482,15 @@
     return q;
   }
 
-  /** 울타리 동안 누른 바꾸는 입력(설정 바꾸기·칸 비우기·[분석]·축척·되돌리기·다시 하기·물체 빼기·목록에서 빼기)을 줄 끝에
-      '뒤(after)' 항목으로 둡니다. 처음 하나에 알림('내보내기를 보낸 뒤에 적용합니다') */
-  function defer(st, ev, id, out, extra) {
-    const im = st.images[id];
-    if (!st.queue.some((q) => q.after)) { out.push({ c: 'note', what: 'toast', source: 'export-defer', id: id }); }
-    // R15: 오류 글이 보일 때 누른 것은 누를 때 적습니다(풀 때 보내는 분석은 그 글만 지움. 누른 뒤에 뜬 글은 그 자리에서 보냈을 때처럼
-    // 남음). 바로 보내는 설정 바꾸기·[분석]은 그때 보이던 글을 다 지우고, 숫자 칸은 위의 글만 지움(0.5초 타이머와 같음)
-    if (im && (ev.t === 'change' || ev.t === 'analyze')) {
-      if (im.err) { im.err.user = true; }
-      if (ev.t === 'analyze' || !ev.wait) { for (const e of im.under) { e.user = true; } }
-    }
-    st.queue.push(stamp(st, Object.assign({ ev: clone(ev), id: id, epoch: im ? im.epoch : 0, after: true }, extra || {})));
-  }
-
-  /** 울타리가 내려감: 미뤄 둔 입력을 누른 차례대로 처리합니다. 설정 바꾸기는 사진마다 모아 두었다가 한 번에 보냅니다(사용자는 칸에서
-      그 값들을 함께 보고 있었음). 다만 뒤의 입력이 그 앞에 보냈어야 할 것에 기대면 그 앞에서 보냅니다:
-      - 줄 명령(축척·되돌리기·다시 하기·물체 빼기) 앞: 바로 보내는 칸(단추·Enter)까지 보내고, 그 뒤에 친 숫자(0.5초)는 명령 뒤에 보냄
-        (그 자리에서 눌렀다면 숫자는 0.5초 뒤, 명령 뒤에 나갔을 것과 같게)
-      - 목록에서 빼기 앞: 바로 보내는 칸까지만 보내고, 그 뒤에 친 숫자는 보내지 않음(R3-04: 빼기를 누를 때 기다리던 숫자. 거절되면 다시 기다림 D4)
-      - [분석]: 그때까지 모은 칸을 다 실어 보냄
-      - 칸을 지우는 입력([기본값 쓰기]·방법을 바꿔 수동 값이 빠짐·숫자 칸 비우기) 앞: 그 칸을 실어 보냈어야 했으면 먼저 보냄
-      0.5초 숫자는 기다리지 않고 끝에 보냅니다(화면의 0.5초는 그 사이 지났음) */
-  function release(st, out) {
-    const later = st.queue.filter((q) => q.after);
-    if (!later.length) { return; }
-    st.queue = st.queue.filter((q) => !q.after);
-    const pend = {};          // 사진 번호 → {sent: 바로 보낼 칸이 모임, byUser, wait: 숫자가 모임, late: 마지막 '바로' 뒤에 친 숫자 칸}
-    const flush = (id, partial) => {
-      const p = pend[id];
-      const im = st.images[id];
-      if (!p || !im || im.gone || !im.snap) { delete pend[id]; return; }
-      if (partial) {
-        if (p.sent) {
-          const vals = clone(im.ov);
-          for (const slot of p.late) { delete vals[slot]; }
-          pushAnalysis(st, id, undefined, out, false, p.late.length ? vals : undefined);
-          p.sent = false;
-          p.byUser = false;
-        }
-        return;
-      }
-      if (p.sent || p.wait) { pushAnalysis(st, id, undefined, out, false); }   // 지울 오류 글은 누를 때 적어 둠(defer)
-      delete pend[id];
-    };
-    for (const q of later) {
-      delete q.after;
-      const im = st.images[q.id];
-      const t = q.ev.t;
-      if (t === 'remove') {
-        if (im && (im.gone || im.epoch !== q.epoch)) { delete pend[q.id]; continue; }
-        const waited = Boolean(q.hadWait || (pend[q.id] && pend[q.id].wait));
-        flush(q.id, true);
-        delete pend[q.id];
-        q.hadWait = waited;
-        if (queuedFor(st, q.id) || lineBusy(st, q.id, q)) { st.queue.push(q); } else { sendRemove(st, q.id, out, waited); }
-        continue;
-      }
-      if (!im || im.gone || im.epoch !== q.epoch || !im.snap) { delete pend[q.id]; continue; }   // 그 사진이 목록에서 빠짐: 버림
-      if (!pend[q.id]) { pend[q.id] = { sent: false, byUser: false, wait: false, late: [] }; }
-      let p = pend[q.id];
-      if (t === 'change') {
-        const c = q.ev.change || {};
-        if (p.sent && (c.reset || (c.method !== undefined && !isManual(c.method) && im.ov.value))) {
-          flush(q.id, false);
-          p = pend[q.id] = { sent: false, byUser: false, wait: false, late: [] };
-        }
-        const how = applyChange(st, q.id, q.ev, out, true);
-        if (how === 'sent') {
-          p.sent = true; p.byUser = true; p.wait = false; p.late = [];
-        } else if (how === 'wait') {
-          p.wait = true;
-          for (const key of Object.keys(c.settings || {})) { if (p.late.indexOf('s:' + key) < 0) { p.late.push('s:' + key); } }
-          if (c.value !== undefined && p.late.indexOf('value') < 0) { p.late.push('value'); }
-        } else if (how === 'manual') {
-          p.wait = false;                                            // [수동 값]만 고름: 기다리던 숫자도 값을 기다림(그 자리에서와 같음)
-        }
-      } else if (t === 'clearSetting') {
-        const slot = 's:' + q.ev.key;
-        if (p.sent && im.ov[slot] && p.late.indexOf(slot) < 0) {
-          flush(q.id, false);
-          p = pend[q.id] = { sent: false, byUser: false, wait: false, late: [] };
-        }
-        delete im.ov[slot];
-        p.late = p.late.filter((x) => x !== slot);
-        if (!hasOverlay(im)) { p.wait = false; p.late = []; }
-      } else if (t === 'analyze') {
-        delete pend[q.id];
-        pushAnalysis(st, q.id, q.ev.draft, out, false);
-      } else {
-        flush(q.id, true);                                           // 줄 명령: 그 앞에 바로 보냈을 칸을 먼저
-        if (queuedFor(st, q.id) || lineBusy(st, q.id, q)) { st.queue.push(q); } else if (!nothingToDo(im, t)) { sendCmd(st, q.id, q.ev, out, true, 0, q); }
-      }
-    }
-    for (const id of Object.keys(pend)) { flush(id, false); }
+  /** [재수정 5차] 내보내기 잠금 동안 누른 바꾸는 입력: 받지 않고 알립니다(상태는 그대로. 줄에도 두지 않음) */
+  function refuse(st, id, out) {
+    out.push({ c: 'note', what: 'toast', source: 'export-locked', id: id || null });
   }
 
   /** [재수정 4차 (나)] 분석 요청도 그 사진의 줄을 지킵니다: 보낸 줄 명령의 답·사진 상태를 기다리거나 줄에 명령이 서 있으면 그 뒤에 섭니다
       (R3-03: 예전에는 바로 나가, 줄에 선 되돌리기가 뒤에 누른 설정 분석을 되돌림). 도는 분석·작업만 있을 때는 지금처럼 바로 보냅니다(R16) */
   function anaBlocked(st, id) {
-    return (st.line[id] || 0) > 0 || st.queue.some((q) => q.id === id && !q.after);
+    return (st.line[id] || 0) > 0 || st.queue.some((q) => q.id === id);
   }
 
   /** 줄에 분석 요청 하나를 세웁니다. 실을 칸은 요청한 때의 ov 를 떠 둡니다(뒤에 비운 칸도 그때 보냈을 것이므로 싣고, 뒤에 고르기만 한
@@ -597,9 +498,10 @@
   function queueAnalysis(st, id, byUser, only) {
     const im = st.images[id];
     let tail = null;
-    for (const q of st.queue) { if (q.id === id && !q.after) { tail = q; } }
+    for (const q of st.queue) { if (q.id === id) { tail = q; } }
     const vals = clone(only || im.ov);
-    if (tail && tail.ev.t === 'ana') {
+    if (tail && tail.ev.t === 'ana' && !(tail.away && id === st.current)) {
+      // 떠나기 전에 선 항목(away)에는 돌아와서 바꾼 값을 합치지 않습니다: 합치면 돌아온 뒤의 거절 글이 그 항목의 '떠났음'에 묻힙니다(R4-02)
       tail.vals = Object.assign({}, tail.vals, vals);
       tail.away = tail.away || id !== st.current;
       tail.byUser = tail.byUser || Boolean(byUser);
@@ -629,7 +531,7 @@
   function userCmd(st, ev, out) {
     if (!viewReady(st)) { return; }
     const im = st.images[st.current];
-    if (fenced(st)) { defer(st, ev, st.current, out); return; }    // (가) 내보낸 뒤로
+    if (fenced(st)) { refuse(st, st.current, out); return; }       // [재수정 5차] 내보내기 잠금
     const q = { ev: clone(ev), id: st.current, epoch: im.epoch };
     if (queuedFor(st, st.current) || lineBusy(st, st.current, q)) {
       st.queue.push(stamp(st, q));
@@ -671,8 +573,9 @@
       out.push({ c: 'http', kind: 'scale', id: id, body: b, ctx: ctx });
       return;
     }
-    // 물체 빼기·되살리기는 누를 때 정한 본문(뺄·되살릴 물체 번호)에 보낼 때의 판 번호를 싣습니다
-    const b = Object.assign({}, ev.t === 'edit' ? clone(ev.body || {}) : {}, { base_version: base });
+    // 물체 빼기·되살리기는 누를 때 정한 본문(뺄·되살릴 물체 번호)에 보낼 때의 판 번호를 싣습니다.
+    // [재수정 5차 P1] 화면 이름을 실어, 서버가 판 번호 대신 '이 화면이 맞닿은 뒤 남이 바꿨는지'로 정합니다(R3-06·R4-05)
+    const b = Object.assign({}, ev.t === 'edit' ? clone(ev.body || {}) : {}, { base_version: base, client: st.me });
     out.push({ c: 'http', kind: ev.t, id: id, body: b, ctx: ctx });
   }
 
@@ -683,7 +586,6 @@
     const stuck = [];
     const keep = [];
     for (const q of st.queue) {
-      if (q.after) { keep.push(q); continue; }                       // 울타리 동안 누른 것: release 가 풂
       const im = st.images[q.id];
       const removing = q.ev.t === 'remove';
       // 그 사진이 목록에서 빠짐: 버림. 빼기는 규칙이 아직 보지 않은 사진(목록에만 있음)에도 걸 수 있습니다(그때 epoch 0)
@@ -709,7 +611,8 @@
         continue;
       }
       if (q.ev.t === 'ana') {
-        im.qana = false;
+        // 떠나기 전에 선 항목 뒤에 돌아와서 선 항목이 남아 있으면 아직 줄에 분석이 있습니다(R4-02. 다음 사건에서 보냄)
+        im.qana = st.queue.some((o) => o !== q && o.id === q.id && o.ev.t === 'ana');
         sendAnalysis(st, q.id, 0, out, q.away, q.vals);
         stuck.push(q.id);
         continue;
@@ -844,7 +747,7 @@
     const want = (id) => !ids || ids.indexOf(id) >= 0;
     for (const q of st.queue) {
       const im = st.images[q.id];
-      if (!want(q.id) || q.after || (q.ev.t === 'remove' && !q.pre)) { continue; }
+      if (!want(q.id) || (q.ev.t === 'remove' && !q.pre)) { continue; }
       if (q.ev.t === 'remove' ? Boolean(im && (im.gone || im.epoch !== q.epoch)) : (!im || im.gone || im.epoch !== q.epoch)) { continue; }
       return q.id;
     }
@@ -909,7 +812,7 @@
       out.push({ c: 'note', what: 'error', source: 'export-unsent', ids: left });
       return;
     }
-    st.exporting += 1;                                               // 그 답(exported)을 받을 때까지 빼기를 미룸((ㄹ))
+    st.exporting += 1;                                               // 그 답(exported)을 받을 때까지 울타리(재수정 5차: 바꾸는 입력을 받지 않음)
     out.push({ c: 'export', payload: payload });
   }
 
@@ -939,7 +842,7 @@
     if (ea && ea.id === id) {
       // [재수정 2차 R1-02] 줄에 명령을 둔 다른 사진을 기다리던 내보내기: 그 사진이 빠졌으면 기다릴 것이 없으므로 다시 봅니다(거두지 않음).
       // [재수정 3차 (ㄹ)] 지금 사진을 기다리던 내보내기도 같습니다(누르기 전에 보낸 빼기의 답, 다른 창이 뺌): 남은 사진으로 다시 봅니다.
-      // 빼기 답이 누르기 전에 닿았으면 남은 사진을 내보냈을 것과 끝이 같게. 누른 뒤의 내 빼기는 내보내기 뒤로 미루므로 여기 오지 않습니다
+      // 빼기 답이 누르기 전에 닿았으면 남은 사진을 내보냈을 것과 끝이 같게. 누른 뒤의 내 빼기는 내보내기 잠금으로 받지 않으므로 여기 오지 않습니다
       st.exportAfter = null;
       startExport(st, null, out, ea.payload, ea.ids);
     }
@@ -980,14 +883,13 @@
     showReject(st, id, im, r, out);
   }
 
-  /** 설정 바꾸기 하나를 그 사진의 ov 에 얹고 보낼지 정합니다(on.change 의 몸통). replay: 내보내기 울타리 동안 미뤄 둔 것을 풂(release).
-      그때는 보내지 않고 0.5초도 걸지 않으며, 돌려주는 값으로 release 가 모아 보냅니다.
+  /** 설정 바꾸기 하나를 그 사진의 ov 에 얹고 보낼지 정합니다(on.change 의 몸통).
       돌려주는 값: 'none'(분석 전이라 기억만)·'manual'([수동 값]만 골라 값을 기다림)·'wait'(숫자 칸)·'sent'(바로 보냄) */
-  function applyChange(st, id, ev, out, replay) {
+  function applyChange(st, id, ev, out) {
     const im = img(st, id);
     const c = ev.change;
     st.seq += 1;
-    if (im.err && !replay) { im.err.user = true; }                   // 오류 글이 뜬 뒤의 사용자 변경(미뤄 둔 것은 누를 때 적음: defer)
+    if (im.err) { im.err.user = true; }                              // 오류 글이 뜬 뒤의 사용자 변경
     putChange(st, im.ov, c, st.seq);
     // 분석 전: 기억만 하고 [분석]을 누를 때 보냄(도는 중이거나 줄에 분석 요청이 서 있으면 바로 보냄. R16)
     if (!im.snap.analyzed && !running(st, id) && !im.qana) { return 'none'; }
@@ -996,25 +898,25 @@
       if (!pickedOnly) { adoptDraft(st, id, ev.draft); }
       if (noManualValue(st, id)) {
         if (st.wait === id) { st.wait = null; }
-        if (!replay) { settle(st, id, out); }
+        settle(st, id, out);
         return 'manual';                                             // [수동 값]만 골랐을 때는 값을 기다림
       }
     }
     if (ev.wait) {
-      if (!replay) { st.wait = id; }                                 // 숫자 칸: 0.5초 기다렸다가 보냄
+      st.wait = id;                                                  // 숫자 칸: 0.5초 기다렸다가 보냄
       return 'wait';
     }
-    if (!replay) { startAnalysis(st, id, ev.draft, out, true); }   // 풀 때(release)는 모아서 보냄
+    startAnalysis(st, id, ev.draft, out, true);
     return 'sent';
   }
 
   const on = {
-    /** 설정을 바꿈. ev: {change: {method, value, settings, reset}, wait, draft}. 내보내기 울타리 동안이면 내보낸 뒤로 미룸(재수정 4차 (가)) */
+    /** 설정을 바꿈. ev: {change: {method, value, settings, reset}, wait, draft}. 내보내기 잠금 동안이면 받지 않음(재수정 5차) */
     change(st, ev, out) {
       const id = st.current;
       if (!viewReady(st)) { return; }
-      if (fenced(st)) { defer(st, ev, id, out); return; }
-      applyChange(st, id, ev, out, false);
+      if (fenced(st)) { refuse(st, id, out); return; }
+      applyChange(st, id, ev, out);
     },
 
     /** 숫자 칸을 비움: 그 칸의 변경을 ov 에서만 지웁니다(서버 값으로 되돌리는 요청은 보내지 않음. 지금의 dropPendingSetting) */
@@ -1022,7 +924,7 @@
       const id = st.current;
       const im = id ? st.images[id] : null;
       if (!im || !viewReady(st)) { return; }
-      if (fenced(st)) { defer(st, ev, id, out); return; }            // 앞에 미뤄 둔 그 칸의 값도 화면에서 지움(viewOv)
+      if (fenced(st)) { refuse(st, id, out); return; }
       delete im.ov['s:' + ev.key];
       if (!hasOverlay(im) && st.wait === id) { st.wait = null; }
       settle(st, id, out);
@@ -1038,7 +940,7 @@
     },
 
     analyze(st, ev, out) {
-      if (fenced(st) && st.current && viewReady(st)) { defer(st, ev, st.current, out); return; }
+      if (fenced(st) && st.current && viewReady(st)) { refuse(st, st.current, out); return; }
       startAnalysis(st, st.current, ev.draft, out, true);
     },
 
@@ -1097,10 +999,10 @@
       // 이미 빼는 중(보낸 빼기의 답을 기다리거나 줄에 둠)이면 또 보내지 않습니다(둘째 빼기가 404 로 거절되어 글이 남지 않게. 앞 답이
       // 먼저 닿았으면 그 사진이 목록에 없어 누를 수 없었을 것과 같게)
       if ((st.removing[id] || 0) > 0 || st.queue.some((q) => q.id === id && q.ev.t === 'remove')) { return; }
-      // [재수정 4차 R3-04] 0.5초 기다리던 숫자는 누를 때 그만 기다립니다(줄에 두든 미루든 보내든 같게). 빼기가 거절되면 다시 기다림(D4)
+      if (fenced(st)) { refuse(st, id, out); return; }               // [재수정 5차] 내보내기 잠금(기다리던 숫자도 그대로)
+      // [재수정 4차 R3-04] 0.5초 기다리던 숫자는 누를 때 그만 기다립니다(줄에 두든 보내든 같게). 빼기가 거절되면 다시 기다림(D4)
       const hadWait = st.wait === id;
       if (hadWait) { st.wait = null; }
-      if (fenced(st)) { defer(st, { t: 'remove', id: id }, id, out, { hadWait: hadWait }); return; }   // (가) 내보낸 뒤로
       const q = { ev: { t: 'remove', id: id }, id: id, epoch: im ? im.epoch : 0, hadWait: hadWait };
       if (queuedFor(st, id) || lineBusy(st, id, q)) {
         st.queue.push(q);
@@ -1109,7 +1011,7 @@
       sendRemove(st, id, out, hadWait);
     },
 
-    /** [재수정 3차 (ㄹ)] 내보내기 요청의 답을 받음(받아들여졌든 거절됐든 끊겼든): 미뤄 둔 빼기를 보냅니다 */
+    /** [재수정 3차 (ㄹ)] 내보내기 요청의 답을 받음(받아들여졌든 거절됐든 끊겼든): 울타리를 내립니다(재수정 5차: 잠금이 풀림) */
     exported(st, ev, out) {
       if (st.exporting > 0) { st.exporting -= 1; }
     },
@@ -1247,6 +1149,7 @@
         st.mut[id] -= 1;
         const seq = ctx.seq;
         if (im) { im.flying = im.flying.filter((s) => s !== seq); }
+        if (goneReply(st, id, res, out)) { settle(st, id, out); return; }
         if (http === 202) {
           if (im && !im.gone) { im.ok = Math.max(im.ok, seq); }
           follow(st, id, out, false);                                // 받아들여짐: 사진 상태를 받아 거기서 판정
@@ -1270,7 +1173,7 @@
           } else if (http === 409 && code === 'version_conflict' && ctx.attempt === 0 && res.state && known) {
             // 판 번호 충돌: 요청 사슬마다 한 번만 다시 보냅니다. 그 사진의 줄에 명령이 서 있으면 그 요청이 실었던 칸만 다시 싣습니다
             // (그 뒤에 바꾼 칸은 줄에 선 명령 뒤의 분석이 실음. 재수정 4차 (나))
-            const lined = st.queue.some((q) => q.id === id && !q.after);
+            const lined = st.queue.some((q) => q.id === id);
             sendAnalysis(st, id, 1, out, Boolean(entry && entry.away), lined && entry ? entry.vals : undefined);
           } else {
             // 받아들여지지 않음(또는 연결 끊김): 이 요청만 실었던 칸을 되돌립니다(분석한 사진일 때). 더 새 내 분석 요청이 가는
@@ -1306,6 +1209,7 @@
         settle(st, id, out);
       } else if (req.kind === 'scale') {
         st.mut[id] -= 1;
+        if (goneReply(st, id, res, out)) { unline(st, id); settle(st, id, out); return; }
         if (http === 200) {
           mineUp(im, req, res);
           follow(st, id, out, true);                                 // 줄은 뒤따르는 사진 상태를 받을 때 풂
@@ -1374,6 +1278,7 @@
         }
         forget(st, id, out);
       } else if (req.kind === 'undo' || req.kind === 'redo' || req.kind === 'edit') {
+        if (goneReply(st, id, res, out)) { unline(st, id); settle(st, id, out); return; }
         if (http === 200) {
           mineUp(im, req, res);
           out.push({ c: 'http', kind: 'info', id: id, ctx: { line: true } });
@@ -1388,6 +1293,16 @@
       }
     },
   };
+
+  /** [재수정 5차 R4-06] 바꾸는 요청(분석·축척·편집·되돌리기·다시 하기)의 답이 '그 사진이 없음'(404 not_found_image)이면, 사진 상태를
+      물었다가 404 를 받은 것(info 갈래)과 같게 빠짐으로 봅니다: 오류 글을 띄우지 않고 그 사진을 잊습니다(목록은 'gone' 알림으로 다시 받음).
+      다른 창이 뺀 것을 목록 묻기로 먼저 알았든 이 답으로 먼저 알았든 화면에 남는 것이 같게 합니다(24.8 의 50) */
+  function goneReply(st, id, res, out) {
+    if ((res.http || 0) !== 404 || !res.error || res.error.code !== 'not_found_image') { return false; }
+    const im = st.images[id];
+    if (im && !im.gone) { out.push({ c: 'note', what: 'gone', id: id }); forget(st, id, out); }
+    return true;
+  }
 
   /** (라) 내 줄 명령이 받아들여져 오른 판의 수(답의 version − 실은 base_version)를 셉니다. 축척이 다시 분석을 걸었으면 판은 그 작업이
       끝날 때 오르고, 그것은 adopt 가 셉니다(끝난 작업을 이 화면만 넣었을 때) */
@@ -1407,10 +1322,6 @@
     if (!fn) { throw new Error('모르는 사건: ' + ev.t); }
     fn(st, ev, out);
     drain(st, out);                                                  // 줄에 둔 사용자 명령(func-3)
-    if (!fenced(st) && st.queue.some((q) => q.after)) {              // (가) 내보내기 울타리가 내려감: 미뤄 둔 입력을 누른 차례대로
-      release(st, out);
-      drain(st, out);
-    }
     for (const cmd of out) {
       if (cmd.c === 'http') {
         const im = st.images[cmd.id];
@@ -1441,10 +1352,10 @@
   function queuedOf(st, id) { return st.queue.filter((q) => q.id === id).map((q) => q.ev.t); }
   /** [재수정 3차] 그 사진의 줄이 막혀 있는지(보낸 줄 명령의 답·사진 상태를 기다리거나 줄에 명령이 있음) */
   function lineOf(st, id) { return (st.line[id] || 0) > 0 || Boolean(st.images[id] && st.images[id].ended) || queuedFor(st, id); }
-  /** [재수정 3차] 빼는 중인지(빼기 요청이 가는 중이거나 내보내기 뒤로 미뤄 줄에 있음). 목록의 '빼는 중' 표시 */
+  /** [재수정 3차] 빼는 중인지(빼기 요청이 가는 중이거나 그 사진의 줄에 섬). 목록의 '빼는 중' 표시 */
   function removingOf(st, id) { return (st.removing[id] || 0) > 0 || st.queue.some((q) => q.id === id && q.ev.t === 'remove'); }
-  /** [재수정 4차] 내보내기 울타리 동안인지와 미뤄 둔 입력의 수(화면의 '내보낸 뒤에 적용' 표시) */
-  function fencedOf(st) { return { on: fenced(st), later: st.queue.filter((q) => q.after).length }; }
+  /** [재수정 4차] 내보내기 울타리 동안인지. [재수정 5차] 화면은 이 동안 '내보내는 중'을 보이고 바꾸는 입력을 잠급니다 */
+  function fencedOf(st) { return { on: fenced(st) }; }
 
   const api = { create, step, shown, running, waiting, viewReady, body, version, pendingView, overlayOf, errorOf, unsent,
     waitOf, revOf, loadedOf, listTag, exportAfterOf, isManual, queuedOf, lineOf, removingOf, fencedOf };

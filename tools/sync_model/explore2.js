@@ -109,9 +109,9 @@ function serveModel(W, m, viol) {
   if (m.kind === 'scale') { const r = Server.setScale(S, m.id, m.body); if (r.status === 200 && r.job_id) { S.jobs[r.job_id].by = m.who; } return r; }
   if (m.kind === 'info') { return Server.info(S, m.id); }
   if (m.kind === 'load') { return Server.load(S, m.id, m.body); }
-  if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version); }
+  if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version, m.body.client); }
   if (m.kind === 'undo' || m.kind === 'redo') {
-    const r = m.kind === 'undo' ? Server.undo(S, m.id, m.body.base_version) : Server.redo(S, m.id, m.body.base_version);
+    const r = m.kind === 'undo' ? Server.undo(S, m.id, m.body.base_version, m.body.client) : Server.redo(S, m.id, m.body.base_version, m.body.client);
     if (r.status === 200 && m.kind === 'undo') { for (const c of Object.keys(W.C)) { for (const s of SLOTS) { G.undone[c][m.id][s] = true; } } }
     return r;
   }

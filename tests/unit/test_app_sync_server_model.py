@@ -39,7 +39,8 @@ PATHS = ("stale_seq",                 # 같은 화면의 옛 seq → 409 stale_r
          "job_error:unreadable",      # 분석이 원본을 읽지 못함
          "load_error",                # 사진 읽기 실패(D8)
          "folder_applied", "folder_stale", "folder_busy",   # 같은 폴더에 축척 적용(D8)
-         "reopen", "scale_changed", "fails_lost", "fails_full", "names_full")
+         "reopen", "scale_changed", "fails_lost", "fails_full", "names_full",
+         "other_changed")             # 재수정 5차 P1: 이름을 실은 줄 명령이 남의 바꿈 뒤라 409 other_changed
 
 
 def _need_node():

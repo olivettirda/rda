@@ -16,7 +16,7 @@ from tests.integration.test_app_sync_e2e import (FILE_LIMIT, NODE_DEADLINE, ONLY
 GROUP = "refix4"
 LINE_TOAST = "앞서 누른 작업이 끝나면 이어서 내보냅니다."
 RUNNING_TOAST = "분석이 끝나면 이어서 내보냅니다."
-REMOVING = "빼는 중"
+EXPORT_LOCKED = "내보낼 내용을 정하는 중이라 받지 않았습니다. 잠긴 칸이 풀리면 다시 해 주십시오."   # 재수정 5차(PLAN 24.8 의 45·46)
 
 
 @pytest.fixture(scope="module")
@@ -117,12 +117,16 @@ def _remove_end(s):
 
 
 def test_R2_02_누른_뒤_뺀_사진도_내보내고_그다음_뺌(run):
+    """[재수정 5차] 이어 내보내기를 기다리는 동안(내보내기 잠금)의 빼기는 받지 않고 알립니다('빼는 중'으로 미루지 않음. PLAN 24.8 의
+    46). 내보낸 사진은 누른 때 정한 A·B 이고, 내보낸 뒤 다시 빼면 A 가 빠집니다(끝의 기대는 재수정 4차와 같음)."""
     for order in ("held", "normal"):
         s = step(run, "ctrl_s_then_remove_" + order)
         assert s["kEnd"] == "done", (order, s["kEnd"])
         assert s["removeWhileWaiting"] == 0, (order, "이어 내보내기를 기다리는 동안 빼기를 보냈습니다")
         assert s["exportedWhileWaiting"] is False, order
-        assert s["noteWhileWaiting"] == REMOVING, (order, s["noteWhileWaiting"])
+        assert s["noteWhileWaiting"] == "", (order, "잠금 동안의 빼기는 받지 않아 '빼는 중'이 없습니다", s["noteWhileWaiting"])
+        assert any(EXPORT_LOCKED in t for t in s["toasts"]), (order, s["toasts"])
+        assert s["removeSentBeforeRetry"] == 0 and s["listedBeforeRetry"] is True, (order, "잠금 동안의 빼기는 나중에도 나가지 않습니다")
         assert any(RUNNING_TOAST in t for t in s["toasts"]), (order, s["toasts"])
         end = _remove_end(s)
         assert end["exports"] == 1 and end["names"] == ["A", "B"], (order, end)

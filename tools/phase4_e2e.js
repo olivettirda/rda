@@ -737,39 +737,38 @@ async function detailFlow(flow, config) {
   await flow.waitNewVersion(version);
   await lib.waitStatus(page, 'analyzed');
 
-  // 내보내는 동안 누른 Delete(재수정 4차 R3-05: P-03 의 거절을 없앰). Ctrl+S 로 내보냅니다(U-12). 내보내기 요청의 답 앞에 누르면 규칙이
-  // 내보낸 뒤로 미루고, 답 뒤에 누르면 바로 보냅니다. 어느 쪽이든 내보낸 표에는 5번이 있고 끝에는 5번이 빠집니다.
-  // 내보내기가 너무 빨리 끝나 그 사이를 놓치지 않게, 작업 상태를 묻는 요청의 답만 0.8초 늦춥니다.
-  const slow = async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 800));
+  // 내보내기 잠금 동안 누른 Delete(재수정 5차: [내보내기]를 누른 때부터 그 요청의 답까지는 '내보낼 내용을 정하는 중'이라 설정·편집을
+  // 잠그고, 그 동안 누른 바꾸는 입력은 받지 않고 알립니다. 재수정 4차의 '내보낸 뒤로 미룸'은 앞 답이 닿는 때에 따라 끝이 달라 없앴음).
+  // Ctrl+S 로 내보냅니다(U-12). 그 사이를 놓치지 않게 내보내기 요청(POST /api/export)만 서버 앞에서 1.5초 늦춥니다.
+  const slowExport = async (route) => {
+    if (route.request().method() === 'POST') {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
     await route.continue();
   };
   // Delete 를 받지 않는다는 잠깐 알림도 누른 직후에 한 번만 읽지 않고, 바뀔 때마다 적은 기록에서 봅니다.
   await page.click(lib.sel('object-row-5'));
   await flow.waitToastGone();
-  await page.route(/\/api\/jobs\//, slow);
+  await page.route(/\/api\/export$/, slowExport);
   const takeLockTexts = await flow.watchTexts();
   await page.keyboard.press('Control+s');
-  await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') >= 0, null,
-    { timeout: lib.WAIT_MS });
+  await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') >= 0
+    && document.getElementById('min-area-input').disabled, null, { timeout: lib.WAIT_MS });
+  // 진행 글은 잠깐 기다렸다 보입니다(PROGRESS_DELAY_MS). 요청을 1.5초 늦췄으므로 그 안에 '내보낼 내용을 정하는 중입니다…' 가 보입니다
+  await page.waitForFunction(() => !document.getElementById('progress-box').hidden
+    && document.getElementById('progress-text').textContent.indexOf('내보낼 내용을 정하는 중') === 0, null, { timeout: lib.WAIT_MS });
   const during = await lib.snapshot(page);
+  const duringProgress = await page.evaluate(() => document.getElementById('progress-text').textContent);
+  const lockedNow = await page.evaluate(() => window.PlantimgApp.getState().sync.fence);
   await page.keyboard.press('Delete');
   await flow.waitToastWith('내보냈습니다.');
-  // 미뤄 둔(또는 바로 보낸) 빼기가 받아들여져 표에 5번이 빠진 것으로 보일 때까지
-  await page.waitForFunction(() => {
-    const row = document.querySelector('[id="object-table-body"] tr[data-label="5"]');
-    return Boolean(row) && row.classList.contains('is-excluded');
-  }, null, { timeout: lib.WAIT_MS });
+  await flow.settle();
   const lockTexts = await takeLockTexts();
-  await page.unroute(/\/api\/jobs\//, slow);
-  await flow.record('export_lock', { during: { disabled: during.disabled, busy: during.app.busy },
-                                     texts: lockTexts });
-  // 뒤 단계가 보는 상태를 예전과 같게 5번 빼기를 되돌립니다
-  version = await flow.version();
-  await page.keyboard.press('Control+z');
-  await flow.waitNewVersion(version);
-  await page.waitForFunction(() => document.querySelectorAll('[id="object-table-body"] tr.is-excluded').length === 0, null,
-    { timeout: lib.WAIT_MS });
+  await page.unroute(/\/api\/export$/, slowExport);
+  const excludedAfter = await page.evaluate(() => Array.from(document.querySelectorAll('[id="object-table-body"] tr.is-excluded'))
+    .map((tr) => Number(tr.dataset.label)));
+  await flow.record('export_lock', { during: { disabled: during.disabled, busy: during.app.busy, progress: duringProgress, fence: lockedNow },
+                                     texts: lockTexts, excludedAfter: excludedAfter });
 
   // 좁고 낮은 창(D-08·U-13): 표가 사진을 밀어내지 않고, 도구 막대가 창 밖으로 넘치지 않습니다
   const size = page.viewportSize();

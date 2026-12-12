@@ -32,6 +32,10 @@
                               '@f' 로 바꾸며 판 번호 +1. 이 사진이나 대상이 바쁘면 409 busy(그 사진의 state).
      사진의 목록 상태(list_status): 분석했으면 분석한 축척과 지금 축척의 계측 값이 같을 때 'analyzed', 다르면 'stale',
                               분석 전이면 읽기 오류가 있을 때 'failed', 아니면 'ready'(읽은 적 없으면 'new').
+     [재수정 5차 P1] clients 세션이 아는 화면 이름(요청에 이름을 실어 온 화면, CLIENTS_KEEP 개). dirty 사진마다, 그 화면이 마지막으로
+              맞닿은 뒤(읽기 요청, 받아들여지거나 other_changed 로 거절된 줄 명령) 남(다른 이름·이름 없는 요청·남이 함께 실은 분석 작업)이
+              판을 올린 화면들. 이름을 실은 줄 명령(편집·되돌리기·다시 하기·축척)은 판 번호를 보지 않고 dirty 면 409 other_changed.
+              파일 쪽 판 올림(읽기)은 누구의 바꿈으로도 치지 않습니다(session._check_line·_sync_changed·_sync_known).
    답의 꼴: 모형의 답은 status 를 HTTP 상태로 씁니다(사진 정보의 목록 상태는 list_status). 실제 화면 규칙(sync.js)은 HTTP 상태를
    res.http 로 받으므로 탐색기·배선 시험이 옮겨 넣습니다. 오류 답은 {status, error: {code}, state?}. */
 
@@ -40,13 +44,14 @@ const NAMES_KEEP = 16;
 const HISTORY_LIMIT = 100;                                         // session.HISTORY_LIMIT
 const ARCHIVE_LIMIT = 10;                                          // session.ARCHIVE_LIMIT
 const NAME_MAX = 64;
+const CLIENTS_KEEP = 64;                                           // session.SYNC_CLIENTS_KEEP
 const DEFAULT_SETTINGS = { method: 'otsu', value: null, given: { k: 'k0', t: 't0' } };
 
 function clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
 
 function newServer(opts) {
   return { opts: Object.assign({ sync: true }, opts || {}), images: {}, jobs: {}, queue: [], nextJob: 1, clock: 0,
-    openClock: 0, current: null };
+    openClock: 0, current: null, clients: [] };
 }
 
 /* 사진 하나(ImageState.__init__). analyzed 면 처음 축척으로 분석한 사진으로 시작합니다. folder 는 같은 폴더에 축척 적용의 대상을
@@ -57,7 +62,7 @@ function addImage(S, id, analyzed, folder) {
     id: id, folder: folder === undefined ? 'f' : folder, version: 1, settings: clone(DEFAULT_SETTINGS), scale: 's0',
     scale0: 's0', analyzed: Boolean(analyzed), aScale: analyzed ? 's0' : null, aid: analyzed ? 1 : null,
     aidSerial: analyzed ? 1 : 0, read: true, error: null,
-    pending: null, undo: [], redo: [], removed: false, fileChanged: false,
+    pending: null, undo: [], redo: [], removed: false, fileChanged: false, dirty: [],
     rev: 1, opened: S.openClock, fails: [], done: null, applied: {}, seen: {}, names: [],
   };
   S.clock += 1;
@@ -140,6 +145,40 @@ function checkOpened(S, img, body) {
   return null;
 }
 
+/* [재수정 5차 P1] Session._sync_known: 화면 이름을 아는 화면으로(넘치면 가장 오래 쓰지 않은 이름과 그 dirty 를 지움) */
+function known(S, client) {
+  if (!S.opts.sync || !client) { return; }
+  const at = S.clients.indexOf(client);
+  if (at >= 0) { S.clients.splice(at, 1); }
+  S.clients.push(client);
+  while (S.clients.length > CLIENTS_KEEP) {
+    const old = S.clients.shift();
+    for (const k of Object.keys(S.images)) { S.images[k].dirty = S.images[k].dirty.filter((c) => c !== old); }
+  }
+}
+
+/* [재수정 5차 P1] Session._sync_changed: 판을 올린 바꿈. actors(바꾼 화면 이름들)가 '그 화면 하나'가 아닌 아는 화면에 dirty */
+function changed(S, img, actors) {
+  if (!S.opts.sync) { return; }
+  const who = actors && actors.length ? Array.from(new Set(actors)) : null;
+  for (const c of S.clients) {
+    if (!(who && who.length === 1 && who[0] === c) && img.dirty.indexOf(c) < 0) { img.dirty.push(c); }
+  }
+  img.dirty.sort();
+}
+
+/* [재수정 5차 P1] Session._check_line: 이름이 없으면 판 번호, 있으면 dirty 면 409 other_changed(이 거절이 맞닿음) */
+function checkLine(S, img, base, client) {
+  const c = S.opts.sync && validName(client) ? client : null;
+  if (!c) { return checkVersion(S, img, base); }
+  known(S, c);
+  if (img.dirty.indexOf(c) >= 0) {
+    img.dirty = img.dirty.filter((x) => x !== c);
+    return err(409, 'other_changed', { state: info(S, img.id) });
+  }
+  return null;
+}
+
 /* ImageState.sync_touch: 화면 이름을 방금 쓴 것으로 적고, 넘치면 가장 오래 쓰지 않은 이름을 지움 */
 function touch(S, img, client) {
   const at = img.names.indexOf(client);
@@ -188,6 +227,7 @@ function analyze(S, id, body) {
   if (sync && body.seq < (img.seen[body.client] || 0)) {
     return err(409, 'stale_request', { state: info(S, img.id) });
   }
+  if (sync) { known(S, body.client); }
   const pend = img.pending;
   const current = pend ? pend.settings : img.settings;
   const method = body.method !== undefined ? body.method : current.method;
@@ -218,7 +258,7 @@ function setScale(S, id, body) {
   if (!img || img.removed) { return err(404, 'not_found_image'); }
   const gone = checkOpened(S, img, body);
   if (gone) { return gone; }
-  const bad = checkVersion(S, img, body.base_version);
+  const bad = checkLine(S, img, body.base_version, body.client);
   if (bad) { return bad; }
   const next = body.scale;
   const pend = img.pending;
@@ -237,6 +277,7 @@ function setScale(S, id, body) {
     push(img, before);
     img.version += 1;
     bump(S, img);
+    changed(S, img, client ? [client] : null);
   }
   return { status: 200, image_id: img.id, version: img.version, scale: next, job_id: jobId };
 }
@@ -247,6 +288,8 @@ function applyFolder(S, id, body) {
   if (!src || src.removed) { return err(404, 'not_found_image'); }
   const bad = checkVersion(S, src, (body || {}).base_version);
   if (bad) { return bad; }
+  const fc = validName((body || {}).client) ? body.client : null;
+  known(S, fc);
   const targets = Object.keys(S.images).map((k) => S.images[k])
     .filter((t) => t.id !== src.id && !t.removed && t.folder === src.folder);
   for (const t of [src].concat(targets)) {                        // _check_idle
@@ -262,6 +305,7 @@ function applyFolder(S, id, body) {
     push(t, before);
     t.version += 1;
     bump(S, t);
+    changed(S, t, fc ? [fc] : null);
     if (listStatus(t) === 'stale') { needs += 1; }
     applied += 1;
   }
@@ -311,6 +355,7 @@ function finishJob(S, outcome, how) {
   img.version += 1;
   job.status = 'done';
   bump(S, img);
+  changed(S, img, pend.by);                                        // [재수정 5차 P1] 그 작업을 실은 화면들의 바꿈
   if (S.opts.sync) { img.done = { job_id: id, rev: img.rev, since: pend.since, by: clone(pend.by), n_rows: 0, notice: '' }; }
   return job;
 }
@@ -363,6 +408,8 @@ function load(S, id, body, how) {
   if (!img || img.removed) { return err(404, 'not_found_image'); }
   const reload = Boolean(body && body.reload);
   if (reload && img.pending) { return err(409, 'busy', { state: info(S, id) }); }
+  const lc = S.opts.sync && body && validName(body.client) ? body.client : null;
+  if (lc) { known(S, lc); img.dirty = img.dirty.filter((c) => c !== lc); }   // [재수정 5차 P1] 읽기 요청 = 맞닿음
   if (S.current === id && !reload) { return { status: 200, notice: '', state: 'done' }; }
   if (S.opts.trackLoaded) { S.current = null; }                    // 앞 사진의 원본·피라미드를 먼저 버림
   if (how && how.broken) {
@@ -393,10 +440,10 @@ function load(S, id, body, how) {
 function listRev(S) { return S.clock; }
 
 /* undo·redo: 판 번호 확인, 기다리는 분석이 있으면 409 busy, 앞(뒤) 상태로 되돌리고 판 번호를 올림 */
-function undo(S, id, base) {
+function undo(S, id, base, client) {
   const img = S.images[id];
   if (!img || img.removed) { return err(404, 'not_found_image'); }
-  const bad = checkVersion(S, img, base);
+  const bad = checkLine(S, img, base, client);
   if (bad) { return bad; }
   if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
   if (!img.undo.length) { return err(409, 'nothing_to_undo'); }
@@ -405,13 +452,14 @@ function undo(S, id, base) {
   restore(img, snap);
   img.version += 1;
   bump(S, img);
+  changed(S, img, validName(client) ? [client] : null);
   return { status: 200, image_id: id, version: img.version };
 }
 
-function redo(S, id, base) {
+function redo(S, id, base, client) {
   const img = S.images[id];
   if (!img || img.removed) { return err(404, 'not_found_image'); }
-  const bad = checkVersion(S, img, base);
+  const bad = checkLine(S, img, base, client);
   if (bad) { return bad; }
   if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
   if (!img.redo.length) { return err(409, 'nothing_to_redo'); }
@@ -420,22 +468,24 @@ function redo(S, id, base) {
   restore(img, snap);
   img.version += 1;
   bump(S, img);
+  changed(S, img, validName(client) ? [client] : null);
   return { status: 200, image_id: id, version: img.version };
 }
 
 /* edit: 물체 빼기·되살리기. 분석한 사진이고 기다리는 분석이 없을 때만. 모형은 뺀 물체를 따로 들지 않으므로 바뀐 것이 있는
    편집만 넣습니다(진짜 서버는 바뀐 것이 없으면 판 번호를 올리지 않음). 기록에 한 칸 넣고(설정·축척은 그대로라 되돌려도
    같음) 다시 하기 기록을 비우며 판 번호가 오릅니다 */
-function edit(S, id, base) {
+function edit(S, id, base, client) {
   const img = S.images[id];
   if (!img || img.removed) { return err(404, 'not_found_image'); }
-  const bad = checkVersion(S, img, base);
+  const bad = checkLine(S, img, base, client);
   if (bad) { return bad; }
   if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
   if (!img.analyzed) { return err(409, 'not_analyzed'); }
   push(img, stateOf(img));
   img.version += 1;
   bump(S, img);
+  changed(S, img, validName(client) ? [client] : null);
   return { status: 200, image_id: id, version: img.version };
 }
 

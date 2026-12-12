@@ -65,7 +65,7 @@ function initialWorld(sc, Client) {
     S: S, C: C, net: [],
     B: Object.assign({ acts: sc.maxActs }, clone(sc.per || {}), { err: sc.err || 0, other: sc.other || 0, lose: sc.lose || 0,
       otherUndo: sc.otherUndo || 0, steal: sc.steal || 0, changed: sc.changed || 0, lists: sc.lists || 0,
-      broken: sc.broken || 0, folder: sc.folder || 0, poll404: sc.poll404 || 0 }),
+      broken: sc.broken || 0, folder: sc.folder || 0, poll404: sc.poll404 || 0, otherRemove: sc.otherRemove || 0 }),
     G: { tok: 0, received: { A: [], B: [] }, latest: { A: {}, B: {} }, rejected: { A: false, B: false },
       errShown: {}, errVisible: { A: null, B: null }, errSeen: {}, failedMine: [], clicks: 0, outcomes: 0, failSinceClick: false, sentMax: { A: 0, B: 0 }, clickSent: 0,
       removedByMe: {}, touchedByOther: { A: false, B: false },
@@ -83,7 +83,7 @@ function initialWorld(sc, Client) {
   W.G.trackAway = Boolean(per.switch && (per.bad || per.scale || per.undo || per.redo || per.edit || sc.other || sc.otherUndo || sc.steal));
   // I3k(재수정 2차 R1-04·R1-06): 다른 창이 없는 시나리오에서는 이 화면의 축척·편집·되돌리기·다시 하기가 판 번호 충돌(409
   // version_conflict)로 거절되어 글이 뜨면 안 됩니다(판 번호를 바꾼 것은 이 화면의 앞 요청뿐이므로, 그 답이 늦게 닿은 탓)
-  W.G.solo = !(sc.other || sc.otherUndo || sc.steal);
+  W.G.solo = !(sc.other || sc.otherUndo || sc.steal || sc.otherRemove);
   ACTIVE = Client;
   FLIGHT = Boolean(sc.exportFlight);
   // 처음 상태: 화면이 A 를 골라 읽고 사진 상태를 받은 뒤(가는 요청 없음)
@@ -123,11 +123,17 @@ function enqueue(W, cmds, viol) {
         if (h && !h[cmd.kind === 'undo' ? 'can_undo' : 'can_redo']) { viol('I3h 되돌릴(다시 할) 것이 없다고 받은 사진에 ' + QUEUED_T[cmd.kind] + '을(를) 보냄'); }
       }
       if (W.G.trackAway && cmd.kind === 'analyze' && W.C.current !== cmd.id) { m.awaySent = true; }   // 그 사진을 보지 않을 때 보냄(I5a, 재수정 1차 func-6)
+      // [재수정 5차 R4-02] 떠나기 전에 친 값만 실은 요청(줄에 서 있다가 돌아온 뒤에 나감)도 떠나기 전에 보낸 요청과 같습니다: 앞 답이
+      // 떠나기 앞에 닿았으면 떠나기 전에 나갔을 것이므로, 그 거절 글은 띄우지 않습니다(I5a). 돌아와 친 값이 하나라도 실렸으면 아님
+      if (W.G.trackAway && cmd.kind === 'analyze' && W.G.awayToks && W.G.awayToks[cmd.id]) {
+        const bt = bodyToks(cmd.body).filter((t) => t !== DRAFT);
+        if (bt.length && bt.every((t) => W.G.awayToks[cmd.id].indexOf(t) >= 0)) { m.awaySent = true; }
+      }
       if (cmd.kind === 'analyze' && isNew(ACTIVE)) {
         m.shownAtSend = ACTIVE.shownFlat(W.C, cmd.id);
         // [재수정 4차 (나)] 줄에 섰다가 이 걸음에 나간 분석 요청은 줄에 설 때(누를 때) 떠 둔 칸을 싣습니다. 그 뒤에 고른 것(0.5초를 기다리는
         // 숫자, [수동 값]만 고름 등)은 다음 요청이 싣습니다(줄에 서지 않고 그때 나갔을 때와 같게). 그래서 ACC 는 줄에 설 때의 화면과 견줍니다
-        if (W.G.anaShown && W.G.anaShown[cmd.id] && qBefore.some((q) => q.id === cmd.id && q.t === 'ana' && !q.after)) {
+        if (W.G.anaShown && W.G.anaShown[cmd.id] && qBefore.some((q) => q.id === cmd.id && q.t === 'ana')) {
           m.shownAtSend = clone(W.G.anaShown[cmd.id].shown);
         }
         m.clearedAtSend = clone(W.G.cleared[cmd.id]);          // 보낼 때 사용자가 비워 둔 칸(그 칸은 서버 값을 따름)
@@ -236,8 +242,8 @@ function enqueue(W, cmds, viol) {
         viol('I6e 오류 글이 보이는 채로 처음 누른 내보내기가 나감(이어 내보내기가 그 오류로 그만둘 때와 끝이 다름)');
       }
       // I6u(재수정 2차 R1-02): 줄에 둔 사용자 명령(되돌리기 등)이 남았는데 내보내면, 그 명령이 누르기 전에 보내졌을 때와 내보낸 설정이 다름
-      // 빼기는 내보내기 뒤로 미룬 것이므로 셈하지 않습니다(재수정 3차 (ㄹ))
-      if (isNew(ACTIVE) && W.C.queue && W.C.queue.some((q) => q.ev.t !== 'remove' && !q.after)) { viol('I6u 줄에 둔 사용자 명령이 남았는데 내보냄'); }
+      // 빼기는 셈하지 않습니다(누르기 전에 선 빼기는 내보내기가 기다리고, 누른 뒤의 빼기는 잠금이 받지 않음. 재수정 3차 (ㄹ)·5차)
+      if (isNew(ACTIVE) && W.C.queue && W.C.queue.some((q) => q.ev.t !== 'remove')) { viol('I6u 줄에 둔 사용자 명령이 남았는데 내보냄'); }
       W.G.outcomes += 1;
       W.G.exports = (W.G.exports || 0) + 1;
       // I6: 보낼 때 이 화면이 보낸 분석이 서버에서 기다리거나, 누른 뒤 내 작업이 오류로 끝났는데 냄(보내는 걸음에서 봅니다)
@@ -274,7 +280,7 @@ function enqueue(W, cmds, viol) {
 function noteAnaShown(W) {
   const seen = {};
   for (const q of W.C.queue) {
-    if (q.ev.t !== 'ana' || q.after) { continue; }
+    if (q.ev.t !== 'ana') { continue; }
     seen[q.id] = true;
     const vals = JSON.stringify(q.vals || {});
     const cur = W.G.anaShown && W.G.anaShown[q.id];
@@ -299,7 +305,9 @@ function exportArrive(W, viol) {
       // I6s: 내보낸 사진 묶음이 [내보내기]를 누를 때 목록에 있던 사진과 다름(누른 뒤 뺀 사진이 빠짐). 누를 때 이미 빼는 요청이 가던
       // 사진은 그 빼기가 받아들여졌으면 빠지는 것이 맞습니다
       if (isNew(ACTIVE) && W.G.pressSet) {
-        const want = W.G.pressSet.all.filter((id) => !(W.G.pressSet.going.indexOf(id) >= 0 && W.S.images[id].removed));
+        // 다른 창이 뺀 사진은 견주지 않습니다(두 창의 요청이 서버에 닿는 차례는 순서 문제가 아님. 사용자 결정 2026-12-11)
+        const want = W.G.pressSet.all.filter((id) => !(W.G.pressSet.going.indexOf(id) >= 0 && W.S.images[id].removed)
+          && !(W.G.removedByOther && W.G.removedByOther[id] && W.S.images[id].removed));
         if (want.join('+') !== got.join('+')) { viol('I6s 내보낸 사진 묶음이 누를 때 정한 것과 다름(누른 뒤 뺀 사진)'); }
       }
       delete W.G.pressSet;
@@ -406,9 +414,9 @@ function serveModel(W, m, viol) {
     return res;
   }
   if (m.kind === 'remove') { return Server.removeImage(S, m.id); }
-  if (m.kind === 'undo') { return Server.undo(S, m.id, m.body.base_version); }
-  if (m.kind === 'redo') { return Server.redo(S, m.id, m.body.base_version); }
-  if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version); }
+  if (m.kind === 'undo') { return Server.undo(S, m.id, m.body.base_version, m.body.client); }
+  if (m.kind === 'redo') { return Server.redo(S, m.id, m.body.base_version, m.body.client); }
+  if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version, m.body.client); }
   throw new Error('모르는 요청 ' + m.kind);
 }
 
@@ -611,8 +619,14 @@ function visKey(W, Client) {
   const C = W.C;
   // [재수정 4차 짝 시험] 다른 창이 바꾼 사진의 내보낸 내용은 견주지 않습니다(사진 묶음은 견줌): 그 내용은 다른 창의 변경(또는 그 작업의
   // 끝)과 이 화면의 내보내기 요청이 서버에 닿는 차례로 정해지며, 두 창의 서버 차례가 다른 것은 순서 문제가 아닙니다(사용자 결정 2026-12-11)
+  // [재수정 5차 R3-08] 다른 창이 목록에서 뺀 사진은 묶음에 들었는지도 견주지 않습니다: 그 빼기와 이 화면의 내보내기 요청 가운데 어느 것이
+  // 서버에 먼저 닿았는지로 정해집니다(I6s 와 같은 까닭. 짝 시험 p-running-toggle-export+otherRemove1 이 찾음)
   const touched = W.G.touchedByOther || {};
-  const exported = (W.G.exported || []).map((s) => s.split('+').map((p) => {
+  const goneByOther = W.G.removedByOther || {};
+  const exported = (W.G.exported || []).map((s) => s.split('+').filter((p) => {
+    const id = p.indexOf(':') > 0 ? p.slice(0, p.indexOf(':')) : p;
+    return !goneByOther[id];
+  }).map((p) => {
     const id = p.indexOf(':') > 0 ? p.slice(0, p.indexOf(':')) : p;
     return touched[id] ? id + ':(다른 창이 바꾼 사진)' : p;
   }).join('+'));
@@ -620,11 +634,19 @@ function visKey(W, Client) {
   for (const id of ['A', 'B']) {
     if (W.S.images[id].removed) { o.img[id] = 'removed'; continue; }
     const im = C.images[id];
+    const si = W.S.images[id];
     o.img[id] = {
+      // [재수정 5차 R3-06·R4-05] 서버가 받아들인 편집·되돌리기의 끝(되돌리기·다시 하기 기록의 깊이). 모형의 물체 빼기는 뺀 물체를 들지
+      // 않으므로, 표에 보이는 '뺀 물체'와 되돌리기 결과는 이것으로 견줍니다. 다른 창이 바꾼 사진도 견줍니다: 줄 명령이 서버에 닿는 걸음과
+      // 다른 창의 걸음은 정해진 걸음이라(합류는 그 차례가 같은 길만 견줌) 달라지는 것은 이 화면이 답을 받은 차례뿐입니다
+      hist: [si.undo.length, si.redo.length],
       shown: C.current === id && Client.viewReady(C) ? Client.shownFlat(C, id) : null,
       ov: Client.overlayTokens(C, id).slice().sort(),
       ind: Client.indicators(C, id),
-      list: im && im.snap && !im.gone ? im.snap.status : null,
+      // [재수정 5차] 사진 상태의 status 는 지금 보는 사진만 보입니다(정보 칸). 목록의 표시는 목록 답(/api/state)으로 그리므로(app.js
+      // applyState) 다른 사진의 사진 상태를 받았는지는 보이지 않습니다. 읽기만 하는 요청이 서버에 닿는 걸음을 자유롭게 둔 뒤, 다른 사진의
+      // 읽기 답이 옮기기 앞에 닿아 그 사진 정보를 물었는지만 다른 길이 이것으로 갈렸습니다(r6: B 의 status null 대 'ready')
+      list: C.current === id && im && im.snap && !im.gone ? im.snap.status : null,
       err: W.G.errText[id] || null,
     };
   }
@@ -674,6 +696,13 @@ function markLeft(X, id) {
   for (const m of X.net) {
     if (m.kind === 'analyze' && m.id === id && !m.awaySent) { m.awaySent = true; }
   }
+  // [재수정 5차 R4-02] 떠날 때 아직 보내지 않은(줄에 섰거나 기다리는) 값: 그 값만 실어 나중에 나가는 요청도 떠나기 전의 것입니다
+  const pend = ACTIVE.overlayTokens(X.C, id);
+  if (pend.length) {
+    const was = (X.G.awayToks && X.G.awayToks[id]) || [];
+    const merged = Array.from(new Set(was.concat(pend))).sort();
+    X.G.awayToks = Object.assign({}, X.G.awayToks || {}, { [id]: merged });
+  }
   if (X.G.rejSeqs[id].some((r) => !r.away)) { X.G.rejSeqs[id] = X.G.rejSeqs[id].map((r) => ({ seq: r.seq, away: true })); }
 }
 
@@ -711,10 +740,9 @@ function flickers(W, Client) {
    닿았는지에 따라 보내기도 하고 버리기도 해 끝이 달라집니다(서버 쪽 사건이 달라지므로 합류 검사 CF 로는 묶이지 않아 따로 봅니다) */
 function checkQueue(W, cmds, viol) {
   const prev = W.G.qPrev || [];                         // 지난 걸음 끝의 줄: [{id, t, epoch(그때 그 사진의 빼기 세대)}]
-  // [재수정 4차] 줄에 선 분석 요청('ana')도 봅니다(보내면 분석 요청). 내보내기 울타리 동안 미뤄 둔 설정·[분석]·다시 읽기는 울타리가
-  // 내려갈 때 누른 차례대로 풀리므로(그 결과는 I2·I3 가 봄) 여기서는 세지 않습니다
-  const now = W.C.queue.filter((q) => QLABEL[q.ev.t]).map((q) => ({ id: q.id, t: q.ev.t, epoch: W.C.images[q.id] ? W.C.images[q.id].epoch : null,
-    after: Boolean(q.after) }));
+  // [재수정 4차] 줄에 선 분석 요청('ana')도 봅니다(보내면 분석 요청). [재수정 5차] 내보내기 울타리 동안 누른 것은 줄에 두지 않고 받지
+  // 않으므로(잠금) 미뤄 둔 항목은 없습니다
+  const now = W.C.queue.filter((q) => QLABEL[q.ev.t]).map((q) => ({ id: q.id, t: q.ev.t, epoch: W.C.images[q.id] ? W.C.images[q.id].epoch : null }));
   const count = (list) => { const m = {}; for (const q of list) { const k = q.id + '|' + q.t; m[k] = (m[k] || 0) + 1; } return m; };
   const before = count(prev);
   const after = count(now);
@@ -733,10 +761,7 @@ function checkQueue(W, cmds, viol) {
     const was = prev.find((q) => q.id === id);
     const removed = !im || im.gone || !im.snap || (was && was.epoch !== im.epoch);
     // 되돌릴(다시 할) 것이 없어 버림: 막힘이 풀린 때여야 합니다. 같은 걸음에 그 사진의 줄 명령을 보냈으면 버림은 그 앞(막힘이 풀린 때)입니다
-    // 울타리 동안 미뤄 둔 것(after)은 울타리가 내려갈 때 누른 차례대로 풀리며, 그때 막힘이 없으면 보내거나 버립니다(같은 걸음에 뒤의 것이
-    // 분석을 보내 도는 중이 되어도 버린 때는 그 앞)
-    const wasAfter = prev.some((q) => q.id === id && q.t === t && q.after);
-    const free = sentFor[id] || wasAfter || (!ACTIVE.indicators(W.C, id).running && !((W.C.edits || {})[id] > 0) && !((W.C.line || {})[id] > 0));
+    const free = sentFor[id] || (!ACTIVE.indicators(W.C, id).running && !((W.C.edits || {})[id] > 0) && !((W.C.line || {})[id] > 0));
     const nothing = (t === 'undo' || t === 'redo') && !removed && free && im.snap.history && !im.snap.history[t === 'undo' ? 'can_undo' : 'can_redo'];
     // 물체 빼기는 보내기 전에 그 사진의 분석이 바뀌었으면 버리되 알림을 띄웁니다(재수정 2차 R1-06: 물체 번호가 다른 결과)
     const told = t === 'edit' && !removed && cmds.some((c) => c.c === 'note' && c.source === 'edit-stale' && c.id === id);
@@ -786,6 +811,21 @@ function noteOther(X, id, v0) {
   X.G.stamp += 1;
 }
 
+/* [재수정 5차] 규칙 파일이 내보내기 잠금을 보이는지(잠금 동안 누른 것에 'export-locked' 알림을 냄. 같은 판의 화면은 그동안 '내보낼 내용을
+   정하는 중'과 잠긴 칸을 보임). 고치기 전 규칙(PLANTIMG_SYNC_RULES 로 준 재수정 4차 sync.js)에는 없어, 잠금 꼬리표와 I-lock 을 두지 않고
+   (그때 화면은 울타리를 보이지 않았음) 다른 검사로만 봅니다 */
+const LOCK_SHOWN = require('fs').readFileSync(Rules.rulesPath(), 'utf8').indexOf("'export-locked'") >= 0;
+/* [재수정 5차] 내보내기 잠금 동안 규칙이 받지 않는 사용자 입력(규칙 사건 이름) */
+const LOCK_T = { change: true, clearSetting: true, analyze: true, scale: true, undo: true, redo: true, edit: true, remove: true };
+/* [재수정 5차 R4-06] 404 not_found_image 답을 빠짐으로 보는 요청 */
+const GONE_KINDS = { analyze: true, scale: true, undo: true, redo: true, edit: true };
+/* 연결 끊김을 둘 수 있는 요청. 예전부터 분석·축척·사진 정보(+ sc.loseLoad 면 읽기). [재수정 5차 R3-08] sc.loseAll 이면 편집·되돌리기·
+   다시 하기·목록에서 빼기도(내보내기는 따로) */
+const LOSE_ALL = { edit: true, undo: true, redo: true, remove: true };
+function losable(sc, m) {
+  return m.kind === 'analyze' || m.kind === 'scale' || m.kind === 'info' || (sc.loseLoad && m.kind === 'load') || (Boolean(sc.loseAll) && Boolean(LOSE_ALL[m.kind]));
+}
+
 /* 지금 상태에서 일어날 수 있는 사건들. 돌려주는 값: [{label, run(W, viol)}] (run 은 W 를 그 자리에서 고침) */
 function events(W, Client, sc) {
   const out = [];
@@ -803,8 +843,13 @@ function events(W, Client, sc) {
     // 축척 오류 글(dpi 칸 옆)도 같습니다: 축척이 받아들여지지 않은 것을 보고 [내보내기]를 누르면 옛 축척으로 내보내고, 보기 전에 눌렀으면
     // 그 내보내기를 그만둡니다(R12). 글은 다음 축척 요청을 보낼 때 지워집니다(putScale 의 setScaleError(null))
     (isNew(Client) && C.current && W.G.scaleErr && W.G.scaleErr[C.current] ? ' [축척 오류 글 보임]' : '');
+  // [재수정 5차] 내보내기 잠금: [내보내기]를 누른 뒤 그 요청의 답을 받기 전(울타리)에는 화면이 '내보낼 내용을 정하는 중'을 보이고 바꾸는
+  // 입력을 받지 않습니다(규칙의 refuse, 알림 'export-locked'). 잠김이 보이는 때 누른 것은 사용자에게 다른 동작이므로 이름에 ' (잠김)'을
+  // 붙입니다(오류 글이 보일 때 누른 것과 같음: 합류 검사 CF 가 잠김이 풀린 뒤 누른 길과 견주지 않음)
+  const fencedNow = LOCK_SHOWN && isNew(Client) && Client.raw.fencedOf ? Client.raw.fencedOf(W.C).on : false;
   const userStep = (label0, ev, after, exempt, pre) => {
-    const label = label0 + seesErr;
+    const lockedHere = fencedNow && Boolean(LOCK_T[ev.t]);
+    const label = label0 + seesErr + (lockedHere ? ' (잠김)' : '');
     out.push({ label: label, user: true, run: (X, viol) => {
       if (pre) { pre(X); }
       X.G.userActs = (X.G.userActs || 0) + 1;                                // I5k: 이 화면의 사용자 동작 수
@@ -835,13 +880,27 @@ function events(W, Client, sc) {
         const nothing = (ev.t === 'undo' || ev.t === 'redo') && hq && !hq[ev.t === 'undo' ? 'can_undo' : 'can_redo'];
         const again = ev.t === 'remove' && (X.net.some((m) => m.kind === 'remove' && m.id === ev.id)
           || (X.C.queue || []).some((q) => q.id === ev.id && q.ev.t === 'remove'));
-        if (isNew(Client) && QUEUED_T[ev.t] && Client.viewReady(X.C) && !nothing && !again) {
+        if (isNew(Client) && QUEUED_T[ev.t] && Client.viewReady(X.C) && !nothing && !again && !lockedHere) {
           if (after) { after(X); }
           viol('I3q 앞 요청이 도는 동안 누른 ' + QUEUED_T[ev.t] + '을(를) 말없이 버림');
           return true;
         }
+        // I-lock(재수정 5차): 잠긴 동안 누른 바꾸는 입력은 말없이 버리지 않고 받지 않는다는 글을 띄웁니다(빼는 중인 사진을 또 뺌은 아님)
+        if (lockedHere && Client.viewReady(X.C) && !again) {
+          if (after) { after(X); }
+          viol('I-lock 내보내기 잠금 동안 누른 바꾸는 입력을 말없이 버림');
+          return true;
+        }
         return false;                                                      // 화면이 받지 않는 동작(잠긴 단추 등)
       }
+      // I-lock(재수정 5차 R4-01·R4-03·R4-04): 잠긴 동안 누른 바꾸는 입력은 받지 않는다는 글('export-locked')만 띄우고, 요청을 보내지도
+      // 줄에 두지도 않고, 규칙의 상태를 바꾸지 않습니다(재수정 4차처럼 미뤄 두면 미룬 동안의 끊김·떠남·다른 창 변경에 따라 끝이 갈림).
+      // 잠기지 않았는데 그 글을 띄워도 어김입니다(누른 것을 까닭 없이 받지 않음)
+      const refused = isNew(Client) && cmds.some((c) => c.c === 'note' && c.source === 'export-locked');
+      if (lockedHere && (!refused || cmds.some((c) => c.c === 'http' && MUT_KINDS[c.kind]) || JSON.stringify(X.C) !== c0)) {
+        viol('I-lock 내보내기 잠금 동안 누른 바꾸는 입력을 받지 않는다는 글 없이 처리함');
+      }
+      if (refused && !lockedHere) { viol('I-lock 잠기지 않았는데 누른 입력을 받지 않음'); }
       // I6r(재수정 4차): 앞 [내보내기]가 이어 내보내기를 기다리는 동안 다시 누른 것은 받지 않는다는 글만 띄우고 아무것도 바꾸지 않습니다
       // (재수정 3차처럼 대신하면, 앞 내보내기가 누름 앞에 나갔는지에 따라 두 번 누른 끝이 한 번·두 번으로 갈림)
       if (isNew(Client) && ev._busy && (!cmds.some((c) => c.c === 'note' && c.source === 'export-again') || cmds.some((c) => c.c === 'export')
@@ -849,7 +908,10 @@ function events(W, Client, sc) {
         viol('I6r 앞 내보내기를 기다리는 동안 다시 누른 [내보내기]를 받지 않는다는 글 없이 처리함');
       }
       const shownErr = enqueue(X, cmds, viol);
+      // 받지 않은 입력은 탐색기가 따라가는 '사용자가 고른 값' 등(X.G)도 바꾸지 않습니다(남은 동작 수와 토큰 번호만 씀)
+      const g0 = refused ? clone(X.G) : null;
       if (after) { after(X); }
+      if (g0) { g0.tok = X.G.tok; X.G = g0; }
       // I4r(재수정 4차 R3-04): 목록에서 빼기를 누르면(바로 보내든 줄에 두든) 그 사진의 0.5초 기다림은 그만둡니다. 남으면 빼기가 줄에 선
       // 동안 그 숫자가 나가, 앞 답이 먼저 닿아 빼기를 바로 보낸 차례(기다림을 지움)와 끝이 다름
       if (isNew(Client) && ev.t === 'remove' && X.C.wait === ev.id) { viol('I4r 목록에서 빼기를 누른 뒤에도 그 사진의 0.5초 기다림이 남음'); }
@@ -906,7 +968,7 @@ function events(W, Client, sc) {
           (before) => ({ id: cur, toks: before[cur].filter((t) => t[0] === 'V') }));
       }
     }
-    if (can('folder')) {
+    if (can('folder') && !fencedNow) {
       // 같은 폴더에 축척 적용(D8): 지금 화면은 규칙 밖에서 보내고 목록을 다시 물음. 서버에 바로 넣습니다(다른 사진의 판 번호가 오름)
       out.push({ label: '사용자: 같은 폴더에 축척 적용(' + cur + ')', user: true, run: (X) => {
         spend(X, 'folder');
@@ -933,7 +995,10 @@ function events(W, Client, sc) {
     // 앞 누름이 아직 끝(내보냄·막힘·그만둠)을 얻지 못했으면 기다리는 중입니다(규칙의 상태가 아니라 탐색기가 센 누름과 끝으로 가름)
     const exportBusy = isNew(Client) && W.G.clicks > W.G.outcomes;
     if (can('export') && exportBusy && !W.net.some((m) => m.kind === 'export')) {
-      userStep('사용자: [내보내기](앞 내보내기를 기다리는 중이라 받지 않음)', { t: 'export', draft: DRAFT, _busy: true },
+      // [재수정 5차 R4-04] 화면은 규칙의 fencedOf(st).on 일 때 '내보내는 중'을 보입니다(app.js syncExportFence). 보일 때 누른 것만 다른
+      // 이름이고, 고치기 전 규칙(잠금을 보이지 않음)이나 이어 내보내기를 기다리는 동안 잠김을 보이지 않는 규칙(변종 R5-chainHidden)에서는
+      // 기다리는 중이 화면에 보이지 않으므로 같은 이름입니다(CF 가 앞 내보내기가 끝난 뒤 누른 길과 견줌)
+      userStep(fencedNow ? '사용자: [내보내기](앞 내보내기를 기다리는 중이라 받지 않음)' : '사용자: [내보내기]', { t: 'export', draft: DRAFT, _busy: true },
         (X) => { spend(X, 'export'); X.G.clicks += 1; X.G.outcomes += 1; });
     } else if (can('export') && !W.net.some((m) => m.kind === 'export')) {
       // clickSent: 누른 걸음(기다리던 숫자를 밀어 보냄 포함)까지 내가 이 사진에 보낸 가장 새 분석 요청 번호(I6)
@@ -979,8 +1044,9 @@ function events(W, Client, sc) {
         if (sc.loseLoad) { X.G.chosen = to; }
         markLeft(X, cur);                                // 떠날 때까지(기다리던 숫자를 밀어 보낸 것 포함) 보낸 요청(I5a·I2, 재수정 1차 func-6)
       });
-    } else if (!cur && W.G.loadFailed && !C.loading) {
+    } else if (!cur && (W.G.loadFailed || (sc.removeAny && W.G.removedEver)) && !C.loading) {
       // 사진 읽기가 실패해 보는 사진이 없음(D8): 사용자가 사진을 다시 고름
+      // [재수정 5차 R3-08] 보던 사진을 목록에서 빼(또는 다른 창이 빼) 보는 사진이 없을 때도 목록의 다른 사진을 고릅니다(짝 시험·removeAny 만)
       for (const id of ['A', 'B']) {
         if (!S.images[id].removed) {
           userStep('사용자: 사진 ' + id + ' 고름(보는 사진 없음)', { t: 'select', id: id, draft: DRAFT }, (X) => { spend(X, 'switch'); });
@@ -988,9 +1054,8 @@ function events(W, Client, sc) {
       }
     }
   }
-  // [재수정 4차] 화면은 내보내기 울타리 동안(누른 [내보내기]의 요청이 답을 받기 전) 파일 열기 요청을 그 답 뒤로 미룹니다(app.js afterFence):
-  // 모형에서는 울타리가 내려간 뒤에만 다시 엶을 둡니다
-  const fencedNow = isNew(Client) && Client.raw.fencedOf ? Client.raw.fencedOf(W.C).on : false;
+  // [재수정 5차] 화면은 내보내기 잠금 동안 파일 열기를 받지 않고 알립니다(app.js openLocked. 재수정 4차는 답 뒤로 미뤘음):
+  // 모형에서는 잠금이 풀린 뒤에만 다시 엶을 둡니다(같은 폴더에 축척 적용 단추도 잠김)
   if (W.G.removedByMe.A && S.images.A.removed && !cur && !W.net.some((m) => m.kind === 'remove') && !fencedNow) {
     // 뺀 사진을 다시 엶(같은 경로를 붙여 넣음): 서버가 되살리고 화면이 그 사진을 고름
     userStep('사용자: A 를 다시 엶', { t: 'select', id: 'A', draft: DRAFT }, (X) => { delete X.G.removedByMe.A; X.G.latest.A = {}; },
@@ -998,47 +1063,64 @@ function events(W, Client, sc) {
     out[out.length - 1].pre = (X) => { Server.openImage(X.S, 'A'); };
   }
   // 다른 창(둘째 화면): 서버에 바로 넣습니다(자기 판 번호는 늘 맞음)
-  if (W.B.other > 0 && !S.images.A.removed) {
-    out.push({ label: '다른 창: A 의 축척 바꿈', user: true, run: (X) => {
-      X.G.tok += 1; X.B.other -= 1;
-      const v0 = X.S.images.A.version;
-      // [재수정 4차 짝 시험] 진짜 화면처럼 화면 이름(client)을 싣습니다(sync.js 의 축척 요청 본문). 예전 모형은 싣지 않아 그 작업 줄의 by 에
-      // 이 화면만 남았고, 규칙이 그 작업이 끝나 오른 판을 '이 화면만 넣은 작업'으로 셌습니다(진짜 두 창에서는 생기지 않는 일)
-      const res = Server.setScale(X.S, 'A', { base_version: X.S.images.A.version, scale: 'o' + X.G.tok, client: 'w2' });
-      noteOther(X, 'A', v0);
-      if (res.job_id) { X.S.jobs[res.job_id].by = 'w2'; }
-      X.G.touchedByOther.A = true;
-      return true;
-    } });
-    out.push({ label: '다른 창: A 의 모양 단추', user: true, run: (X) => {
-      X.G.tok += 1; X.B.other -= 1;
-      const v0 = X.S.images.A.version;
-      const res = Server.analyze(X.S, 'A', { base_version: X.S.images.A.version, settings: { k: 'O' + X.G.tok }, client: 'w2', seq: X.G.tok });
-      noteOther(X, 'A', v0);
-      if (res.job_id) { X.S.jobs[res.job_id].by = 'w2'; }
-      X.G.touchedByOther.A = true;
-      return true;
-    } });
-    if (S.images.A.analyzed && !S.images.A.pending) {
-      out.push({ label: '다른 창: A 의 물체 빼기(판 번호만 오름)', user: true, run: (X) => {
-        X.B.other -= 1;
-        const v0 = X.S.images.A.version;
-        Server.edit(X.S, 'A', X.S.images.A.version);
-        noteOther(X, 'A', v0);
-        X.G.touchedByOther.A = true;
+  // [재수정 5차 R3-08] 다른 창이 바꾸는 사진: 예전에는 늘 A 였습니다. sc.otherImgs(예: ['A', 'B'])를 주면 그 사진들 가운데 어느 것에든
+  // 일어납니다(짝 시험의 '다른 사진' 갈래: 사용자가 옮겨 간 B 에도 다른 창이 바꿈). 몫(other·otherUndo·otherRemove)은 사진들이 나눠 씁니다
+  for (const oi of (sc.otherImgs || ['A'])) {
+    if (W.B.other > 0 && !S.images[oi].removed) {
+      out.push({ label: '다른 창: ' + oi + ' 의 축척 바꿈', user: true, run: (X) => {
+        X.G.tok += 1; X.B.other -= 1;
+        const v0 = X.S.images[oi].version;
+        // [재수정 4차 짝 시험] 진짜 화면처럼 화면 이름(client)을 싣습니다(sync.js 의 축척 요청 본문). 예전 모형은 싣지 않아 그 작업 줄의 by 에
+        // 이 화면만 남았고, 규칙이 그 작업이 끝나 오른 판을 '이 화면만 넣은 작업'으로 셌습니다(진짜 두 창에서는 생기지 않는 일)
+        const res = Server.setScale(X.S, oi, { base_version: X.S.images[oi].version, scale: 'o' + X.G.tok, client: 'w2' });
+        noteOther(X, oi, v0);
+        if (res.job_id) { X.S.jobs[res.job_id].by = 'w2'; }
+        X.G.touchedByOther[oi] = true;
+        return true;
+      } });
+      out.push({ label: '다른 창: ' + oi + ' 의 모양 단추', user: true, run: (X) => {
+        X.G.tok += 1; X.B.other -= 1;
+        const v0 = X.S.images[oi].version;
+        const res = Server.analyze(X.S, oi, { base_version: X.S.images[oi].version, settings: { k: 'O' + X.G.tok }, client: 'w2', seq: X.G.tok });
+        noteOther(X, oi, v0);
+        if (res.job_id) { X.S.jobs[res.job_id].by = 'w2'; }
+        X.G.touchedByOther[oi] = true;
+        return true;
+      } });
+      if (S.images[oi].analyzed && !S.images[oi].pending) {
+        out.push({ label: '다른 창: ' + oi + ' 의 물체 빼기(판 번호만 오름)', user: true, run: (X) => {
+          X.B.other -= 1;
+          const v0 = X.S.images[oi].version;
+          Server.edit(X.S, oi, X.S.images[oi].version);
+          noteOther(X, oi, v0);
+          X.G.touchedByOther[oi] = true;
+          return true;
+        } });
+      }
+    }
+    if (W.B.otherUndo > 0 && !S.images[oi].removed && S.images[oi].undo.length && !S.images[oi].pending) {
+      out.push({ label: '다른 창: ' + oi + ' 되돌리기', user: true, run: (X) => {
+        X.B.otherUndo -= 1;
+        const v0 = X.S.images[oi].version;
+        Server.undo(X.S, oi, X.S.images[oi].version);
+        noteOther(X, oi, v0);
+        X.G.touchedByOther[oi] = true; X.G.undone = true;
         return true;
       } });
     }
-  }
-  if (W.B.otherUndo > 0 && !S.images.A.removed && S.images.A.undo.length && !S.images.A.pending) {
-    out.push({ label: '다른 창: A 되돌리기', user: true, run: (X) => {
-      X.B.otherUndo -= 1;
-      const v0 = X.S.images.A.version;
-      Server.undo(X.S, 'A', X.S.images.A.version);
-      noteOther(X, 'A', v0);
-      X.G.touchedByOther.A = true; X.G.undone = true;
-      return true;
-    } });
+    // [재수정 5차 R4-06·R3-08] 다른 창이 사진을 목록에서 뺌(서버가 받아들일 수 있을 때만: 기다리는 분석·작업이 없음). 이 화면은 5초 물음의
+    // 목록 답이나, 그 사진에 보낸 요청의 404 not_found_image 답으로 알게 됩니다(어느 쪽이 먼저든 오류 글 없이 같게. I4g)
+    if (W.B.otherRemove > 0 && !S.images[oi].removed && !S.images[oi].pending && !S.queue.some((j) => S.jobs[j].image === oi)) {
+      out.push({ label: '다른 창: ' + oi + ' 를 목록에서 뺌', user: true, run: (X) => {
+        X.B.otherRemove -= 1;
+        const v0 = X.S.images[oi].version;
+        Server.removeImage(X.S, oi);
+        noteOther(X, oi, v0);
+        X.G.touchedByOther[oi] = true; X.G.removedEver = true;
+        X.G.removedByOther = Object.assign({}, X.G.removedByOther || {}, { [oi]: true });
+        return true;
+      } });
+    }
   }
   if (W.B.steal > 0 && S.current === 'A') {
     out.push({ label: '다른 창: 사진 B 를 읽음(서버가 A 를 내려놓음)', user: true, run: (X) => { X.B.steal -= 1; X.S.current = 'B'; return true; } });
@@ -1063,11 +1145,27 @@ function events(W, Client, sc) {
         msg.phase = 'ans';
         return true;
       } });
+      if (W.B.lose > 0 && sc.loseAll) {
+        // [재수정 5차 R3-08] 내보내기 요청이 끊김(서버에 닿지 못함): 화면은 답(실패)을 받아 잠금을 풉니다
+        out.push({ label: '연결 끊김(서버에 닿지 못함): 내보내기', run: (X, viol) => {
+          X.B.lose -= 1; X.G.netLost = true;
+          X.net.splice(i, 1);
+          delete X.G.pressSet; delete X.G.exportPress;
+          return clientStep(X, Client, { t: 'exported' }, viol, true, sc.lateOnline);
+        } });
+      }
     } else if (m.phase === 'ans' && m.kind === 'export') {
       out.push({ label: '화면이 답을 받음: 내보내기 → 200', run: (X, viol) => {
         X.net.splice(i, 1);
         return clientStep(X, Client, { t: 'exported' }, viol);
       } });
+      if (W.B.lose > 0 && sc.loseAll) {
+        out.push({ label: '연결 끊김(답을 받지 못함): 내보내기', run: (X, viol) => {
+          X.B.lose -= 1; X.G.netLost = true;
+          X.net.splice(i, 1);
+          return clientStep(X, Client, { t: 'exported' }, viol, true, sc.lateOnline);
+        } });
+      }
     } else if (m.phase === 'req') {
       out.push({ label: '서버가 받음: ' + describe(m), run: (X, viol) => {
         const msg = X.net[i];
@@ -1090,7 +1188,7 @@ function events(W, Client, sc) {
           return true;
         } });
       }
-      if (W.B.lose > 0 && (m.kind === 'analyze' || m.kind === 'scale' || m.kind === 'info' || (sc.loseLoad && m.kind === 'load'))) {
+      if (W.B.lose > 0 && losable(sc, m)) {
         // 연결 끊김: 요청이 서버에 닿지 못함. 화면은 실패를 알고, 연결이 돌아오면 사진 상태를 다시 받습니다(resync)
         out.push({ label: '연결 끊김(서버에 닿지 못함): ' + describe(m), run: (X, viol) => {
           X.B.lose -= 1; X.G.netLost = true;
@@ -1110,7 +1208,7 @@ function events(W, Client, sc) {
         if (msg.kind === 'remove' && msg.res.http !== 200) { delete X.G.removedByMe[msg.id]; }
         return done;
       } });
-      if (W.B.lose > 0 && (m.kind === 'analyze' || m.kind === 'scale' || m.kind === 'info' || (sc.loseLoad && m.kind === 'load'))) {
+      if (W.B.lose > 0 && losable(sc, m)) {
         out.push({ label: '연결 끊김(답을 받지 못함): ' + describe(m), run: (X, viol) => {
           X.B.lose -= 1; X.G.netLost = true;
           const msg = X.net.splice(i, 1)[0];
@@ -1228,6 +1326,12 @@ function clientStep(X, Client, ev, viol, lost, late) {
     && ev.req.ctx && ev.req.ctx.loadSeq === X.C.loadSeq;
   const cmds = Client.step(X.C, ev);
   if (failedLoad && X.C.current === ev.req.id) { viol('I3e 사진 읽기 실패 답을 받고도 그 사진을 보는 사진으로 둠'); }
+  // I4g(재수정 5차 R4-06): 바꾸는 요청의 답이 '그 사진이 없음'(404 not_found_image. 다른 창이 뺌)이면 오류 글 없이 빠짐으로 봅니다.
+  // 목록 답으로 먼저 알았으면 글이 없으므로, 글을 띄우면 어느 답이 먼저 닿았는지에 따라 보이는 것이 다름
+  if (isNew(Client) && ev.t === 'reply' && GONE_KINDS[ev.req.kind] && ev.res.http === 404 && ev.res.error && ev.res.error.code === 'not_found_image'
+    && cmds.some((c) => c.c === 'note' && c.what === 'error' && c.id === ev.req.id)) {
+    viol('I4g 빠진 사진에 보낸 요청의 404 답으로 오류 글을 띄움');
+  }
   if (awayReply && cmds.some((c) => c.c === 'note' && c.what === 'error' && c.source === 'analyze-request' && c.id === ev.req.id && c.status)) {
     viol('I5a 보낸 뒤 떠났던 사진의 요청 거절 글을 띄움');
   }
@@ -1236,7 +1340,9 @@ function clientStep(X, Client, ev, viol, lost, late) {
   const shownErr = enqueue(X, cmds, viol);
   delete X.G.replyStale;
   checkSilentDrop(X, before, Client, null, shownErr, viol);
-  if (isNew(Client) && ev.t === 'reply' && ev.req.kind === 'analyze' && ev.res.http >= 400) {
+  // (빠진 사진의 404 답은 그 사진을 잊는 것이라 견주지 않습니다. 재수정 5차 R4-06)
+  const goneNow = Boolean(X.C.images && ev.req && X.C.images[ev.req.id] && X.C.images[ev.req.id].gone);   // 옛 규칙 모형에는 images 가 없음
+  if (isNew(Client) && ev.t === 'reply' && ev.req.kind === 'analyze' && ev.res.http >= 400 && !goneNow) {
     const after = Client.overlayTokens(X.C, ev.req.id);
     // (08:35) 409 의 state 를 받아들여 그 장의 applied[w1] 이 칸의 번호 이상이면 R4 가 지운 것입니다(되돌림이 아님).
     // 다른 창이 그 칸을 덮어 값이 appliedToks 에 없어도 마찬가지입니다(w2-other2-undo 의 I2n 39곳이 이 헛어김. probes/w2_i2n_check.js)
@@ -1280,16 +1386,18 @@ function describe(m) {
     for (const k of Object.keys(b.settings || {})) { parts.push(k + '=' + b.settings[k]); }
     return '분석 요청(' + m.id + (parts.length ? ', ' + parts.join(' ') : '') + ', 판 ' + b.base_version + (b.seq !== undefined ? ', seq ' + b.seq : '') + ')';
   }
-  if (m.kind === 'scale') { return '축척 요청(' + m.id + ', ' + m.body.scale + ', 판 ' + m.body.base_version + ')'; }
+  // [재수정 5차 R3-08] 줄 명령(축척·되돌리기·다시 하기·물체 빼기)이 서버에 닿는 걸음의 이름에는 판 번호를 적지 않습니다. 판 번호는 보낼 때
+  // 화면이 받은 답에서 읽으므로 답이 닿은 차례에 따라 다르고, 이름에 있으면 합류 검사가 그 길들을 '다른 정해진 차례'로 보아 견주지
+  // 않았습니다(X9b o2·Y10·X9a o2: 판 2 로 가 409 인 길과 판 3 으로 가 받아들여진 길). 이름은 누른 동작(종류·사진·축척 값)만 가립니다
+  if (m.kind === 'scale') { return '축척 요청(' + m.id + ', ' + m.body.scale + ')'; }
   if (m.kind === 'info') { return '사진 정보 물음(' + m.id + ')'; }
   if (m.kind === 'load') { return '사진 읽기(' + m.id + (m.body && m.body.reload ? ', 다시 읽기' : '') + ')'; }
   if (m.kind === 'remove') { return '목록에서 빼기(' + m.id + ')'; }
-  // 되돌리기·다시 하기도 화면이 본 판(base_version)에 대한 동작이므로 판을 적습니다(분석 요청과 같이. 앞 동작의 답이 닿기 전에
-  // 누른 것은 옛 판이라 서버가 409 로 막고, 닿은 뒤에 누른 것은 받아들임 — 다른 요청입니다)
-  const ver = (b) => (b && b.base_version !== undefined ? ', 판 ' + b.base_version : '');
-  if (m.kind === 'undo') { return '되돌리기(' + m.id + ver(m.body) + ')'; }
-  if (m.kind === 'redo') { return '다시 하기(' + m.id + ver(m.body) + ')'; }
-  if (m.kind === 'edit') { return '물체 빼기(' + m.id + ', 판 ' + m.body.base_version + ')'; }
+  // (재수정 5차 앞에는 되돌리기·다시 하기·물체 빼기에도 판을 적어, 앞 동작의 답이 닿기 전에 누른 것과 닿은 뒤에 누른 것을 다른 요청으로
+  // 보았습니다. 누른 때가 다르면 사용자 동작의 차례가 이미 다르므로 판이 없어도 견주지 않습니다)
+  if (m.kind === 'undo') { return '되돌리기(' + m.id + ')'; }
+  if (m.kind === 'redo') { return '다시 하기(' + m.id + ')'; }
+  if (m.kind === 'edit') { return '물체 빼기(' + m.id + ')'; }
   if (m.kind === 'list') { return '목록(rev ' + m.rev + ')'; }
   if (m.kind === 'export') { return '내보내기'; }
   return m.kind;
@@ -1540,8 +1648,10 @@ function structural(a, b) {
 }
 
 /* 답이 화면에 닿는 걸음(묻던 작업의 끝을 받음 포함)만 '자유로운' 걸음입니다. 사용자 동작·요청이 서버에 닿음·작업이 끝남·다른 창·
-   0.5초·5초 물음·연결 끊김은 '정해진' 걸음입니다 */
-const FREE = /^화면이 (답을 받음|목록 답을 받음|작업 )/;
+   0.5초·5초 물음·연결 끊김은 '정해진' 걸음입니다.
+   [재수정 5차 R3-08] 읽기만 하는 요청(사진 정보 물음)이 서버에 닿는 걸음도 자유로운 걸음입니다: 서버 상태를 바꾸지 않고 답의 내용만
+   닿은 때에 달려 있으므로, 사용자에게는 답이 늦게 닿은 것과 같습니다(예전에는 정해진 걸음이라 그 차례만 다른 길을 견주지 않았음) */
+const FREE = /^(화면이 (답을 받음|목록 답을 받음|작업 )|서버가 받음: 사진 정보 물음)/;
 
 /* 합류 검사(D7). 정해진 걸음의 차례가 같은 길들의 끝 상태(조용한 끝 상태)는 보이는 것이 같아야 합니다.
    부분집합 구성: 처음 상태에서 자유로운 걸음으로 닿는 상태들의 모임에서 시작해, 정해진 걸음 하나마다 다음 모임을 만듭니다.

@@ -38,6 +38,8 @@ const ACTIONS = [
   { key: 'other', name: '다른 창의 변경', env: 'other' },
   { key: 'lose', name: '끊김·다시 이어짐', env: 'lose' },
   { key: 'error', name: '작업 오류', env: 'err' },
+  // [재수정 5차 R3-08·R4-06] 다른 창이 사진을 목록에서 뺌(사건. 5초 물음으로 알거나, 그 사진에 보낸 요청의 404 답으로 앎)
+  { key: 'otherRemove', name: '다른 창이 사진 빼기', env: 'otherRemove' },
 ];
 // [재수정 4차 R3-08] 시작 상태 'line': A 의 물체를 하나 빼 그 편집 요청(줄 명령)이 가는 중인 데서. 지적 R3-01·R3-03·R3-06 의 꼴(편집의 답을
 // 쥔 채 Ctrl+S·숫자·되돌리기·다른 창)이 이 시작에서 생깁니다(예전 두 시작으로는 줄 명령 뒤의 짝이 없었음)
@@ -56,7 +58,8 @@ function scenarioOf(a, b, mode, start) {
   if (start === 'line') { add('edit'); }
   const users = [a, b].filter((x) => x.per);
   if (mode === 'other') {
-    if (!users.length || users[0].per === 'remove') { return null; }
+    // [재수정 5차 R3-08] 앞 동작이 사진 빼기여도 다른 사진 갈래를 둡니다: A 를 뺀 뒤 B 를 고르고(빼기 답 앞이든 뒤든) 뒤 동작을 B 에서
+    if (!users.length) { return null; }
     if (users.length === 2) {
       add(a.per);
       add('switch');
@@ -71,9 +74,57 @@ function scenarioOf(a, b, mode, start) {
   for (const x of [a, b]) { if (x.env) { env[x.env] = (env[x.env] || 0) + 1; } }
   const sc = { client: 'new', maxActs: order.length, per: per, order: order, removeAny: true };
   Object.assign(sc, env);
-  if (env.other) { sc.tick = true; }          // 다른 창의 변경은 5초 물음으로 압니다(없으면 모르는 것이 정상: must 묶음)
+  finishEnv(sc, env, mode);
   sc.name = 'p-' + start + '-' + order.join('-') + (Object.keys(env).length ? '+' + Object.keys(env).sort().map((k) => k + env[k]).join('+') : '');
   return sc;
+}
+
+/** 사건의 덧붙임. 다른 창의 변경·빼기는 5초 물음으로 압니다(없으면 모르는 것이 정상: must 묶음).
+    끊김은 분석·축척·사진 정보 요청만이 아니라 편집·되돌리기·다시 하기·목록에서 빼기·내보내기 요청에도 일어납니다(loseAll, 재수정 5차) */
+function finishEnv(sc, env, mode) {
+  if (env.other || env.otherRemove) { sc.tick = true; }
+  if (env.lose) { sc.loseAll = true; }
+  return sc;
+}
+
+/** [재수정 5차 R3-08] 다른 사진 갈래의 다른 창 사건은 사진 A(사용자가 떠난 사진)에서만 일어났습니다. 사용자가 옮겨 간 사진 B 에서 일어나는
+    판('+onB')을 하나 더 돌립니다. 한 시나리오에서 A·B 둘 다 열면 차례가 늘어 한도(6만 상태·20초)에 걸리는 시나리오가 크게 늘어(처음 2분에
+    12개) 둘로 나눴습니다 */
+function onBOf(sc, mode) {
+  if (mode !== 'other' || !(sc.other || sc.otherRemove)) { return null; }
+  return Object.assign({}, sc, { per: Object.assign({}, sc.per), order: sc.order.slice(), otherImgs: ['B'], name: sc.name + '+onB' });
+}
+
+/* [재수정 5차 R3-08] 세 동작 꼴: 두 동작의 짝으로는 생기지 않는 꼴 가운데 재확인 4차가 찾은 것(Y2·Y3b·Y4·Y9·Y10·Y14)과 그 둘레.
+   시작은 조용함. Ctrl+S 가 들면 '+flight' 판도 돌립니다(flightOf) */
+const TRIPLE_MID = ['toggle', 'number', 'pick', 'scale', 'edit', 'undo', 'bad'];
+function triples() {
+  const out = [];
+  const mk = (order, env) => {
+    const per = {};
+    for (const o of order) { per[o] = (per[o] || 0) + 1; }
+    const sc = Object.assign({ client: 'new', maxActs: order.length, per: per, order: order.slice(), removeAny: true }, env || {});
+    finishEnv(sc, env || {}, order.indexOf('switch') >= 0 ? 'other' : 'same');
+    sc.name = 't3-' + order.join('-') + (env && Object.keys(env).length ? '+' + Object.keys(env).sort().map((k) => k + env[k]).join('+') : '');
+    out.push(sc);
+  };
+  for (const b of TRIPLE_MID) {
+    mk(['export', b, 'switch', 'switch']);                 // Y2 꼴: 잠금 동안 누름 → 떠났다가 돌아옴
+    mk(['export', b, 'export']);                           // Y9 꼴: 잠금 동안 누름 → 다시 Ctrl+S
+    mk([b, 'export', b === 'undo' ? 'edit' : 'undo']);     // Y4 꼴(다른 창과 함께도 아래에서)
+  }
+  for (const a of ['toggle', 'edit', 'scale']) {
+    for (const b of ['undo', 'edit', 'export', 'scale']) {
+      if (a === b) { continue; }
+      mk([a, b], { other: 1 });                            // Y10·X9a(편집 → 축척)·X9b 꼴: 다른 창 변경과 두 동작
+      mk([a, b], { otherRemove: 1 });                      // Y14 꼴: 다른 창 빼기와 두 동작
+      mk([a, b], { lose: 1 });                             // Y3b 꼴: 끊김과 두 동작
+    }
+  }
+  mk(['edit', 'export', 'undo'], { other: 1 });            // Y4
+  mk(['export', 'toggle'], { otherRemove: 1 });            // Y14
+  mk(['edit', 'export', 'edit'], { lose: 1 });             // Y3b
+  return out;
 }
 
 /** [재수정 4차 R3-08] Ctrl+S 가 든 시나리오는 내보내기 요청이 가는 동안의 차례도 보는 판(exportFlight)을 하나 더 돌립니다. 예전 판(내보내기가
@@ -94,7 +145,8 @@ function build() {
           const sc = scenarioOf(a, b, mode, start);
           if (!sc) { continue; }
           pairs.push({ a: a.key, b: b.key, mode: mode, start: start, scenario: sc.name });
-          for (const one of [sc, flightOf(sc)]) {
+          const onB = onBOf(sc, mode);
+          for (const one of [sc, flightOf(sc), onB, onB && flightOf(onB)]) {
             if (!one) { continue; }
             if (!byName.has(one.name)) { byName.set(one.name, Object.assign(one, { pairs: [] })); }
             byName.get(one.name).pairs.push(a.key + '>' + b.key + '@' + mode);
@@ -103,7 +155,16 @@ function build() {
       }
     }
   }
-  return { pairs: pairs, scenarios: Array.from(byName.values()) };
+  // [재수정 5차] 세 동작 꼴(짝이 아니므로 pairs 수에는 넣지 않고 시나리오로만)
+  const tri = [];
+  for (const sc of triples()) {
+    for (const one of [sc, flightOf(sc)]) {
+      if (!one || byName.has(one.name)) { continue; }
+      byName.set(one.name, Object.assign(one, { pairs: ['세 동작'] }));
+      tri.push(one.name);
+    }
+  }
+  return { pairs: pairs, scenarios: Array.from(byName.values()), triples: tri };
 }
 
 function codes(v) { return Array.from(new Set(Object.keys(v).map((k) => k.split(' ')[0]))).sort(); }

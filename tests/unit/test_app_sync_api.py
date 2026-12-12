@@ -721,3 +721,110 @@ def test_작업_번호를_적기_전에_일꾼이_분석을_집어도_분석은_
         assert sess.info(pid)["sync"]["pending"] is None and sess.info(pid)["scale"]["dpi"] == 300
     finally:
         sess.close()
+
+
+# ---------------------------------------------------------------------------
+# 재수정 5차 P1: 이름을 실은 줄 명령은 판 번호가 아니라 서버 기록(남이 바꿨는지)으로 정함(R3-06·R4-05)
+# 고치기 전(2f0dad0)에는 판 번호만 보아, 화면이 남의 바꿈을 보았는지(답이 화면에 닿은 차례)에 따라 받거나 409 였습니다.
+# ---------------------------------------------------------------------------
+
+def _analyzed(rig):
+    pid = rig.ready()
+    rig.analyze(pid, client="w1", seq=1)
+    rig.finish()
+    return pid
+
+
+def test_P1_남이_바꾼_뒤의_되돌리기는_화면이_본_판과_상관없이_409_other_changed(rig):
+    pid = _analyzed(rig)
+    v0 = rig.info(pid)["version"]
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": v0, "client": "w1"})     # 내 빼기
+    rig.sess.edit(pid, {"action": "exclude", "labels": [2], "base_version": v0 + 1, "client": "w2"})  # 다른 창이 2 를 뺌
+    now = rig.info(pid)["version"]
+    # 화면이 다른 창의 바꿈을 보았든(now) 못 보았든(v0 + 1) 같은 답(X9b 의 두 차례)
+    for base in (now, v0 + 1):
+        with pytest.raises(S.SessionError) as e:
+            rig.sess.undo(pid, base, client="w1")
+        assert (e.value.status, e.value.code) == (409, "other_changed")
+        assert e.value.extra["state"]["version"] == now
+        assert (e.value.message, e.value.advice) == S.TEXT["other_changed"]
+        rig.sess.edit(pid, {"action": "exclude", "labels": [3], "base_version": now, "client": "w2"})
+        rig.sess.undo(pid, rig.info(pid)["version"], client="w2")                                # 다시 남이 바꿈
+        now = rig.info(pid)["version"]
+    # 거절이 맞닿음이므로 다시 누르면 받습니다(이때 되돌리는 것은 맨 위의 기록)
+    with pytest.raises(S.SessionError):
+        rig.sess.undo(pid, now, client="w1")
+    out = rig.sess.undo(pid, 0, client="w1")                     # 판 번호는 보지 않음
+    assert out["version"] == now + 1 and out["done_text"]
+
+
+def test_P1_내_작업은_바꿈으로_치지_않고_남이_함께_실은_작업은_친다(rig):
+    pid = _analyzed(rig)
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": 0, "client": "w1"})
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    rig.finish()
+    assert rig.sess.undo(pid, 0, client="w1")["version"] == rig.info(pid)["version"]          # 내 작업 하나: 받음
+    # Y10: 다른 창의 분석에 내 축척이 합쳐짐(작업의 by = [w2, w1]) → 끝 → 되돌리기
+    rig.analyze(pid, client="w2", seq=1, settings={"fill": False})
+    rig.sess.set_scale(pid, {"method": "dpi", "dpi": 300, "base_version": 0, "client": "w1"})
+    assert rig.sync(pid)["pending"]["by"] == ["w2", "w1"]
+    while rig.q.gates:
+        rig.finish()
+    with pytest.raises(S.SessionError) as e:
+        rig.sess.undo(pid, rig.info(pid)["version"], client="w1")
+    assert e.value.code == "other_changed"
+
+
+def test_P1_축척과_빼기도_같고_이름이_없으면_예전처럼_판_번호(rig):
+    pid = _analyzed(rig)
+    v = rig.info(pid)["version"]
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": v, "client": "w1"})
+    rig.sess.edit(pid, {"action": "exclude", "labels": [2], "base_version": v + 1})               # 이름 없는 요청 = 남
+    with pytest.raises(S.SessionError) as e:                                                        # X9a: 축척
+        rig.sess.set_scale(pid, {"method": "dpi", "dpi": 300, "base_version": v + 2, "client": "w1"})
+    assert e.value.code == "other_changed"
+    out = rig.sess.set_scale(pid, {"method": "dpi", "dpi": 300, "base_version": 0, "client": "w1"})
+    assert out["job_id"]
+    while rig.q.gates:
+        rig.finish()
+    # 이름이 없으면 판 번호가 같아야 받습니다(옛 화면·시험 도구)
+    with pytest.raises(S.SessionError) as e:
+        rig.sess.undo(pid, 1)
+    assert e.value.code == "version_conflict"
+    rig.sess.undo(pid, rig.info(pid)["version"])
+    # 읽기 요청은 맞닿음: 남이 바꾼 뒤 그 화면이 다시 읽으면 다음 명령을 받습니다
+    rig.sess.edit(pid, {"action": "exclude", "labels": [3], "base_version": 0, "client": "w2"})
+    rig.load(pid, reload=False)
+    rig.sess.request_load(pid, client="w1")
+    rig.finish()
+    assert rig.sess.edit(pid, {"action": "include", "labels": [3], "base_version": 0, "client": "w1"})["changed"]
+
+
+def test_P1_화면_서버도_이름을_넘긴다(tmp_path):
+    q = GatedQueue()
+    folder = os.path.join(str(tmp_path), "사진")
+    os.makedirs(folder)
+    path = os.path.join(folder, "가.png")
+    make_scene(path)
+    client = Api(make_app(tmp_path, jobs=q))
+    try:
+        (pid,) = client.open(path)
+        client.post("/api/images/%s/load" % pid, {"client": "w1"})
+        q.finish_next()
+        client.post("/api/images/%s/analyze" % pid, {"base_version": client.version(pid), "client": "w1", "seq": 1})
+        q.finish_next()
+        v = client.version(pid)
+        assert client.post("/api/images/%s/edit" % pid, {"action": "exclude", "labels": [1], "base_version": v,
+                                                         "client": "w2"}).status_code == 200
+        for path_ in ("undo", "redo"):
+            body = assert_error(client.post("/api/images/%s/%s" % (pid, path_), {"base_version": v + 1, "client": "w1"}),
+                                409, "other_changed")
+            assert body["state"]["version"] == v + 1
+            client.post("/api/images/%s/edit" % pid, {"action": "exclude", "labels": [2], "base_version": 0, "client": "w2"})
+            v = client.version(pid) - 1
+        r = client.post("/api/images/%s/undo" % pid, {"base_version": 0, "client": "w1"})
+        assert r.status_code == 200
+    finally:
+        while q.gates:
+            q.finish_next()
+        client.session.close()

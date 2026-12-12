@@ -218,6 +218,15 @@ class Run:
         ref = op["opened"]
         body["opened"] = hist[ref["gen"]] if "gen" in ref else ref["raw"]
 
+    def line_client(self, op):
+        """[재수정 5차 P1] 줄 명령·읽기·같은 폴더 적용에 화면 이름을 섞습니다(60 %, 가끔 꼴이 맞지 않는 이름). 없으면 None."""
+        rng = self.rng
+        if rng.random() >= 0.6:
+            return None
+        c = rng.choice(CLIENTS) if rng.random() >= 0.03 else rng.choice(BAD_CLIENT)
+        op["client"] = c
+        return c
+
     # -- 걸음 ----------------------------------------------------------------
 
     def step(self):
@@ -298,7 +307,8 @@ class Run:
             elif kind in ("undo", "redo"):
                 base = self.version(iid)
                 op["base_version"] = base
-                res = (sess.undo if kind == "undo" else sess.redo)(iid, base)
+                client = self.line_client(op)
+                res = (sess.undo if kind == "undo" else sess.redo)(iid, base, client=client)
                 obs = {"status": 200, "version": res["version"]}
             elif kind == "edit":
                 img = sess.images.get(iid)
@@ -312,7 +322,11 @@ class Run:
                     labels = [lab]
                 base = self.version(iid)
                 op["base_version"] = base
-                res = sess.edit(iid, {"action": action, "labels": labels, "base_version": base})
+                body = {"action": action, "labels": labels, "base_version": base}
+                client = self.line_client(op)
+                if client is not None:
+                    body["client"] = client
+                res = sess.edit(iid, body)
                 obs = {"status": 200, "version": res["version"], "changed": bool(res["changed"])}
             elif kind in ("select", "reload", "broken"):
                 img = sess.images.get(iid)
@@ -335,7 +349,7 @@ class Run:
                     with open(img.path, "wb") as f:
                         f.write(b"not an image")
                 try:
-                    sess.request_load(iid, reload=reload)
+                    sess.request_load(iid, reload=reload, client=self.line_client(op))
                     done = q.finish_next()
                 finally:
                     if orig is not None:
@@ -354,7 +368,7 @@ class Run:
             elif kind == "folder":
                 base = self.version(iid)
                 op["base_version"] = base
-                res = sess.apply_scale_to_folder(iid, base)
+                res = sess.apply_scale_to_folder(iid, base, client=self.line_client(op))
                 obs = {"status": 200, "applied": res["applied"], "needs": res["needs_reanalysis"],
                        "skipped": len(res["skipped"])}
         except S.SessionError as e:

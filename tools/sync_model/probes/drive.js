@@ -55,10 +55,10 @@ function serveModel(W, m) {
   if (m.kind === 'scale') { const r = Server.setScale(S, m.id, m.body); if (r.status === 200 && r.job_id) { S.jobs[r.job_id].by = m.who; } return r; }
   if (m.kind === 'info') { return Server.info(S, m.id); }
   if (m.kind === 'load') { return Server.load(S, m.id, m.body); }
-  if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version); }
+  if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version, m.body.client); }
   if (m.kind === 'remove') { return Server.removeImage(S, m.id); }
-  if (m.kind === 'undo') { return Server.undo(S, m.id, m.body.base_version); }
-  if (m.kind === 'redo') { return Server.redo(S, m.id, m.body.base_version); }
+  if (m.kind === 'undo') { return Server.undo(S, m.id, m.body.base_version, m.body.client); }
+  if (m.kind === 'redo') { return Server.redo(S, m.id, m.body.base_version, m.body.client); }
   throw new Error('모르는 요청 ' + m.kind);
 }
 function desc(m) {

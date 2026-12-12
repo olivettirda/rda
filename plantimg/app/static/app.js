@@ -68,11 +68,14 @@
     exportAfterRunning: '분석이 끝나면 이어서 내보냅니다.',                     // 분석이 도는 동안 누른 내보내기(R2-01)
     // 분석은 돌지 않고 앞서 누른 편집·되돌리기·축척·빼기의 답만 기다리는 동안 누른 내보내기(재수정 3차 (ㅂ) R2-05)
     exportAfterLine: '앞서 누른 작업이 끝나면 이어서 내보냅니다.',
-    // [재수정 4차] [내보내기]를 누른 뒤 그 요청을 서버가 받기 전에 누른 바꾸는 입력(설정·분석·축척·편집·되돌리기·다시 하기·목록 빼기)은
-    // 규칙이 내보내기 요청 뒤로 미룹니다. 칸에는 친 값이 보이고, 이 알림은 미루기 시작할 때 한 번 뜹니다
-    exportDefer: '내보내기 요청을 보낸 뒤에 적용합니다. 지금 내보내는 파일에는 들어가지 않습니다.',
-    // 같은 동안 연 파일(경로 붙여 넣기·파일 열기)은 내보내기 요청을 보낸 뒤에 엽니다
-    exportDeferOpen: '내보내기 요청을 보낸 뒤에 엽니다. 지금 내보내는 파일에는 들어가지 않습니다.',
+    // [재수정 5차] [내보내기]를 누른 때부터 서버가 내보낼 내용을 정할 때까지(그 요청의 답까지)는 '내보내는 중'이 보이고 설정·축척 칸과
+    // [분석]·되돌리기·다시 하기·물체 빼기·되살리기가 잠깁니다. 그동안 단축키(Ctrl+Z·Delete 등)나 목록의 빼기로 누른 바꾸는 입력은 받지 않고
+    // 이 글을 띄웁니다(재수정 4차에는 미뤘다가 뒤에 보냈는데, 미룬 동안의 끊김·사진 옮기기·다른 창의 바꿈에 따라 끝이 갈렸음)
+    exportLocked: '내보낼 내용을 정하는 중이라 받지 않았습니다. 잠긴 칸이 풀리면 다시 해 주십시오.',
+    // 같은 동안 연 파일(경로 붙여 넣기·파일 열기)도 열지 않습니다(붙여 넣은 경로는 칸에 그대로 남음)
+    exportLockedOpen: '내보낼 내용을 정하는 중이라 열지 않았습니다. 잠긴 칸이 풀리면 다시 열어 주십시오.',
+    // 그동안 진행 칸에 보이는 글(0.3초보다 길 때)
+    exportPreparing: '내보낼 내용을 정하는 중입니다. 그동안 설정과 편집은 잠깁니다.',
     // 앞서 누른 [내보내기]를 처리하는 동안(이어 내보내기를 기다리거나 내보내는 중) 다시 누른 [내보내기]·Ctrl+S 는 받지 않습니다
     exportAgain: '앞서 누른 내보내기를 처리하는 중이라 받지 않았습니다. 끝난 뒤에 다시 눌러 주십시오.',
     // 앞 작업이나 이어 내보내기 뒤에 빼려고 줄에 선 사진(목록 줄의 작은 글. 재수정 3차 (ㄹ))
@@ -202,7 +205,8 @@
     removing: null,         // 빼기 요청을 보내고 답을 기다리는 지금 사진 번호(재수정 2차 R1-01)
     goneWhileRemoving: null,  // 그 답보다 먼저 규칙이 그 사진이 빠졌다고 알린 사진 번호(실행기 sendRemove 가 뒷일을 함)
     scaleWaiters: [],       // 줄에 선 축척을 누른 곳이 기다리는 결과(사진 번호·풀 함수. 재수정 3차 (ㄱ): 자로 정하기의 [적용])
-    fenceWaiters: [],       // 내보내기 울타리가 내려가기를 기다리는 파일 열기(풀 함수. 재수정 4차)
+    exportSending: false,   // 내보내기 요청을 보내 그 작업이 끝나기를 따라가는 중(재수정 5차: busy 'export' 는 울타리 동안도 켬)
+    fenceShown: false,      // 화면이 마지막으로 그린 내보내기 잠금(규칙의 울타리. 재수정 5차)
     focusTableAfterAnalysis: false,
     tilesFailed: null,      // 타일을 끝내 받지 못한 사진 번호(다른 창이 다른 사진을 골랐을 때 등, 검증 P-04)
     restarted: false,       // 다시 뜬 프로그램에 붙어 새로 연 화면(목록이 비었다고 한 번 알립니다, 검증 U-11)
@@ -991,7 +995,7 @@
       syncExec(cmd);
     }
     settleScaleWaiters();
-    settleFenceWaiters();
+    syncExportFence();
     syncTimer();
     if (syncShape() !== before) {
       renderSync();
@@ -999,25 +1003,39 @@
     return cmds;
   }
 
-  /** [재수정 4차] 내보내기 울타리([내보내기]를 누른 때부터 그 요청의 답까지)가 내려가면 기다리던 파일 열기를 풉니다 */
-  function settleFenceWaiters() {
-    if (state.fenceWaiters.length && !PlantimgSync.fencedOf(state.sync).on) {
-      const waiters = state.fenceWaiters.splice(0);
-      for (const resolve of waiters) {
-        resolve();
-      }
+  /** [재수정 5차] 내보내기 잠금을 화면에 맞춥니다. 규칙의 울타리([내보내기]를 누른 때부터 그 요청의 답까지) 동안은 '내보내는 중'(busy
+      'export')을 켜고 설정 칸과 [분석]·되돌리기·다시 하기·물체 빼기·되살리기를 잠급니다. 규칙은 같은 동안 바꾸는 입력을 받지 않습니다
+      ('export-locked'). 요청을 보낸 뒤 작업이 끝날 때까지는 예전처럼 '내보내는 중'만 이어집니다(잠금은 풀림. 서버가 내용을 이미 정함) */
+  function syncExportFence() {
+    const fence = PlantimgSync.fencedOf(state.sync).on;
+    const on = fence || state.exportSending;
+    const changed = fence !== state.fenceShown;
+    state.fenceShown = fence;
+    if (fence) {
+      setProgress('export-fence', TEXT.exportPreparing, null);
+    } else if (changed) {
+      clearProgress('export-fence');
+    }
+    if (on && !isBusy('export')) {
+      busyBegin('export');
+      updateActions();
+      renderLocks();
+    } else if (!on && isBusy('export')) {
+      busyEnd('export');                 // 표 도구·잠근 칸을 다시 맞춤
+    } else if (changed) {
+      updateActions();
+      renderLocks();
     }
   }
 
-  /** [재수정 4차] 내보내기 울타리 동안이면 내려갈 때까지 기다립니다. 그동안 연 파일(빼 둔 사진을 다시 엶 포함)이 누른 [내보내기]에
-      들지 않게 합니다(서버는 내보내기 요청을 받을 때 내보낼 사진을 정함). 기다리면 한 번 알립니다 */
-  function afterFence() {
+  /** [재수정 5차] 내보내기 잠금 동안 누른 파일 열기: 받지 않고 알립니다. 받지 않았으면 true */
+  function openLocked() {
     if (!PlantimgSync.fencedOf(state.sync).on) {
-      return Promise.resolve();
+      return false;
     }
-    toast(TEXT.exportDeferOpen);
-    announce(TEXT.exportDeferOpen);
-    return new Promise((resolve) => state.fenceWaiters.push(resolve));
+    toast(TEXT.exportLockedOpen);
+    announce(TEXT.exportLockedOpen);
+    return true;
   }
 
   /** [재수정 3차 (ㄱ)] 규칙이 줄에 두었던 축척을 보냄: 그 축척을 누른 곳(가장 먼저 기다리기 시작한 것)이 그 답을 받게 합니다.
@@ -1170,9 +1188,9 @@
       } else if (cmd.source === 'export-after-line') {
         toast(TEXT.exportAfterLine);
         announce(TEXT.exportAfterLine);
-      } else if (cmd.source === 'export-defer') {
-        toast(TEXT.exportDefer);           // 재수정 4차: 누른 입력을 내보내기 요청 뒤로 미룸(칸에는 친 값이 보임)
-        announce(TEXT.exportDefer);
+      } else if (cmd.source === 'export-locked') {
+        toast(TEXT.exportLocked);          // 재수정 5차: 내보내기 잠금 동안 누른 바꾸는 입력(받지 않음)
+        announce(TEXT.exportLocked);
       } else if (cmd.source === 'export-again') {
         toast(TEXT.exportAgain);           // 재수정 4차: 앞 [내보내기]를 기다리는 동안 다시 누름(받지 않음)
         announce(TEXT.exportAgain);
@@ -1435,6 +1453,7 @@
       error: id ? PlantimgSync.errorOf(st, id) : null,
       pendingJob: pend ? pend.job_id || null : null,
       scaleChanging: id ? PlantimgSync.pendingView(st, id) !== null : false,
+      fence: PlantimgSync.fencedOf(st).on,      // [재수정 5차] 내보내기 잠금(누름~그 요청의 답) 동안인지(시험이 봄)
     };
   }
 
@@ -1675,9 +1694,8 @@
       동안 목록에는 '빼는 중'이 보입니다. 다른 사진의 빼기가 가는 중이어도 받습니다(예전의 전역 isBusy('remove') 막음은 앞 답이 누름
       앞에 닿았는지에 따라 두 번째 빼기를 말없이 버렸음). 지금 보는 사진을 빼면 다음 사진으로 옮기고, 남은 사진이 없으면 빈 화면이 됩니다. */
   function removeImage(id) {
-    // [재수정 4차 R3-05] 내보내는 동안에도 거절하지 않고 규칙에 넣습니다. [내보내기]를 누른 뒤 그 요청의 답 전이면 규칙이 내보내기 뒤로
-    // 미루고(목록에 '빼는 중'), 답 뒤면 바로 보냅니다(서버는 내보내기 요청을 받을 때 내보낼 사진을 정함). 예전에는 POST 가 가는 동안만
-    // 거절되어 누른 때가 POST 답 앞인지 뒤인지에 따라 목록이 달랐음
+    // [재수정 4차 R3-05] 규칙에 넣습니다. [재수정 5차] [내보내기]를 누른 뒤 그 요청의 답 전(내보내기 잠금)이면 규칙이 받지 않고 알립니다
+    // ('내보낼 내용을 정하는 중이라…'). 답 뒤면 바로 보냅니다(서버는 내보내기 요청을 받을 때 내보낼 사진을 정함)
     if (!imageBrief(id)) {
       return;
     }
@@ -1842,13 +1860,15 @@
 
   /** 경로를 서버에 보냅니다. body: {text: 붙여 넣은 글} 또는 {paths: [경로]}. 연 뒤 첫 사진을 고릅니다. */
   async function openPaths(body, options) {
+    // [재수정 5차] [내보내기]를 누른 뒤 그 요청의 답 전(내보내기 잠금)이면 열지 않고 알립니다(목록에서 빼 둔 사진을 다시 열면 서버가
+    // 되살리므로 내보낸 사진 묶음이 바뀔 수 있음). 재수정 4차에는 그 뒤로 미뤄 열었음
+    if (openLocked()) {
+      return false;
+    }
     clearError('open');
     clearNote('open', true);
     busyBegin('open');
     let answer = null;
-    // [재수정 4차] [내보내기]를 누른 뒤 그 요청의 답 전이면 연 파일을 그 뒤에 엽니다(목록에서 빼 둔 사진을 다시 열면 서버가 되살리므로,
-    // 답이 닿은 때에 따라 내보낸 사진 묶음이 달라지지 않게). 기다리는 동안 열기 단추는 '여는 중'입니다
-    await afterFence();
     try {
       answer = await request('POST', '/api/open', body);
     } catch (e) {
@@ -2913,11 +2933,11 @@
       }
     }
     // 분석·편집이 도는 동안에도 잠그지 않습니다: 눌린 것은 Delete 와 같이 규칙이 그 사진의 줄 뒤에 둡니다(재수정 3차 (ㅁ) R2-06).
-    // [재수정 4차] 내보내는 동안에도 잠그지 않습니다: [내보내기]를 누른 뒤 그 요청의 답 전에 누른 것은 규칙이 내보내기 뒤로 미루고(내보낸
-    // 파일에는 들어가지 않음), 답 뒤에 누른 것은 바로 보냅니다(서버는 요청을 받을 때 내보낼 내용을 떠 둠). 예전(P-03)에는 답 앞에 누르면
-    // 미뤄지고 답 뒤에 누르면 거절되어, 답이 닿은 때에 따라 끝이 달랐음
-    setDisabled($('exclude-button'), !canExclude, ['object-table']);
-    setDisabled($('include-button'), !canInclude, ['object-table']);
+    // 내보내기 요청을 보낸 뒤(작업이 도는 동안)에도 잠그지 않습니다(서버는 요청을 받을 때 내보낼 내용을 떠 둠)
+    // [재수정 5차] 내보내기 잠금 동안(누름~그 요청의 답)은 잠급니다(규칙도 받지 않음. Delete 는 받지 않는다는 글을 띄움)
+    const fence = exportLockOn();
+    setDisabled($('exclude-button'), !canExclude || fence, ['object-table']);
+    setDisabled($('include-button'), !canInclude || fence, ['object-table']);
     const parts = [];
     if (result) {
       if ((state.info && state.info.status === 'stale') || settingsWaiting()) {
@@ -3051,17 +3071,18 @@
     for (const id of ['empty-open-files-button', 'open-files-button', 'analyze-button', 'export-button']) {
       $(id).classList.toggle('is-primary', id === primary);
     }
-    // 지금 사진을 분석하는 동안에는 내보내기를 잠급니다(그 사진이 말없이 빠진 채 내보내지지 않게, 검증 U-03). [재수정 4차] 내보내는
-    // 동안에도 [분석]·되돌리기·다시 하기는 잠그지 않습니다(규칙이 내보내기 요청 뒤로 미루거나 바로 보냄. 예전 P-03 잠금은 내보내기 요청의
-    // 답이 닿은 때에 따라 누름이 미뤄지거나 거절되었음)
-    setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request'), ['object-table']);
+    // 지금 사진을 분석하는 동안에는 내보내기를 잠급니다(그 사진이 말없이 빠진 채 내보내지지 않게, 검증 U-03). [재수정 4차] 내보내기
+    // 요청을 보낸 뒤(작업이 도는 동안)에는 [분석]·되돌리기·다시 하기를 잠그지 않습니다(서버가 내보낼 내용을 이미 정함)
+    // [재수정 5차] 내보내기 잠금 동안(누름~그 요청의 답)은 [분석]·되돌리기·다시 하기를 잠급니다(규칙도 받지 않음)
+    const fence = exportLockOn();
+    setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request') || fence, ['object-table']);
     setDisabled($('export-button'),
       exporting || running || !state.images.some((img) => img.status === 'analyzed'), ['reveal-button']);
 
     const history = state.history || {};
     // [재수정 3차 (ㄱ)(ㅁ)] 분석·편집이 도는 동안에도 잠그지 않습니다. 눌린 것은 Ctrl+Z·Ctrl+Y 와 같이 규칙이 그 사진의 줄 뒤에 두었다가
     // 보낼 때 되돌릴(다시 할) 것이 있는지 봅니다(예전에는 다른 사진의 편집이 돌아도 잠겨, 앞 답이 누름 앞에 닿았는지에 따라 눌림이 달랐음)
-    const locked = !loaded;
+    const locked = !loaded || fence;
     const undo = $('undo-button');
     const redo = $('redo-button');
     setDisabled(undo, locked || !history.can_undo, ['redo-button', 'object-table']);
@@ -3224,14 +3245,20 @@
     }
   }
 
-  /** [재수정 4차] [내보내기]를 누른 때부터 그 내보내기 작업이 끝날 때까지인지: 규칙의 울타리(누름~내보내기 요청의 답) 또는 내보내는 중 */
+  /** [재수정 4차] [내보내기]를 누른 때부터 그 내보내기 작업이 끝날 때까지인지: 규칙의 울타리(누름~내보내기 요청의 답) 또는 내보내는 중.
+      [재수정 5차] busy 'export' 가 울타리 동안도 켜지므로 둘은 같지만, 규칙만 바뀐 사건 사이에도 맞게 둘 다 봅니다 */
   function exportFenceOn() {
     return isBusy('export') || PlantimgSync.fencedOf(state.sync).on;
   }
 
+  /** [재수정 5차] 규칙이 바꾸는 입력을 받지 않는 동안(울타리). 이 동안 설정 칸과 편집 단추를 잠급니다 */
+  function exportLockOn() {
+    return PlantimgSync.fencedOf(state.sync).on;
+  }
+
   /** 내보내는 동안에는 규칙을 거치지 않고 서버를 바로 바꾸는 일(폴더 전체 축척, [다시 읽기])을 받지 않습니다(검증 P-03, 재수정 4차에
       [내보내기]를 누른 때부터로 넓힘). 막았으면 까닭을 알리고 true 를 돌려줍니다. 규칙을 거치는 입력(설정·분석·축척·편집·되돌리기·
-      다시 하기·목록 빼기)은 막지 않습니다: 누른 때가 내보내기 요청의 답 앞이면 규칙이 그 뒤로 미루고, 뒤면 바로 보냅니다 */
+      다시 하기·목록 빼기)은 [재수정 5차] 내보내기 잠금 동안(누름~그 요청의 답) 규칙이 받지 않고 알립니다('export-locked') */
   function exportLocked() {
     if (!exportFenceOn()) {
       return false;
@@ -3241,21 +3268,30 @@
     return true;
   }
 
-  // 내보내는 동안 잠그는 칸. [재수정 4차] 규칙을 거치는 칸(축척·분리 설정·표의 빼기·되살리기·되돌리기·다시 하기·[분석])은 잠그지 않습니다
-  // (누른 것을 규칙이 내보내기 요청 뒤로 미룸). 규칙을 거치지 않는 [폴더 전체에 적용]만 잠급니다
+  // 내보내는 동안(누름~작업 끝) 잠그는 칸: 규칙을 거치지 않고 서버를 바로 바꾸는 [폴더 전체에 적용](검증 P-03)
   const EXPORT_LOCK_IDS = ['scale-folder-button'];
-  const EXPORT_LOCK_GROUPS = [];
+  // [재수정 5차] 내보내기 잠금 동안(누름~그 요청의 답) 잠그는 칸: 규칙이 이 동안 받지 않는 설정·축척 칸(재수정 3차까지의 P-03 목록과 같은
+  // 칸. 그때는 작업 끝까지 잠갔음). [분석]·되돌리기·다시 하기·물체 빼기·되살리기 단추는 updateActions·updateTableTools 가 잠급니다
+  const FENCE_LOCK_IDS = ['dpi-input', 'scale-ruler-button', 'scale-file-button', 'scale-none-button',
+                          'scale-exif-button', 'manual-input', 'split-toggle', 'fill-toggle',
+                          'edges-toggle', 'min-area-input', 'thin-input', 'settings-reset-button'];
+  // 위 칸 말고 함께 잠그는 구획 버튼 묶음(임계값 방법, 까락·지경 제거 모양)
+  const FENCE_LOCK_GROUPS = ['method-control', 'thin-kernel-control'];
 
-  /** 내보내는 동안 [폴더 전체에 적용]을 잠그고, 끝나면 풉니다(다른 까닭으로 잠긴 칸은 그 까닭대로 둡니다). */
+  /** 내보내는 동안 [폴더 전체에 적용]을, 내보내기 잠금 동안 설정·축척 칸을 잠그고, 끝나면 풉니다(다른 까닭으로 잠긴 칸은 그 까닭대로
+      둡니다). */
   function renderLocks() {
     const exporting = exportFenceOn();
+    const fence = exportLockOn();
     let unlocked = false;
-    const nodes = EXPORT_LOCK_IDS.map($);
-    for (const group of EXPORT_LOCK_GROUPS) {
-      nodes.push(...Array.from($(group).querySelectorAll('.seg')));
+    const fenceNodes = FENCE_LOCK_IDS.map($);
+    for (const group of FENCE_LOCK_GROUPS) {
+      fenceNodes.push(...Array.from($(group).querySelectorAll('.seg')));
     }
+    const nodes = EXPORT_LOCK_IDS.map($).concat(fenceNodes);
     for (const node of nodes) {
-      if (exporting) {
+      const lock = fenceNodes.indexOf(node) >= 0 ? fence : exporting;
+      if (lock) {
         if (!node.disabled) {
           node.dataset.exportLock = 'true';
           setDisabled(node, true);
@@ -3313,7 +3349,7 @@
       받았으면 true */
   async function putScale(body) {
     const id = state.currentId;
-    if (!id || !state.info) {       // 내보내는 동안에도 규칙에 넣음(재수정 4차: 울타리 동안이면 규칙이 내보내기 요청 뒤로 미룸)
+    if (!id || !state.info) {       // 내보내는 동안에도 규칙에 넣음(재수정 5차: 내보내기 잠금 동안이면 규칙이 받지 않고 알림)
       return false;
     }
     // 앞 축척 요청의 답을 기다리는 동안이면 규칙이 줄에 두었다가 그 답 뒤에 보냅니다(예전에는 버림. 재수정 1차 func-3).
@@ -3352,8 +3388,9 @@
     busyBegin('scale');
     let answer = null;
     try {
+      // 화면 이름을 실어 서버가 이 창의 바꿈으로 적습니다(재수정 5차 P1: 내 창의 적용은 '다른 창이 바꿈'이 아님)
       answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/scale/apply-folder',
-        {base_version: state.version});
+        {base_version: state.version, client: state.sync.me});
     } catch (e) {
       await scaleFailed(e);
       return;
@@ -3914,7 +3951,7 @@
       서버의 답 또는 null(보내지 않았거나 규칙이 줄에 둠) */
   async function editRequest(path, body) {
     const id = state.currentId;
-    if (!id || !state.info) {        // 내보내는 동안에도 규칙에 넣음(재수정 4차)
+    if (!id || !state.info) {        // 내보내는 동안에도 규칙에 넣음(내보내기 잠금 동안이면 규칙이 받지 않고 알림. 재수정 5차)
       return null;
     }
     const kind = path === '/undo' ? 'undo' : (path === '/redo' ? 'redo' : 'edit');
@@ -3957,7 +3994,11 @@
       res = Object.assign({}, answer, {http: 200});
     } catch (e) {
       res = replyOf(e);        // 판 번호가 어긋났으면(409) 답에 든 사진 상태를 규칙이 받습니다
-      reportError('edit', e, {imageId: id});
+      // [재수정 5차 R4-06] 그 사진이 이미 빠졌으면(404 not_found_image) 글을 띄우지 않습니다: 규칙이 빠짐으로 보고 목록을 다시 받습니다
+      // (다른 창이 뺀 것을 목록 묻기로 먼저 알았을 때와 같게)
+      if (!(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')) {
+        reportError('edit', e, {imageId: id});
+      }
     } finally {
       busyEnd('edit');
     }
@@ -4158,9 +4199,10 @@
   /** 실행기 export: 내보내기 요청을 보내고 작업을 끝까지 따라갑니다. payload 는 누를 때 정한 것({imageIds, definition})
       입니다(이어서 내보낼 때도 같습니다). */
   async function sendExport(payload, sent) {
-    if (isBusy('export')) {
+    if (state.exportSending) {
       return;
     }
+    state.exportSending = true;            // [재수정 5차] busy 'export' 는 울타리 동안 이미 켜져 있으므로 따로 셉니다
     const imageIds = payload.imageIds || null;
     clearError('export-unsent', true);
     clearError('export-chain', true);
@@ -4183,7 +4225,7 @@
         return;
       } finally {
         if (sent) {
-          sent();                // 서버가 내보낼 사진을 정했음(재수정 3차 (ㄹ): 미뤄 둔 빼기를 규칙이 보냄)
+          sent();                // 서버가 내보낼 사진을 정했음(규칙이 울타리를 내리고 화면은 잠금을 풂. 재수정 5차)
         }
       }
       let job = null;
@@ -4231,7 +4273,8 @@
       }
       exported = true;
     } finally {
-      busyEnd('export');
+      state.exportSending = false;
+      syncExportFence();                   // 울타리도 내려가 있으면 '내보내는 중'을 끕니다(busyEnd)
       if (exported) {
         // 다음 할 일은 결과 폴더를 여는 것입니다. 초점이 [내보내기]에 있거나 없으면 [폴더 열기]로 옮깁니다(U-05).
         const active = document.activeElement;

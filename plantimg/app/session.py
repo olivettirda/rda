@@ -43,6 +43,11 @@
     번호와 다르면(목록에서 빼기 전에 떠난 요청이 다시 연 뒤에 닿음) 판 번호보다 먼저 409 'stale_request' 로 거절합니다.
     선택 값이 없거나 꼴이 맞지 않으면 지금과 똑같이 동작합니다(옛 화면·시험 도구). 화면 이름은 사진마다 SYNC_NAMES_KEEP 개까지
     간직합니다(가장 오래 쓰지 않은 이름부터 버림).
+    [재수정 5차 P1] 줄 명령(편집·되돌리기·다시 하기·축척)에 화면 이름 'client' 가 있으면 판 번호(base_version)를 보지 않고 서버의
+    기록으로 정합니다: 그 화면이 이 사진에 마지막으로 맞닿은 뒤(읽기 요청, 받아들여지거나 'other_changed' 로 거절된 줄 명령) 다른
+    화면(또는 이름 없는 요청, 다른 화면이 함께 실은 분석 작업)이 판을 올렸으면 409 'other_changed'(최신 상태를 함께. 이 답으로
+    맞닿음). 화면이 그 바뀜을 보았는지(답이 화면에 닿은 차례)와 상관없이 같은 답이 되게 하려는 것입니다(R3-06·R4-05). 이름이
+    없으면 예전처럼 판 번호를 봅니다. 파일 쪽 판 올림(읽기·해상도)은 누구의 바꿈으로도 치지 않습니다.
 """
 
 import collections
@@ -96,6 +101,7 @@ __all__ = [
 HISTORY_LIMIT = 100               # 사진마다 되돌리기 기록 단계 수(계획 4장)
 SYNC_FAILS_KEEP = 8               # 사진마다 간직하는 '오류로 버려진 작업'(sync.fails) 수(PHASE4_PLAN 24장)
 SYNC_NAMES_KEEP = 16              # 사진마다 간직하는 화면 이름(sync.seen·applied) 수. 넘치면 가장 오래 쓰지 않은 것부터 버림
+SYNC_CLIENTS_KEEP = 64            # 세션이 아는 화면 이름(재수정 5차 P1) 수. 넘치면 가장 오래 쓰지 않은 것부터 버림
 SYNC_NAME_MAX = 64                # 화면 이름(본문의 'client')의 최대 글자 수
 # 사진 상태 번호(rev)와 열기 번호(opened). 실행 전체에서 하나씩 커집니다(Session 의 잠금 안에서만 부릅니다)
 _REV = itertools.count(1)
@@ -155,6 +161,8 @@ SG_REPLACES = {"SG_AS": "Area", "SG_PL": "Perim.", "SG_CS": "Circ."}
 TEXT = {
     "not_found_image": ("사진 번호 '%s'을(를) 찾지 못했습니다.", "화면을 새로 고쳐 주십시오."),
     "version_conflict": ("사진 상태가 바뀌어 요청을 받지 않았습니다.", "바뀐 화면을 확인한 뒤 다시 해 주십시오."),
+    # 재수정 5차 P1: 다른 창이 이 사진을 바꾼 뒤 이 창의 첫 줄 명령(서버 기록으로 정함)
+    "other_changed": ("다른 창에서 이 사진을 바꿔 요청을 받지 않았습니다.", "바뀐 화면을 확인한 뒤 다시 해 주십시오."),
     "no_version": ("요청에 판 번호가 없습니다.", "화면을 새로 고쳐 주십시오."),
     "busy": ("분석이 끝나지 않아 받지 않았습니다.", "분석이 끝난 뒤 다시 해 주십시오."),
     # 검증 U-09: 읽는 중인 사진은 목록에서 빼지 않습니다(읽기가 끝나면 그 사진이 지금 보는 사진이 되기 때문입니다).
@@ -635,6 +643,7 @@ class ImageState:
         self.sync_fails = []             # 오류로 버려진 작업(최근 SYNC_FAILS_KEEP 개)
         self.sync_done = None            # 마지막으로 끝난 분석
         self.sync_names = collections.OrderedDict()   # 화면 이름을 쓴 차례(오래 쓰지 않은 것이 앞)
+        self.sync_dirty = set()          # 재수정 5차 P1: 마지막으로 맞닿은 뒤 남이 판을 올린 화면 이름
 
     def snapshot(self):
         return {"scale": copy.deepcopy(self.scale), "settings": copy.deepcopy(self.settings),
@@ -702,6 +711,7 @@ class Session:
         self.memory_probe = memory_probe if memory_probe is not None else available_memory_bytes
         self.lock = threading.RLock()
         self.images = {}
+        self.sync_clients = collections.OrderedDict()   # 재수정 5차 P1: 요청에 이름을 실어 온 화면(오래 쓰지 않은 것이 앞)
         self._serial = 0
         self.current_id = None
         # 지금 보는 사진 하나: {'id', 'rgb', 'levels', 'labels', 'labels_aid'}. 'labels'·'labels_aid' 는 늘 None 입니다
@@ -743,6 +753,38 @@ class Session:
             raise _err("no_version")
         if base_version != img.version:
             raise _err("version_conflict", 409, extra={"state": self._info(img)})
+
+    def _sync_known(self, client):
+        """잠금 안에서. 화면 이름 client 를 아는 화면으로 적습니다(재수정 5차 P1). SYNC_CLIENTS_KEEP 개를 넘으면 가장 오래 쓰지
+        않은 이름을 버립니다(그 이름의 '남이 바꿈' 표시도). client 가 None 이면 아무것도 하지 않습니다."""
+        if client is None:
+            return
+        self.sync_clients.pop(client, None)
+        self.sync_clients[client] = True
+        while len(self.sync_clients) > SYNC_CLIENTS_KEEP:
+            old, _ = self.sync_clients.popitem(last=False)
+            for other in list(self.images.values()) + list(self._removed.values()):
+                other.sync_dirty.discard(old)
+
+    def _sync_changed(self, img, actors):
+        """잠금 안에서, 사용자의 바꿈으로 img 의 판을 올릴 때 부릅니다(재수정 5차 P1). actors: 바꾼 화면 이름들(분석 작업이면 그 작업을
+        실은 화면들) 또는 None(이름 없는 요청). 아는 화면 가운데 바꾼 이가 '그 화면 하나'가 아닌 화면에 '남이 바꿈'을 적습니다."""
+        who = set(actors) if actors else None
+        for name in self.sync_clients:
+            if who != {name}:
+                img.sync_dirty.add(name)
+
+    def _check_line(self, img, body, client):
+        """줄 명령(편집·되돌리기·다시 하기·축척)의 판정(재수정 5차 P1). client 가 없으면 예전처럼 판 번호(_check_version).
+        있으면 판 번호를 보지 않고, 이 화면이 마지막으로 맞닿은 뒤 남이 판을 올렸으면 409 'other_changed'(최신 상태를 함께) — 이 거절이
+        맞닿음이라 같은 명령을 다시 누르면 받습니다."""
+        if client is None:
+            self._check_version(img, body.get("base_version"))
+            return
+        self._sync_known(client)
+        if client in img.sync_dirty:
+            img.sync_dirty.discard(client)
+            raise _err("other_changed", 409, extra={"state": self._info(img)})
 
     def _check_idle(self, img):
         if img.pending is not None:
@@ -1073,17 +1115,22 @@ class Session:
         except OSError:
             return False
 
-    def request_load(self, image_id, reload=False):
+    def request_load(self, image_id, reload=False, client=None):
         """POST /api/images/<id>/load: 사진을 읽어 지금 보는 사진으로 만드는 작업. 돌려주는 값: {'job_id'}.
 
         reload 가 참이면 지금 보는 사진이어도 파일을 다시 읽습니다(검증 U-02: 연 뒤에 파일이 바뀌었을 때 화면의
         [다시 읽기]). 내용이 바뀌었으면 앞 분석·기록을 지우고 작업 결과의 'notice' 에 CHANGED_NOTICE 를 담습니다.
         분석 중인 사진은 다시 읽지 않습니다(SessionError 409 'busy').
+        client(화면 이름, 재수정 5차 P1): 그 화면이 이 사진에 맞닿음(뒤의 줄 명령은 이 뒤에 남이 바꾼 것만 봄).
         """
+        client = _sync_name(client)
         with self.lock:
             img = self._img(image_id)
             if reload:
                 self._check_idle(img)
+            self._sync_known(client)
+            if client is not None:
+                img.sync_dirty.discard(client)
             job_id = self.jobs.submit("load", lambda report: self._load_work(image_id, report, reload=reload),
                                       image_id=image_id, steps=3)
             return {"job_id": job_id, "image_id": image_id}
@@ -1215,7 +1262,7 @@ class Session:
         with self.lock:
             img = self._img(image_id)
             self._check_opened(img, body)
-            self._check_version(img, body.get("base_version"))
+            self._check_line(img, body, client)
             new = build_scale(body, img.file_info)
             pend = img.pending
             settings = copy.deepcopy(pend["settings"] if pend else img.settings)
@@ -1235,11 +1282,12 @@ class Session:
                 img.scale = new
                 self._push(img, {"kind": "scale", "text": "축척 바꾸기", "before": before, "after": img.snapshot()})
                 img.version += 1
+                self._sync_changed(img, [client] if client else None)
             return {"image_id": img.id, "version": img.version, "status": img.status(), "scale": copy.deepcopy(new),
                     "warnings": warnings_out, "job_id": job_id, "history": img.history(), "min_area": min_area,
                     "thin": thin}
 
-    def apply_scale_to_folder(self, image_id, base_version=None):
+    def apply_scale_to_folder(self, image_id, base_version=None, client=None):
         """POST /api/images/<id>/scale/apply-folder: 이 사진의 축척을 같은 폴더의 다른 열린 사진에 적용합니다.
 
         base_version(이 사진의 판 번호)은 다른 편집 요청과 같이 꼭 있어야 합니다. 없거나 정수가 아니면
@@ -1248,9 +1296,11 @@ class Session:
         돌려주는 값: {'applied': 적용한 장 수, 'needs_reanalysis': 다시 분석이 필요한 장 수, 'images': [사진 요약],
                      'skipped': [{'id', 'name', 'code', 'reason', 'advice'}]}
         """
+        client = _sync_name(client)
         with self.lock:
             src = self._img(image_id)
             self._check_version(src, base_version)
+            self._sync_known(client)
             targets = [i for i in self.images.values() if i.id != src.id and i.folder_key == src.folder_key]
             for i in [src] + targets:
                 self._check_idle(i)
@@ -1277,6 +1327,7 @@ class Session:
                 self._push(t, {"kind": "scale", "text": "축척 바꾸기(같은 폴더에 적용)", "before": before,
                                "after": t.snapshot()})
                 t.version += 1
+                self._sync_changed(t, [client] if client else None)
                 if t.status() == "stale":
                     needs += 1
                 applied.append(t.brief(self.current_id))
@@ -1390,6 +1441,7 @@ class Session:
             self._check_version(img, body.get("base_version"))
             if client is not None and seq < img.sync_seen.get(client, 0):
                 raise _err("stale_request", 409, extra={"state": self._info(img)})
+            self._sync_known(client)
             pend = img.pending
             current = pend["settings"] if pend else img.settings
             method, value = self._parse_threshold(body, current)
@@ -1569,6 +1621,7 @@ class Session:
                 text = "다시 분석" if before["analysis"] is not None else "분석"
             self._push(img, {"kind": pend["kind"], "text": text, "before": before, "after": img.snapshot()})
             img.version += 1
+            self._sync_changed(img, done_pend["by"])     # 재수정 5차 P1: 그 작업을 실은 화면들의 바꿈
             # 새 라벨(int32, 픽셀당 4바이트)은 캐시(_cache['labels'])에 두지 않습니다. 읽는 곳이 없고, 내보낼 때는
             # 압축본에서 사진마다 한 번씩 풀어 쓰므로 두면 같은 라벨이 두 벌이 됩니다(검증 R-05).
             out = {"image_id": img.id, "version": img.version, "status": img.status(),
@@ -1662,9 +1715,10 @@ class Session:
         if (not isinstance(labels, list) or not labels
                 or any(isinstance(k, bool) or not isinstance(k, int) for k in labels)):
             raise _err("bad_labels", detail="labels: %r" % (labels,))
+        client = _sync_name(body.get("client"))
         with self.lock:
             img = self._img(image_id)
-            self._check_version(img, body.get("base_version"))
+            self._check_line(img, body, client)
             self._check_idle(img)
             if img.analysis is None:
                 raise _err("not_analyzed", 409)
@@ -1682,13 +1736,16 @@ class Session:
             self._apply(img, entry, True)
             self._push(img, entry)
             img.version += 1
+            self._sync_changed(img, [client] if client else None)
             return self._edit_view(img, ["exclusions"], entry["text"])
 
-    def undo(self, image_id, base_version):
-        """POST /api/images/<id>/undo. 돌려주는 값은 edit 과 같습니다(done_text 는 되돌린 동작의 글)."""
+    def undo(self, image_id, base_version, client=None):
+        """POST /api/images/<id>/undo. 돌려주는 값은 edit 과 같습니다(done_text 는 되돌린 동작의 글).
+        client(화면 이름)가 있으면 판 번호 대신 서버 기록으로 정합니다(_check_line, 재수정 5차 P1)."""
+        client = _sync_name(client)
         with self.lock:
             img = self._img(image_id)
-            self._check_version(img, base_version)
+            self._check_line(img, {"base_version": base_version}, client)
             self._check_idle(img)
             if not img.undo:
                 raise SessionError("nothing_to_undo", "되돌릴 것이 없습니다.",
@@ -1697,13 +1754,15 @@ class Session:
             changed = self._apply(img, entry, False)
             img.redo.append(entry)
             img.version += 1
+            self._sync_changed(img, [client] if client else None)
             return self._edit_view(img, changed, entry["text"])
 
-    def redo(self, image_id, base_version):
-        """POST /api/images/<id>/redo. 돌려주는 값은 edit 과 같습니다."""
+    def redo(self, image_id, base_version, client=None):
+        """POST /api/images/<id>/redo. 돌려주는 값은 edit 과 같습니다. client 는 undo 와 같습니다."""
+        client = _sync_name(client)
         with self.lock:
             img = self._img(image_id)
-            self._check_version(img, base_version)
+            self._check_line(img, {"base_version": base_version}, client)
             self._check_idle(img)
             if not img.redo:
                 raise SessionError("nothing_to_redo", "다시 할 것이 없습니다.", "되돌리기를 한 뒤에 다시 할 수 있습니다.", 409)
@@ -1711,6 +1770,7 @@ class Session:
             changed = self._apply(img, entry, True)
             img.undo.append(entry)
             img.version += 1
+            self._sync_changed(img, [client] if client else None)
             return self._edit_view(img, changed, entry["text"])
 
     # -- 결과 보기 -------------------------------------------------------------

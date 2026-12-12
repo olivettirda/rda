@@ -104,6 +104,9 @@ DISCONNECTED = "프로그램과 연결이 끊겼습니다. 실행.bat을 두 번
 DISCONNECTED_LOSS = "내보내지 않은 작업은 다시 열면 남아 있지 않습니다."
 EXPORT_BUSY = "내보내는 중에는 바꿀 수 없습니다. 내보내기가 끝난 뒤에 다시 해 주십시오."
 EXPORT_DEFER = "내보내기 요청을 보낸 뒤에 적용합니다. 지금 내보내는 파일에는 들어가지 않습니다."
+# [재수정 5차] 내보내기 잠금(누름~그 요청의 답) 동안의 진행 글과, 그 동안 누른 바꾸는 입력을 받지 않을 때의 알림
+EXPORT_PREPARING = "내보낼 내용을 정하는 중입니다. 그동안 설정과 편집은 잠깁니다."
+EXPORT_LOCKED = "내보낼 내용을 정하는 중이라 받지 않았습니다. 잠긴 칸이 풀리면 다시 해 주십시오."
 EXPORT_UNSENT = "아직 분석하지 않은 설정이 있어 내보내지 않았습니다."
 EXPORT_AFTER_ANALYSIS = "고친 값으로 먼저 다시 분석합니다. 끝나면 이어서 내보냅니다."
 # 다섯째 흐름(마무리 수정)의 화면 글. 구현의 상수를 쓰지 않고 여기에 따로 적습니다(docs/PHASE4_PLAN.md 22장).
@@ -477,8 +480,10 @@ def first_with_live(after, text):
 def first_exporting(after):
     """내보내기를 시작한 뒤의 첫 글 항목(하는 일에 'export' 가 있음. 내보내기 진행 글과 '내보냈습니다' 글이 여기부터).
     상태는 그 글을 바꾼 일이 끝난 뒤에 읽으므로, 같은 일에서 내보내기를 시작했으면 내보내기 진행 글이 아니라 그 앞의
-    글(예: '분석이 끝났습니다. 물체 36개입니다.')의 항목일 수 있습니다. 내보내기 진행 글 없이 끝나면 None 일 수 있습니다."""
-    return next((e for e in after if "export" in e["busy"]), None)
+    글(예: '분석이 끝났습니다. 물체 36개입니다.')의 항목일 수 있습니다. 내보내기 진행 글 없이 끝나면 None 일 수 있습니다.
+    [재수정 5차] 이어 내보내기를 기다리는 동안에도 화면은 '내보내는 중'(busy 의 'export')을 보이므로(PLAN 24.8 의 47), 이어
+    내보내기 예약(exportAfter)이 남은 항목은 아직 시작하지 않은 것으로 봅니다."""
+    return next((e for e in after if "export" in e["busy"] and not e["exportAfter"]), None)
 
 
 def notice_before_export(after, notice, done):
@@ -542,6 +547,10 @@ def test_먼저_알림은_내보내기_진행_글이_없어도_내보냈습니�
     late = _entry(4, EXPORT_AFTER_ANALYSIS, [])
     assert notice_before_export([started, done, late], late, done) == (False, started)
     assert notice_before_export([analyzed, done, late], late, done) == (False, done)
+    # [재수정 5차] 이어 내보내기를 기다리는 동안의 '내보내는 중'(예약이 남음)은 시작이 아닙니다
+    waiting = dict(_entry(1, EXPORT_AFTER_ANALYSIS, ["analyze-request", "export"]), exportAfter=True)
+    assert first_exporting([waiting, analyzed, done]) is None
+    assert notice_before_export([waiting, started, done], waiting, done) == (True, started)
 
 
 def test_둘째_서버의_포트는_임시_포트_범위와_find_port_가_보는_옆_포트까지_피한다():
@@ -1290,10 +1299,12 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     assert pressed["analyzing"] != "true" and "analyze-request" not in pressed["busy"], \
         "누른 때는 고친 값을 아직 보내지 않았습니다(값을 보내기까지 기다리는 0.5초 안): %s" % pressed
     toast, live = first_change(pressed, after, "toast"), first_change(pressed, after, "live")
-    first = {"toast": toast["toast"], "live": live["live"], "busy": live["busy"]}
+    first = {"toast": toast["toast"], "live": live["live"], "busy": live["busy"], "exportAfter": live["exportAfter"]}
     assert first["toast"] == EXPORT_AFTER_ANALYSIS and first["live"] == EXPORT_AFTER_ANALYSIS
     assert toast["n"] == live["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
-    assert "export" not in first["busy"], "먼저 다시 분석합니다(내보내기는 아직 시작하지 않았습니다)"
+    # [재수정 5차] 이어 내보내기를 기다리는 동안에도 '내보내는 중'이 보입니다(PLAN 24.8 의 47. 예전 단언은 'export' 없음)
+    assert first["exportAfter"] is True and "export" in first["busy"], \
+        "먼저 다시 분석합니다(내보내기 요청은 아직 보내지 않고 이어 내보내기로 기다리며, 잠금은 보입니다)"
     # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
     ok, exporting = notice_before_export(after, live, first_with_live(after, s["toast"])[0])
     assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
@@ -1329,28 +1340,28 @@ def test_최소_면적으로_지운_조각_수를_설정_칸에_보인다(run, e
         assert step(run, name)["minAreaRemoved"] == "최소 면적보다 작아 지운 조각 %d개" % removed, name
 
 
-def test_내보내는_동안에도_편집을_받고_CtrlS_로_누른_때의_표를_내보낸다(run):
-    """U-12·재수정 4차 R3-05(P-03 을 바꿈): 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내는 동안 Delete 를 누릅니다. 거절하지 않습니다:
-    내보내기 요청의 답 앞에 눌렀으면 규칙이 내보낸 뒤로 미루고('내보내기 요청을 보낸 뒤에 적용합니다…'), 답 뒤에 눌렀으면 바로
-    보냅니다. 어느 쪽이든 내보낸 표에는 5번이 그대로 있고(서버는 요청을 받을 때 내보낼 내용을 떠 둠), 끝에는 5번이 빠져 있습니다.
-    예전(P-03)에는 답 앞이면 미뤄지고 답 뒤면 '내보내는 중에는 바꿀 수 없습니다' 로 거절되어 누른 때에 따라 목록이 달랐습니다."""
+def test_내보내기_잠금_동안_누른_Delete_는_받지_않고_알리며_CtrlS_로_누른_때의_표를_내보낸다(run):
+    """U-12·재수정 5차(재수정 4차 R3-05 를 바꿈): 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내기 요청의 답 전에(잠금 동안) Delete 를
+    누릅니다. 그 동안은 '내보낼 내용을 정하는 중입니다…' 가 보이고 설정 칸과 [분석]·되돌리기·물체 빼기 단추가 잠기며, 누른 Delete 는
+    받지 않고 '내보낼 내용을 정하는 중이라 받지 않았습니다…' 를 알립니다(재수정 4차에는 내보낸 뒤로 미뤘으나, 앞 답이 닿는 때에 따라
+    끝이 달라(R4-01·R4-03) 받지 않기로 바꿈. PLAN 24.8 의 45). 내보낸 표에는 5번이 그대로 있고, 끝에도 5번은 빠지지 않습니다.
+    예전(P-03)의 '내보내는 중에는 바꿀 수 없습니다' 는 이 입력에 쓰지 않습니다."""
     s = step(run, "export_lock")
     pressed, after = texts_after(s, "Delete")
     assert "export" in pressed["busy"], "내보내는 동안 Delete 를 눌렀습니다: %s" % pressed
-    assert all(e["toast"] != EXPORT_BUSY and e["live"] != EXPORT_BUSY for e in after), "거절하지 않습니다: %s" % after
-    deferred = [e for e in after if e["live"] == EXPORT_DEFER]
-    assert all(e["toast"] == EXPORT_DEFER for e in deferred)
     during = s["during"]
-    assert "export" in during["busy"]
+    assert "export" in during["busy"] and during["fence"] is True, during
+    assert during["progress"] == EXPORT_PREPARING, during["progress"]
     for name in ("analyze-button", "undo-button", "exclude-button", "split-toggle", "min-area-input", "dpi-input",
-                 "settings-reset-button"):
-        assert name not in during["disabled"], "내보내는 동안에도 잠그지 않습니다: %s" % name
-    assert "export-button" in during["disabled"], "내보내는 동안 [내보내기]는 잠깁니다"
+                 "settings-reset-button", "export-button"):
+        assert name in during["disabled"], "내보내기 잠금 동안 잠급니다: %s" % name
+    locked, _ = first_with_live(after, EXPORT_LOCKED)
+    assert locked["toast"] == EXPORT_LOCKED, locked
+    assert all(e["toast"] not in (EXPORT_BUSY, EXPORT_DEFER) and e["live"] not in (EXPORT_BUSY, EXPORT_DEFER) for e in after), after
     assert any(e["toast"] == "사진 1장, 물체 36개를 내보냈습니다." for e in after), after
     assert s["exportCount"] == "사진 1장 · 물체 36개 · 파일 5개"
-    assert s["excludedRows"] == [5] and s["selectedRows"] == [5], "누른 Delete 는 내보낸 뒤 받아들여졌습니다"
-    for name in ("analyze-button", "export-button", "undo-button", "split-toggle", "min-area-input", "dpi-input",
-                 "settings-reset-button"):
+    assert s["excludedAfter"] == [] and s["excludedRows"] == [] and s["selectedRows"] == [5], "받지 않은 Delete 는 끝에도 없습니다"
+    for name in ("analyze-button", "export-button", "split-toggle", "min-area-input", "dpi-input", "settings-reset-button"):
         assert name not in s["disabled"], "내보낸 뒤에는 다시 쓸 수 있습니다: %s" % name
     assert s["focus"] == "object-table", "표에서 Ctrl+S 를 눌렀으면 초점은 표에 남습니다"
     assert os.path.dirname(s["exportPath"]) == run["results_detail"]
@@ -1566,7 +1577,9 @@ def test_분석이_도는_동안_CtrlS_를_누르면_끝난_뒤_한_번_내보�
     assert during["analyzing"] == "true" and during["exportDisabled"] is True, "분석이 도는 동안 누른 것입니다"
     assert during["toast"] == EXPORT_AFTER_RUNNING == during["live"]
     assert "고친 값" not in during["toast"]
-    assert during["exportAfter"] is True and "export" not in during["busy"], "내보내기는 아직 시작하지 않았습니다"
+    # [재수정 5차] 이어 내보내기를 기다리는 동안에도 '내보내는 중'이 보입니다(PLAN 24.8 의 47. 예전 단언은 'export' 없음)
+    assert during["exportAfter"] is True and "export" in during["busy"], \
+        "내보내기 요청은 아직 보내지 않고 이어 내보내기로 기다리며, 잠금은 보입니다"
     # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
     ok, exporting = notice_before_export(after, during, first_with_live(after, s["toast"])[0])
     assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting

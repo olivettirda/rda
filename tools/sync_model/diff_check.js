@@ -41,6 +41,10 @@ const MUTANTS = [
   ['읽기 실패에 판 번호를 올리지 않음', "    img.error = { code: 'unreadable' };\n    img.version += 1;", "    img.error = { code: 'unreadable' };"],
   ['같은 폴더 적용이 같은 축척도 기록함', '    if (sameScale(next, t.scale)) { continue; }\n', ''],
   ['같은 폴더 적용이 바쁜 사진을 보지 않음', "    if (t.pending) { return err(409, 'busy', { state: info(S, t.id) }); }", ''],
+  // [재수정 5차 P1] 서버 기록으로 정하는 줄 명령
+  ['P1: 남이 바꿔도 받음', '  if (img.dirty.indexOf(c) >= 0) {', '  if (false) {'],
+  ['P1: 분석 작업 끝을 바꿈으로 치지 않음', '  changed(S, img, pend.by);', '  // 없음'],
+  ['P1: 읽기를 맞닿음으로 치지 않음', '  if (lc) { known(S, lc); img.dirty = img.dirty.filter((c) => c !== lc); }', '  if (lc) { known(S, lc); }'],
   ['scale_changed 를 계측 값으로 견줌', 'scale_changed: pend.scale !== img.scale', 'scale_changed: !sameScale(pend.scale, img.scale)'],
 ];
 
@@ -222,20 +226,24 @@ function replay(R, run) {
       } else {
         obs = failObs(res);
         if (res.error.code === 'stale_request' && openedStale) { hit('stale_opened_scale'); }
+        if (res.error.code === 'other_changed') { hit('other_changed'); }
       }
     } else if (op.op === 'finish') {
       const job = R.finishJob(S, op.outcome, { code: op.code });
       obs = { job: jobs.indexOf(job.id), state: job.status, code: job.error ? job.error.code : null };
       hit('job_' + job.status + (job.error ? ':' + job.error.code : ''));
     } else if (op.op === 'undo' || op.op === 'redo') {
-      const res = (op.op === 'undo' ? R.undo : R.redo)(S, op.id, op.base_version);
+      const res = (op.op === 'undo' ? R.undo : R.redo)(S, op.id, op.base_version, op.client);
       obs = res.status === 200 ? { status: 200, version: res.version } : failObs(res);
+      if (res.status === 409 && res.error.code === 'other_changed') { hit('other_changed'); }
     } else if (op.op === 'edit') {
-      const res = R.edit(S, op.id, op.base_version);
+      const res = R.edit(S, op.id, op.base_version, op.client);
       obs = res.status === 200 ? { status: 200, version: res.version, changed: true } : failObs(res);
+      if (res.status === 409 && res.error.code === 'other_changed') { hit('other_changed'); }
     } else if (op.op === 'select' || op.op === 'reload' || op.op === 'broken') {
       if (op.touched) { img.fileChanged = true; }
-      const res = R.load(S, op.id, op.reload ? { reload: true } : null, op.op === 'broken' ? { broken: true } : null);
+      const lb = op.reload || op.client !== undefined ? Object.assign(op.reload ? { reload: true } : {}, op.client !== undefined ? { client: op.client } : {}) : null;
+      const res = R.load(S, op.id, lb, op.op === 'broken' ? { broken: true } : null);
       if (res.status === 200) {
         obs = { status: 200, notice: res.notice === 'changed', state: res.state === 'error' ? 'error' : 'done',
           code: res.state === 'error' ? res.error.code : null };
@@ -249,7 +257,7 @@ function replay(R, run) {
       obs = { status: res.status, restored: true };
       hit('reopen');
     } else if (op.op === 'folder') {
-      const res = R.applyFolder(S, op.id, { base_version: op.base_version });
+      const res = R.applyFolder(S, op.id, Object.assign({ base_version: op.base_version }, op.client !== undefined ? { client: op.client } : {}));
       if (res.status === 200) {
         obs = { status: 200, applied: res.applied, needs: res.needs_reanalysis, skipped: 0 };
         if (res.applied > 0) { hit('folder_applied'); }

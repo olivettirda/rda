@@ -1,4 +1,6 @@
 """순서와 무관한 설정 맞추기의 흐름 시험(일곱째 파일): 재수정 4차(2026-12-12)에서 재검증이 찾은 순서 R3-01·R3-05·R3-06.
+[재수정 5차] R3-01 의 둘째 Delete 는 내보내기 잠금 동안이라 받지 않는 것으로, R3-06 의 409 는 서버가 '다른 창이 바꿈'(other_changed)으로
+판정하는 것으로 바뀌었습니다(PLAN 24.8 의 45·48).
 
 test_app_sync_e2e.py 와 같은 도구(tools/phase4_sync_e2e.js)의 --group refix5 입니다. 하는 일과 원칙은 test_app_sync_e2e.py 와
 같습니다(답을 지어내지 않고 요청이 서버에 닿는 때와 진짜 답이 화면에 닿는 때만 바꿈, 보려는 순서가 만들어지지 않으면 세 번까지
@@ -18,6 +20,8 @@ GROUP = "refix5"
 LINE_TOAST = "앞서 누른 작업이 끝나면 이어서 내보냅니다."
 EXPORT_DEFER = "내보내기 요청을 보낸 뒤에 적용합니다. 지금 내보내는 파일에는 들어가지 않습니다."
 EXPORT_BUSY = "내보내는 중에는 바꿀 수 없습니다. 내보내기가 끝난 뒤에 다시 해 주십시오."
+EXPORT_LOCKED = "내보낼 내용을 정하는 중이라 받지 않았습니다. 잠긴 칸이 풀리면 다시 해 주십시오."   # 재수정 5차
+OTHER_CHANGED = "다른 창에서 이 사진을 바꿔 요청을 받지 않았습니다."   # 재수정 5차 P1(서버 글의 앞 문장)
 
 
 @pytest.fixture(scope="module")
@@ -86,20 +90,23 @@ def _delete_end(s):
             "errors": _errors(look), "look": _seen(look)}
 
 
-def test_R3_01_Ctrl_S_뒤의_Delete_는_내보낸_뒤에_받아들여짐(run):
+def test_R3_01_Ctrl_S_뒤의_Delete_는_내보낸_파일에_들지_않고_받지_않음(run):
+    """[재수정 5차] 내보내기 잠금 동안(누름~그 요청의 답) 누른 Delete 는 받지 않고 '내보낼 내용을 정하는 중이라 받지 않았습니다…' 를
+    알립니다(재수정 4차에는 내보낸 뒤로 미뤘으나 끊김·되돌리기와 겹치면 앞 답의 차례에 따라 끝이 달랐음: R4-01·R4-03). 내보낸 파일에는
+    2번만 빠지고, 끝에도 2번만 빠져 있습니다(두 갈래 같음)."""
     held = step(run, "ctrl_s_then_delete_held")
     assert any(LINE_TOAST in t for t in held["toastsAtPress"]), ("첫 빼기 답을 붙잡은 동안 Ctrl+S 는 이어 내보내기를 겁니다",
                                                                  held["toastsAtPress"])
     for order in ("held", "normal"):
         s = step(run, "ctrl_s_then_delete_" + order)
         assert s["firstStatus"] == 200, (order, s["firstStatus"])
-        assert s["editsAtPress"] == 1, (order, "둘째 Delete 는 내보내기 요청의 답 뒤로 미룹니다", s["editsAtPress"])
-        assert any(EXPORT_DEFER in t for t in s["toastsAtPress"]), (order, s["toastsAtPress"])
-        assert not any(EXPORT_BUSY in t for t in s["toastsAtPress"]), (order, s["toastsAtPress"])
+        assert s["editsAtPress"] == 1, (order, "둘째 Delete 는 보내지 않습니다", s["editsAtPress"])
+        assert any(EXPORT_LOCKED in t for t in s["toastsAtPress"]), (order, s["toastsAtPress"])
+        assert not any(EXPORT_BUSY in t or EXPORT_DEFER in t for t in s["toastsAtPress"]), (order, s["toastsAtPress"])
         end = _delete_end(s)
         assert end["exports"] == 1 and end["exportedRows"] == end["rowsAll"] - 1, (order, "내보낸 파일에는 2번만 빠짐", end)
-        assert end["editSent"] == 2 and end["editStatuses"] == [200, 200], (order, end)
-        assert end["excluded"] == [2, 4] and end["serverExcluded"] == [2, 4], (order, end)
+        assert end["editSent"] == 1 and end["editStatuses"] == [200], (order, end)
+        assert end["excluded"] == [2] and end["serverExcluded"] == [2], (order, end)
         assert end["errors"] == [], (order, end)
 
 
@@ -118,6 +125,8 @@ def _undo_end(s):
 
 
 def test_R3_06_줄에_선_되돌리기는_다른_창의_변경_위에서_받아들여지지_않음(run):
+    """[재수정 5차 P1] 두 갈래 모두 서버가 '이 창이 맞닿지 않은 다른 창의 바꿈'으로 409 other_changed 를 냅니다(재수정 4차까지는 판 번호
+    충돌). 같은 글 하나."""
     held = step(run, "undo_queued_other_held")
     assert held["undoAtPress"] == 0, "빼기 답을 붙잡은 동안 Ctrl+Z 는 그 사진의 줄에 섭니다(보려는 순서)"
     for order in ("held", "normal"):
@@ -128,6 +137,7 @@ def test_R3_06_줄에_선_되돌리기는_다른_창의_변경_위에서_받아�
         assert end["version"] == 2, (order, "서버 판은 빼기 둘만 오름(되돌리기 없음)", end)
         assert end["serverExcluded"] == [2, 5] and end["excluded"] == [2, 5], (order, end)
         assert len(end["errors"]) == 1, (order, "판 충돌 글 하나", end["errors"])
+        assert OTHER_CHANGED in end["errors"][0][1], (order, "서버가 다른 창의 바꿈으로 판정(P1)", end["errors"])
 
 
 def test_R3_06_두_차례의_끝에_보이는_것이_같음(run):
