@@ -716,21 +716,30 @@ def test_D10_0개_안내는_지운_조각_수와_프로그램이_뺀_물체_수�
 
 
 def test_R2_01_분석이_도는_동안의_내보내기는_버리지_않고_이어_둔다(js):
+    # 순서와 무관한 구조(PHASE4_PLAN 24장)부터 '도는 중이면 숫자 기다림보다 먼저 보고 걸어 둔다'는 판정은 규칙(sync.js)이
+    # 합니다(test_app_sync_rules.py 의 test_R12_… 와 test_이어_내보내기는_도는_중을_먼저_보고_…). 여기서는 규칙의 알림
+    # (note toast export-after-running)을 실행기가 지금 글 그대로 띄우는지 봅니다
     body = function_body(js, "startExport")
-    waiting = body.index("analysisRunning() || isBusy('analyze-request')")
-    assert waiting < body.index("timers.has('settings')"), "숫자를 기다리는 것보다 먼저 봅니다"
-    head = body[waiting:body.index("timers.has('settings')")]
-    assert "state.exportAfter = {id: state.currentId, imageIds: imageIds || null}" in head
-    assert "toast(TEXT.exportAfterRunning)" in head and "announce(TEXT.exportAfterRunning)" in head
+    assert "runSync({t: 'export'" in body
+    note = function_body(js, "syncNote")
+    running = note.split("if (cmd.source === 'export-after-running') {")[1].split("} else {")[0]
+    assert "toast(TEXT.exportAfterRunning)" in running and "announce(TEXT.exportAfterRunning)" in running
     key = function_body(js, "onGlobalKey")
-    assert re.search(r"!\$\('export-button'\)\.disabled\s*\|\|\s*\(!isBusy\('export'\)\s*&&\s*\(analysisRunning\(\)", key), \
-        "Ctrl+S 는 [내보내기]가 잠겨 있어도 분석이 도는 중이면 받습니다"
+    # [재수정 4차] 내보내는 중(isBusy('export'))에 누른 Ctrl+S 도 startExport 에 넣습니다(예전에는 말없이 버림)
+    assert re.search(r"!\$\('export-button'\)\.disabled\s*\|\|\s*isBusy\('export'\)\s*\|\|\s*analysisRunning\(\)", key), \
+        "Ctrl+S 는 [내보내기]가 잠겨 있어도 분석이 도는 중이거나 내보내는 중이면 받습니다"
+    # [재수정 6차 R4-04] 내보내는 중에 다시 누른 것도 내보냅니다(두 번 누르면 두 번). 예전처럼 받지 않는다는 글로 막지 않습니다
+    assert "isBusy(" not in body and "TEXT.exportAgain" not in js, "내보내는 중에 다시 누른 것을 막지 않습니다"
 
 
 def test_R2_03_이어_내보내기를_그만둘_때_그_잠깐_알림만_거둔다(js):
     drop = function_body(js, "dropExportAfter")
-    assert "hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning])" in drop
-    assert drop.index("state.exportAfter = null") < drop.index("hideToast(") < drop.index("setError('export-chain'")
+    # 재수정 3차 (ㅂ) R2-05: 앞 요청의 답만 기다릴 때의 알림 글(TEXT.exportAfterLine)도 같은 '…끝나면 이어서 내보냅니다.' 알림이라 함께 거둡니다
+    assert "hideToast([TEXT.exportAfterAnalysis, TEXT.exportAfterRunning, TEXT.exportAfterLine])" in drop
+    # 걸어 둔 것을 비우는 일(exportAfter = null)은 규칙이 알림 명령보다 먼저 합니다(test_app_sync_rules.py 의
+    # test_이어_내보내기는_도는_중을_먼저_보고_…). 실행기는 잠깐 알림을 거둔 뒤에 그만뒀다는 글을 띄웁니다
+    assert drop.index("hideToast(") < drop.index("setError('export-chain'")
+    assert "dropExportAfter(cmd.id, true)" in function_body(js, "syncNote")
     hide = function_body(js, "hideToast")
     assert "texts.indexOf(" in hide and ".hidden = true" in hide, "보이는 글이 그 글일 때만 숨깁니다"
 
@@ -798,9 +807,13 @@ def test_U09_목록에서_빼기_버튼은_올리거나_초점이_갈_때만_보
     assert "class: 'file-remove'" in listing and "type: 'button'" in listing and "icon icon-close" in listing
     assert "tabindex: img.id === tabTarget ? '0' : '-1'" in listing, "Tab 자리는 하나만 둡니다"
     remove = function_body(js, "removeImage")
-    assert "'/api/images/' + encodeURIComponent(id) + '/remove'" in remove
+    # 재수정 3차 (ㄹ): 빼기도 규칙의 줄 명령입니다. removeImage 는 규칙에 넣기만 하고, 요청은 실행기 sendRemove 가 보냅니다
+    assert "runSync({t: 'remove', id: id});" in remove
+    assert "'/api/images/' + encodeURIComponent(id) + '/remove'" in function_body(js, "sendRemove")
     assert "confirm(" not in js, "확인 창을 띄우지 않습니다(다시 열면 돌아옵니다)"
-    assert "exportLocked()" in remove, "내보내는 동안에는 받지 않습니다"
+    # [재수정 4차 R3-05] 내보내는 동안에도 거절하지 않고 규칙에 넣습니다. [내보내기]를 누른 뒤 그 요청의 답 전이면 규칙이 그 답 뒤로 미룹니다
+    # (예전에는 POST 가 가는 동안만 거절되어 누른 때에 따라 목록이 달랐음. 배선 시험 R3-05 가 세 때를 돌림)
+    assert "exportLocked()" not in remove, "내보내는 동안에도 빼기를 받아 규칙에 넣습니다"
     assert os.path.isfile(os.path.join(STATIC, "icons", "close.svg"))
 
 
@@ -809,17 +822,27 @@ def test_V2_02_사진에_딸린_오류는_번호를_적어_두고_그_사진을_
     지우면 뺀 파일의 읽기 오류와 도구 막대의 '오류 N'이 남습니다. 사진에 딸린 오류는 그 사진 번호(imageId)를 적어 두고,
     빼면 그 번호의 오류를 모두 지웁니다. 이름이 아니라 번호로 가르므로 다른 폴더의 같은 이름 사진의 오류는 남습니다."""
     assert "imageId: (extra && extra.imageId) || null," in function_body(js, "setError")
-    select = function_body(js, "selectImage")
+    # 사진 읽기는 명령 http load 의 실행기(loadImage)가 합니다(순서와 무관한 구조. id 는 cmd.id 를 받은 지역 변수)
+    select = function_body(js, "loadImage")
     assert "reportError('load', e, {imageId: id});" in select and "setError('load', job.error, {imageId: id});" in select
-    assert "reportError('load', e, {imageId: id});" in function_body(js, "refreshCurrent")
+    # 사진 정보 물음은 명령 http info 의 실행기(fetchInfo)가 보냅니다(순서와 무관한 구조. id 는 cmd.id 를 받은 지역 변수)
+    assert "reportError('load', e, {imageId: id});" in function_body(js, "fetchInfo")
     assert "reportError('analyze', e, {imageId: id});" in function_body(js, "loadResult")
-    assert "reportError('analyze', e, {imageId: id});" in function_body(js, "startAnalysis")
-    track = function_body(js, "trackAnalysis")
-    assert "reportError('analyze', e, {imageId: id});" in track and "imageId: id});" in track.split("setError('analyze'")[1]
+    # 분석 오류 두 가지(요청 거절, 작업 오류)는 규칙의 알림 명령을 실행기(syncNote)가 사진 번호와 함께 적습니다. 규칙이 그
+    # 명령에 늘 사진 번호를 싣는 것은 test_app_sync_rules.py 의 test_오류_알림_명령에는_늘_사진_번호가_있다 가 봅니다
+    note = function_body(js, "syncNote")
+    job_error = note.split("if (cmd.source === 'analyze') {")[1].split("} else if")[0]
+    assert "setError('analyze', cmd.error || {}, {actions: rereadActions(cmd.error || {}), imageId: cmd.id});" in job_error
+    rejected = note.split("} else if (cmd.source === 'analyze-request') {")[1].split("} else if")[0]
+    assert "reportError('analyze', syncError(cmd), {imageId: cmd.id});" in rejected
     assert "{imageId: id}" in function_body(js, "dropExportAfter"), "이어 내보내기를 그만둔 글도 그 사진에 딸립니다"
-    assert "reportError('edit', e, {imageId: id});" in function_body(js, "editRequest")
+    # 편집 요청은 실행기(sendEdit → applyEdit)가 보냅니다(재수정 1차 func-3: 도는 동안 누른 되돌리기·다시 하기를 규칙이 줄에 두었다가
+    # 보내므로 editRequest 밖으로 옮김. id 는 cmd.id 를 받은 지역 변수)
+    assert "reportError('edit', e, {imageId: id});" in function_body(js, "applyEdit")
+    assert "const id = cmd.id;" in function_body(js, "applyEdit")
     assert "reportError('tiles', e, {imageId: id," in function_body(js, "onViewerTileError")
-    remove = function_body(js, "removeImage")
+    # 재수정 3차 (ㄹ): 빼기의 답을 받은 뒤의 일은 실행기 sendRemove 가 합니다(removeImage 는 규칙에 넣기만)
+    remove = function_body(js, "sendRemove")
     keep = remove.index("state.errors = state.errors.filter((item) => item.imageId !== id")
     assert keep < remove.index("if (wasCurrent) {"), "지금 보던 사진이 아니어도(wasCurrent 갈래 밖에서) 지웁니다"
 

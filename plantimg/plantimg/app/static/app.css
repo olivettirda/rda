@@ -621,6 +621,16 @@ button, input, textarea {
   height: 16px;
   color: var(--text);
 }
+/* 빼기를 눌렀는데 앞 작업이나 먼저 누른 [내보내기] 뒤로 줄에 선 사진(재수정 3차 (ㄹ)): 이름을 흐리게, 옆에 '빼는 중' */
+.file-item.is-removing .file-name {
+  color: var(--text-secondary);
+}
+.file-note {
+  flex: none;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
 /* 목록에서 빼기(검증 U-09): 항목마다 작은 X 버튼. 마우스를 올리거나 초점이 갔을 때만 보입니다.
    이름과 상태 기호 사이에 자리(.file-gap)를 비워 두어, 보일 때 다른 글이 밀리지 않습니다.
    목록에서만 빼고 원본은 그대로 두는 일이라 빨강을 쓰지 않습니다(DESIGN 2.2: 빨강은 오류와 되돌릴 수 없는 동작에만). */

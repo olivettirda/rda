@@ -128,13 +128,15 @@ def test_SG_를_볼_때만_선을_켜고_내보내기에_보이는_정의를_싣
     sync = re.sub(r"\s+", " ", _function_body(app, "syncMeasureLines"))
     assert "state.definition === SG_DEFINITION" in sync and "sg_measured" in sync
     assert re.search(r"viewerCall\('setOptions', \{ ?measureLines: \w+ ?\}\)", sync)
-    export = re.sub(r"\s+", " ", _function_body(app, "startExport"))
-    assert re.search(r"body\.definition = \w+", export)
-    # 누를 때 받은 정의가 지금 정의보다 먼저입니다(이어 내보내기에서 누른 때의 정의로)
-    assert re.search(r"= definition \|\| state\.definition\b", export)
-    # 분석이 끝나기를 기다렸다 내보낼 때도 누른 때의 정의로 내보냅니다(두 갈래)
-    assert len(re.findall(r"state\.exportAfter\.definition = \w+;", export)) == 2
-    assert re.search(r"startExport\([^)]*after\.definition", app)
+    # 누를 때 받은 정의가 지금 정의보다 먼저이고, 그 정의를 실을 것(payload)에 담아 규칙에 넘깁니다(이어 내보내기에서 누른
+    # 때의 정의로). 순서와 무관한 구조(PHASE4_PLAN 24장)부터 이어 내보내기의 두 갈래(도는 중 / 숫자 기다림)는 규칙이 걸어 두고
+    # 그 payload 를 그대로 돌려줍니다(test_app_sync_rules.py 의 test_이어_내보내기는_도는_중을_먼저_보고_…)
+    start = re.sub(r"\s+", " ", _function_body(app, "startExport"))
+    assert re.search(r"definition: definition \|\| state\.definition\b", start)
+    assert re.search(r"runSync\(\{t: 'export', [^;]*payload: payload", start)
+    # 내보내기 실행기는 받은 payload 의 정의를 싣습니다
+    export = re.sub(r"\s+", " ", _function_body(app, "sendExport"))
+    assert re.search(r"body\.definition = payload\.definition", export)
     assert "exportQaLines: 'QA 그림에 SG 길이·폭 선을 넣었습니다.'" in app
 
 

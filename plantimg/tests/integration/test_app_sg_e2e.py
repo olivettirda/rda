@@ -719,16 +719,22 @@ def test_수동_값만_골라_둔_채_축척을_바꿔도_고름이_남고_기�
 
 
 def test_수동_값만_골라_둔_채_다른_창이_넣은_축척_작업을_찾아_따라가도_고름이_남는다(run):
-    """화면이 보내지 않은 작업을 사진 정보에서 찾아 따라가는 길(refreshCurrent 의 pending_job)도 같은 규칙입니다(RC2-01).
+    """화면이 보내지 않은 작업을 사진 정보에서 찾아 따라가는 길도 같은 규칙입니다(RC2-01).
     흐름 도구가 화면에서 dpi 600 을 넣고, 그 작업이 끝났음을 화면이 알기 전에 다른 창이 하듯 서버에 바로 dpi 450 을 넣습니다.
-    화면은 그 작업을 실제로 물어야 하고(followed), 끝난 뒤에도 [수동 값] 고름과 기다리는 표시가 그대로여야 합니다.
-    고치기 전에는 찾은 작업을 따라가기 시작할 때의 번호를 주어, 그 앞에 고른 [수동 값]이 작업이 끝날 때 지워졌습니다."""
+    끝난 뒤에도 [수동 값] 고름과 기다리는 표시가 그대로여야 합니다.
+    고치기 전에는 찾은 작업을 따라가기 시작할 때의 번호를 주어, 그 앞에 고른 [수동 값]이 작업이 끝날 때 지워졌습니다.
+    (순서와 무관한 설정 맞추기, PHASE4_PLAN 24장: 흐름 도구가 사진 정보에 작업 번호를 끼워 넣던 것을 뺐습니다. 화면이 받은
+    진짜 사진 정보에 다른 창의 작업이 기다리는 중이었으면(pendingSeen) 화면은 그 작업을 물어야 하고, 아니면 묻지 않아야
+    합니다. '찾아서 따라가는 길'을 반드시 밟는 것은 test_app_sync_e2e.py 의 other_window_follow 걸음과 규칙 탐색기가 맡습니다.)"""
     s = step(run, "scale_pick_other_window")
     race = s["race"]
     assert race["put"]["job"] is True
     assert race["other"]["status"] == 200 and race["other"]["job"] is True, race["other"]
-    assert isinstance(race["injected"], bool)
-    assert race["followed"] >= 1, "화면이 다른 창의 작업을 찾아 따라가지 않았습니다(이 시험이 보려는 길이 아님)"
+    assert isinstance(race["pendingSeen"], bool)
+    if race["pendingSeen"]:
+        assert race["followed"] >= 1, "사진 정보에서 다른 창의 작업을 보고도 따라가지 않았습니다"
+    else:
+        assert race["followed"] == 0, "사진 정보에 없던 작업을 물었습니다"
     draft = waiting(race["before"])
     assert waiting(race["after"]) == draft
     same_waiting(race["before"], race["after"])
@@ -776,10 +782,16 @@ def test_축척_요청의_답이_늦게_와도_그사이_보낸_변경이_보내
     내보내기가 막혔습니다([분석]을 한 번 누르면 풀림. 결과 수치는 맞았습니다).
     scaleJobAsked 는 화면이 옛 축척 작업을 물은 횟수입니다. 0 이어야 새 분석 작업을 따라가던 쪽이 끝까지 따라가 그 작업의
     끝(화면 읽기용 알림 '분석이 끝났습니다.', 알림·오류 글, 이어 내보내기)을 받아 줍니다. 옛 작업을 따라간 뒤 뒤처리만 해도
-    기다리는 표시는 지워지지만(trackAnalysis 의 밀려난 작업 정리. tests/unit/test_app_sg_ui.py 가 봅니다) 그 끝은 받지
-    못합니다."""
+    기다리는 표시는 지워지지만 그 끝은 받지 못합니다. (순서와 무관한 설정 맞추기, PHASE4_PLAN 24장 뒤에는 화면이 사진 상태의
+    기다리는 작업 하나만 묻습니다. 이 순서에서 그 작업은 나중에 닿은 분석 작업이므로 단언은 그대로입니다.)
+    [재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 섭니다(docs/PHASE4_PLAN.md 24.8 의 40). 그래서 축척 답을 붙잡은
+    동안 모양 단추의 분석 요청은 나가지 않고(postSentWhileHeld == 0) 축척 답을 준 뒤에 나가며(postSentAt > putDeliveredAt),
+    '분석 요청의 답보다 축척 답을 늦게 받는' 차례는 이제 생기지 않습니다(scale_answer_first 의 재수정 3차와 같은 맞춤).
+    그 밖의 단언(옛 축척 작업을 묻지 않음, 보낸 분석 작업을 따라감, 끝)은 그대로입니다."""
     s = step(run, "scale_put_late")
     race = s["race"]
+    assert race["postSentWhileHeld"] == 0, "축척 답을 붙잡은 동안 분석 요청이 나갔습니다(분석 요청의 줄)"
+    assert race["postSentAt"] > race["putDeliveredAt"], "분석 요청은 축척 답 뒤에 나갑니다"
     assert race["put"] == {"status": 200, "version": race["put"]["version"], "job": True}, race["put"]
     assert race["sent"]["job"] is True
     assert len(race["bodies"]) == 1, race["bodies"]
@@ -809,14 +821,15 @@ def test_보낸_작업을_밀어낸_다른_창의_분석이_화면이_알기_전
     알고 사진 정보를 다시 받지만 기다리는 작업이 없습니다(마지막 검증 FUNC2-01 의 둘째 길). 고치기 전에는 이때 아무것도
     하지 않아, 서버가 이미 쓴 변경이 '보내지 않은 설정'으로 남았습니다(흐린 표, 주 버튼 [분석], 목록의 ↻).
     sentEnd 는 서버에서 보낸 작업의 끝 상태입니다. 보통은 'superseded'(밀림)이고, 다른 창의 요청보다 먼저 끝났으면 'done'
-    입니다. 그때는 흐름 도구가 화면이 받는 상태만 'superseded' 로 바꿔(injected) 화면이 같은 길을 가게 합니다. 화면은 다른
-    창의 작업을 따라간 적이 없어야 합니다(otherJobAsked 0. 이 시험이 보려는 길: 따라갈 작업이 없음)."""
+    입니다. 화면은 작업의 끝 상태가 아니라 사진 상태로 정리하므로(PHASE4_PLAN 24장) 흐름 도구는 답을 고치지 않습니다
+    (예전에는 'done' 을 'superseded' 로 바꿔 주었습니다). otherJobAsked(화면이 다른 창의 작업을 물은 횟수)는 적기만 합니다.
+    사진 정보에 그 작업이 기다리는 중이면 화면은 그 작업을 묻습니다."""
     s = step(run, "sent_other_window_done")
     race = s["race"]
     assert race["sent"]["job"] is True
     assert race["other"]["status"] == 200 and race["other"]["job"] is True, race["other"]
-    assert (race["sentEnd"], race["injected"]) in (("superseded", False), ("done", True)), race
-    assert race["otherJobAsked"] == 0, "화면이 다른 창의 작업을 찾아 따라갔습니다(이 시험이 보려는 길이 아님)"
+    assert race["sentEnd"] in ("superseded", "done"), race
+    assert isinstance(race["otherJobAsked"], int)
     assert len(race["bodies"]) == 1 and race["bodies"][0].get("settings") == {"thin_kernel": "disk"}, race["bodies"]
     after = race["after"]
     assert after["tableDimmed"] is False and not after["tableCount"].startswith("다시 분석 필요"), after
@@ -832,34 +845,41 @@ def test_보낸_작업을_밀어낸_다른_창의_분석이_화면이_알기_전
 
 def test_분석_요청의_답보다_축척_답을_먼저_받아도_보낸_변경이_보내지_않은_설정으로_남지_않는다(run):
     """모양 단추 [정사각형]을 누르고 곧 dpi 300 을 넣습니다. 두 요청이 함께 가는 중에 서버는 분석 요청을 먼저 받고(축척
-    작업이 분석 작업을 밀어내고 그 설정을 이어받음) 화면은 축척 답을 먼저 받습니다(재확인 RCK-01). 화면이 축척 작업을
-    따라가기 시작할 때는 분석 요청의 답을 아직 못 받아 '마지막으로 보낸 번호'가 옛 값입니다. 그 뒤 분석 작업이 밀린 것을
-    알고 같은 축척 작업을 새 번호로 한 번 더 따라가는데, 흐름 도구가 작업을 묻는 요청을 줄 세워 먼저 따라가던 쪽이 먼저
-    '끝남'을 받게 합니다. 서버는 모양도 축척도 받아 분석을 끝냈으므로 화면에 기다리는 표시가 남지 않아야 합니다.
-    고치기 전에는 먼저 따라가던 쪽이 보낼 설정을 남기고(받은 번호와 다름) 늦은 쪽은 자리를 잃어 말없이 돌아가, 표가
-    '다시 분석 필요'로 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막혔습니다([분석]을 한 번 누르면 풀림. 결과 수치는
-    맞았습니다. 답을 붙잡지 않고 두 동작을 같은 순간에 냈을 때 60번에 5번 걸렸습니다. docs/PHASE4_PLAN.md 23.14).
+    작업이 분석 작업을 밀어내고 그 설정을 이어받음) 화면은 축척 답을 먼저 받습니다(재확인 RCK-01). 서버는 모양도 축척도
+    받아 분석을 끝냈으므로 화면에 기다리는 표시가 남지 않아야 합니다.
+    고치기 전에는 같은 축척 작업을 둘이 따라가다 먼저 따라가던 쪽이 보낼 설정을 남기고 늦은 쪽은 자리를 잃어 말없이 돌아가,
+    표가 '다시 분석 필요'로 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막혔습니다([분석]을 한 번 누르면 풀림. 결과
+    수치는 맞았습니다. 답을 붙잡지 않고 두 동작을 같은 순간에 냈을 때 60번에 5번 걸렸습니다. docs/PHASE4_PLAN.md 23.14).
+    순서와 무관한 설정 맞추기(PHASE4_PLAN 24장)에서는 화면이 사진마다 한 작업만 묻습니다. 그래서 같은 작업을 동시에 둘이
+    묻지 않아야 합니다(heldAsks == 1). 흐름 도구는 답을 고치지 않습니다(예전의 기다리는 작업 번호·끝 상태 끼워 넣기를 뺌).
 
     순서가 만들어지지 않은 실행을 통과로 세지 않으려고 다음을 봅니다.
       order.scaleJob > order.sentJob  서버가 분석 요청을 먼저 받았습니다(작업 번호는 서버가 만든 차례)
-      order.heldAsks == 2             축척 작업의 끝을 풀 때, 그 작업을 묻는 쪽이 둘이었습니다(먼저 온 물음부터 풂)
+      order.heldAsks == 1             분석 답이 화면에 닿은 뒤 축척 작업의 끝을 풀 때, 그 작업을 묻는 쪽이 하나였습니다
+      scaleJobAsked >= 1              화면이 축척 작업을 물었습니다. sentJobAsked(분석 작업을 물은 횟수)는 적기만 합니다: 이
+                                      순서에서 분석 작업은 화면이 사진 상태를 받기 전에 축척 작업에 밀려나므로 화면은 그
+                                      작업을 묻지 않습니다
       sentEnd                         서버에서 분석 작업의 끝 상태. 보통 'superseded'(밀림)입니다. 축척 요청이 닿기 전에
                                       끝나 버렸으면 'done' 이고, 그때는 흐름 도구가 축척 요청의 판 번호를 서버 값으로 바꿔
-                                      다시 보내고(rebased) 화면이 받는 상태를 'superseded' 로 바꿉니다(sentEndInjected).
-                                      서버의 끝 상태와 화면이 가는 길은 두 경우에 같습니다
-      pendingInjected                 화면이 사진 정보를 다시 받을 때 축척 작업이 벌써 끝나 있어, 흐름 도구가 기다리는 작업의
-                                      번호를 넣어 주었는지(어느 쪽이든 화면은 그 작업을 한 번 더 따라갑니다)"""
+                                      다시 보냅니다(rebased). 서버의 끝 상태는 두 경우에 같습니다
+
+    [재수정 3차, 2026-12-12] 축척은 그 사진의 분석 요청의 답과 그 작업의 끝(판이 오른 사진 상태)을 기다린 뒤 나갑니다(사진마다
+    한 줄, docs/PHASE4_PLAN.md 24.8 의 29). 그래서 '화면이 축척 답을 먼저 받는' 차례는 이제 생기지 않습니다. 이 걸음은 분석 답을
+    붙잡은 동안 축척 요청이 서버에 가지 않고(scaleSentWhileHeld == 0) 분석 답 뒤에 닿으며(scaleArrivedAt > postDeliveredAt),
+    분석 작업은 밀리지 않고 끝나 축척 요청이 409 없이 받아들여지는지(sentEnd 'done', rebased False)를 봅니다. 끝(모양·축척·
+    보내지 않은 설정 없음·같은 작업을 둘이 묻지 않음)의 기대값은 그대로입니다."""
     s = step(run, "scale_answer_first")
     race = s["race"]
     assert race["sent"] == {"status": 202, "version": race["sent"]["version"], "job": True}, race["sent"]
     assert race["put"] == {"status": 200, "version": race["put"]["version"], "job": True}, race["put"]
     order = race["order"]
     assert order["scaleJob"] > order["sentJob"], "서버가 분석 요청을 먼저 받은 순서가 아닙니다(보려는 순서가 만들어지지 않음)"
-    assert order["heldAsks"] == 2, "같은 축척 작업을 둘이 따라가는 순서가 만들어지지 않았습니다"
-    assert race["scaleJobAsked"] >= 2 and race["sentJobAsked"] >= 1, race
-    assert (race["sentEnd"], race["sentEndInjected"], race["rebased"]) in (("superseded", False, False),
-                                                                           ("done", True, True)), race
-    assert isinstance(race["pendingInjected"], bool)
+    assert order["heldAsks"] == 1, "같은 축척 작업을 둘이 동시에 물었습니다(사진마다 한 작업만 묻습니다)"
+    assert race["scaleJobAsked"] >= 1, race
+    assert isinstance(race["sentJobAsked"], int)
+    assert race["scaleSentWhileHeld"] == 0, "분석 답을 붙잡은 동안 축척 요청이 나갔습니다(사진마다 한 줄)"
+    assert race["scaleArrivedAt"] > race["postDeliveredAt"], "축척 요청은 분석 답 뒤에 서버에 닿습니다"
+    assert (race["sentEnd"], race["rebased"]) == ("done", False), race
     assert len(race["bodies"]) == 1, race["bodies"]
     body = race["bodies"][0]
     assert body.get("settings") == {"thin_kernel": "rect"} and "method" not in body and "value" not in body, body
@@ -880,7 +900,7 @@ def test_분석_요청의_답보다_축척_답을_먼저_받아도_보낸_변경
 
 
 def test_축척을_되돌린_뒤의_SG_표는_처음과_같다(run, engine):
-    """축척 단계 아홉과 [기본값 쓰기], [파일의 해상도] 뒤에는 처음(파일의 600 dpi, 기본 설정)의 SG 값과 같습니다.
+    """축척 단계 열과 [기본값 쓰기], [파일의 해상도] 뒤에는 처음(파일의 600 dpi, 기본 설정)의 SG 값과 같습니다.
     (마지막 검증 FUNC2-01 에서 단계 둘(scale_put_late, sent_other_window_done)을 더해 일곱에서 아홉이 됐습니다. 기대값은
     그대로입니다. 재확인 RCK-01 에서 단계 하나(scale_answer_first)를 더해 열이 됐습니다. 기대값은 그대로입니다.)"""
     s = step(run, "scale_restored")

@@ -284,12 +284,13 @@ def test_document_language_title_and_charset(html_text, page):
 
 
 def test_stylesheets_and_scripts_order(page):
-    # tokens.css → app.css, viewer.js → app.js 순서(계획 10장 파일 구조, viewer.js 와 app.js 의 약속).
+    # tokens.css → app.css, viewer.js → sync.js → app.js 순서(계획 10장 파일 구조, viewer.js 와 app.js 의 약속.
+    # sync.js 는 app.js 가 부르는 규칙 파일이라 app.js 앞에 둡니다. 순서와 무관한 구조 계획 6.1)
     links = [e["attrs"].get("href") for e in page.elements
              if e["tag"] == "link" and e["attrs"].get("rel") == "stylesheet"]
     assert links == ["/static/tokens.css", "/static/app.css"]
     scripts = [e for e in page.elements if e["tag"] == "script"]
-    assert [s["attrs"].get("src") for s in scripts] == ["/static/viewer.js", "/static/app.js"]
+    assert [s["attrs"].get("src") for s in scripts] == ["/static/viewer.js", "/static/sync.js", "/static/app.js"]
     for s in scripts:
         assert "defer" in s["attrs"], s["attrs"]
         assert s["path"] == ["html", "head"]
@@ -946,14 +947,21 @@ def test_script_uses_every_api_route(js):
                   "/scale/apply-folder", "/analyze", "/result", "/outlines", "/edit", "/undo", "/redo", "/api/export",
                   "/api/reveal", "/api/jobs/"):
         assert piece in text, piece
+    # 요청 본문의 열쇠와 오류 번호는 화면이 부르는 스크립트 전체(app.js 와 규칙 sync.js)에서 찾습니다. 순서와 무관한
+    # 구조(PHASE4_PLAN 24장)부터 분석·축척 요청의 본문은 규칙이 만듭니다. 그때 보탠 열쇠(client·seq·opened)와 오류 번호
+    # stale_request 도 봅니다
+    sync_strings, _, sync_code = js_tokens(read_text(os.path.join(STATIC_DIR, "sync.js")))
+    code = js["code"] + "\n" + sync_code
+    strings = js["strings"] + sync_strings
     for word in ("base_version", "reset_settings", "image_ids", "export_id", "real_length_mm", "labels", "action",
-                 "kind", "text", "paths", "method"):
-        assert re.search(r"\b%s\b" % word, js["code"]), "요청 본문의 열쇠가 없습니다: %s" % word
+                 "kind", "text", "paths", "method", "client", "seq", "opened"):
+        assert re.search(r"\b%s\b" % word, code), "요청 본문의 열쇠가 없습니다: %s" % word
     for name in ("files", "folder", "exclude", "include", "dpi", "points", "none", "PUT", "POST", "GET"):
         assert name in js["strings"], name
     # 작업 상태 셋(계획 5장, jobs.py), 오류 번호
-    for name in ("done", "error", "superseded", "version_conflict", "no_dialog", "same_name", "not_analyzed"):
-        assert name in js["strings"], name
+    for name in ("done", "error", "superseded", "version_conflict", "no_dialog", "same_name", "not_analyzed",
+                 "stale_request"):
+        assert name in strings, name
 
 
 def test_script_timing_constants(js_text):
@@ -1016,8 +1024,10 @@ def test_script_syntax_with_node(tmp_path):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node 가 없습니다.")
-    out = subprocess.run([node, "--check", APP_JS], capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0, out.stderr
+    # 규칙 파일 sync.js 도 함께 봅니다(app.js 가 부름. 순서와 무관한 구조 계획 11장)
+    for path in (APP_JS, os.path.join(STATIC_DIR, "sync.js")):
+        out = subprocess.run([node, "--check", path], capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, (path, out.stderr)
 
 
 # ---------------------------------------------------------------------------
