@@ -52,8 +52,13 @@
       queue: [],              // [{ev, id, epoch, ana}]: 앞 요청이 도는 동안 받지 못한 사용자 명령(되돌리기·다시 하기·축척, 재수정 2차부터 물체 빼기·
                               // 되살리기, 재수정 3차부터 목록에서 빼기). 막던 것이 풀리면 사진마다 차례로 보냄(func-3). ana: 물체 빼기를 누를 때 본 분석(anaKey)
       reloadOnOnline: null,   // 끊김에 답을 잃은 읽기의 사진: 연결이 돌아오면 다시 읽음(재수정 1차 func-5)
-      exportAfter: null,      // {id, payload, ids, sent, other}: 그 사진이 조용해지면 이어서 내보냄(R12). other: 보는 사진이 아니라 줄에 명령을 둔
-                              // 다른 사진을 기다림(재수정 2차 R1-02)
+      // [재수정 6차] 내보내기 예약(docs/PHASE4_PLAN.md 24.8 의 51). 누를 때 바로 서버에 보내고, 누르기 전 명령이 남은 사진(hold)과
+      // 답을 받지 못한 내 분석 요청만 있는 사진(seqs, late)은 그 사진 줄(queue)에 'cap' 항목을 둡니다. ekey: 예약 열쇠의 번호.
+      // stopped: 화면이 그만둔 예약 열쇠(서버의 'export_stopped' 오류를 다시 띄우지 않음). chainSeen: 사진 → 서버가 'export_chain' 으로
+      // 그만두게 한 작업 번호(그 오류 글은 이미 [내보내기]를 한 번 막은 것으로 셈. func-7)
+      ekey: 0,
+      stopped: {},
+      chainSeen: {},
       view: null,             // {id, rev}: 지금 보는 사진을 고른 뒤 처음 받아들인 장의 rev(그 뒤로 계속 보고 있음. R8 의 watched)
       listRev: 0,             // 받아들인 목록 답 가운데 가장 큰 rev
       openGen: 0,             // 내가 사진을 처음 열거나 빼거나 다시 열 때마다 +1(그 앞에 물은 목록 답은 쓰지 않음)
@@ -281,13 +286,31 @@
     }
   }
 
-  function dropExportAfter(st, id, failed, out) {
-    if (!st.exportAfter || st.exportAfter.id !== id) { return; }
-    // [재수정 2차] 다른 사진에서 누른 [내보내기]가 이 사진의 줄을 기다리는 중(other): 이 사진의 오류·거절로 그만두지 않고, 이 사진이
-    // 조용해지면 냅니다(settle). 그 오류·거절이 닿은 뒤 그 사진에서 누른 [내보내기]는 이 사진의 오류를 보지 않고 내보내므로 끝이 같게
-    if (failed && st.exportAfter.other) { return; }
-    st.exportAfter = null;
-    if (failed) { out.push({ c: 'note', what: 'error', source: 'export-chain', id: id }); }
+  /** [재수정 6차] 이 사진에서 누른 [내보내기]가 기다리던 이 사진의 요청이 거절됨: 그 예약의 cap 을 '그만둠'으로 보내게 하고
+      예전 이어 내보내기와 같은 글('export-chain')을 띄웁니다. 그 글(거절 글)은 [내보내기]를 한 번 막은 것으로 칩니다(func-7).
+      다른 사진에서 누른 [내보내기](cur 가 다름)는 그만두지 않습니다(재수정 2차와 같음: 서버가 그 사진의 지금 내용을 뜸) */
+  function chainStop(st, id, out) {
+    const keys = {};
+    for (const c of st.queue) {
+      if (c.ev && c.ev.t !== 'cap') { continue; }
+      if (c.id === id && c.cur === id && !c.abort) { c.abort = 'chain'; keys[c.key] = true; }
+    }
+    const im = st.images[id];
+    for (const key of Object.keys(keys)) {
+      if (im && im.err) { im.err.refused = true; }
+      if (latestKey(st, key)) { out.push({ c: 'note', what: 'error', source: 'export-chain', id: id }); }
+    }
+  }
+
+  /** [재수정 6차] 가장 나중에 누른 내보내기의 열쇠인지. 앞서 누른 예약을 그만두는 글은 그 뒤에 다시 누르지 않았을 때만 띄웁니다: 화면은
+      누를 때(예약을 보낼 때) 내보내기 글을 지우므로, 앞 예약의 그만둠이 다시 누름 앞에 닿든 뒤에 닿든 끝에 남는 글이 같게 */
+  function latestKey(st, key) {
+    return key === st.me + '-' + st.ekey;
+  }
+
+  /** 그 사진을 기다리는 내 내보내기 예약의 cap 이 남았는지 */
+  function hasCap(st, id) {
+    return st.queue.some((q) => q.id === id && q.ev.t === 'cap');
   }
 
   /* ---------------------------------------------------------------------------------------------------------------
@@ -349,13 +372,9 @@
           // 이어 내보내기는 그만둡니다(R12). 다만 [내보내기]를 누르기 전에 보낸 내 더 새 요청(번호 > L)이 버려진 변경을 다시 실어
           // 가는 중이면 그 요청의 결과를 기다립니다(그 요청도 오류·거절이면 그때 그만둠). 오류가 화면에 닿는 때가 누르기 전이든
           // 뒤든 같게 하려는 것입니다(D7)
-          const ea = st.exportAfter;
-          if (ea && ea.id === id && ea.other) {
-            // 다른 사진에서 누른 [내보내기]가 이 사진의 줄을 기다림: 그만두지 않고 막은 것으로도 적지 않음(재수정 2차. dropExportAfter 참고)
-          } else if (!(ea && ea.id === id && covered && L < (ea.sent || 0))) {
-            if (ea && ea.id === id) { im.err.refused = true; }       // 이 오류로 [내보내기]를 막았음: 다시 누르면 보냄(func-7)
-            dropExportAfter(st, id, true, out);
-          }
+          // [재수정 6차] 기다리던 작업이 오류로 끝나 예약이 그만둔 것은 서버가 정합니다('export_chain'. 사건 chain). 그 알림이 이 오류보다
+          // 먼저 닿았으면 이 글로 [내보내기]를 이미 막은 것으로 칩니다(func-7. 어느 쪽이 먼저 닿든 같게)
+          if (st.chainSeen[id] === f.job_id) { im.err.refused = true; }
           // 오류로 버려진 내 변경은 오류 글과 함께 되돌립니다(그때 분석한 사진이었을 때. 분석 전 사진은 다음 [분석]에 다시 실음)
           if (L > 0 && !covered && f.analyzed) { dropUpTo(im, L); }
           if (L > 0) { im.cover = covered ? { need: L, analyzed: f.analyzed } : null; }
@@ -448,43 +467,29 @@
      빼기(pre)는 내보내기가 기다립니다(holds) */
   function lineBusy(st, id, q) {
     const im = st.images[id];
-    if ((st.line[id] || 0) > 0 || Boolean(im && im.ended) || running(st, id)) { return true; }
-    if (q.ev.t === 'remove' && !q.pre) {
-      const ea = st.exportAfter;
-      return Boolean(ea && (!ea.ids || ea.ids.indexOf(id) >= 0)) || st.exporting > 0;
-    }
-    return false;
+    // [재수정 6차] 내보내기 뒤로 빼기를 미루던 것은 없앴습니다(서버가 창마다 cseq 차례로 받으므로 누른 뒤의 빼기는 내보내기 뒤에 닿음)
+    return (st.line[id] || 0) > 0 || Boolean(im && im.ended) || running(st, id);
   }
 
-  /** 줄에 그 사진의 명령이 있는지. forExport: 이어 내보내기가 기다릴 것만(그 [내보내기]를 누른 뒤에 누른 빼기는 내보내기 뒤로 미룬
-      것이므로 셈하지 않음. 세면 서로 기다리게 됨) */
-  function queuedFor(st, id, forExport) {
-    return st.queue.some((q) => q.id === id && !(forExport && q.ev.t === 'remove' && !q.pre));
+  /** 줄에 그 사진의 항목(명령·분석·내보내기 cap)이 있는지 */
+  function queuedFor(st, id) {
+    return st.queue.some((q) => q.id === id);
   }
 
-  /** [재수정 4차 (가)] 내보내기 울타리: [내보내기]를 누른 뒤(이어 내보내기를 걸었거나 요청을 보냄) 그 요청의 답(exported)을 받기 전.
-      서버는 내보내기 요청이 닿을 때 내보낼 사진과 내용을 정하므로, 이 동안 누른 바꾸는 입력이 먼저 나가면 내보낸 파일에 들어갑니다
-      (R3-01·R3-02).
-      [재수정 5차] 이 동안 누른 바꾸는 입력은 미루지 않고 받지 않습니다(refuse: 알림 'export-locked'). 화면은 이 동안을 '내보내는 중'으로
-      보이고 칸을 잠급니다(app.js 의 busy 'export'·FENCE_LOCK_IDS). 재수정 4차는 미뤄 두었다가 답 뒤에 풀었는데, 미룬 동안 연결이 끊기거나
-      (R4-01) 사진을 떠났다 돌아오거나(R4-02) 다른 창이 바꾸거나(R4-03) 사진이 빠지면(R4-06) 답이 닿는 차례에 따라 끝이 갈렸습니다.
-      잠금은 보이는 동안만이라(누르기 전에 '내보내는 중'이 보임) 사용자가 누를 수 있는 차례가 하나입니다(docs/PHASE4_PLAN.md 24.8 의 45) */
-  function fenced(st) { return Boolean(st.exportAfter) || st.exporting > 0; }
+  /* [재수정 6차] 내보내기 울타리·잠금(재수정 4·5차)은 없앴습니다. 잠금은 내보내기 답이 누름 앞에 닿았는지에 따라 같은 누름을 받거나
+     거절해 끝이 갈렸고(R5-01), 미룸은 미룬 명령이 다른 창의 변경 뒤에 닿게 했습니다(R4-03). 이제 [내보내기]를 누르면 바로 서버에
+     예약을 보내고(startExport), 서버가 창마다 cseq 차례로 그 요청이 닿은 때를 누른 때로 삼아 내보낼 내용을 정합니다. 누른 뒤의 입력은
+     평소대로 보냅니다(docs/PHASE4_PLAN.md 24.8 의 51) */
 
   /** 줄 명령(되돌리기·다시 하기·물체 빼기·축척)을 줄에 둘 때 적는 것: 누를 때 화면이 알던 판 번호(v0)와 그때까지 내 것으로 오른 판의
       수(m0). 보낼 때 판 번호 = v0 + (그 뒤 내 것으로 오른 수). 그 사이 다른 창이 올린 판은 싣지 않으므로 서버가 409 로 받지 않습니다
       (재수정 4차 R3-06: 누를 때 보지 못한 남의 변경을 되돌리지 않음. 앞 답이 먼저 닿아 바로 보냈을 때와 같은 끝) */
-  const LINE_T = { scale: true, undo: true, redo: true, edit: true };
+  const LINE_T = { scale: true, undo: true, redo: true, edit: true, folder: true };
   function stamp(st, q) {
     const im = st.images[q.id];
     if (LINE_T[q.ev.t] && im && im.snap) { q.v0 = version(st, q.id); q.m0 = im.mine || 0; }
     if (q.ev.t === 'edit') { q.ana = anaKey(im); }
     return q;
-  }
-
-  /** [재수정 5차] 내보내기 잠금 동안 누른 바꾸는 입력: 받지 않고 알립니다(상태는 그대로. 줄에도 두지 않음) */
-  function refuse(st, id, out) {
-    out.push({ c: 'note', what: 'toast', source: 'export-locked', id: id || null });
   }
 
   /** [재수정 4차 (나)] 분석 요청도 그 사진의 줄을 지킵니다: 보낸 줄 명령의 답·사진 상태를 기다리거나 줄에 명령이 서 있으면 그 뒤에 섭니다
@@ -531,7 +536,6 @@
   function userCmd(st, ev, out) {
     if (!viewReady(st)) { return; }
     const im = st.images[st.current];
-    if (fenced(st)) { refuse(st, st.current, out); return; }       // [재수정 5차] 내보내기 잠금
     const q = { ev: clone(ev), id: st.current, epoch: im.epoch };
     if (queuedFor(st, st.current) || lineBusy(st, st.current, q)) {
       st.queue.push(stamp(st, q));
@@ -559,6 +563,7 @@
     const base = q && typeof q.v0 === 'number' ? q.v0 + ((im0.mine || 0) - (q.m0 || 0)) : version(st, id);
     if (ev.t === 'scale') {
       st.mut[id] = (st.mut[id] || 0) + 1;
+      im0.scaling = (im0.scaling || 0) + 1;                         // [재수정 6차] 답을 기다리는 축척(판 충돌이면 한 번 다시 보냄)
       // 축척 본문(method·dpi·points 등)은 맨 위에 펼쳐 싣습니다(서버의 build_scale). 낱말 하나(모형의 축척 표)는 scale 에 둡니다
       const given = typeof ev.scale === 'object' && ev.scale !== null ? ev.scale : { scale: ev.scale };
       const b = Object.assign({}, given, { base_version: base, client: st.me });
@@ -571,6 +576,12 @@
       ctx.done = sy && sy.done ? sy.done.job_id : null;
       ctx.epoch = st.images[id].epoch;
       out.push({ c: 'http', kind: 'scale', id: id, body: b, ctx: ctx });
+      return;
+    }
+    if (ev.t === 'folder') {
+      // [재수정 6차 R5-03] [같은 폴더에 적용]도 이 사진의 줄 명령입니다(앞서 보낸 내 편집 뒤에 보냄). 서버는 이름이 있으면 판 번호 대신
+      // 창마다 판정합니다(_check_line). 이 사진의 판은 오르지 않으므로 답을 받으면 줄을 풀고 목록을 다시 받습니다
+      out.push({ c: 'http', kind: 'folder', id: id, body: { base_version: base, client: st.me }, ctx: ctx });
       return;
     }
     // 물체 빼기·되살리기는 누를 때 정한 본문(뺄·되살릴 물체 번호)에 보낼 때의 판 번호를 싣습니다.
@@ -586,6 +597,13 @@
     const stuck = [];
     const keep = [];
     for (const q of st.queue) {
+      if (q.ev.t === 'cap') {
+        // [재수정 6차] 내보내기 예약의 cap: 앞 항목을 다 보내고 그 답을 받았으면 보냅니다. 뒤 항목은 같은 걸음에 나갈 수 있습니다
+        // (서버가 창마다 cseq 차례로 받으므로 cap 뒤에 처리됨)
+        if (stuck.indexOf(q.id) >= 0 || !capReady(st, q)) { stuck.push(q.id); keep.push(q); continue; }
+        sendCap(st, q, out);
+        continue;
+      }
       const im = st.images[q.id];
       const removing = q.ev.t === 'remove';
       // 그 사진이 목록에서 빠짐: 버림. 빼기는 규칙이 아직 보지 않은 사진(목록에만 있음)에도 걸 수 있습니다(그때 epoch 0)
@@ -627,8 +645,38 @@
       // 보낸 뒤로 이 사진은 그 답의 사진 상태를 받을 때까지 막힙니다(lineBusy). 같은 사진의 다음 명령은 다음 사건에서 봅니다
       stuck.push(q.id);
     }
-    st.queue = keep;
-    for (const id of left) { if (!queuedFor(st, id, true)) { settle(st, id, out); } }   // 줄 때문에 기다리던 이어 내보내기
+    st.queue = keep.filter((q) => !(q.ev.t === 'cap' && st.stopped[q.key]));
+    for (const id of left) { if (!queuedFor(st, id)) { settle(st, id, out); } }
+  }
+
+  /** [재수정 6차] cap 을 보내도 되는지: 그 사진에 보낸 줄 명령·빼기의 답을 받았고, 누를 때까지 보낸 내 분석 요청(upto 이하)의 답을
+      받았고, 답을 잃어 모르는 것이 없음. 목록에서 빠진 사진은 바로 보냅니다(서버가 넣지 않음) */
+  function capReady(st, c) {
+    const im = st.images[c.id];
+    if (!im || im.gone || im.epoch !== c.epoch) { return true; }
+    return (st.line[c.id] || 0) === 0 && (st.removing[c.id] || 0) === 0 && !im.unsure && !im.flying.some((s) => s <= c.upto);
+  }
+
+  /** [재수정 6차] cap 을 보냅니다. 누를 때 보던 사진(cur)에서 누르기 전에 바꾸고 받지 않은 칸이 남았으면(예전 이어 내보내기가 끝에 보던
+      'export-unsent') 그 예약을 그만둡니다. 거절로 그만두기로 한 것(chainStop)도 같습니다 */
+  function sendCap(st, c, out) {
+    const im = st.images[c.id];
+    let abort = Boolean(c.abort);
+    if (!abort && im && !im.gone && im.epoch === c.epoch) {
+      const left = unsent(st, [c.id], true, c.mark);
+      const say = latestKey(st, c.key);       // 뒤에 다시 누른 내보내기가 있으면 앞 예약의 그만둠은 글 없이(latestKey)
+      if (left.length) {
+        abort = true;
+        if (say) { out.push({ c: 'note', what: 'error', source: 'export-unsent', ids: left }); }
+      } else if (c.cur === c.id && blocksHere(im)) {
+        // [재수정 1차 func-7] 누를 때 보던 사진의 오류 글이 보이는 채: 예전 이어 내보내기가 끝에 막던 것과 같게 그만두고 알립니다
+        im.err.refused = true;
+        abort = true;
+        if (say) { out.push({ c: 'note', what: 'error', source: 'export-chain', id: c.id, refused: true }); }
+      }
+    }
+    if (abort) { st.stopped[c.key] = true; }
+    out.push({ c: 'http', kind: 'cap', id: c.id, body: { key: c.key, image_id: c.id, client: st.me, abort: abort }, ctx: { key: c.key } });
   }
 
   /** 줄 명령 하나의 답과 뒤따르는 사진 상태를 받음(또는 받지 못하고 끝남): 그 사진의 줄을 하나 풉니다 */
@@ -638,10 +686,6 @@
 
   function settle(st, id, out) {
     if (id && st.images[id]) { releaseRej(st, id, st.images[id], out); }   // 기다리던 숫자를 보내지 않고 그만뒀으면 미뤄 둔 거절을 띄움
-    const ea = st.exportAfter;
-    if (!ea || ea.id !== id || holds(st, id) || st.wait === id) { return; }
-    st.exportAfter = null;
-    startExport(st, null, out, ea.payload, ea.ids);
   }
 
   /** 바꾸는 요청이 받아들여진 뒤 사진 상태를 다시 받습니다. line: 축척(줄 명령)의 뒤따름이면 그 답에서 줄을 풂. 아니면 분석의 뒤따름 */
@@ -720,48 +764,17 @@
 
   /** 내보내기를 막는 사진(R6): 분석한 사진(사진 정보의 status 'analyzed'. 다시 분석 필요 'stale' 은 지금처럼 뺌)에 받지 않은
       변경이 있고 도는 분석이 없음. ids 를 주면 그 사진만 봅니다(지금의 unsentImages(imageIds)) */
-  function unsent(st, ids, forExport) {
+  function unsent(st, ids, forExport, mark) {
     return Object.keys(st.images).filter((id) => {
       const im = st.images[id];
       if (im.gone || !im.snap || (ids && ids.indexOf(id) < 0)) { return false; }
+      // [재수정 6차] mark: [내보내기]를 누른 때의 변경 번호. 주면 그때까지 바꾼 칸만 셉니다(누른 뒤에 바꾼 칸은 그 내보내기와 상관없음)
+      const slots = Object.keys(im.ov).filter((slot) => mark === undefined || im.ov[slot].seq <= mark);
       // [재수정 3차] 내보낼 때는 도는 중인 사진도, 마지막으로 보낸 요청 뒤에 바꾼 칸([수동 값]만 고르고 값을 기다리는 것 등)이 있으면
       // 셉니다. 도는 분석은 그 칸을 싣지 않으므로, 그 작업의 끝이 화면에 닿기 전에 누르든 뒤에 누르든 같게 막습니다
-      const fresh = forExport && Object.keys(im.ov).some((slot) => im.ov[slot].seq > im.lastSent);
-      return Boolean(im.snap.status === 'analyzed' && (!running(st, id) || fresh) && hasOverlay(im));
+      const fresh = forExport && slots.some((slot) => im.ov[slot].seq > im.lastSent);
+      return Boolean(im.snap.status === 'analyzed' && (!running(st, id) || fresh) && slots.length > 0);
     });
-  }
-
-  /** [재수정 3차] 이어 내보내기가 지금 사진을 기다려야 하는지: 분석이 돌거나, 줄에 명령이 있거나(그 [내보내기]를 누른 뒤에 누른 빼기
-      빼고), 줄 명령의 답과 사진 상태를 아직 받지 못했거나, 보낸 빼기의 답을 받지 못함(사진마다 한 줄) */
-  function holds(st, id) {
-    const im = st.images[id];
-    return running(st, id) || queuedFor(st, id, true) || (st.line[id] || 0) > 0 || Boolean(im && im.ended) || (st.removing[id] || 0) > 0;
-  }
-
-  /** [재수정 2차 R1-02, 재수정 3차] 내보낼 사진(ids, 없으면 전부) 가운데 지금 사진 말고 기다릴 사진: 줄에 사용자 명령을 두었거나(그
-      [내보내기]를 누르기 전에 누른 빼기 포함), 줄 명령의 답을 기다리거나, 보낸 빼기의 답을 기다리는 사진. 목록에서 빠진 사진의 명령은
-      곧 버리므로 뺍니다. [재수정 4차] 이 화면이 건 분석이 도는 사진도 기다립니다(mineRunning). 다른 창이 건 분석만 도는 사진은 예전처럼
-      기다리지 않습니다(서버가 빠진 사진으로 적음). 빼기의 답을 기다리는 것은 서버가
-      빼기와 내보내기를 받는 차례에 따라 그 사진이 들고 빠지지 않게 하려는 것입니다((ㄹ): 누르기 전에 누른 빼기는 내보내기에서 뺌) */
-  function queuedOther(st, ids) {
-    const want = (id) => !ids || ids.indexOf(id) >= 0;
-    for (const q of st.queue) {
-      const im = st.images[q.id];
-      if (!want(q.id) || (q.ev.t === 'remove' && !q.pre)) { continue; }
-      if (q.ev.t === 'remove' ? Boolean(im && (im.gone || im.epoch !== q.epoch)) : (!im || im.gone || im.epoch !== q.epoch)) { continue; }
-      return q.id;
-    }
-    for (const id of Object.keys(st.line)) {
-      const im = st.images[id];
-      if ((st.line[id] || 0) > 0 && im && !im.gone && want(id)) { return id; }
-    }
-    const removing = Object.keys(st.removing).find((id) => st.removing[id] > 0 && want(id));
-    if (removing) { return removing; }
-    // [재수정 4차 짝 시험] 이 화면이 건 분석이 도는 다른 사진도 기다립니다. 예전에는 그 사진의 줄 명령(축척 등)의 뒤따르는 사진 정보 답이
-    // [내보내기]보다 늦게 닿으면 줄을 기다리다 그 분석까지 기다려 새 결과를 내보내고, 먼저 닿았으면 기다리지 않아 서버가 그 사진을
-    // '분석 중이라 빠짐'으로 적었습니다(답 차례에 따라 내보낸 파일이 다름). 다른 창이 건 분석만 도는 사진은 예전처럼 기다리지 않습니다
-    // (지금 사진은 holds 가 봅니다: 도는 분석은 누가 걸었든 기다림)
-    return Object.keys(st.images).find((id) => id !== st.current && want(id) && mineRunning(st, id)) || null;
   }
 
   /** 이 화면이 건 분석이 그 사진에 도는 중인지: 보낸 분석 요청의 답을 기다림, 받아들여진 바꾸는 요청 뒤의 사진 정보 물음, 줄에 선 분석,
@@ -774,46 +787,92 @@
       || Boolean(p && Array.isArray(p.by) && p.by.indexOf(st.me) >= 0);
   }
 
-  /** payload: 내보내기 요청에 그대로 실을 것(규칙은 들여다보지 않음). ids: 내보내려는 사진들(없으면 전부) */
+  /** [내보내기]·Ctrl+S(재수정 6차: 내보내기 예약). payload: 내보내기 요청에 그대로 실을 것(규칙은 들여다보지 않음). ids: 내보내려는
+      사진들(없으면 전부). 누를 때 바로 서버에 예약을 보냅니다(명령 export: key·hold·seqs·cur 를 함께 실음). 서버는 창마다 cseq 차례로
+      그 요청이 닿은 때를 누른 때로 삼아 사진마다 내보낼 내용을 정합니다:
+        - hold: 줄에 누르기 전 항목이 남은 사진, 답을 기다리는 축척이 있는 사진(판 충돌이면 다시 보냄). 그 사진 줄에 'cap' 항목을 세우고,
+          앞 항목을 다 보내 답을 받으면 cap 을 보냄(drain). 누른 뒤의 명령·분석은 cap 뒤에 섭니다(사진마다 한 줄 그대로).
+        - seqs: 답을 받지 못한 내 분석 요청만 있는 사진의 가장 새 번호. 서버가 받아들였으면 그 작업에, 아니면(거절) 늦은 cap 을 기다림.
+        - 그 밖: 서버가 그 사진의 기다리는 분석(내가 실었거나 지금 보는 사진)에 핀하거나 지금 뜹니다.
+      누른 뒤의 입력은 거절도 미룸도 없이 평소대로 보냅니다(R5-01·R4-03). 두 번 누르면 두 번 내보냅니다(R4-04).
+      기다릴 것이 있으면 예전과 같은 '…끝나면 이어서 내보냅니다' 알림을 띄웁니다(기다리는 동안도 다른 입력은 받음) */
   function startExport(st, draft, out, payload, ids) {
     const cur = st.current;
-    // 줄에 둔 명령도 보낸 뒤에 내보냄(func-3). 보는 사진이 아니어도, 내보낼 사진의 줄에 명령이 있으면 그 명령을 보내고 그 사진이
-    // 조용해진 뒤에 냅니다(재수정 2차 R1-02: 그 명령을 누르기 전에 앞 답이 닿았으면 이미 보내졌을 것과 같게)
-    const hold = cur && holds(st, cur) ? cur : queuedOther(st, ids || null);
-    if (hold) {
-      // sent: 누를 때까지 이 사진에 보낸 내 가장 새 분석 요청 번호(R8 의 이어 내보내기 참고)
-      st.exportAfter = { id: hold, payload: payload, ids: ids || null, sent: st.images[hold].lastSent, other: hold !== cur };
-      // [재수정 3차 (ㅂ)] 분석을 기다리면 '분석이 끝나면…', 축척·편집·되돌리기의 답만 기다리면 '앞서 누른 작업이 끝나면…'
-      out.push({ c: 'note', what: 'toast', source: anaBusy(st, hold) ? 'export-after-running' : 'export-after-line', id: hold });
-      return;
-    }
+    const want = (id) => !ids || ids.indexOf(id) >= 0;
+    let flushed = null;
     if (st.wait) {
-      st.exportAfter = { id: cur, payload: payload, ids: ids || null, sent: 0 };
+      flushed = st.wait;
       startAnalysis(st, st.wait, draft, out, true);                 // 기다리던 숫자를 지금 보냄(flushDebounce)
-      if (cur && st.images[cur]) { st.exportAfter.sent = st.images[cur].lastSent; }
-      if (cur && holds(st, cur)) {
-        out.push({ c: 'note', what: 'toast', source: 'export-after-analysis', id: cur });
-        return;
-      }
-      st.exportAfter = null;
+    }
+    const hold = [];
+    const seqs = {};
+    for (const id of Object.keys(st.images)) {
+      const im = st.images[id];
+      if (im.gone || !im.snap || !want(id)) { continue; }
+      // hold: 줄에 누르기 전 명령·분석이 남은 사진(앞서 누른 내보내기의 cap 은 세지 않음: 그 cap 은 이 누름과 상관없음)
+      // seqs: 내 분석의 끝을 화면이 아직 모르는 사진(답을 받지 못한 요청, 받아들여져 도는 작업). hold 사진도 적습니다. 서버가 그 번호로
+      // 정하므로, 그 작업의 끝이 서버에서 누름 앞이었든 뒤였든, 화면이 202·작업 끝을 받았든 아니든 같게 정합니다(끝나 있으면 적용·오류,
+      // 아니면 그 작업에 핀)
+      const held = st.queue.some((q) => q.id === id && q.ev.t !== 'cap') || (im.scaling || 0) > 0;
+      if (held) { hold.push(id); }
+      if (mineRunning(st, id)) { seqs[id] = im.lastSent; }
     }
     // [재수정 1차 func-7] 이 사진의 분석이 오류로 끝났거나 서버가 요청을 거절해 그 글이 보이는 채로 누르면, 처음 한 번은 내보내지 않고
-    // 이어 내보내기가 그 오류로 그만둘 때와 같은 글을 띄웁니다('오류를 확인한 뒤 다시 내보내 주십시오'). 다시 누르면 보냅니다(서버가 정함).
-    // 화면이 오류를 알기 전에 눌렀든(이어 내보내기가 그만둠) 안 뒤에 눌렀든 끝에 남는 글과 내보낸 것이 같게 하려는 것입니다. 사진을 옮겨
-    // 화면의 오류 글이 지워졌어도(PLAN 24.9 의 10) 규칙의 오류 기록이 남아 있으면 같습니다(오류가 사진을 옮기기 전에 닿든 뒤에 닿든 같게)
+    // 이어 내보내기가 그 오류로 그만둘 때와 같은 글을 띄웁니다. 다시 누르면 보냅니다. 지금 사진이 줄을 기다리면(hold) 그 cap 을 보낼 때 봅니다
     const im = cur ? st.images[cur] : null;
-    if (im && !im.gone && im.err && !im.err.refused) {
+    if (im && !im.gone && blocksHere(im) && hold.indexOf(cur) < 0) {
       im.err.refused = true;
       out.push({ c: 'note', what: 'error', source: 'export-chain', id: cur, refused: true });
       return;
     }
-    const left = unsent(st, ids || null, true);
+    // 보내지 않은 변경(R6): 줄을 기다리는 사진은 cap 을 보낼 때(누른 때까지의 칸만) 봅니다
+    const left = unsent(st, ids || null, true).filter((id) => hold.indexOf(id) < 0);
     if (left.length) {
       out.push({ c: 'note', what: 'error', source: 'export-unsent', ids: left });
       return;
     }
-    st.exporting += 1;                                               // 그 답(exported)을 받을 때까지 울타리(재수정 5차: 바꾸는 입력을 받지 않음)
-    out.push({ c: 'export', payload: payload });
+    st.ekey += 1;
+    const key = st.me + '-' + st.ekey;
+    const mark = st.seq;
+    for (const id of hold) {
+      const imh = st.images[id];
+      st.queue.push({ ev: { t: 'cap' }, id: id, epoch: imh.epoch, key: key, cur: cur, upto: imh.lastSent, mark: mark });
+    }
+    // seqs 사진의 cap 도 그 사진 줄에 섭니다(누른 뒤의 명령·분석은 그 뒤에 나감). 서버가 그 요청을 받아들였으면 이미 정했으므로 이 cap 은
+    // 무시되고, 거절·끊김이면 이 cap 이 정합니다. 줄에 서지 않으면 끊긴 요청 뒤에 누른 빼기가 cap 보다 먼저 닿아 내보낸 내용에 들 수 있음
+    for (const id of Object.keys(seqs)) {
+      if (hold.indexOf(id) >= 0) { continue; }                      // hold 사진의 cap 은 위에서 세움
+      st.queue.push({ ev: { t: 'cap' }, id: id, epoch: st.images[id].epoch, key: key, cur: cur, upto: seqs[id], mark: mark, late: true });
+    }
+    st.exporting += 1;
+    out.push({ c: 'export', payload: payload, key: key, hold: hold.slice(), seqs: clone(seqs), cur: cur || null, ok: okJob(st, cur) });
+    // 알림(3초): 기다릴 것이 있으면 무엇이 끝나면 내보내는지. 지금 사진이 먼저입니다
+    const waits = (id) => hold.indexOf(id) >= 0 || seqs[id] !== undefined
+      || (id === cur ? running(st, id) : mineRunning(st, id));
+    const first = cur && st.images[cur] && !st.images[cur].gone && want(cur) && waits(cur) ? cur
+      : Object.keys(st.images).find((id) => id !== cur && !st.images[id].gone && want(id) && waits(id));
+    if (flushed && flushed === cur && first === cur) {
+      out.push({ c: 'note', what: 'toast', source: 'export-after-analysis', id: cur });
+    } else if (first) {
+      out.push({ c: 'note', what: 'toast', source: anaBusy(st, first) ? 'export-after-running' : 'export-after-line', id: first });
+    }
+  }
+
+  /** [재수정 6차] 화면이 스스로 [내보내기]를 한 번 막는 오류 글(func-7): 요청 거절 글과, 남의 작업의 오류 글. 내 작업(내 요청이 실린
+      작업)의 오류는 서버가 예약 때·cap 때 정합니다(_unseen_fail. 본문 ok_job). 화면이 막으면, 앞 예약을 그 오류로 그만둔 서버의 답이
+      다시 누름 앞에 닿았는지에 따라 한 번 막거나 두 번 막아 내보낸 것이 갈립니다(재수정 6차에서 탐색기 I6k 가 찾음) */
+  function blocksHere(im) {
+    return Boolean(im.err && !im.err.refused && !(im.err.job && im.err.mine));
+  }
+
+  /** [재수정 6차] 이 사진의 분석 오류 가운데 이미 [내보내기]를 한 번 막은 작업 번호(오류 글을 보고 막음·[닫기], 서버가 그 오류로 앞
+      예약을 그만둠: chainSeen). 서버는 누를 때 보던 사진에서 화면이 모르는 채 끝난 내 작업의 오류가 있으면 예약을 그만두는데(export_chain),
+      한 오류는 내보내기를 한 번만 막으므로 이 번호의 오류로는 그만두지 않습니다(func-7: 다시 누르면 내보냄) */
+  function okJob(st, id) {
+    const im = id ? st.images[id] : null;
+    if (!im || im.gone) { return null; }
+    if (im.err && im.err.refused && im.err.job) { return im.err.job; }
+    return st.chainSeen[id] || null;
   }
 
   /** 그 사진이 목록에서 빠짐(R14: 내가 뺐거나, 사진 정보 물음이 404, 목록에 없음) */
@@ -837,15 +896,8 @@
       st.openGen += 1;
     }
     if (st.wait === id) { st.wait = null; }
-    const ea = st.exportAfter;
     if (id === st.current) { st.loadSeq += 1; st.current = null; st.view = null; st.loading = null; st.fresh = false; st.loaded = false; }
-    if (ea && ea.id === id) {
-      // [재수정 2차 R1-02] 줄에 명령을 둔 다른 사진을 기다리던 내보내기: 그 사진이 빠졌으면 기다릴 것이 없으므로 다시 봅니다(거두지 않음).
-      // [재수정 3차 (ㄹ)] 지금 사진을 기다리던 내보내기도 같습니다(누르기 전에 보낸 빼기의 답, 다른 창이 뺌): 남은 사진으로 다시 봅니다.
-      // 빼기 답이 누르기 전에 닿았으면 남은 사진을 내보냈을 것과 끝이 같게. 누른 뒤의 내 빼기는 내보내기 잠금으로 받지 않으므로 여기 오지 않습니다
-      st.exportAfter = null;
-      startExport(st, null, out, ea.payload, ea.ids);
-    }
+    // [재수정 6차] 그 사진을 기다리던 내보내기 예약의 cap 은 남깁니다(바로 보내고, 서버는 빠진 사진을 넣지 않음)
   }
 
   /** 분석 요청 거절의 오류 글을 띄웁니다(R10, F9: 사진의 오류 글로 적어 다음 사용자 분석이 지우게) */
@@ -858,14 +910,13 @@
     if (r.away || id !== st.current) {
       // 그 요청을 보낸 뒤 사용자가 이 사진을 떠났으면(떠나 있거나 돌아와 있음) 거절 글을 띄우지 않습니다. 떠나기 전에 닿아 뜬 거절 글은
       // 사진을 옮길 때 지워지므로(PLAN 24.9 의 10), 답이 언제 닿든 끝에 남는 글이 같게 맞춥니다. 다른 사진을 보는 동안 이 사진의 거절 글도
-      // 띄우지 않습니다. 칸은 부른 쪽이 이미 되돌렸고 걸어 둔 이어 내보내기는 글과 함께 그만둡니다(재수정 1차 func-6)
-      dropExportAfter(st, id, true, out);
+      // 띄우지 않습니다. 칸은 부른 쪽이 이미 되돌렸고 그 사진에서 누른 내보내기 예약은 글과 함께 그만둡니다(재수정 1차 func-6)
+      chainStop(st, id, out);
       return;
     }
     pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost },
       { c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error }, out);
-    if (st.exportAfter && st.exportAfter.id === id && !st.exportAfter.other) { im.err.refused = true; }   // 이 거절로 [내보내기]를 막았음(func-7)
-    dropExportAfter(st, id, true, out);
+    chainStop(st, id, out);                                          // 이 거절로 [내보내기]를 막았음(func-7. 재수정 6차: 예약을 그만둠)
   }
 
   /** [D3] 미뤄 둔 거절: 더 새 요청이 202 를 받았거나 더 새 거절의 글이 떴으면 말없이 버리고, 더 새 요청이 하나도 남지 않았으면
@@ -911,11 +962,10 @@
   }
 
   const on = {
-    /** 설정을 바꿈. ev: {change: {method, value, settings, reset}, wait, draft}. 내보내기 잠금 동안이면 받지 않음(재수정 5차) */
+    /** 설정을 바꿈. ev: {change: {method, value, settings, reset}, wait, draft} */
     change(st, ev, out) {
       const id = st.current;
       if (!viewReady(st)) { return; }
-      if (fenced(st)) { refuse(st, id, out); return; }
       applyChange(st, id, ev, out);
     },
 
@@ -924,7 +974,6 @@
       const id = st.current;
       const im = id ? st.images[id] : null;
       if (!im || !viewReady(st)) { return; }
-      if (fenced(st)) { refuse(st, id, out); return; }
       delete im.ov['s:' + ev.key];
       if (!hasOverlay(im) && st.wait === id) { st.wait = null; }
       settle(st, id, out);
@@ -940,11 +989,13 @@
     },
 
     analyze(st, ev, out) {
-      if (fenced(st) && st.current && viewReady(st)) { refuse(st, st.current, out); return; }
       startAnalysis(st, st.current, ev.draft, out, true);
     },
 
     scale(st, ev, out) { userCmd(st, ev, out); },                  // 앞 축척 요청의 답을 기다리는 동안이면 줄에 둠(func-3)
+
+    /** [재수정 6차 R5-03] [같은 폴더에 적용]: 이 사진의 줄 명령(앞서 보낸 내 편집·축척 뒤에 보냄. 서버는 창마다 판정) */
+    folder(st, ev, out) { userCmd(st, { t: 'folder' }, out); },
 
     /** 사진을 고름(R17). ev.force: 지금 보는 사진이어도 다시 읽음(깨진 타일). ev.reload: 파일도 새로 읽음([다시 읽기]).
         ev.resume: 화면을 처음 열 때 서버가 이미 읽어 둔 사진을 읽기 요청 없이 되살림 */
@@ -963,18 +1014,25 @@
       reload(st, id, out, Boolean(ev.reload));
     },
 
-    /** [내보내기]·Ctrl+S. [재수정 4차] 앞 [내보내기]가 이어 내보내기를 기다리거나 그 요청의 답을 기다리는 동안(울타리) 다시 누른 것은
-        받지 않고 알립니다('export-again'). 재수정 3차에는 새로 누른 것이 걸어 둔 이어 내보내기를 대신했는데, 그러면 두 번 누른 끝이
-        앞 내보내기가 누름 앞에 나갔는지(사진 정보 답이 닿은 때)에 따라 내보내기 한 번·두 번으로 갈렸습니다. 받지 않는다는 글이 보이므로
-        사용자는 앞 내보내기가 끝난 뒤 다시 누를 수 있습니다(화면은 내보내기 작업이 끝날 때까지 같은 글로 받지 않음. app.js startExport) */
+    /** [내보내기]·Ctrl+S. [재수정 6차] 누를 때마다 바로 내보내기 예약을 보냅니다(startExport). 앞 [내보내기]를 기다리는 동안 다시 누른
+        것도 받습니다(두 번 누르면 두 번 내보냄. R4-04: 예전에는 앞 내보내기가 누름 앞에 나갔는지에 따라 한 번·두 번으로 갈림) */
     export(st, ev, out) {
-      if (fenced(st)) {
-        out.push({ c: 'note', what: 'toast', source: 'export-again', id: st.current });
-        return;
-      }
-      // (ㄹ) 누르기 전에 누른(줄에 선) 빼기는 이 내보내기가 기다립니다(그 사진은 내보내지 않음). 누른 뒤의 빼기는 내보내기 뒤로 미룹니다
-      for (const q of st.queue) { if (q.ev.t === 'remove') { q.pre = true; } }
       startExport(st, ev.draft, out, ev.payload, ev.ids || null);
+    },
+
+    /** [재수정 6차] 서버가 내보내기 예약을 그만둠(작업 오류 'export_chain': 기다리던 이 사진의 작업이 오류로 끝남). ev: {id, job, key}.
+        예전 이어 내보내기가 그 오류로 그만둘 때와 같은 글을 띄우고, 그 오류 글은 [내보내기]를 한 번 막은 것으로 칩니다(func-7) */
+    chain(st, ev, out) {
+      const id = ev.id;
+      const im = id ? st.images[id] : null;
+      if (id && ev.job) { st.chainSeen[id] = ev.job; }
+      if (im && !im.gone && im.err && (!ev.job || im.err.job === ev.job)) { im.err.refused = true; }
+      // 화면이 이미 그 예약을 그만두며 글을 띄웠으면(sendCap 의 'export-chain') 다시 띄우지 않습니다. 아니면 그 예약의 남은 cap 을 버림
+      if (ev.key && st.stopped[ev.key]) { return; }
+      if (ev.key) { st.stopped[ev.key] = true; }
+      st.queue = st.queue.filter((q) => !(q.ev.t === 'cap' && st.stopped[q.key]));
+      // 뒤에 다시 누른 내보내기가 있으면 글을 띄우지 않습니다(latestKey: 다시 누를 때 화면이 내보내기 글을 지우므로 닿는 차례와 무관하게)
+      if (!ev.key || latestKey(st, ev.key)) { out.push({ c: 'note', what: 'error', source: 'export-chain', id: id || null }); }
     },
 
     /** 사용자가 이 사진의 분석 오류 글을 [닫기]로 닫음. ev: {id}. 그 오류를 확인했으므로 다음 [내보내기]를 그 오류로 막지
@@ -999,7 +1057,6 @@
       // 이미 빼는 중(보낸 빼기의 답을 기다리거나 줄에 둠)이면 또 보내지 않습니다(둘째 빼기가 404 로 거절되어 글이 남지 않게. 앞 답이
       // 먼저 닿았으면 그 사진이 목록에 없어 누를 수 없었을 것과 같게)
       if ((st.removing[id] || 0) > 0 || st.queue.some((q) => q.id === id && q.ev.t === 'remove')) { return; }
-      if (fenced(st)) { refuse(st, id, out); return; }               // [재수정 5차] 내보내기 잠금(기다리던 숫자도 그대로)
       // [재수정 4차 R3-04] 0.5초 기다리던 숫자는 누를 때 그만 기다립니다(줄에 두든 보내든 같게). 빼기가 거절되면 다시 기다림(D4)
       const hadWait = st.wait === id;
       if (hadWait) { st.wait = null; }
@@ -1046,7 +1103,7 @@
           forget(st, id, out);
           continue;
         }
-        const cares = id === st.current || hasOverlay(im) || pendingOf(im) || im.unsure || (st.exportAfter && st.exportAfter.id === id);
+        const cares = id === st.current || hasOverlay(im) || pendingOf(im) || im.unsure || hasCap(st, id);
         if (cares && (ev.revs[id] > im.rev || im.unsure)) {
           out.push({ c: 'http', kind: 'info', id: id, ctx: { tick: true, sure: true, view: id === st.current && !st.fresh && !st.loading ? st.loadSeq : undefined } });
         }
@@ -1063,7 +1120,7 @@
         if (im.gone) { continue; }
         const view = id === st.current && !st.fresh && !st.loading;
         if (im.rev === 0 && !view) { continue; }
-        if (id === st.current || hasOverlay(im) || pendingOf(im) || im.unsure || (st.exportAfter && st.exportAfter.id === id)) {
+        if (id === st.current || hasOverlay(im) || pendingOf(im) || im.unsure || hasCap(st, id)) {
           out.push({ c: 'http', kind: 'info', id: id, ctx: { sure: true, view: view ? st.loadSeq : undefined } });
         }
       }
@@ -1098,7 +1155,7 @@
         if (req.kind === 'info' && ctx.fol && (st.fol[id] || 0) > 0) { st.fol[id] -= 1; }
         if (req.kind === 'analyze') { st.mut[id] -= 1; }
         if (req.kind === 'scale') { st.mut[id] -= 1; }
-        if ((req.kind === 'info' && ctx.line) || ['undo', 'redo', 'edit', 'scale'].indexOf(req.kind) >= 0) { unline(st, id); }
+        if ((req.kind === 'info' && ctx.line) || ['undo', 'redo', 'edit', 'scale', 'folder'].indexOf(req.kind) >= 0) { unline(st, id); }
         if (!im.gone && im.rev > 0 && ok2 && ['analyze', 'scale', 'undo', 'redo', 'edit'].indexOf(req.kind) >= 0) {
           out.push({ c: 'http', kind: 'info', id: id, ctx: { sure: true } });
         }
@@ -1209,6 +1266,7 @@
         settle(st, id, out);
       } else if (req.kind === 'scale') {
         st.mut[id] -= 1;
+        if (im && (im.scaling || 0) > 0) { im.scaling -= 1; }
         if (goneReply(st, id, res, out)) { unline(st, id); settle(st, id, out); return; }
         if (http === 200) {
           mineUp(im, req, res);
@@ -1238,7 +1296,7 @@
             out.push({ c: 'note', what: 'error', source: 'scale', id: id, status: http, error: res.error || null });
             // 거절(409·400 등)이면 축척이 바뀌지 않았으니 이어서 내보내지 않습니다. 답을 잃었으면(http 0) 걸어 둔 채 다시 받은
             // 사진 상태를 기다립니다(분석 갈래와 같음. 재수정 1차 func-2)
-            if (http !== 0) { dropExportAfter(st, id, true, out); }
+            if (http !== 0) { chainStop(st, id, out); }
           }
         }
         settle(st, id, out);
@@ -1277,6 +1335,23 @@
           return;
         }
         forget(st, id, out);
+      } else if (req.kind === 'cap') {
+        // [재수정 6차] 내보내기 예약의 cap 의 답: 규칙이 할 일은 없습니다(서버가 그 사진의 내보낼 내용을 정함). 끊겼으면 한 번 다시
+        // 보냅니다(서버에 닿지 못했으면 그 예약이 끝나지 않음. 이미 닿았으면 서버는 같은 cap 을 다시 받아도 바꾸지 않음)
+        if (http === 0 && !ctx.again) {
+          out.push({ c: 'http', kind: 'cap', id: id, body: clone(req.body), ctx: Object.assign({}, ctx, { again: true }) });
+        }
+      } else if (req.kind === 'folder') {
+        // [재수정 6차 R5-03] [같은 폴더에 적용]의 답: 이 사진의 판은 오르지 않으므로 줄을 바로 풉니다. 받아들여지면 목록을 다시 받습니다
+        unline(st, id);
+        if (goneReply(st, id, res, out)) { settle(st, id, out); return; }
+        if (http === 200) {
+          out.push({ c: 'relist' });
+        } else {
+          if (http === 409 && res.state) { adoptConflict(st, res.state, out, ctx.ask); }
+          out.push({ c: 'note', what: 'error', source: 'folder', id: id, status: http, error: res.error || null });
+        }
+        settle(st, id, out);
       } else if (req.kind === 'undo' || req.kind === 'redo' || req.kind === 'edit') {
         if (goneReply(st, id, res, out)) { unline(st, id); settle(st, id, out); return; }
         if (http === 200) {
@@ -1313,7 +1388,7 @@
     }
   }
 
-  const STATEFUL = { info: true, analyze: true, scale: true, undo: true, redo: true, edit: true };
+  const STATEFUL = { info: true, analyze: true, scale: true, undo: true, redo: true, edit: true, folder: true };
 
   /** 사건 하나를 넣고 명령 목록을 돌려받습니다. st 를 그 자리에서 고칩니다 */
   function step(st, ev) {
@@ -1347,18 +1422,23 @@
   function revOf(st, id) { const im = st.images[id]; return im && !im.gone ? im.rev : 0; }
   function loadedOf(st) { return st.loaded; }
   function listTag(st) { return st.openGen; }
-  function exportAfterOf(st) { return st.exportAfter ? clone(st.exportAfter) : null; }
+  /** [재수정 6차] 보내지 않은 내보내기 예약의 cap 들([{id, key, late}]). 예전 exportAfterOf(이어 내보내기) 자리 */
+  function capsOf(st) {
+    return st.queue.filter((q) => q.ev.t === 'cap').map((q) => ({ id: q.id, key: q.key, late: Boolean(q.late) }));
+  }
+  /** 예전 이름(재수정 5차까지의 이어 내보내기): [재수정 6차] 기다리는 cap 이 있으면 그 첫 것({id, key}), 없으면 null */
+  function exportAfterOf(st) { const c = capsOf(st)[0]; return c ? { id: c.id, key: c.key } : null; }
+  /** [재수정 6차] 화면이 그만둔 예약인지(서버의 'export_stopped' 오류는 띄우지 않음) */
+  function stoppedOf(st, key) { return Boolean(st.stopped[key]); }
   /** [재수정 3차] 줄에 둔 명령의 종류들(사진마다. 목록의 '빼는 중' 표시 등) */
   function queuedOf(st, id) { return st.queue.filter((q) => q.id === id).map((q) => q.ev.t); }
   /** [재수정 3차] 그 사진의 줄이 막혀 있는지(보낸 줄 명령의 답·사진 상태를 기다리거나 줄에 명령이 있음) */
   function lineOf(st, id) { return (st.line[id] || 0) > 0 || Boolean(st.images[id] && st.images[id].ended) || queuedFor(st, id); }
   /** [재수정 3차] 빼는 중인지(빼기 요청이 가는 중이거나 그 사진의 줄에 섬). 목록의 '빼는 중' 표시 */
   function removingOf(st, id) { return (st.removing[id] || 0) > 0 || st.queue.some((q) => q.id === id && q.ev.t === 'remove'); }
-  /** [재수정 4차] 내보내기 울타리 동안인지. [재수정 5차] 화면은 이 동안 '내보내는 중'을 보이고 바꾸는 입력을 잠급니다 */
-  function fencedOf(st) { return { on: fenced(st) }; }
 
   const api = { create, step, shown, running, waiting, viewReady, body, version, pendingView, overlayOf, errorOf, unsent,
-    waitOf, revOf, loadedOf, listTag, exportAfterOf, isManual, queuedOf, lineOf, removingOf, fencedOf };
+    waitOf, revOf, loadedOf, listTag, exportAfterOf, capsOf, stoppedOf, isManual, queuedOf, lineOf, removingOf };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; }
   if (typeof window !== 'undefined') { window.PlantimgSync = api; }
 })();

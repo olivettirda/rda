@@ -40,12 +40,14 @@ NODE = shutil.which("node")
 REQUIRE_BROWSER = "PLANTIMG_REQUIRE_BROWSER"
 DEEP = os.environ.get("PLANTIMG_SYNC_DEEP") == "1"
 
-QUICK_FILE_LIMIT_S = 90.0
+# [재수정 6차] c5 가 내보내기 예약·cap·작업 끝의 차례가 늘어 혼자 51초(상태 166,337)라 c5 에 70초를 따로 주고 파일 한도를 120초로
+# 올렸습니다(빠른 묶음 전체의 상태 수는 줄지 않음)
+QUICK_FILE_LIMIT_S = 120.0
 QUICK_SCENARIO_S = 20
 # 진짜 sync.js 로는 c10 의 상태가 78,011 개(설계 모형은 31,256 개)라 이 PC 에서 혼자 돌려도 19.5초쯤 걸립니다. 20초 한도에서는
 # 끝까지 돌지 못할 때가 있어 40초로 둡니다(보고의 deviations). 화면 둘 m3·y7 도 두 코어 부하에서 20초 한도의 0.5~0.6 을 써서
 # (검증 SUITE-03) 같은 40초로 둡니다. 화면 하나·화면 둘 이름이 겹치지 않아 한 표에 둡니다(PLAN 24.9 의 9)
-QUICK_SCENARIO_OWN_S = {"c10-bad-value-error": 40, "m3-noHint-ok": 40, "y7-undo-then-change": 40}
+QUICK_SCENARIO_OWN_S = {"c10-bad-value-error": 40, "m3-noHint-ok": 40, "y7-undo-then-change": 40, "c5-export-error": 70}
 MUTANT_LIMIT_S = 120.0
 MUTANT_S = 20
 DEEP_ONE_S = 240
@@ -65,15 +67,18 @@ QUICK_MIN = {
     "k1-toggle-scale": 411,               # 1,014 → 재수정 3차 802(고치기 전 1,308) → 재수정 4차 457(고치기 전 802)
     "k2t-toggle-other-tick": 2527,        # 2,808
     "k3-toggle-scale-error": 886,         # 2,210 → 재수정 3차 1,683(고치기 전 2,699) → 재수정 4차 985(고치기 전 1,683)
-    "k5-toggle-toggle": 410,              # 456
+    # [재수정 6차] k5·c1b·l3·r6·n2b: 서버가 창마다 보낸 차례(cseq)로 처리해 같은 창의 요청이 서로 앞지르는 차례가 없어져 상태가 줄었습니다.
+    # 같은 탐색기로 고치기 전(8323582)을 돌린 수 → 고친 뒤 수(logs/refix6_lowered.log). 하한은 고친 뒤 수의 90 %
+    "k5-toggle-toggle": 341,              # 456 → 재수정 6차 379(고치기 전 491)
     "k6-number-scale": 810,               # 1,101 → 재수정 4차 900(고치기 전 1,580)
     "k7-pick-scale": 36,                  # 41
     "k8-toggle-number": 844,              # 938
     "c1-toggle-number-error": 1715,       # 1,906
-    "c1b-toggle2-error": 832,             # 925
+    "c1b-toggle2-error": 706,             # 925 → 재수정 6차 785(고치기 전 997)
     "c2-clear": 5422,                     # 6,025
     "c3-undo-error": 5782,               # 37,965 → 재수정 3차 8,613(고치기 전 42,695) → 재수정 4차 6,425(고치기 전 10,794)
-    "c5-export-error": 8452,              # 9,392
+    # [재수정 6차] 내보내기 예약(닿음·cap·작업 끝을 화면이 받음)과 그동안의 분석이 엇갈리는 차례가 늘었습니다(고치기 전 13,734 에 I6k 50)
+    "c5-export-error": 149703,            # 9,392 → 재수정 6차 166,337(고치기 전 13,734, I6k)
     "c7a-number-other-error-tick": 10477,  # 11,642
     "c10-bad-value-error": 70209,         # 78,011
     "s1-any2-error": 10586,               # 14,547 → 재수정 4차 11,763(고치기 전 14,495)
@@ -84,14 +89,14 @@ QUICK_MIN = {
     # 16,002 → 7,732 로 줄었습니다(같은 탐색기). 하한은 줄어든 수의 90 %(끝까지 다 도는 것은 그대로이고, 하한은 탐색이 잘리지 않았는지 보는 값)
     "e1-edit-undo-redo": 2925,            # 7,732(처음 잰 16,476) → 재수정 3차 4,727(고치기 전 8,028) → 재수정 4차 3,250(고치기 전 7,057)
     "v1-undo-other": 532,                 # 663 → 재수정 3차 592(고치기 전 825)
-    "l3-list-late-reopen": 3464,          # 9,350 → 재수정 3차 3,849(고치기 전 9,350)
+    "l3-list-late-reopen": 2887,          # 9,350 → 재수정 3차 3,849(고치기 전 9,350) → 재수정 6차 3,208(고치기 전 5,243)
     # 재수정 1차(2026-12-12)에서 보탠 것(고친 sync.js 로 잰 수의 90 %)
     "r1-undo-toggle-export": 108,         # 482 → 재수정 3차 120(고치기 전 545)
     "r2-edit-toggle-export": 315,         # 973 → 재수정 4차 351(고치기 전 1,597)
     "r3-undo-analyze-export-unanalyzed": 108,  # 482 → 재수정 3차 120(고치기 전 545)
     "r5-switch-lose-load": 1681,          # 1,868
     "r5b-switch-lose-load-late": 14,      # 16
-    "r6-bad-switch-back": 214,            # 238
+    "r6-bad-switch-back": 163,            # 238 → 재수정 6차 182(고치기 전 238)
     "r7-error-export-twice": 141,         # 157
     "r7b-bad-export-twice": 22,           # 25
     # func-3(줄에 둔 사용자 명령). 이 고침으로 c3 37,965→42,308, e1 16,476→15,932, r1·r3 482→523, r2 973→1,031, s1 14,567→14,712,
@@ -148,7 +153,7 @@ QUICK_MIN = {
     "n1-toggle-export-export": 37,       # 42(고치기 전 42, CF: Y9 R4-04)
     "n1b-toggle-export-export-flight": 45,  # 50(고치기 전 50, 어김 0: 내보내기 요청이 가는 동안의 판)
     "n2-export-bad-switch-switch": 261,  # 290(고치기 전 680, I5a·CF: Y2 R4-02)
-    "n2b-edit-bad-switch-switch": 1026,  # 1,140(고치기 전 1,140, I5a·CF: R4-02 의 줄 갈래)
+    "n2b-edit-bad-switch-switch": 729,   # 1,140(고치기 전 1,140, I5a·CF: R4-02 의 줄 갈래) → 재수정 6차 810(고치기 전 1,140)
     "n3-edit-export-edit-lose": 267,     # 297(고치기 전 382, I6u·I3k·CF: Y3b R4-01)
     "n4-edit-export-undo-other": 3091,   # 3,435(고치기 전 7,097, I6u·CF: Y4 R4-03)
     "n5-toggle-undo-other": 10815,       # 12,017(고치기 전 13,607, CF: Y10 R4-05)
@@ -156,6 +161,17 @@ QUICK_MIN = {
     "n6b-toggle-analyze-otherremove": 3158,  # 3,509(고치기 전 3,595, I4g: R4-06)
     "n7-edit-scale-other": 3289,         # 3,655(고치기 전 4,014, CF: X9a R4-05)
     "n8-edit-undo-other-lose": 8586,     # 9,540(고치기 전 10,882, CF: X9b 꼴 R3-06)
+    # 재수정 6차(2026-12-13): 재확인 5차가 찾은 꼴(refix6). 고친 규칙으로 잰 수의 90 %. 괄호 안은 같은 탐색기로 고치기 전 규칙(8323582 의
+    # sync.js·server_rules.js)을 돌린 수와 그때 걸린 검사(고친 뒤에는 모두 어김 0. logs/refix6_explore_base3.log)
+    "z1-export-edit": 18,                # 21(고치기 전 12, I6k: R5-01 잠금 동안의 편집)
+    "z1b-export-toggle": 40,             # 45(고치기 전 20, I6k: R5-01 잠금 동안의 설정)
+    "z1c-toggle-export-undo": 1020,      # 1,134(고치기 전 67, I6k: R4-04·R5-01 이어 내보내기 동안의 되돌리기)
+    "z3-other-edit": 406,                # 452(고치기 전 637, I3u: R5-02 아무것도 누르지 않은 창의 첫 줄 명령)
+    "z22-other-folder": 623,             # 693(고치기 전 202, CF: R5-03 [같은 폴더에 적용]의 판)
+    "z4-edit-folder": 18,                # 20(고치기 전 15, CF: R5-03 앞 편집 답 전의 [같은 폴더에 적용])
+    "z5-edit-edit-export-lose": 1540,    # 1,712(고치기 전 444, 어김 0. 끊긴 cap 을 다시 보냄: R-lostScaleDrops 를 잡는 자리)
+    "z6-scale-export-other": 31212,      # 34,681(고치기 전 34,277 CF 7: 예약 뒤 다른 창의 물체 빼기가 cap 을 기다린 사진에만 들어감)
+    "z6b-scale-export-otherremove": 2224,  # 2,472(고치기 전 2,409 CF 2: 예약 뒤 다른 창이 뺀 사진이 묶음에 들거나 no_images)
 }
 QUICK2_MIN = {
     "m3-noHint-ok": 16290,                # 48,856 → 재수정 3차 26,680(고치기 전 58,118) → 재수정 4차 18,100(고치기 전 26,680)
@@ -167,13 +183,18 @@ QUICK2_MIN = {
 PLAN_MUTANTS = ("noRev", "noAckDrop", "dropAllOnDone", "noMut", "noStale", "dropOnHeld", "doneClearsAll", "noCover", "timerClears",
                 "rejectDropsAll", "analyzedGate", "unsureAny", "noView", "rejectNoCover", "noListGuard", "noRejectErr", "noReload")
 D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait", "D4-noAwaySend", "D5-noOpened", "D6-anyAsk",
-             "D7-noViewing", "D7-chainDrop", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
+             "D7-noViewing", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
+# [재수정 6차] 변종은 은퇴했지만(바꿀 글자가 없어짐) 이름 붙은 순서는 새 규칙에서 어김이 없는지 그대로 보는 것
+D_ORDER_ONLY = ("D7-chainDrop",)
+R_ORDER_ONLY = ("R-otherDropsOnError",)
+# [재수정 6차] 서버가 창마다 cseq 차례로 받아(Sequencer) 생기지 않게 된 뒤바뀜에서 멈춘 이름 붙은 순서(replay.js 의 HELD)
+HELD = "창마다 차례(cseq)라 생기지 않는 걸음: "
 TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
 # 재수정 1차(2026-12-12): 독립 검증이 찾은 순서를 고친 줄을 되돌린 변종. 시나리오(와 있으면 이름 붙은 순서)에서 잡혀야 합니다
 R_MUTANTS = ("R-editNoSettle", "R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
              "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop",
              # 재수정 2차(2026-12-12): R1-06·R1-02·R1-04 를 고친 줄을 되돌린 변종
-             "R-editNoQueue", "R-exportIgnoresQueue", "R-otherDropsOnError", "R-scaleNoResend")
+             "R-editNoQueue", "R-exportIgnoresQueue", "R-scaleNoResend")
 # 그 가운데 이름 붙은 순서(replay.js 의 R_ORDERS)가 있는 것
 R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
                    "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop", "R-editNoQueue", "R-exportIgnoresQueue", "R-otherDropsOnError",
@@ -181,20 +202,27 @@ R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "
 R_MUTANT_LIMIT_S = 120.0
 # 재수정 3차(2026-12-12): 짝 생성기(pairs.js)가 고치기 전 규칙에서 찾은 순서(R2-01~R2-05, R3-01~R3-03)를 고친 줄을 되돌린 변종.
 # 시나리오는 scenarios.js 의 refix3(짝 시험의 같은 한도)이고 빠른 묶음에도 듭니다
-R3_MUTANTS = ("R3-lineIgnored", "R3-removeNoDefer", "R3-noPre", "R3-noClone", "R3-noNothingCheck", "R3-toastRunning", "R3-editIgnored",
-              "R3-unsentNoFresh", "R3-exportNoReplace")
+R3_MUTANTS = ("R3-lineIgnored", "R3-noPre", "R3-noClone", "R3-noNothingCheck", "R3-toastRunning", "R3-editIgnored",
+              "R3-unsentNoFresh")
 R3_MUTANT_LIMIT_S = 90.0
 # 재수정 4차(2026-12-12): R3-01~R3-06·R3-08 을 고친 줄을 되돌린 변종(울타리·설정 분석 미룸·분석 요청의 줄·빼기 때 기다림 지움·누를 때의
 # 판·다시 누른 [내보내기] 받지 않음). 시나리오는 refix4-new(u1~u8)와 r7 이고 빠른 묶음에도 듭니다
 # [재수정 5차] R4-baseNow(줄에 섰던 명령을 보내는 때의 판으로 보냄)는 P1 서버가 이름을 실은 줄 명령의 판 번호를 보지 않게 되어 같은 뜻의
 # 변종이 되었으므로 빼고, 서버의 P1 판정을 끈 R5-P1off 로 그 자리(u6, I3f)를 봅니다
-R4_MUTANTS = ("R4-noFence", "R4-noFenceChange", "R4-anaNoLine", "R4-removeKeepsWait", "R4-exportReplace", "R4-otherMine")
+R4_MUTANTS = ("R4-anaNoLine", "R4-removeKeepsWait")
 R4_MUTANT_LIMIT_S = 90.0
 # 재수정 5차(2026-12-12): R4-01~R4-06·R3-06 을 고친 줄을 되돌린 변종(잠금 알림, 404 빠짐, 떠날 때 줄에 선 분석, 서버의 P1 판정,
 # 잠금 동안의 줄 명령 받지 않음(R4-01 은 n3, R4-03 은 n4 에서), 이어 내보내기를 기다리는 동안의 잠김 보임(R4-04)).
 # 시나리오는 refix5(n1~n8)와 u2·u6 이고 빠른 묶음에도 듭니다
-R5_MUTANTS = ("R5-P1off", "R5-lockSilent", "R5-goneErr", "R5-leaveNotAway", "R5-cmdNoLock", "R5-cmdNoLockU", "R5-chainHidden")
+R5_MUTANTS = ("R5-P1off", "R5-goneErr", "R5-leaveNotAway")
 R5_MUTANT_LIMIT_S = 90.0
+# 재수정 6차(2026-12-13): 내보내기 잠금·울타리를 없애고 누를 때마다 서버에 예약(창마다 cseq 차례)으로 바꾼 것과 R5-01~R5-03 을 고친 줄을
+# 되돌린 변종. 은퇴한 변종(바꿀 글자가 없어짐): R3-removeNoDefer·R3-exportNoReplace·R4-noFence·R4-noFenceChange·R4-exportReplace·
+# R4-otherMine·R5-lockSilent·R5-cmdNoLock·R5-cmdNoLockU·R5-chainHidden·D7-chainDrop·R-otherDropsOnError(까닭은 mutants.js 의 주석)
+# R6-noSettleCaps: 짝 시험이 찾은 것(예약 뒤 다른 창의 바꿈·빼기는 cap 을 기다리던 사진을 먼저 정함, PLAN 24.8 의 59)
+R6_MUTANTS = ("R6-noInOrder", "R6-noLatestKey", "R6-clientBlocksMine", "R6-pinTwice", "R6-noChained", "R6-srvUnknown", "R6-srvFolderVersion",
+              "R6-noSettleCaps")
+R6_MUTANT_LIMIT_S = 90.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
 # 않음. PLAN 18.8). 깃발이 PRE_* 인 순서는 01b85bf(OLD) 에서는 이미 고쳐져 있어 어김이 없어야 합니다.
@@ -307,7 +335,7 @@ def test_탐색기가_sync_js_를_사본_없이_그_경로에서_부른다():
 def test_변종의_바꿀_글자가_규칙_파일에_꼭_한_번_있고_아니면_변종을_만들지_않는다():
     _need_node()
     probe = ("const M = require('./mutants.js');"
-             "console.log(JSON.stringify(M.list().map((m) => ({ name: m.name, file: m.file || 'sync', edits: m.edits }))));"
+             "console.log(JSON.stringify(M.list().map((m) => ({ name: m.name, file: m.file || 'sync', edits: m.edits, serverEdits: m.serverEdits || [] }))));"
              "let threw = '';"
              "try { M.apply({ name: 'x', edits: [{ find: '이 글자는 규칙 파일에 없습니다', replace: '' }] }); } catch (e) { threw = String(e.message); }"
              "console.log(JSON.stringify({ threw: threw }));")
@@ -319,11 +347,13 @@ def test_변종의_바꿀_글자가_규칙_파일에_꼭_한_번_있고_아니�
     with open(SERVER_PATH, encoding="utf-8") as f:
         server_text = f.read()
     names = [m["name"] for m in mutants]
-    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_MUTANTS:
+    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_MUTANTS + R6_MUTANTS:
         assert names.count(want) == 1, want
     for m in mutants:
         text = server_text if m["file"] == "server" else sync_text
-        for e in m["edits"]:
+        for e in m["edits"] + m.get("serverEdits", []):
+            if e in m.get("serverEdits", []):
+                text = server_text
             assert text.count(e["find"]) == 1, "변종 %s: 바꿀 글자가 %d번 있음" % (m["name"], text.count(e["find"]))
             assert e["find"] != e["replace"], m["name"]
 
@@ -382,8 +412,11 @@ def _mutants(names, limit_s):
 
 
 def _check_mutant(name, r, m):
-    """어김 ≥ 1 이고 걸린 검사가 적어 둔 것과 같음(어김을 하나 찾으면 멈춘 변종은 적어 둔 것 안에 있음)"""
+    """어김 ≥ 1 이고 걸린 검사가 적어 둔 것과 같음(어김을 하나 찾으면 멈춘 변종은 적어 둔 것 안에 있음).
+    ok 인 변종(같은 뜻이 된 변종: 다른 줄이 같은 때를 막음)은 어김 0 이어야 합니다"""
     total = sum(r["violations"].values())
+    if m.get("ok"):
+        return ["%s: 같은 뜻의 변종인데 어김 %d(%s)" % (name, total, r["name"])] if total else []
     if total < 1:
         return ["%s: 어김 0(%s 에서 잡히지 않음)" % (name, r["name"])]
     codes = set(r["codes"])
@@ -423,6 +456,8 @@ def test_메운_순서_D1_D8_을_되돌린_변종이_시나리오와_이름_붙�
         if not order:
             bad.append("%s: 이름 붙은 순서가 없음" % name)
             continue
+        if (order["stopped"] or "").startswith(HELD):
+            continue                    # [재수정 6차] 그 뒤바뀜이 서버 차례기로 생기지 않음(시나리오에서 잡히는 것은 위에서 봄)
         if order["stopped"]:
             bad.append("%s: 이름 붙은 순서를 끝까지 밟지 못함: %s" % (name, order["stopped"]))
         if order["total"] < 1 or order["codes"] != meta[name]["expectOrder"]:
@@ -458,6 +493,8 @@ def test_재수정_1차에서_고친_줄을_되돌린_변종이_잡힌다():
             continue
         if not order:
             bad.append("%s: 이름 붙은 순서가 없음" % name)
+            continue
+        if (order["stopped"] or "").startswith(HELD):
             continue
         if order["stopped"]:
             bad.append("%s: 이름 붙은 순서를 끝까지 밟지 못함: %s" % (name, order["stopped"]))
@@ -516,6 +553,23 @@ def test_재수정_5차에서_고친_줄을_되돌린_변종이_그_지적의_�
     assert took < R5_MUTANT_LIMIT_S, "R5 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R5_MUTANTS), took, R5_MUTANT_LIMIT_S)
 
 
+def test_재수정_6차에서_고친_줄을_되돌린_변종이_그_지적의_시나리오에서_잡힌다():
+    """R6 변종: 서버 차례기(cseq)를 끔(I9e), 앞 예약의 그만둠 글을 뒤에 다시 눌렀어도 띄움(CF), 내 작업 오류도 화면이 막음(I6k·I6d),
+    같은 작업에 핀한 예약 둘을 그 오류로 둘 다 그만둠(I6d), 서버가 그 오류로 그만둔 것을 적지 않음(CF), 사진 정보 물음으로 창을 알지
+    않고 모르는 창의 판 번호도 보지 않음(I3u, Z3), 폴더 적용을 판 번호로 판정(CF, Z22), 예약 뒤 다른 창의 바꿈·빼기가 cap 을 기다리던
+    사진을 먼저 정하지 않음(CF, z6b)을 되돌리면 그 지적의 시나리오에서 잡힙니다. 같은 시나리오를 고치기 전 규칙(8323582)으로 돌리면 I6k(z1·z1b·z1c·n1·n1b·n4)·I3u(z3)·CF(z22·z4·n1)로 잡혔습니다(PLAN 24.17)."""
+    _need_node()
+    got, meta, took = _mutants(R6_MUTANTS, R6_MUTANT_LIMIT_S)
+    bad = []
+    for name in R6_MUTANTS:
+        if name not in got:
+            bad.append("%s: 결과가 없음" % name)
+            continue
+        bad += _check_mutant(name, got[name], meta[name])
+    assert not bad, "\n".join(bad)
+    assert took < R6_MUTANT_LIMIT_S, "R6 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R6_MUTANTS), took, R6_MUTANT_LIMIT_S)
+
+
 def _prefix_match(name, table):
     keys = [k for k in table if name.startswith(k)]
     return max(keys, key=len) if keys else None
@@ -536,7 +590,7 @@ def test_이름_붙은_순서는_새_규칙에서_어김이_없고_옛_규칙에
                 r_seen.append(r["mutant"])
             else:
                 d_seen += 1
-            if r["stopped"] or codes:
+            if (r["stopped"] and not r["stopped"].startswith(HELD)) or codes:
                 bad.append("D 순서 %s: 멈춤 %s, 어김 %s" % (name, r["stopped"], r["kinds"]))
             continue
         key = _prefix_match(name, OLD_EXPECT)
@@ -554,7 +608,7 @@ def test_이름_붙은_순서는_새_규칙에서_어김이_없고_옛_규칙에
         expect = want if r["flags"] == flag else set()
         if codes - {"I8"} != expect:
             bad.append("%s(옛 규칙 %s): 검사 %s(16장 표는 %s)" % (name, r["flags"], sorted(codes), sorted(expect)))
-    assert d_seen == len(D_MUTANTS), d_seen
+    assert d_seen == len(D_MUTANTS) + len(D_ORDER_ONLY), d_seen
     assert sorted(r_seen) == sorted(R_ORDER_MUTANTS), r_seen
     assert {k for k, _ in old_seen} == set(OLD_EXPECT), sorted(set(OLD_EXPECT) - {k for k, _ in old_seen})
     assert not bad, "\n".join(bad)

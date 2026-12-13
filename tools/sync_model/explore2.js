@@ -25,6 +25,11 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const SLOTS = ['method', 'k', 't'];
 const IDS = ['A', 'B'];
 const DRAFT = 'V';
+// [재수정 6차] 서버 모형에 내보내기 예약이 있으면 [내보내기]는 예약 요청·cap·작업 끝(화면이 받음)으로 봅니다(explore.js 와 같은 뜻).
+// 서버가 창마다 바꾸는 요청을 보낸 차례(cseq)대로 처리하면(inOrder) 한 창의 바꾸는 요청은 보낸 차례로 닿습니다(끊긴 요청은 건너뜀)
+const RESERVE = typeof Server.exportReserve === 'function';
+const IN_ORDER = Boolean(Server.inOrder);
+const ORDERED = { analyze: true, scale: true, folder: true, edit: true, undo: true, redo: true, remove: true, export: true, cap: true, load: true };
 /* 설정 한 벌을 칸마다 펼침(서버 모형의 given, 진짜 꼴의 resolved 둘 다 받음) */
 const flat = (s) => { const g = s.given || s.resolved || {}; return { method: s.method, k: g.k, t: g.t }; };
 
@@ -38,7 +43,7 @@ function initial(sc) {
     a.analyzed = false; a.aScale = null; a.aid = null; a.aidSerial = 1;
   }
   const W = { S: S, C: {}, net: [], B: clone(sc.budget), G: { tok: 0, latest: {}, gone: {}, over: {}, undone: {}, errShown: {}, clicks: {}, outs: {},
-    saw: {}, fails: [], gen: {}, netLost: {}, viewRev: {}, errText: {}, doneNoted: {}, watch: {}, errView: {} } };
+    saw: {}, fails: [], gen: {}, netLost: {}, viewRev: {}, errText: {}, doneNoted: {}, watch: {}, errView: {}, cs: {} } };
   for (const who of sc.clients) {
     W.C[who] = Client.create(who);
     W.G.saw[who] = {}; W.G.gen[who] = 0; W.G.viewRev[who] = { A: 0, B: 0 }; W.G.errText[who] = { A: null, B: null };
@@ -107,7 +112,12 @@ function serveModel(W, m, viol) {
     return res;
   }
   if (m.kind === 'scale') { const r = Server.setScale(S, m.id, m.body); if (r.status === 200 && r.job_id) { S.jobs[r.job_id].by = m.who; } return r; }
-  if (m.kind === 'info') { return Server.info(S, m.id); }
+  if (m.kind === 'info') {
+    if (Server.register) { Server.register(S, m.who); }           // [재수정 6차 R5-02] GET ?client= 로 서버가 이 창을 앎
+    return Server.info(S, m.id);
+  }
+  if (m.kind === 'export') { return Server.exportReserve(S, m.body); }   // [재수정 6차] 내보내기 예약(닿은 때가 누른 때)
+  if (m.kind === 'cap') { return Server.exportCapture(S, m.body); }      // [재수정 6차] 그 사진의 내용을 지금 정함
   if (m.kind === 'load') { return Server.load(S, m.id, m.body); }
   if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version, m.body.client); }
   if (m.kind === 'undo' || m.kind === 'redo') {
@@ -158,6 +168,7 @@ function clientStep(W, who, ev, viol, userRemoved) {
     if (cmd.c === 'http') {
       const m = { who: who, phase: 'req', kind: cmd.kind, id: cmd.id, body: cmd.body || null, ctx: cmd.ctx || {} };
       if (cmd.kind === 'analyze') { m.shown = Client.shownFlat(C, cmd.id); }
+      if (IN_ORDER && ORDERED[cmd.kind]) { W.G.cs[who] = (W.G.cs[who] || 0) + 1; m.cs = W.G.cs[who]; }   // [재수정 6차] 보낸 차례
       W.net.push(m);
     }
     else if (cmd.c === 'poll') { W.net.push({ who: who, phase: 'poll', kind: 'poll', id: cmd.id, job: cmd.job, ctx: cmd.ctx || {} }); }
@@ -186,6 +197,14 @@ function clientStep(W, who, ev, viol, userRemoved) {
         if (f && watch0 && watch0.id === f.image && f.rev > watch0.rev) { W.G.errView[who + ':' + cmd.job] = true; }
       }
       if (cmd.source === 'export-unsent') { W.G.outs[who] += 1; }
+    } else if (cmd.c === 'export' && RESERVE) {
+      // [재수정 6차] 누를 때마다 서버에 예약을 보냅니다. 서버가 닿은 때를 누른 때로 삼아 기다리는 분석에 핀하거나 cap 을 기다리므로
+      // 예전의 '기다리는 중인데 내보냄'(I6)은 이 모형에서 어김이 아닙니다
+      W.G.outs[who] += 1;
+      const m = { who: who, phase: 'req', kind: 'export', id: null, ctx: { key: cmd.key || null },
+        body: { client: who, key: cmd.key || null, hold: (cmd.hold || []).slice(), seqs: clone(cmd.seqs || {}), cur: cmd.cur || null, ok_job: cmd.ok || null } };
+      if (IN_ORDER) { W.G.cs[who] = (W.G.cs[who] || 0) + 1; m.cs = W.G.cs[who]; }
+      W.net.push(m);
     } else if (cmd.c === 'export') {
       W.G.outs[who] += 1;
       const cur = C.current;
@@ -373,6 +392,26 @@ function events(W, sc) {
     const sig = JSON.stringify(m);
     if (seen.has(sig)) { return; }
     seen.add(sig);
+    // [재수정 6차] 같은 창이 앞서 보낸 바꾸는 요청이 아직 닿지 않았으면 이 요청도 닿지 않음(서버의 창마다 차례)
+    if (m.phase === 'req' && m.cs !== undefined && W.net.some((x) => x.phase === 'req' && x.who === m.who && x.cs !== undefined && x.cs < m.cs)) { return; }
+    if (m.phase === 'ans' && m.kind === 'export') {
+      out.push({ label: '화면이 답을 받음: ' + m.who + ':내보내기 → ' + m.res.http, run: (X, viol) => {
+        const msg = X.net.splice(i, 1)[0];
+        if (msg.res.job_id) { X.net.push({ who: msg.who, phase: 'expoll', kind: 'expoll', id: null, job: msg.res.job_id, ctx: msg.ctx }); }
+        clientStep(X, msg.who, { t: 'exported' }, viol); return true; } });
+      return;
+    }
+    if (m.phase === 'expoll') {
+      // [재수정 6차] 화면이 내보내기 작업의 끝을 받음(서버가 그 예약을 끝냈을 때만). 그 작업 오류로 그만뒀으면 규칙에 chain 사건
+      const rec = (S.exportsDone || []).find((e) => e.client === m.who && e.job === m.job);
+      if (rec) {
+        out.push({ label: m.who + ' 화면이 작업 ' + m.job + ' 의 끝(' + (rec.error || 'done') + ')을 받음', run: (X, viol) => {
+          const msg = X.net.splice(i, 1)[0];
+          if (rec.error === 'export_chain') { clientStep(X, msg.who, { t: 'chain', id: rec.id || null, job: rec.aj || null, key: msg.ctx.key }, viol); }
+          return true; } });
+      }
+      return;
+    }
     if (m.phase === 'req') {
       out.push({ label: '서버가 받음: ' + describe(m) + (m.dead ? ' [새로 고침 전에 떠난 요청]' : ''), run: (X, viol) => {
         const msg = X.net[i]; msg.res = serve(X, msg, viol); msg.phase = 'ans';

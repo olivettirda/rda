@@ -51,7 +51,7 @@ function clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringi
 
 function newServer(opts) {
   return { opts: Object.assign({ sync: true }, opts || {}), images: {}, jobs: {}, queue: [], nextJob: 1, clock: 0,
-    openClock: 0, current: null, clients: [] };
+    openClock: 0, current: null, clients: [], reserved: {}, pins: {}, exportSerial: 0, exportsDone: [], chained: {} };
 }
 
 /* 사진 하나(ImageState.__init__). analyzed 면 처음 축척으로 분석한 사진으로 시작합니다. folder 는 같은 폴더에 축척 적용의 대상을
@@ -63,7 +63,7 @@ function addImage(S, id, analyzed, folder) {
     scale0: 's0', analyzed: Boolean(analyzed), aScale: analyzed ? 's0' : null, aid: analyzed ? 1 : null,
     aidSerial: analyzed ? 1 : 0, read: true, error: null,
     pending: null, undo: [], redo: [], removed: false, fileChanged: false, dirty: [],
-    rev: 1, opened: S.openClock, fails: [], done: null, applied: {}, seen: {}, names: [],
+    rev: 1, opened: S.openClock, fails: [], done: null, applied: {}, seen: {}, names: [], ex: 0,
   };
   S.clock += 1;
 }
@@ -88,10 +88,11 @@ function bump(S, img) { img.rev += 1; S.clock += 1; }
 
 /* ImageState.snapshot 에 해당: 되돌리기 기록 한 칸(aid 는 분석 결과 보관본 번호) */
 function stateOf(img) {
-  return { scale: img.scale, settings: clone(img.settings), analyzed: img.analyzed, aScale: img.aScale, aid: img.aid };
+  return { scale: img.scale, settings: clone(img.settings), analyzed: img.analyzed, aScale: img.aScale, aid: img.aid, ex: img.ex || 0 };
 }
 function restore(img, st) {
   img.scale = st.scale; img.settings = clone(st.settings); img.analyzed = st.analyzed; img.aScale = st.aScale; img.aid = st.aid;
+  img.ex = st.ex || 0;
 }
 
 /* _push: 새 동작을 기록합니다(상태를 바꾼 뒤에 부름). 다시 하기 기록을 비우고, 100단계·보관본 10개를 넘으면 오래된 것부터
@@ -171,6 +172,11 @@ function changed(S, img, actors) {
 function checkLine(S, img, base, client) {
   const c = S.opts.sync && validName(client) ? client : null;
   if (!c) { return checkVersion(S, img, base); }
+  if (S.clients.indexOf(c) < 0) {                                  // [재수정 6차 R5-02] 서버가 모르는 이름: 판 번호로 판정한 뒤 앎
+    const bad = checkVersion(S, img, base);
+    known(S, c);
+    return bad;
+  }
   known(S, c);
   if (img.dirty.indexOf(c) >= 0) {
     img.dirty = img.dirty.filter((x) => x !== c);
@@ -199,6 +205,7 @@ function touch(S, img, client) {
 /* _submit_analysis: 새 작업을 줄에 넣고 pending 을 그 작업으로 바꿉니다(옛 작업은 줄에 남아 있다가 돌 때 밀림).
    새 요청은 앞 요청이 쥔 것(acks·since·by)을 이어받습니다 */
 function submit(S, img, kind, scale, settings, client) {
+  settleCaps(S, img, client);                                      // 남의 예약의 cap 은 이 바꿈 앞 내용으로(재수정 6차)
   const id = 'j' + S.nextJob;
   S.nextJob += 1;
   S.jobs[id] = { id: id, image: img.id, kind: 'analyze', status: 'queued', tokens: [] };
@@ -272,6 +279,7 @@ function setScale(S, id, body) {
       jobId = submit(S, img, 'analysis', next, settings, client);
     }
   } else if (!sameScale(next, img.scale)) {
+    settleCaps(S, img, client);
     const before = stateOf(img);
     img.scale = next;
     push(img, before);
@@ -286,10 +294,9 @@ function setScale(S, id, body) {
 function applyFolder(S, id, body) {
   const src = S.images[id];
   if (!src || src.removed) { return err(404, 'not_found_image'); }
-  const bad = checkVersion(S, src, (body || {}).base_version);
+  const fc = S.opts.sync && validName((body || {}).client) ? body.client : null;
+  const bad = checkLine(S, src, (body || {}).base_version, fc);   // [재수정 6차 R5-03] 이름이 있으면 창마다 판정(판 번호를 보지 않음)
   if (bad) { return bad; }
-  const fc = validName((body || {}).client) ? body.client : null;
-  known(S, fc);
   const targets = Object.keys(S.images).map((k) => S.images[k])
     .filter((t) => t.id !== src.id && !t.removed && t.folder === src.folder);
   for (const t of [src].concat(targets)) {                        // _check_idle
@@ -300,6 +307,7 @@ function applyFolder(S, id, body) {
   const next = scaleBase(src.scale) + '@f';
   for (const t of targets) {
     if (sameScale(next, t.scale)) { continue; }
+    settleCaps(S, t, fc);
     const before = stateOf(t);
     t.scale = next;
     push(t, before);
@@ -322,6 +330,11 @@ function finishJob(S, outcome, how) {
   const img = S.images[job.image];
   if (!img.pending || img.pending.job_id !== id) {                 // _still_mine
     job.status = 'superseded';
+    const pin = S.pins[id];                                        // [재수정 6차] 내보내기 예약이 기다리던 작업: 계산한 내용을 그 예약에 넣음
+    if (pin) {
+      if (outcome === 'error') { pinnedDone(S, img, id, null, true); }
+      else { pinnedDone(S, img, id, itemOf(img, pin.pend.settings, pin.pend.scale)); }
+    }
     return job;
   }
   const pend = img.pending;
@@ -338,6 +351,7 @@ function finishJob(S, outcome, how) {
         analyzed: img.analyzed });
       while (img.fails.length > (S.opts.failsKeep || FAILS_KEEP)) { img.fails.shift(); }
     }
+    pinnedDone(S, img, id, null, true);
     return job;
   }
   const before = stateOf(img);
@@ -357,8 +371,157 @@ function finishJob(S, outcome, how) {
   bump(S, img);
   changed(S, img, pend.by);                                        // [재수정 5차 P1] 그 작업을 실은 화면들의 바꿈
   if (S.opts.sync) { img.done = { job_id: id, rev: img.rev, since: pend.since, by: clone(pend.by), n_rows: 0, notice: '' }; }
+  pinnedDone(S, img, id, null, false);
   return job;
 }
+
+/* ---- [재수정 6차] 내보내기 예약(session._reserve_export·capture_export·_take·_pin·_pinned_done·_maybe_finish) ----
+   Ctrl+S 는 누를 때 늘 요청을 보내고, 서버가 그 요청이 닿은 때를 누른 때로 삼아 사진마다 내용을 정합니다.
+   hold 사진은 화면이 cap 을 보낼 때, seqs 사진은 그 번호가 받아들여졌으면 그 작업이 끝날 때, 그 밖은 기다리는 분석이 있고
+   (그 작업을 내가 실었거나 보던 사진이면) 그 작업이 끝날 때, 아니면 지금 정합니다. 모형의 내용은 사진마다
+   '번호:[방법, 값, k, t, 축척, 뺀 물체 횟수]' 글자입니다(뒤 요청에 밀린 작업은 그 작업의 설정·축척과 지금의 뺀 물체).
+   끝난 내보내기는 S.exportsDone 에 {client, key, job, items | error} 로 적습니다. 예약 16개 한도(export_crowded)는 옮기지 않았습니다. */
+function itemOf(img, settings, scale) {
+  const g = settings.given || {};
+  return img.id + ':' + JSON.stringify([settings.method, settings.value === undefined ? null : settings.value, g.k, g.t, scale, img.ex || 0]);
+}
+function takeExport(S, r, img, item) {
+  if (item || (listStatus(img) === 'analyzed' && !img.pending)) {
+    r.items[img.id] = item || itemOf(img, img.settings, img.scale);
+    return;
+  }
+  const code = img.pending ? 'busy_left_out' : (listStatus(img) === 'stale' ? 'stale_left_out' : null);
+  if (code) { r.left.push(img.id + ':' + code); }
+}
+function pinExport(S, r, img) {
+  const jid = img.pending.job_id;
+  if (!S.pins[jid]) { S.pins[jid] = { pend: clone(img.pending), by: [] }; }
+  S.pins[jid].by.push(r.ref);
+  r.waits[img.id] = 'job:' + jid;
+}
+function pinnedDone(S, img, jid, item, failed) {
+  const pin = S.pins[jid];
+  if (!pin) { return; }
+  delete S.pins[jid];
+  for (const ref of pin.by) {
+    const r = S.reserved[ref];
+    if (!r || r.waits[img.id] !== 'job:' + jid) { continue; }
+    // 한 오류는 내보내기를 한 번만 막음: 같은 작업에 핀한 예약이 여럿이면 먼저 누른 것만 그만둠(session._pinned_done)
+    if (failed && img.id === r.cur && jid !== r.okJob && (S.chained || {})[r.client + '|' + img.id] !== jid) {
+      endExport(S, r, 'export_chain', { id: img.id, aj: jid }); continue;
+    }
+    delete r.waits[img.id];
+    takeExport(S, r, img, failed ? null : item);                    // 다른 사진의 오류: 지금(오류 앞의) 분석(재수정 6차)
+    finishExport(S, r);
+  }
+}
+function finishExport(S, r) {
+  if (Object.keys(r.waits).length || (r.ref in S.reserved && S.reserved[r.ref] !== r)) { return; }
+  delete S.reserved[r.ref];
+  const items = r.order.filter((id) => id in r.items).map((id) => r.items[id]);
+  S.exportsDone.push(items.length ? { client: r.client, key: r.key, job: r.job, items: items, left: r.left.slice() }
+    : { client: r.client, key: r.key, job: r.job, error: 'no_images', left: r.left.slice() });
+}
+function endExport(S, r, code, extra) {
+  if (S.reserved[r.ref] === r) { delete S.reserved[r.ref]; }
+  if (code === 'export_chain' && extra && extra.id && extra.aj) {        // 한 오류는 내보내기를 한 번만 막음(_chained)
+    if (!S.chained) { S.chained = {}; }
+    S.chained[r.client + '|' + extra.id] = extra.aj;
+  }
+  r.waits = {};
+  S.exportsDone.push(Object.assign({ client: r.client, key: r.key, job: r.job, error: code }, extra || {}));
+}
+/* Session._seq_state: 화면 client 의 분석 요청 번호 n 이 어떻게 되었는지('applied'·'pin'·'lost'·'wait') */
+function seqState(img, client, n) {
+  if ((img.applied[client] || 0) >= n) { return 'applied'; }
+  if (img.pending && (img.pending.acks[client] || 0) >= n) { return 'pin'; }
+  if (img.fails.some((f) => ((f.lost || {})[client] || 0) >= n)) { return 'lost'; }
+  return 'wait';
+}
+/* Session._unseen_fail: 보던 사진에서 이 화면이 실은 작업(by)이 마지막 끝난 분석 뒤에 오류로 끝났고, 그 오류가 아직 내보내기를 한 번도
+   막지 않았으면(화면이 막음: ok_job, 서버가 막음: S.chained) 그 작업 번호 */
+function unseenFail(S, img, r) {
+  const doneRev = img.done ? img.done.rev : -1;
+  for (let i = img.fails.length - 1; i >= 0; i -= 1) {
+    const f = img.fails[i];
+    if (f.rev <= doneRev) { return null; }
+    if ((f.by || []).indexOf(r.client) >= 0) {
+      if (f.job_id === r.okJob || (S.chained || {})[r.client + '|' + img.id] === f.job_id) { return null; }
+      return f.job_id;
+    }
+  }
+  return null;
+}
+/* POST /api/export(이름·key 가 있는 것). body: {client, key, hold, seqs, cur, ok_job} */
+function exportReserve(S, body) {
+  const b = body || {};
+  const client = validName(b.client) ? b.client : null;
+  if (!client || typeof b.key !== 'string') { return err(400, 'bad_request'); }
+  known(S, client);
+  const hold = b.hold || [];
+  const seqs = b.seqs || {};
+  S.exportSerial += 1;
+  const r = { ref: client + '|' + b.key, client: client, key: b.key, job: 'e' + S.exportSerial, cur: b.cur || null, okJob: b.ok_job || null,
+    order: Object.keys(S.images).filter((id) => !S.images[id].removed).sort(), items: {}, left: [], waits: {}, seqs: {} };
+  let chain = null;
+  for (const id of r.order) {
+    const img = S.images[id];
+    const n = validCount(seqs[id]) ? seqs[id] : 0;
+    if (n) { r.seqs[id] = n; }                                      // hold 사진도 cap 때 그 번호로 정함(session 과 같음)
+    if (hold.indexOf(id) >= 0) { r.waits[id] = 'cap'; continue; }
+    if (n) {
+      const how = seqState(img, client, n);
+      if (how === 'pin') { pinExport(S, r, img); continue; }
+      if (how === 'wait') { r.waits[id] = 'cap'; continue; }
+    }
+    if (id === r.cur) {                                             // 화면이 모르는 채 끝난 내 작업의 오류(핀한 작업의 오류와 같게)
+      const failed = unseenFail(S, img, r);
+      if (failed) { chain = { id: id, aj: failed }; continue; }
+    }
+    if (img.pending && (id === r.cur || img.pending.by.indexOf(client) >= 0)) { pinExport(S, r, img); continue; }
+    takeExport(S, r, img);
+  }
+  if (chain) { endExport(S, r, 'export_chain', chain); return { status: 202, job_id: r.job, waiting: [] }; }
+  const waiting = Object.keys(r.waits).sort();
+  if (waiting.length) { S.reserved[r.ref] = r; } else { finishExport(S, r); }
+  return { status: 202, job_id: r.job, waiting: waiting };
+}
+/* POST /api/export/capture. body: {client, key, image_id, abort} */
+function exportCapture(S, body) {
+  const b = body || {};
+  const r = S.reserved[(validName(b.client) ? b.client : '') + '|' + b.key];
+  if (!r) { return { status: 200, ok: false, job_id: null, waiting: [] }; }
+  if (b.abort) { endExport(S, r, 'export_stopped'); return { status: 200, ok: true, job_id: r.job, waiting: [] }; }
+  if (r.waits[b.image_id] === 'cap') {
+    const img = S.images[b.image_id];
+    if (!img || img.removed) { delete r.waits[b.image_id]; finishExport(S, r); }    // 빠질 때 이미 정함(지킴)
+    else if (settleCap(S, r, img)) { return { status: 200, ok: true, job_id: r.job, waiting: [] }; }
+  }
+  return { status: 200, ok: true, job_id: r.job, waiting: Object.keys(r.waits).sort() };
+}
+/* Session._settle_cap(재수정 6차): cap 을 기다리던 사진의 내용을 지금 정함(cap 때, 또는 그 사진이 목록에서 빠지기 직전). 그만두었으면 true */
+function settleCap(S, r, img) {
+  delete r.waits[img.id];
+  const n = r.seqs[img.id] || 0;
+  const how = n ? seqState(img, r.client, n) : null;
+  const failed = how !== 'pin' && img.id === r.cur ? unseenFail(S, img, r) : null;
+  if (failed) { endExport(S, r, 'export_chain', { id: img.id, aj: failed }); return true; }
+  if (how === 'pin' || (img.pending && (img.id === r.cur || img.pending.by.indexOf(r.client) >= 0))) {
+    pinExport(S, r, img);
+  } else { takeExport(S, r, img); }
+  finishExport(S, r);
+  return false;
+}
+/* Session._settle_caps(재수정 6차): 남(client 가 아닌 화면, null 이면 모두)의 예약 가운데 img 의 cap 을 기다리는 것을 바꾸기 직전 내용으로
+   정함. 예약 뒤에 닿은 남의 바꿈은 그 예약의 내보낸 내용에 들지 않음(화면이 hold 했는지와 무관하게) */
+function settleCaps(S, img, client) {
+  for (const ref of Object.keys(S.reserved)) {
+    const r = S.reserved[ref];
+    if (r && r.waits[img.id] === 'cap' && (!client || r.client !== client)) { settleCap(S, r, img); }
+  }
+}
+/* [재수정 6차 R5-02] GET /api/state?client=·/api/images/<id>?client=: 서버가 창을 앎(맞닿음은 아님) */
+function register(S, client) { if (S.opts.sync && validName(client)) { known(S, client); } }
 
 /* GET /api/jobs/<id> */
 function jobView(S, id) {
@@ -377,6 +540,7 @@ function removeImage(S, id) {
   if (!img || img.removed) { return err(404, 'not_found_image'); }
   if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
   if (activeFor(S, id)) { return err(409, 'busy_load'); }
+  settleCaps(S, img, null);                                        // 이 사진의 cap 을 기다리는 예약은 빼기 직전 내용으로 정함
   img.removed = true;
   bump(S, img);
   S.clock += 1;                                                    // list_rev
@@ -447,6 +611,7 @@ function undo(S, id, base, client) {
   if (bad) { return bad; }
   if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
   if (!img.undo.length) { return err(409, 'nothing_to_undo'); }
+  settleCaps(S, img, validName(client) ? client : null);
   const snap = img.undo.pop();
   img.redo.push(stateOf(img));
   restore(img, snap);
@@ -463,6 +628,7 @@ function redo(S, id, base, client) {
   if (bad) { return bad; }
   if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
   if (!img.redo.length) { return err(409, 'nothing_to_redo'); }
+  settleCaps(S, img, validName(client) ? client : null);
   const snap = img.redo.pop();
   img.undo.push(stateOf(img));
   restore(img, snap);
@@ -482,7 +648,9 @@ function edit(S, id, base, client) {
   if (bad) { return bad; }
   if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
   if (!img.analyzed) { return err(409, 'not_analyzed'); }
+  settleCaps(S, img, validName(client) ? client : null);
   push(img, stateOf(img));
+  img.ex = (img.ex || 0) + 1;                                      // [재수정 6차] 뺀 물체가 바뀐 횟수(내보낸 내용을 견줄 때만 씀)
   img.version += 1;
   bump(S, img);
   changed(S, img, validName(client) ? [client] : null);
@@ -498,4 +666,7 @@ function revs(S) {
 
 module.exports = { newServer, addImage, info, analyze, setScale, applyFolder, finishJob, jobView, removeImage, openImage,
   undo, redo, edit, load, listRev, revs, isManual, sameScale, scaleBase, listStatus, clone, DEFAULT_SETTINGS,
-  FAILS_KEEP, NAMES_KEEP };
+  FAILS_KEEP, NAMES_KEEP, exportReserve, exportCapture, register };
+// [재수정 6차] 진짜 서버(server.py Sequencer)는 한 창의 바꾸는 요청을 cseq 차례로 처리합니다. 탐색기는 이 값을 보고 그 화면의 바꾸는
+// 요청이 보낸 차례대로 서버에 닿게 둡니다(끊겨 닿지 못한 요청은 건너뜀. 3초를 넘게 기다리는 갈래는 24.9 의 남은 위험)
+module.exports.inOrder = true;

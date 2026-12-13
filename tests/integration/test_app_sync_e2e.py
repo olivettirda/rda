@@ -286,11 +286,13 @@ def test_4_오류_뒤_다음_요청이_모두_실어_감과_다시_읽기(run):
     assert s["errorNotice"]["source"] == "analyze"
     assert any(b.endswith("다시 읽기") for b in s["errorNotice"]["buttons"]), s["errorNotice"]
     assert len(shown_errors(s)) == 1, shown_errors(s)
-    # [재수정 5차 P1] 읽기 요청은 창 이름(client)도 싣습니다(PLAN 24.8 의 48). 그 밖의 본문은 예전과 같아야 합니다
+    # [재수정 5차 P1] 읽기 요청은 창 이름(client)도 싣습니다(PLAN 24.8 의 48). [재수정 6차] 창의 보낸 차례 번호(cseq)도 싣습니다
+    # (24.8 의 58). 그 밖의 본문은 예전과 같아야 합니다
     reloads = [r for r in requests_of(s, "load")
-               if {k: v for k, v in (r.get("body") or {}).items() if k != "client"} == {"reload": True}]
+               if {k: v for k, v in (r.get("body") or {}).items() if k not in ("client", "cseq")} == {"reload": True}]
     assert len(reloads) == 1 and s["reload"]["status"] == 202, (reloads, s["reload"])
     assert reloads[0]["body"].get("client"), reloads[0]
+    assert isinstance(reloads[0]["body"].get("cseq"), int) and reloads[0]["body"]["cseq"] > 0, reloads[0]
     assert_quiet_end(s)
     info, look = s["end"]["info"], s["end"]["look"]
     assert (info["method"], info["value"]) == ("manual", 120)
@@ -357,17 +359,17 @@ def test_8_다른_창의_되돌리기를_5초_물음_뒤_따라감(run):
 
 
 def test_9_답을_잃은_축척_뒤_곧바로_내보내기(run):
-    """축척 요청의 답을 잃고(서버는 받음) 곧바로 Ctrl+S: 서버에 그 작업이 기다리는 동안에는 내보내지 않고, 끝난 뒤 화면이
-    받은 사진 정보 뒤에 한 번 내보냅니다. 내보낸 분석 조건의 축척은 300 dpi 입니다(F3)."""
+    """축척 요청의 답을 잃고(서버는 받음) 곧바로 Ctrl+S: 서버에 그 작업이 기다리는 동안 누른 내보내기는 그 작업의 끝을 기다려
+    한 번 내보냅니다. 내보낸 분석 조건의 축척은 300 dpi 입니다(F3).
+    [재수정 6차] 예약은 누를 때 서버로 가고 서버가 그 작업이 끝난 뒤의 내용으로 정합니다(PLAN 24.8 의 51·53). 예전 단언('내보내기
+    요청은 작업 끝 뒤, 사진 정보를 받은 뒤에 나감')은 화면이 기다리던 방식의 것이라, 누른 때가 작업 끝 앞이었고 내보낸 축척이 그
+    작업의 300 dpi 인지(축척은 그 작업이 끝날 때 사진에 적용되므로, 끝을 기다리지 않았으면 600 dpi)로 봅니다."""
     s = step(run, "export_after_lost_answer")
     exports = requests_of(s, "export")
     assert len(exports) == 1, exports
     s_end = s["ends"]["S"]
     assert s_end["state"] == "done"
-    assert exports[0]["t"] > s_end["t"], (exports[0]["t"], s_end)
-    mine = "/api/images/%s" % s["id"]
-    infos = [a for a in s["answers"] if a["kind"] == "info" and a["path"] == mine and s_end["t"] <= a["t"] <= exports[0]["t"]]
-    assert infos, s["answers"]
+    assert s["pressedAt"] < s_end["t"], "작업이 끝나기 전에 누른 것이어야 합니다(보려는 순서): %s" % ((s["pressedAt"], s_end),)
     assert s["exported"]["status"] == "done"
     conditions = os.path.join(s["exported"]["folder"], "분석조건.json")
     with open(conditions, encoding="utf-8-sig") as f:

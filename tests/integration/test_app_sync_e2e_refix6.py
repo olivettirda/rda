@@ -5,7 +5,7 @@ test_app_sync_e2e.py 와 같은 도구(tools/phase4_sync_e2e.js)의 --group refi
 다시 만들고 그래도 안 되면 실패). 지적마다 두 갈래를 돌립니다. 서버 쪽 차례는 두 갈래가 같고 답이 화면에 닿는 때만 다르므로,
 조용해진 뒤 보이는 것과 내보낸 횟수가 같아야 합니다(사용자 결정 2026-12-11. 3초 안에 사라지는 알림 글은 견주지 않음). 걸음마다
 고치기 전 판(2f0dad0 의 sync.js·app.js·server)에서 실패하는 것을 먼저 보았습니다(docs/PHASE4_PLAN.md 24.16). R4-01·R4-03 은
-test_app_sync_e2e_refix5.py 의 ctrl_s_then_delete_* 와 test_app_e2e.py 의 export_lock, R3-06·R4-05 는 refix5 의 undo_queued_other_* 와
+test_app_sync_e2e_refix5.py 의 ctrl_s_then_delete_* 와 test_app_e2e.py 의 export_then_delete, R3-06·R4-05 는 refix5 의 undo_queued_other_* 와
 test_app_sync_api.py 가 봅니다. 이 파일만 몇 걸음 돌리려면 PLANTIMG_SYNC_E2E_ONLY 에 걸음 이름을 쉼표로 주십시오.
 """
 
@@ -58,7 +58,7 @@ def test_규칙_상태가_끝에_조용하다(run):
         assert sync is not None, name
         assert sync["running"] is False and sync["wait"] is None and sync["pendingJob"] is None, (name, sync)
         assert sync["overlay"] is None and sync["unsent"] == [] and sync["waiting"] is False, (name, sync)
-        assert sync["fence"] is False, (name, sync)
+        assert sync["caps"] == 0, (name, sync)   # 재수정 6차: 잠금(fence) 대신 기다리는 예약의 cap 이 남지 않음
         assert look["exportAfter"] in (None, False), (name, look["exportAfter"])
 
 
@@ -81,14 +81,18 @@ def _seen(look, ids):
 
 def test_R4_04_첫_CtrlS_뒤에는_두_갈래_모두_내보내는_중이_보이고_둘째_CtrlS_도_내보낸다(run):
     held = step(run, "ctrl_s_twice_held")
-    assert held["shownAfterFirst"] is True, "이어 내보내기를 기다리는 동안에도 '내보내는 중'이 보입니다(R4-04)"
-    assert held["exportAnsweredAtCheck"] is False, "본 때는 아직 이어 내보내기를 기다리는 중입니다(보려는 순서)"
+    # [재수정 6차] 'held' 에서도 서버는 그 분석이 이미 끝났으면 예약 때 바로 내보내므로 400ms 안에 끝날 수 있습니다. 그래서 '내보내는
+    # 중'은 아래처럼 내보내기 답이 아직 없을 때만 보고, R4-04 의 핵심(두 번 누르면 두 번 내보냄)은 두 갈래 모두 exports == 2 로 봅니다
+    # [재수정 6차] 예약은 누를 때 바로 나가 답이 곧 오므로, 보려는 순서는 '누를 때 분석 답이 화면에 닿지 않았음'입니다
+    assert held["analyzeDeliveredAtPress"] is False, "분석 답을 붙잡은 채 첫 Ctrl+S 를 누릅니다(보려는 순서)"
+    assert step(run, "ctrl_s_twice_normal")["analyzeDeliveredAtPress"] is True
     for order in ("held", "normal"):
         s = step(run, "ctrl_s_twice_" + order)
         # 'normal' 은 바로 내보내 400ms 안에 끝날 수 있으므로, 끝나지 않았을 때만 '내보내는 중'을 봅니다
         if not s["exportAnsweredAtCheck"]:
             assert s["shownAfterFirst"] is True, (order, "첫 Ctrl+S 뒤 내보내기의 답 전에는 '내보내는 중'이 보입니다")
-        assert not s.get("secondPressedWhileHeld"), order
+        # [재수정 6차] 'held' 에서 첫 내보내기가 400ms 안에 끝나 '내보내는 중'이 보이지 않으면 걸음은 분석 답을 붙잡은 채 둘째 Ctrl+S 를
+        # 누릅니다(secondPressedWhileHeld). 예전에는 그 누름을 받지 않아 한 번만 내보냈고(R4-04), 이제는 그때도 두 번 내보내야 합니다
         assert s["exports"] == 2, (order, "끝난 것을 보고 누른 둘째 Ctrl+S 도 내보냅니다", s["exports"], s["toasts"])
         assert not any(EXPORT_AGAIN in t for t in (s["toasts"] or [])), (order, s["toasts"])
         assert _errors(s["end"]["look"]) == [], (order, s["end"]["look"]["notices"])
@@ -144,10 +148,13 @@ def test_R4_02_두_차례의_끝에_보이는_것이_같음(run):
     assert (seen, a["excluded"]) == (_seen(b["end"]["look"], b["ids"]), b["excluded"])
 
 
-def test_내보내기_잠금의_길이를_잰다(run):
-    """24.8 의 45 의 잰 값: 조용한 사진에서 Ctrl+S 뒤 잠금이 풀리기까지(내보내기 요청의 답까지), 분석을 기다리는 이어 내보내기의
-    잠금(그 분석이 끝나고 요청의 답까지). 둘 다 10초 안이어야 합니다(값은 출력에 남김)."""
-    s = step(run, "lock_time")
-    print("내보내기 잠금: 조용한 사진 %d ms, 분석을 기다림 %d ms" % (s["quiet"]["lockMs"], s["analysis"]["lockMs"]))
-    assert 0 <= s["quiet"]["lockMs"] < 10000, s["quiet"]
-    assert 0 <= s["analysis"]["lockMs"] < 10000, s["analysis"]
+def test_누른_뒤에_잠그는_칸이_없고_예약의_답은_10초_안이다(run):
+    """재수정 6차 R5-01·R4-03(24.8 의 51. 재수정 5차의 '내보내기 잠금의 길이' 시험을 바꿈): 조용한 사진에서 누를 때와 분석을 기다리는
+    예약을 누를 때 모두, 누른 100ms 뒤에 잠긴 칸이 누르기 전보다 늘지 않습니다(잠금이 없음). 예약 요청의 답까지 걸린 시간은 출력에 남깁니다."""
+    s = step(run, "press_no_lock")
+    print("내보내기 예약의 답: 조용한 사진 %d ms, 분석을 기다림 %d ms" % (s["quiet"]["answerMs"], s["analysis"]["answerMs"]))
+    for name in ("quiet", "analysis"):
+        m = s[name]
+        assert set(m["lockedAfterPress"]) <= set(m["lockedBefore"]), (name, m)
+        assert 0 <= m["answerMs"] < 10000, (name, m)
+    assert "min-area-input" not in s["quiet"]["lockedAfterPress"], s["quiet"]   # 재수정 5차 잠금은 이 칸을 잠갔음

@@ -262,6 +262,27 @@ const refix5 = [
 ];
 for (const sc of refix5) { out.push(Object.assign({ group: 'refix5-new', client: 'new', exportFlight: true }, sc)); }
 
+// [재수정 6차] 재확인 5차의 꼴(Z1·Z3·Z22·Z4)을 이름 붙은 차례로 둡니다. 내보내기는 예약 요청·서버 도착(누른 때)·답·작업 끝 네 걸음이고
+// (고치기 전 모형으로 돌릴 때도 세 걸음: exportFlight), 이 화면의 바꾸는 요청은 보낸 차례대로 서버에 닿습니다(서버 Sequencer).
+// 고치기 전(8323582) 규칙·서버 모형으로 돌리면 z1·z1b 는 잠금이 답 차례에 따라 받거나 거절해 CF, z3 는 모르는 창의 첫 줄 명령이
+// 다른 창의 변경 위에서 받아들여져 I3u, z22·z4 는 [같은 폴더에 적용]이 판 번호로 판정돼 CF 입니다
+const refix6 = [
+  { name: 'z1-export-edit', maxActs: 2, per: { export: 1, edit: 1 }, order: ['export', 'edit'] },                         // R5-01(Z1)
+  { name: 'z1b-export-toggle', maxActs: 2, per: { export: 1, toggle: 1 }, order: ['export', 'toggle'] },                 // R5-01(Z2 꼴)
+  { name: 'z1c-toggle-export-undo', maxActs: 3, per: { toggle: 1, export: 1, undo: 1 }, order: ['toggle', 'export', 'undo'] },   // R5-01(Y3 꼴)
+  { name: 'z3-other-edit', maxActs: 1, per: { edit: 1 }, order: ['edit'], other: 1, tick: true, resume: true },                          // R5-02(Z3)
+  { name: 'z22-other-folder', maxActs: 1, per: {}, folder: 1, order: ['folder'], other: 1, tick: true },                 // R5-03(Z22)
+  { name: 'z4-edit-folder', maxActs: 2, per: { edit: 1 }, folder: 1, order: ['edit', 'folder'] },                         // R5-03(Z4)
+  // 누를 때 줄을 기다린 사진의 cap 이 끊김(서버에 닿지 못함·답을 잃음): 한 번 다시 보내 예약이 끝나야 함
+  { name: 'z5-edit-edit-export-lose', maxActs: 3, per: { edit: 2, export: 1 }, order: ['edit', 'edit', 'export'], lose: 1, loseAll: true },
+  // 축척 답 앞에 누름(그 사진은 cap 을 기다림) → 예약 뒤 다른 창이 그 사진의 물체를 뺌·사진을 뺌: 축척 답 뒤에 누른 길(예약 때 바로 뜸)과
+  // 내보낸 내용이 같아야 함(짝 시험 t3-scale-export+other1·+otherRemove1 이 찾음. 고침: 서버의 _settle_caps)
+  { name: 'z6-scale-export-other', maxActs: 2, per: { scale: 1, export: 1 }, order: ['scale', 'export'], other: 1, tick: true, removeAny: true },
+  { name: 'z6b-scale-export-otherremove', maxActs: 2, per: { scale: 1, export: 1 }, order: ['scale', 'export'], otherRemove: 1, tick: true,
+    removeAny: true },
+];
+for (const sc of refix6) { out.push(Object.assign({ group: 'refix6-new', client: 'new', exportFlight: true }, sc)); }
+
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
 const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-error', 'k5-toggle-toggle', 'k6-number-scale', 'k7-pick-scale',
   'k8-toggle-number', 'c1-toggle-number-error', 'c1b-toggle2-error', 'c2-clear', 'c3-undo-error', 'c5-export-error', 'c7a-number-other-error-tick',
@@ -279,7 +300,10 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   // [재수정 5차] 재확인 4차가 찾은 꼴(Y2·Y3b·Y4·Y9·Y10·Y14·X9a·X9b)
   'n1-toggle-export-export', 'n1b-toggle-export-export-flight', 'n2-export-bad-switch-switch', 'n2b-edit-bad-switch-switch',
   'n3-edit-export-edit-lose', 'n4-edit-export-undo-other', 'n5-toggle-undo-other', 'n6-export-toggle-otherremove',
-  'n6b-toggle-analyze-otherremove', 'n7-edit-scale-other', 'n8-edit-undo-other-lose'];
+  'n6b-toggle-analyze-otherremove', 'n7-edit-scale-other', 'n8-edit-undo-other-lose',
+  // [재수정 6차] 재확인 5차가 찾은 꼴(Z1·Z3·Z22·Z4)
+  'z1-export-edit', 'z1b-export-toggle', 'z1c-toggle-export-undo', 'z3-other-edit', 'z22-other-folder', 'z4-edit-folder',
+  'z5-edit-edit-export-lose', 'z6-scale-export-other', 'z6b-scale-export-otherremove'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 // [재수정 5차] k2 는 CF 도 나옵니다. 사진 정보 물음이 서버에 닿는 걸음을 자유로운 걸음으로 바꾸어(explore.js 의 FREE), 그 물음이 다른 창의

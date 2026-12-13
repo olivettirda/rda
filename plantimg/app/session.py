@@ -102,6 +102,7 @@ HISTORY_LIMIT = 100               # 사진마다 되돌리기 기록 단계 수(
 SYNC_FAILS_KEEP = 8               # 사진마다 간직하는 '오류로 버려진 작업'(sync.fails) 수(PHASE4_PLAN 24장)
 SYNC_NAMES_KEEP = 16              # 사진마다 간직하는 화면 이름(sync.seen·applied) 수. 넘치면 가장 오래 쓰지 않은 것부터 버림
 SYNC_CLIENTS_KEEP = 64            # 세션이 아는 화면 이름(재수정 5차 P1) 수. 넘치면 가장 오래 쓰지 않은 것부터 버림
+EXPORT_RESERVE_KEEP = 16          # [재수정 6차] 기다리는 내보내기 예약 수. 넘치면 가장 옛 예약을 오류로 끝냄
 SYNC_NAME_MAX = 64                # 화면 이름(본문의 'client')의 최대 글자 수
 # 사진 상태 번호(rev)와 열기 번호(opened). 실행 전체에서 하나씩 커집니다(Session 의 잠금 안에서만 부릅니다)
 _REV = itertools.count(1)
@@ -171,6 +172,8 @@ TEXT = {
     "not_loaded": ("이 사진은 아직 화면에 준비되지 않았습니다.", "목록에서 사진을 다시 눌러 주십시오."),
     "unknown_label": ("없는 물체 번호가 있습니다.", "화면을 새로 고쳐 주십시오."),
     "bad_labels": ("물체 번호 목록을 읽지 못했습니다.", "화면을 새로 고쳐 주십시오."),
+    # [재수정 6차] 내보내기 예약·cap 본문의 hold·seqs·cur·ok_job·abort 가 맞지 않음(server.py ERRORS 와 같은 글)
+    "bad_request": ("요청 내용을 읽지 못했습니다.", "화면을 새로 고쳐 주십시오."),
     "bad_action": ("모르는 편집 동작입니다.", "화면을 새로 고쳐 주십시오."),
     "nothing_to_undo": ("되돌릴 것이 없습니다.", ""),
     "nothing_to_redo": ("다시 할 것이 없습니다.", ""),
@@ -203,9 +206,15 @@ TEXT = {
     "not_analyzed_left_out": ("아직 분석하지 않았습니다.", "이 사진을 분석한 뒤 내보내 주십시오."),
     "no_images": ("내보낼 사진이 없습니다.", "사진을 분석한 뒤 내보내 주십시오."),
     "busy_left_out": ("분석이 끝나지 않았습니다.", "분석이 끝난 뒤 내보내 주십시오."),
+    # 재수정 6차: 내보내기를 누를 때 기다리던 분석(보던 사진이 아닌 사진)이 오류로 끝나 그 사진을 뺌
     # 순서와 무관한 설정 맞추기(PHASE4_PLAN 24장): 같은 화면의 더 새 분석 요청을 이미 받았거나, 목록에서 빼기 전에 떠난
     # 요청이 다시 연 뒤에 닿음. 화면은 이 글을 보이지 않습니다(더 새 요청이 다 실어 감).
     "stale_request": ("더 새 요청을 이미 받았습니다.", "그대로 두시면 됩니다."),
+    # [재수정 6차] 내보내기 예약: [내보내기]를 누르기 전에 걸어 둔 작업이 오류로 끝나 내보내지 않음(화면의 '이어 내보내기를
+    # 그만둠' 글과 같은 뜻), 화면이 그만둠(받지 않은 변경·오류 글), 예약이 너무 많이 쌓여 옛 것을 그만둠
+    "export_chain": ("앞서 누른 작업이 오류로 끝나 내보내지 않았습니다.", "오류를 확인한 뒤 다시 내보내 주십시오."),
+    "export_stopped": ("내보내기를 그만두었습니다.", "화면의 안내를 확인한 뒤 다시 내보내 주십시오."),
+    "export_crowded": ("기다리는 내보내기가 너무 많아 앞의 것을 그만두었습니다.", "앞 작업이 끝난 뒤 다시 내보내 주십시오."),
 }
 # 내보내기 오류 가운데 화면에서 할 수 있는 일로 권고를 바꾸는 것(plantimg.export 의 권고는 일괄 처리에도 쓰는 글입니다).
 # 'out_in_source': 화면에는 결과 폴더를 고르는 방법이 없으므로 사진을 새 폴더에 넣게 합니다(검증 V4-03·R-01).
@@ -712,6 +721,10 @@ class Session:
         self.lock = threading.RLock()
         self.images = {}
         self.sync_clients = collections.OrderedDict()   # 재수정 5차 P1: 요청에 이름을 실어 온 화면(오래 쓰지 않은 것이 앞)
+        # [재수정 6차] 내보내기 예약: (화면 이름, 예약 열쇠) → 예약. 핀: 작업 번호 → {'pend': 그 작업의 pending 사본, 'by': [(화면, 열쇠)]}
+        self._reserved = collections.OrderedDict()
+        self._pins = {}
+        self._chained = {}    # (화면, 사진) → 그 화면의 내보내기 예약을 이미 한 번 그만두게 한 분석 오류 작업(재수정 6차 _unseen_fail)
         self._serial = 0
         self.current_id = None
         # 지금 보는 사진 하나: {'id', 'rgb', 'levels', 'labels', 'labels_aid'}. 'labels'·'labels_aid' 는 늘 None 입니다
@@ -780,6 +793,15 @@ class Session:
         맞닿음이라 같은 명령을 다시 누르면 받습니다."""
         if client is None:
             self._check_version(img, body.get("base_version"))
+            return
+        if client not in self.sync_clients:
+            # [재수정 6차 R5-02] 서버가 모르는 화면(열 때 이름을 싣지 않은 옛 화면, 아는 화면이 많아 밀려난 이름): 맞닿은 때를 모르므로
+            # 이름 없는 요청처럼 판 번호로 판정한 뒤 아는 화면으로 적습니다(보지 못한 남의 변경을 말없이 되돌리지 않게). 판 충돌(409)도
+            # 최신 상태를 함께 보내므로 맞닿음이라 적습니다(받아들였든 거절했든 같게 앎)
+            try:
+                self._check_version(img, body.get("base_version"))
+            finally:
+                self._sync_known(client)
             return
         self._sync_known(client)
         if client in img.sync_dirty:
@@ -923,10 +945,14 @@ class Session:
 
     # -- 상태 보기 -------------------------------------------------------------
 
-    def state(self):
+    def state(self, client=None):
         """GET /api/state: 열린 사진 목록, 지금 사진, 레시피, 마지막 내보내기. 'rev' 는 목록의 번호(self.list_rev)와 열린
-        사진들의 rev 가운데 가장 큰 것입니다. 화면은 이 수로 늦게 온 옛 목록 답을 가립니다(PHASE4_PLAN 24장)."""
+        사진들의 rev 가운데 가장 큰 것입니다. 화면은 이 수로 늦게 온 옛 목록 답을 가립니다(PHASE4_PLAN 24장).
+        client(선택, ?client=): [재수정 6차 R5-02] 화면을 열거나 되살릴 때 이름을 실으면 서버가 그 화면을 압니다(_sync_known).
+        맞닿음은 아닙니다(남이 바꿨다는 표시를 지우지 않음): 그 뒤 남이 바꾼 사진의 첫 줄 명령은 409 'other_changed'."""
+        client = _sync_name(client)
         with self.lock:
+            self._sync_known(client)
             return {
                 "app": {"program": "plantimg", "name": "식물 영상 분석기", "version": engine.VERSION},
                 "recipe": self._recipe_view(),
@@ -938,10 +964,14 @@ class Session:
                 "rev": max([self.list_rev] + [img.rev for img in self.images.values()]),
             }
 
-    def info(self, image_id):
-        """GET /api/images/<id>: 크기, 타일 단계, 축척과 출처, 설정, 판 번호, 읽기 알림, 기록 상태."""
+    def info(self, image_id, client=None):
+        """GET /api/images/<id>: 크기, 타일 단계, 축척과 출처, 설정, 판 번호, 읽기 알림, 기록 상태.
+        client(선택, ?client=): state 와 같이 그 화면을 아는 화면으로 적습니다(맞닿음 아님. 재수정 6차 R5-02)."""
+        client = _sync_name(client)
         with self.lock:
-            return self._info(self._img(image_id))
+            img = self._img(image_id)
+            self._sync_known(client)
+            return self._info(img)
 
     def job(self, job_id):
         view = self.jobs.get(job_id)
@@ -1043,6 +1073,7 @@ class Session:
             self._check_idle(img)
             if self.jobs.active_for(image_id):
                 raise _err("busy_load", 409)
+            self._settle_caps(img, None)          # 이 사진의 cap 을 기다리는 예약은 빼기 직전 내용으로 정함(재수정 6차)
             ids = list(self.images)
             at = ids.index(image_id)
             del self.images[image_id]
@@ -1278,6 +1309,7 @@ class Session:
                 elif pend is not None:
                     job_id = self._submit_analysis(img, "analysis", new, settings, client=client)
             elif not _same_scale(new, img.scale):
+                self._settle_caps(img, client)
                 before = img.snapshot()
                 img.scale = new
                 self._push(img, {"kind": "scale", "text": "축척 바꾸기", "before": before, "after": img.snapshot()})
@@ -1292,6 +1324,8 @@ class Session:
 
         base_version(이 사진의 판 번호)은 다른 편집 요청과 같이 꼭 있어야 합니다. 없거나 정수가 아니면
         SessionError(400, 'no_version'), 다르면 409 'version_conflict' 입니다(검증 SEC-09).
+        [재수정 6차 R5-03] client(화면 이름)가 있으면 다른 줄 명령과 같이 _check_line 으로 판정합니다(판 번호는 보지 않고, 이 화면이
+        맞닿은 뒤 남이 이 사진을 바꿨으면 409 'other_changed').
         사진마다 기록('축척 바꾸기(같은 폴더에 적용)')에 넣습니다. 이미 분석한 사진은 '다시 분석 필요'(stale)가 됩니다.
         돌려주는 값: {'applied': 적용한 장 수, 'needs_reanalysis': 다시 분석이 필요한 장 수, 'images': [사진 요약],
                      'skipped': [{'id', 'name', 'code', 'reason', 'advice'}]}
@@ -1299,8 +1333,7 @@ class Session:
         client = _sync_name(client)
         with self.lock:
             src = self._img(image_id)
-            self._check_version(src, base_version)
-            self._sync_known(client)
+            self._check_line(src, {"base_version": base_version}, client)
             targets = [i for i in self.images.values() if i.id != src.id and i.folder_key == src.folder_key]
             for i in [src] + targets:
                 self._check_idle(i)
@@ -1322,6 +1355,7 @@ class Session:
                     continue
                 if _same_scale(new, t.scale):
                     continue
+                self._settle_caps(t, client)
                 before = t.snapshot()
                 t.scale = new
                 self._push(t, {"kind": "scale", "text": "축척 바꾸기(같은 폴더에 적용)", "before": before,
@@ -1466,6 +1500,7 @@ class Session:
         순서와 무관한 설정 맞추기(PHASE4_PLAN 24장): 새 요청은 앞 요청이 쥔 것을 이어받습니다. 'acks' = 앞 pending 의 acks
         (없으면 sync.applied)의 사본, 'since' = 앞 것의 since(없으면 이번에 매겨진 rev: 이 사진이 바빠지기 시작한 때),
         'by' = 앞 것의 by + client(이 요청을 넣은 화면), 'warnings' = 이 요청을 받을 때의 메모리 주의(_memory_warnings)."""
+        self._settle_caps(img, client)           # 남의 예약의 cap 은 이 바꿈 앞 내용으로(재수정 6차)
         prev = img.pending
         # 작업 번호는 submit 이 돌려준 뒤에야 압니다. 일꾼이 그 전에 작업을 집을 수 있으므로 번호는 holder 에 두고
         # _analysis_work 가 잠금을 쥔 뒤에 읽습니다(이 함수는 잠금 안에서 불리므로 그때는 늘 적혀 있음. 단계 8 에서 찾은
@@ -1489,8 +1524,13 @@ class Session:
         return job_id
 
     def _still_mine(self, img, job_id):
-        if img.pending is None or img.pending["job_id"] != job_id:
-            raise Superseded()
+        """잠금 안. 그 작업이 아직 사진의 기다리는 작업이면 True. 밀렸지만 내보내기 예약이 핀했으면 False(계산은 이어 감. 재수정 6차),
+        둘 다 아니면 Superseded."""
+        if img.pending is not None and img.pending["job_id"] == job_id:
+            return True
+        if job_id in self._pins:
+            return False
+        raise Superseded()
 
     def _labels_of(self, img, aid):
         """보관본 aid 의 라벨(int32)을 압축본에서 풀어 돌려줍니다. 지금은 부르는 곳이 없습니다.
@@ -1517,6 +1557,7 @@ class Session:
                     pend = img.pending
                     img.pending = None
                     self._sync_failed(img, job_id, pend, describe_error("analyze", exc))
+                self._pinned_done(img, job_id, failed=True)       # 이 작업을 기다리던 내보내기 예약: 보던 사진이면 그만둠(재수정 6차)
             raise
 
     def _sync_failed(self, img, job_id, pend, error):
@@ -1533,7 +1574,14 @@ class Session:
 
     def _analysis_steps(self, img, job_id, report):
         with self.lock:
-            pend = copy.deepcopy(img.pending)
+            # 밀렸지만 내보내기 예약이 핀한 작업은 핀할 때 떠 둔 자기 요청(pend)으로 계산합니다(재수정 6차)
+            pin = self._pins.get(job_id)
+            if img.pending is not None and img.pending["job_id"] == job_id:
+                pend = copy.deepcopy(img.pending)
+            elif pin is not None:
+                pend = copy.deepcopy(pin["pend"])
+            else:
+                raise Superseded()
             rgb = self._cache["rgb"] if self._is_current(img) else None
             if self._is_current(img):
                 # 앞 분석의 라벨(int32)을 엔진이 도는 동안 쥐고 있지 않습니다. 같은 라벨인지는 압축본으로 봅니다
@@ -1587,7 +1635,20 @@ class Session:
         same = prev_packed is not None and prev_packed == packed
         del prev_packed
         with self.lock:
-            self._still_mine(img, job_id)
+            if not self._still_mine(img, job_id):
+                # [재수정 6차] 뒤 요청에 밀렸지만 내보내기 예약이 기다리던 작업: 사진에는 적용하지 않고 계산한 내용을 그 예약에 넣습니다
+                if img.analysis != prev_aid:
+                    same = False
+                item = {"id": img.id, "path": img.path, "name": img.name, "folder": img.folder,
+                        "sha256": fresh["sha256"] if fresh is not None else img.sha256,
+                        "size_bytes": fresh["size_bytes"] if fresh is not None else img.size_bytes,
+                        "read_notes": list(fresh["read_notes"] if fresh is not None else img.read_notes),
+                        "user_excluded": sorted(img.user_excluded) if same else [],
+                        "scale": copy.deepcopy(pend["scale"]), "analyzed_at": _now_text(), "result": dict(res),
+                        "packed": packed, "shape": shape, "folder_key": img.folder_key,
+                        "rgb": self._cache["rgb"] if self._is_current(img) else None}
+                self._pinned_done(img, job_id, item)
+                raise Superseded()
             if img.analysis != prev_aid:
                 same = False
             before = img.snapshot()
@@ -1631,6 +1692,7 @@ class Session:
             # 마지막으로 끝난 분석(PHASE4_PLAN 24장). n_rows·notice 는 작업 보기 result 와 같은 값입니다
             img.sync_done = {"job_id": job_id, "rev": img.rev, "since": done_pend["since"], "by": list(done_pend["by"]),
                              "n_rows": out["n_rows"], "notice": out["notice"]}
+            self._pinned_done(img, job_id)               # 이 작업을 기다리던 내보내기 예약은 지금 사진을 뜸(재수정 6차)
             return out
 
     # -- 기록(되돌리기) ----------------------------------------------------------
@@ -1733,6 +1795,7 @@ class Session:
                 return self._edit_view(img, [])
             entry = {"kind": action, "labels": change,
                      "text": _label_text(change, "빼기" if action == "exclude" else "되살리기")}
+            self._settle_caps(img, client)
             self._apply(img, entry, True)
             self._push(img, entry)
             img.version += 1
@@ -1750,6 +1813,7 @@ class Session:
             if not img.undo:
                 raise SessionError("nothing_to_undo", "되돌릴 것이 없습니다.",
                                    "물체를 빼거나 설정을 바꾼 뒤에 되돌릴 수 있습니다.", 409)
+            self._settle_caps(img, client)
             entry = img.undo.pop()
             changed = self._apply(img, entry, False)
             img.redo.append(entry)
@@ -1766,6 +1830,7 @@ class Session:
             self._check_idle(img)
             if not img.redo:
                 raise SessionError("nothing_to_redo", "다시 할 것이 없습니다.", "되돌리기를 한 뒤에 다시 할 수 있습니다.", 409)
+            self._settle_caps(img, client)
             entry = img.redo.pop()
             changed = self._apply(img, entry, True)
             img.undo.append(entry)
@@ -1978,7 +2043,8 @@ class Session:
 
     # -- 내보내기 --------------------------------------------------------------
 
-    def request_export(self, image_ids=None, definition=None):
+    def request_export(self, image_ids=None, definition=None, client=None, key=None, hold=None, seqs=None, cur=None,
+                       ok_job=None):
         """POST /api/export: 분석한 사진 모두(또는 image_ids)를 결과 폴더 하나로 내보내는 작업(결정 P4-5).
 
         '다시 분석 필요'(stale)·분석 중인 사진은 넣지 않고 left_out 에 적습니다. image_ids 를 주면 그 가운데 분석하지
@@ -1996,8 +2062,24 @@ class Session:
         있는 다른 길이 있으면 EXPORT_ADVICE_MORE 의 한 문장을 권고 뒤에 덧붙입니다('unit_mixed': 목록에서 빼기).
         'same_name' 이면 작업 오류에 'folders': [{'folder', 'image_ids', 'names'}](내보내려던 사진의 폴더별 묶음)를
         더합니다. 화면은 이것으로 폴더마다 image_ids 를 보내 한 폴더씩 내보낼 수 있습니다.
+
+        [재수정 6차] 내보내기 예약(docs/PHASE4_PLAN.md 24.8 의 51): client(화면 이름)와 key(그 화면이 매긴 예약 열쇠, 1~64자)를
+        함께 보내면, 서버가 이 요청이 닿은 때(창마다 cseq 차례)를 [내보내기]를 누른 때로 삼아 사진마다 내보낼 내용을 정합니다.
+          - hold(사진 번호 목록): 화면의 그 사진 줄에 누르기 전 명령이 남은 사진. 화면이 그 명령들을 보내고 답을 받은 뒤
+            capture_export 를 보내면 그때 정합니다.
+          - seqs({사진 번호: 분석 요청 번호}): 누를 때 답을 받지 못한 내 분석 요청의 가장 새 번호. 서버의 기다리는 작업이 그 번호를
+            쥐었으면 그 작업에 핀, 이미 적용했으면 지금 정함, 둘 다 아니면(거절돼 다시 보낼 수 있음) capture_export 를 기다림.
+          - 그 밖의 사진: 기다리는 분석이 있고 그 작업에 이 화면이 실었거나(by) 지금 보는 사진(cur)이면 그 작업에 핀, 아니면 지금 정함.
+          핀: 그 작업이 끝나는 때(잠금 안)에 정합니다. 그 작업이 뒤에 온 요청에 밀려도 계산은 끝까지 하고 그 결과를 내보냅니다(서버
+          사진에는 적용하지 않음). 그래서 누른 뒤의 설정 바꾸기·물체 빼기는 거절도 미룸도 없이 평소대로 보내도 내보낸 파일에 들지
+          않습니다. 핀한 작업이 오류로 끝나면 예약은 오류 'export_chain' 으로 끝납니다.
+        기다릴 것이 없으면 예전과 같이 바로 작업을 넣습니다. 있으면 작업 번호만 매겨(JobQueue.reserve) 돌려주고 'waiting'(기다리는
+        사진 번호)을 함께 보냅니다. 다 정해지면 그 번호로 내보내기 작업을 돌리고, 넣을 사진이 없으면 작업 오류 'no_images'.
         """
         self._check_definition(definition)
+        client = _sync_name(client)
+        if client is not None and isinstance(key, str) and 0 < len(key) <= 64:
+            return self._reserve_export(image_ids, definition, client, key, hold, seqs, cur, ok_job)
         with self.lock:
             if image_ids is None:
                 candidates = list(self.images.values())
@@ -2028,6 +2110,231 @@ class Session:
                                       steps=2 * len(items) + 4)
             return {"job_id": job_id, "image_ids": [img.id for img in chosen], "left_out": left_out,
                     "definition": used}
+
+    # -- 내보내기 예약(재수정 6차) ------------------------------------------------------
+
+    def _reserve_export(self, image_ids, definition, client, key, hold, seqs, cur, ok_job=None):
+        if hold is None:
+            hold = []
+        if seqs is None:
+            seqs = {}
+        if (not isinstance(hold, list) or not all(isinstance(i, str) for i in hold) or not isinstance(seqs, dict)
+                or not all(isinstance(k, str) and _sync_count(v) is not None for k, v in seqs.items())
+                or (cur is not None and not isinstance(cur, str)) or (ok_job is not None and not isinstance(ok_job, str))):
+            raise _err("bad_request")
+        with self.lock:
+            self._sync_known(client)
+            if image_ids is None:
+                candidates = list(self.images.values())
+            else:
+                if not isinstance(image_ids, list) or not all(isinstance(i, str) for i in image_ids):
+                    raise _err("bad_paths")
+                candidates = [self._img(i) for i in image_ids]
+            r = {"client": client, "key": key, "job_id": None, "definition": definition, "named": image_ids is not None,
+                 "cur": cur, "ok_job": ok_job, "order": [img.id for img in candidates], "items": {}, "left_out": [], "waits": {},
+                 "seqs": {i: _sync_count(n) for i, n in seqs.items()}}
+            chain = None
+            for img in candidates:
+                if img.id in hold:
+                    r["waits"][img.id] = "cap"
+                    continue
+                s_ = r["seqs"].get(img.id)
+                if s_:
+                    how = self._seq_state(img, client, s_)
+                    if how == "pin":
+                        self._pin(r, img)
+                        continue
+                    if how == "wait":
+                        r["waits"][img.id] = "cap"        # 그 요청이 받아들여지지 않음(거절): 화면이 다시 보낸 뒤 알림
+                        continue
+                if img.id == cur:
+                    failed = self._unseen_fail(img, r)
+                    if failed is not None:                # 화면이 모르는 채 끝난 내 작업의 오류: 핀한 작업의 오류와 같게
+                        chain = {"image_id": img.id, "job_id": failed}
+                        continue
+                if img.pending is not None and (img.id == cur or client in img.pending["by"]):
+                    self._pin(r, img)
+                    continue
+                self._take(r, img)
+            if chain is not None:
+                for pin in self._pins.values():          # 이 예약의 핀은 걷습니다(작업이 끝나도 이 예약을 찾지 않게)
+                    pin["by"] = [ref for ref in pin["by"] if ref != (client, key)]
+                r["job_id"] = self.jobs.reserve("export", steps=4)
+                self._end_reservation(r, "export_chain", chain)
+                return {"job_id": r["job_id"], "image_ids": [], "left_out": [], "definition": None, "waiting": []}
+            if not r["waits"]:
+                items = [r["items"][i] for i in r["order"] if i in r["items"]]
+                if not items:
+                    raise _err("no_images", extra={"left_out": r["left_out"]})
+                used = self._export_definition(definition, items)
+                left_out = r["left_out"]
+                job_id = self.jobs.submit("export", lambda report: self._export_work(items, left_out, report, used),
+                                          steps=2 * len(items) + 4)
+                return {"job_id": job_id, "image_ids": [it["id"] for it in items], "left_out": left_out,
+                        "definition": used, "waiting": []}
+            r["job_id"] = self.jobs.reserve("export", steps=2 * len(r["order"]) + 4)
+            self._reserved[(client, key)] = r
+            while len(self._reserved) > EXPORT_RESERVE_KEEP:
+                _, old = self._reserved.popitem(last=False)
+                self._end_reservation(old, "export_crowded")
+            return {"job_id": r["job_id"], "image_ids": [i for i in r["order"] if i in r["items"] or i in r["waits"]],
+                    "left_out": copy.deepcopy(r["left_out"]), "definition": None, "waiting": sorted(r["waits"])}
+
+    def capture_export(self, key, image_id, client=None, abort=False):
+        """POST /api/export/capture(재수정 6차): 예약한 내보내기의 hold 사진(또는 seqs 로 정하지 못한 사진)에서, 화면이 누르기 전의
+        명령을 다 보내고 답을 받았음을 알립니다. 서버는 이때 그 사진의 내용을 정합니다(기다리는 분석에 핀하거나 지금 뜸).
+        abort 가 참이면 예약을 그만둡니다(화면이 받지 않은 변경·오류 글 때문에 그만둠: 작업 오류 'export_stopped').
+        모르는 예약·이미 정한 사진이면 아무것도 하지 않습니다. 돌려주는 값: {'ok', 'job_id', 'waiting'}"""
+        client = _sync_name(client)
+        if not isinstance(abort, bool):
+            raise _err("bad_request")
+        with self.lock:
+            r = self._reserved.get((client, key)) if isinstance(key, str) else None
+            if r is None:
+                return {"ok": False, "job_id": None, "waiting": []}
+            if abort:
+                self._end_reservation(r, "export_stopped")
+                return {"ok": True, "job_id": r["job_id"], "waiting": []}
+            if r["waits"].get(image_id) == "cap":
+                img = self.images.get(image_id)
+                if img is None:                        # 예약 뒤에 빠진 사진은 빠질 때 이미 정했으므로 여기 오지 않습니다(지킴)
+                    del r["waits"][image_id]
+                    self._maybe_finish(r)
+                elif self._settle_cap(r, img):
+                    return {"ok": True, "job_id": r["job_id"], "waiting": []}
+            return {"ok": True, "job_id": r["job_id"], "waiting": sorted(r["waits"])}
+
+    def _settle_cap(self, r, img):
+        """잠금 안(재수정 6차). 예약 r 이 cap 을 기다리던 사진 img 의 내보낼 내용을 지금 정합니다. capture_export 가 부르고, 그 사진이
+        목록에서 빠지기 직전에 remove_image 도 부릅니다: 예약이 서버에 닿은 뒤에 닿은 빼기는 그 사진을 빼기 직전의 내용으로 넣습니다.
+        그래서 화면이 그 사진을 hold 했는지(누를 때 축척 답을 이미 받았는지)와 무관하게 예약과 빼기가 서버에 닿은 차례로만 정해집니다
+        (hold 하지 않았으면 예약 때 이미 떴으므로 같음. 재수정 6차 짝 시험 t3-scale-export+otherRemove1 이 찾음).
+        누를 때 화면이 모르던 내 작업의 오류(cap 앞에 끝남)는 핀한 작업의 오류와 같게 예약을 그만둡니다. 돌려주는 값: 그만두었으면 True."""
+        del r["waits"][img.id]
+        s_ = r["seqs"].get(img.id)
+        how = self._seq_state(img, r["client"], s_) if s_ else None
+        failed = self._unseen_fail(img, r) if how != "pin" and img.id == r["cur"] else None
+        if failed is not None:
+            self._end_reservation(r, "export_chain", {"image_id": img.id, "job_id": failed})
+            return True
+        if how == "pin" or (img.pending is not None and (img.id == r["cur"] or r["client"] in img.pending["by"])):
+            self._pin(r, img)
+        else:
+            self._take(r, img)
+        self._maybe_finish(r)
+        return False
+
+    def _settle_caps(self, img, client):
+        """잠금 안(재수정 6차). 남(client 가 아닌 화면. client 가 None 이면 모든 화면)의 예약 가운데 사진 img 의 cap 을 기다리는 것을
+        img 를 바꾸기 직전 내용으로 정합니다. 사진을 바꾸는 곳(분석·축척 작업을 넣음, 축척 바로 바꿈, 같은 폴더에 적용, 물체 빼기·
+        되돌리기·다시 하기, 목록에서 빼기)이 바꾸기 바로 앞에 부릅니다. 규칙: 예약이 서버에 닿은 뒤에 닿은 남의 바꿈은 그 예약의
+        내보낸 내용에 들지 않습니다. 화면이 그 사진을 hold 했는지(누를 때 제 요청의 답을 받았는지)와 무관하게, 예약과 남의 바꿈이
+        서버에 닿은 차례로만 정해집니다(hold 하지 않았으면 예약 때 이미 떴으므로 같음). 제 바꿈은 cap 앞에 닿는 것이 누르기 전
+        명령이므로(사진마다 한 줄) 정하지 않습니다."""
+        for r in list(self._reserved.values()):
+            if r["waits"].get(img.id) == "cap" and (client is None or r["client"] != client):
+                self._settle_cap(r, img)
+
+    @staticmethod
+    def _seq_state(img, client, seq):
+        """잠금 안. 화면 client 의 분석 요청 번호 seq 가 서버에서 어떻게 되었는지(재수정 6차, 내보내기 예약):
+        'applied'(적용됨), 'pin'(기다리는 작업이 쥠), 'lost'(그 번호를 쥔 작업이 오류로 끝남: sync.fails 의 lost. 보던 사진이면
+        _unseen_fail 이 정함), 'wait'(그 밖: 거절됐거나 아직 닿지 않음)."""
+        if img.sync_applied.get(client, 0) >= seq:
+            return "applied"
+        if img.pending is not None and img.pending["acks"].get(client, 0) >= seq:
+            return "pin"
+        if any(f["lost"].get(client, 0) >= seq for f in img.sync_fails):
+            return "lost"
+        return "wait"
+
+    def _unseen_fail(self, img, r):
+        """잠금 안. 누를 때 보던 사진(cur) img 에서, 이 화면이 실은 작업(by)이 마지막으로 끝난 분석(sync_done) 뒤에 오류로 끝났고
+        그 오류가 아직 내보내기를 한 번도 막지 않았으면 그 작업 번호(재수정 6차). 한 오류는 내보내기를 한 번만 막습니다: 화면이 그
+        오류 글로 [내보내기]를 막았거나(누를 때·cap 때의 func-7, 본문 ok_job) 서버가 앞 예약을 그 오류로 그만두었으면(_chained) 아님.
+        그래서 그 작업의 끝이 누름 앞이었든 뒤였든, 화면이 그 끝을 받았든 아니든 같은 누름은 같게 끝납니다."""
+        done_rev = img.sync_done["rev"] if img.sync_done else -1
+        for f in reversed(img.sync_fails):
+            if f["rev"] <= done_rev:
+                return None
+            if r["client"] in f["by"]:
+                job_id = f["job_id"]
+                if job_id == r.get("ok_job") or self._chained.get((r["client"], img.id)) == job_id:
+                    return None
+                return job_id
+        return None
+
+    def _take(self, r, img, item=None):
+        """잠금 안. 예약 r 에 사진 img 의 지금 내용(item 이 있으면 그것)을 넣거나, 넣지 못하면 left_out 에 적습니다(request_export 와 같은 규칙)."""
+        status = img.status()
+        if item is not None or (status == "analyzed" and img.pending is None):
+            r["items"][img.id] = item if item is not None else self._export_item(img)
+            return
+        if status == "stale" or img.pending is not None:
+            code = "busy_left_out" if img.pending is not None else "stale_left_out"
+        elif r["named"]:
+            code = "not_analyzed_left_out"
+        else:
+            return
+        message, advice = TEXT[code]
+        r["left_out"].append({"id": img.id, "name": img.name, "status": status, "code": code,
+                              "reason": message, "advice": advice})
+
+    def _pin(self, r, img):
+        """잠금 안. 예약 r 이 img 의 기다리는 분석 작업이 끝날 때 그 사진을 정하게 합니다."""
+        job_id = img.pending["job_id"]
+        pin = self._pins.setdefault(job_id, {"pend": copy.deepcopy(img.pending), "by": []})
+        pin["by"].append((r["client"], r["key"]))
+        r["waits"][img.id] = ("job", job_id)
+
+    def _pinned_done(self, img, job_id, item=None, failed=False):
+        """잠금 안. 핀한 작업이 끝남(item: 밀린 작업이 뜬 내용. None 이면 지금 사진에서 뜸) 또는 오류(failed).
+        오류면, 누를 때 보고 있던 사진(cur)이면 예약을 그만두고(export_chain), 다른 사진이면 지금(오류 앞의) 분석을 내보냅니다
+        (화면이 그 오류를 받은 뒤 눌렀을 때 서버가 지금 사진을 내보내는 것과 같게. 재수정 6차).
+        한 오류는 내보내기를 한 번만 막습니다: 같은 작업에 핀한 예약이 여럿이면 먼저 누른 것만 그만두고(그때 _chained 에 적힘) 뒤의 것은
+        지금 분석을 내보냅니다(그 오류를 받은 뒤 다시 누른 것과 같게)."""
+        pin = self._pins.pop(job_id, None)
+        if pin is None:
+            return
+        for ref in pin["by"]:
+            r = self._reserved.get(ref)
+            if r is None or r["waits"].get(img.id) != ("job", job_id):
+                continue
+            if (failed and img.id == r["cur"] and job_id != r.get("ok_job")
+                    and self._chained.get((r["client"], img.id)) != job_id):
+                self._end_reservation(r, "export_chain", {"image_id": img.id, "job_id": job_id})   # 보던 사진의 분석이 오류
+                continue
+            del r["waits"][img.id]
+            self._take(r, img, None if failed else item)  # 다른 사진의 오류: 지금(오류 앞의) 분석
+            self._maybe_finish(r)
+
+    def _maybe_finish(self, r):
+        if r["waits"] or self._reserved.get((r["client"], r["key"])) is not r:
+            return
+        del self._reserved[(r["client"], r["key"])]
+        items = [r["items"][i] for i in r["order"] if i in r["items"]]
+        if not items:
+            message, advice = TEXT["no_images"]
+            self.jobs.fail(r["job_id"], {"code": "no_images", "message": message, "advice": advice,
+                                         "left_out": copy.deepcopy(r["left_out"])})
+            return
+        used = self._export_definition(r["definition"], items)
+        left_out = r["left_out"]
+        self.jobs.start(r["job_id"], lambda report: self._export_work(items, left_out, report, used),
+                        steps=2 * len(items) + 4)
+
+    def _end_reservation(self, r, code, extra=None):
+        """잠금 안. 예약을 그만두고 그 작업 번호를 오류로 끝냅니다. extra: 오류에 보탤 값(export_chain 이면 image_id·job_id:
+        그 사진과 오류로 끝난 분석 작업. 화면이 그 사진의 오류 글과 맞춰 봄)."""
+        if self._reserved.get((r["client"], r["key"])) is r:
+            del self._reserved[(r["client"], r["key"])]
+        r["waits"] = {}
+        if code == "export_chain" and extra and extra.get("image_id") and extra.get("job_id"):
+            self._chained[(r["client"], extra["image_id"])] = extra["job_id"]   # 한 오류는 내보내기를 한 번만 막음
+        message, advice = TEXT[code]
+        error = {"code": code, "message": message, "advice": advice}
+        error.update(extra or {})
+        self.jobs.fail(r["job_id"], error)
 
     @staticmethod
     def _check_definition(definition):

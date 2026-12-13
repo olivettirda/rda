@@ -66,10 +66,15 @@ def test_규칙_상태가_끝에_조용하다(run):
 # ---------------------------------------------------------------------------
 
 def _edit_chain_end(s):
+    """[재수정 6차] 예약은 누를 때 서버로 가고(PHASE4_PLAN 24.8 의 51), '이어 내보내기를 걸었는지'(getState().exportAfter)는 화면
+    속 상태라 보려는 순서의 조건으로 쓰지 않습니다. 대신 누른 뒤에도 K 가 서버에서 돌고 있었고(예약이 K 에 핀함), 내보낸 파일의
+    A 가 K 의 결과([정사각형])인지를 봅니다(K 를 기다리지 않고 떴다면 처음 모양)."""
     assert s["K"] and s["kEnd"] == "done" and s["edit"]["status"] == 409, (s.get("K"), s.get("kEnd"), s.get("edit"))
-    assert s["afterPress"]["exportAfter"], "Ctrl+S 가 이어 내보내기로 걸리지 않았습니다(보려는 순서가 아님)"
+    assert s["kAtPress"] in ("queued", "running"), "누른 뒤 K 가 이미 끝났습니다(보려는 순서가 아님): %s" % s["kAtPress"]
+    assert "export" in s["afterPress"]["busy"], s["afterPress"]["busy"]
     assert s["exported"] is True, "내보내기 요청이 나가지 않았습니다"
     assert s["export"] is not None and s["export"]["status"] == "done" and s["fileName"] in s["export"]["names"], s["export"]
+    assert s["export"]["images"][s["fileName"]]["kernel"] == "rect", s["export"]["images"]
     assert len([r for r in s["requests"] if r["kind"] == "export"]) == 1, [r for r in s["requests"] if r["kind"] == "export"]
     assert_quiet_end(s, kernel="rect")
     assert_one_asker(s)
@@ -126,13 +131,21 @@ def test_func1_빼기_409_가_A_를_다시_읽는_중에_닿아도_친_숫자를
 # ---------------------------------------------------------------------------
 
 def _lost_after_press(s):
-    assert s["afterPress"]["exportAfter"], "Ctrl+S 가 이어 내보내기로 걸리지 않았습니다(보려는 순서가 아님)"
-    assert s["afterLoss"]["exportAfter"], "끊김을 받자 걸어 둔 이어 내보내기를 거뒀습니다"
+    """[재수정 6차] 예약은 누를 때 서버로 가므로(PHASE4_PLAN 24.8 의 51) 예전 단언('걸어 둔 이어 내보내기가 끊김 뒤에도 남음',
+    '내보내기 요청은 J 가 끝난 뒤')은 화면이 기다리던 방식의 것입니다. 대신 누른 뒤에도 J 가 서버에서 끝나지 않았고(보려는 순서),
+    내보내기가 한 번이며, 내보낸 파일의 A 가 J 의 결과(축척 300 dpi 또는 [정사각형])인지를 봅니다(J 를 기다리지 않고 떴다면
+    600 dpi·처음 모양)."""
+    assert s["jAtPress"] in ("queued", "running"), "누른 뒤 J 가 이미 끝났습니다(보려는 순서가 아님): %s" % s["jAtPress"]
+    assert "export" in s["afterPress"]["busy"], s["afterPress"]["busy"]
     exports = [r for r in s["requests"] if r["kind"] == "export"]
     assert len(exports) == 1, exports
     assert s["ends"]["J"]["state"] == "done", s["ends"]
-    assert exports[0]["t"] > s["ends"]["J"]["t"], (exports[0]["t"], s["ends"])
     assert s["export"] is not None and s["export"]["status"] == "done" and s["fileName"] in s["export"]["names"], s["export"]
+    mine = s["export"]["images"][s["fileName"]]
+    if s["kind"] == "scale":
+        assert round(mine["dpi"]) == 300, mine
+    else:
+        assert mine["kernel"] == "rect", mine
 
 
 def test_func2_축척_답을_Ctrl_S_뒤에_잃어도_한_번_내보냄(run):
@@ -152,12 +165,16 @@ def test_func2_분석_답을_Ctrl_S_뒤에_잃어도_한_번_내보냄(run):
 # ---------------------------------------------------------------------------
 
 def test_func10_축척_요청이_가는_중의_Ctrl_S_는_걸어_두고_축척이_거절되면_내보내지_않음(run):
+    """[재수정 6차] 예약은 누를 때 서버로 갑니다(PHASE4_PLAN 24.8 의 51: 그 사진은 축척이 가는 중이라 hold 로 cap 을 기다림).
+    그래서 누른 때의 내보내기 요청은 0 이 아니라 1 이고, 축척이 거절되면 화면이 그 예약을 그만둬 결과 폴더가 생기지 않습니다.
+    보이는 끝(내보내지 않음, 'export-chain' 글, 알림)은 예전과 같습니다."""
     s = step(run, "scale_held_ctrl_s_conflict")
-    assert s["exportsAtPress"] == 0, s["exportsAtPress"]
+    assert s["exportsAtPress"] == 1, s["exportsAtPress"]
     # 재수정 3차(R2-05): 축척 요청만 기다리는 이어 내보내기는 '앞서 누른 작업이 끝나면 이어서 내보냅니다.'(분석을 기다릴 때만 '분석이 …')
     assert s["afterPress"]["exportAfter"] and "앞서 누른 작업이 끝나면 이어서 내보냅니다." in s["afterPress"]["toast"], s["afterPress"]
     assert s["other"]["status"] == 202 and s["otherEnd"] == "done" and s["put"]["status"] == 409, (s["other"], s["otherEnd"], s["put"])
-    assert s["exported"] is False and [r for r in s["requests"] if r["kind"] == "export"] == []
+    assert s["exportsEnd"] == 1 and len([r for r in s["requests"] if r["kind"] == "export"]) == 1, s["exportsEnd"]
+    assert s["export"] is not None and s["export"]["status"] == "error" and s["export"]["folder"] is False, s["export"]
     notices = s["end"]["look"]["notices"]
     assert [n["source"] for n in notices if n["error"] and n["source"] == "export-chain"] == ["export-chain"], notices
     assert "이어서 내보냅니다" not in s["end"]["look"]["toast"], s["end"]["look"]["toast"]

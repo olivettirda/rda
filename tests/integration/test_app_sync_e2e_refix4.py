@@ -117,16 +117,14 @@ def _remove_end(s):
 
 
 def test_R2_02_누른_뒤_뺀_사진도_내보내고_그다음_뺌(run):
-    """[재수정 5차] 이어 내보내기를 기다리는 동안(내보내기 잠금)의 빼기는 받지 않고 알립니다('빼는 중'으로 미루지 않음. PLAN 24.8 의
-    46). 내보낸 사진은 누른 때 정한 A·B 이고, 내보낸 뒤 다시 빼면 A 가 빠집니다(끝의 기대는 재수정 4차와 같음)."""
+    """[재수정 6차 R5-01·R4-03] 재수정 5차의 잠금(누른 뒤의 빼기를 받지 않음)을 없앴습니다. 누른 뒤의 빼기는 받아 그 사진의 줄(분석의
+    끝·cap 뒤)에 섰다가 나갑니다(다시 누르지 않아도 됨). 내보낸 사진은 누른 때 정한 A·B 이고 끝에 A 가 빠집니다(끝의 기대는 재수정
+    4·5차와 같음)."""
     for order in ("held", "normal"):
         s = step(run, "ctrl_s_then_remove_" + order)
         assert s["kEnd"] == "done", (order, s["kEnd"])
-        assert s["removeWhileWaiting"] == 0, (order, "이어 내보내기를 기다리는 동안 빼기를 보냈습니다")
-        assert s["exportedWhileWaiting"] is False, order
-        assert s["noteWhileWaiting"] == "", (order, "잠금 동안의 빼기는 받지 않아 '빼는 중'이 없습니다", s["noteWhileWaiting"])
-        assert any(EXPORT_LOCKED in t for t in s["toasts"]), (order, s["toasts"])
-        assert s["removeSentBeforeRetry"] == 0 and s["listedBeforeRetry"] is True, (order, "잠금 동안의 빼기는 나중에도 나가지 않습니다")
+        assert s["removeWhileWaiting"] == 0, (order, "분석의 끝을 기다리는 동안 빼기는 그 사진의 줄에 섭니다")
+        assert not any(EXPORT_LOCKED in t for t in s["toasts"]), (order, s["toasts"])
         assert any(RUNNING_TOAST in t for t in s["toasts"]), (order, s["toasts"])
         end = _remove_end(s)
         assert end["exports"] == 1 and end["names"] == ["A", "B"], (order, end)
@@ -201,7 +199,10 @@ def test_R2_04_두_차례의_끝에_보이는_것이_같음(run):
 def test_R2_05_편집만_기다리면_앞서_누른_작업_알림(run):
     edit = step(run, "export_toast_edit")
     analysis = step(run, "export_toast_analysis")
-    assert edit["exportedAtPress"] is False and analysis["exportedAtPress"] is False
+    # [재수정 6차] 예약은 누를 때 바로 나가 그 답(202)이 곧 옵니다. 'edit' 은 줄에 선 둘째 빼기가 있어 예약이 cap 을 기다리므로
+    # 누른 뒤에도 '내보내는 중'입니다(가는 중인 빼기 하나만으로는 기다리지 않음: 서버가 cseq 차례로 그 빼기를 예약 앞에 받음)
+    assert edit["editsBeforePress"] == 1, "둘째 빼기는 첫 빼기의 답을 기다려 줄에 섭니다(보려는 순서)"
+    assert edit["exportingAtPress"] is True, edit
     assert any(LINE_TOAST in t for t in edit["toastsAtPress"]), edit["toastsAtPress"]
     assert not any(RUNNING_TOAST in t for t in edit["toastsAtPress"]), edit["toastsAtPress"]
     assert any(RUNNING_TOAST in t for t in analysis["toastsAtPress"]), analysis["toastsAtPress"]

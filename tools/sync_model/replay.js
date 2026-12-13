@@ -237,6 +237,7 @@ function scenarioOf(name) {
   return Object.assign({}, sc);
 }
 
+const HELD = '창마다 차례(cseq)라 생기지 않는 걸음: ';
 /** 걸음을 차례로 밟습니다. 돌려주는 값: { w, taken, stopped } */
 function walk(sc, steps) {
   const w = walker(sc);
@@ -244,7 +245,11 @@ function walk(sc, steps) {
   for (const t of steps) {
     let got = null;
     try { got = w.take(lit(t)); } catch (e) { stopped = String(e.message); break; }
-    if (!got) { stopped = '이 걸음을 밟을 수 없음: ' + t; break; }
+    if (!got) {
+      // [재수정 6차] 서버가 창마다 cseq 차례로 받아(Sequencer) 앞서 보낸 요청보다 먼저 닿을 수 없는 걸음: 그 뒤바뀜이 이제 생기지 않음
+      stopped = (w.heldByOrder && w.heldByOrder(lit(t)) ? HELD : '이 걸음을 밟을 수 없음: ') + t;
+      break;
+    }
   }
   return { w: w, taken: w.taken, stopped: stopped };
 }
@@ -263,6 +268,12 @@ function followD(order) {
       taken += r.taken.length;
       for (const k of r.w.found) { add(k, 1); }
       if (r.stopped) { stopped = r.stopped; break; }
+      // [재수정 6차] 내보내기는 예약 요청이 서버에 닿고 그 답·작업 끝을 받는 걸음으로 나뉘었습니다. 적어 둔 걸음 뒤에 남은 것이 서버 쪽
+      // 사건뿐이면 두 길 모두 같은 차례(첫 사건부터)로 끝까지 밟습니다(사용자는 더 움직이지 않음)
+      for (let g = 0; g < 200 && r.w.labels().length && r.w.labels().every((l) => !/^사용자|^다른 창/.test(l)); g += 1) {
+        const first = r.w.labels()[0];
+        r.w.take(new RegExp('^' + first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'));
+      }
       if (r.w.labels().length) { stopped = '끝 상태가 아님: ' + r.w.labels().join(' | '); break; }
       const v = r.w.vis();
       ends.push(typeof v === 'string' ? v : JSON.stringify(v));
@@ -283,7 +294,7 @@ function followD(order) {
     rest: rest ? { states: rest.states, terminals: rest.terminals, capped: rest.capped } : null };
 }
 
-module.exports = { ORDERS, D_ORDERS, R_ORDERS, follow, followD };
+module.exports = { ORDERS, D_ORDERS, R_ORDERS, follow, followD, HELD };
 
 if (require.main === module) {
   const args = process.argv.slice(2);

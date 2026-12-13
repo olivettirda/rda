@@ -16,8 +16,9 @@
    쓰는 법: node pairs.js [--jobs N] [--secs 초] [--max 상태 수] [--only 이름,…] [--json 파일] [--list] [--quiet]
      --jobs: 함께 돌릴 node 일꾼 수(없으면 환경 변수 PLANTIMG_SYNC_JOBS, 그것도 없으면 min(4, CPU 수)). --max: 시나리오마다 상태 수 한도(60,000)
      --list: 짝과 시나리오만 적고 돌리지 않음.  --only: 그 시나리오만(이름은 --list 로 봄).
-   끝 줄(JSON): {pairs, scenarios, states, orders, capped, cappedNames, violations: {검사: 곳 수}, cf: {differing}, ms}
-   시나리오마다 한 줄(JSON): {name, pairs, states, orders, capped, violations, codes, cf, ms} */
+   끝 줄(JSON): {pairs, scenarios, states, orders, capped, cappedNames, timeCapped, timeCappedNames, violations: {검사: 곳 수}, cf: {differing}, ms}
+   시나리오마다 한 줄(JSON): {name, pairs, states, orders, capped, timeCapped, violations, codes, cf, ms}
+   capped 는 상태 수 한도(--max)에 걸린 것, timeCapped 는 시간 한도(--secs)에 걸린 것입니다(재수정 6차 R5-05) */
 const path = require('path');
 const { fork } = require('child_process');
 
@@ -176,7 +177,10 @@ function runOne(sc, secs, max) {
   const v = {};
   const traces = {};
   for (const k of Object.keys(r.violations)) { v[k] = r.violations[k].count; traces[k] = r.violations[k].traces[0] || []; }
-  return { name: sc.name, pairs: sc.pairs.length, states: r.states, orders: r.paths, capped: Boolean(r.capped), violations: v, codes: codes(v),
+  // [재수정 6차 R5-05] capped 는 상태 수 한도에 걸린 것만(그 수는 탐색의 넓이로 정해짐). 시간 한도에 걸린 것(timeCapped)은 PC 부하에
+  // 따라 달라 따로 셉니다(시간 한도에 걸리면 그 시나리오는 상태 수 한도까지도 못 본 것)
+  return { name: sc.name, pairs: sc.pairs.length, states: r.states, orders: r.paths, capped: Boolean(r.capped) && r.capReason === 'max',
+    timeCapped: Boolean(r.capped) && r.capReason === 'secs', violations: v, codes: codes(v),
     cf: r.cf ? { mode: r.cf.mode, differing: r.cf.differing } : null, traces: traces, ms: Date.now() - t0 };
 }
 
@@ -202,12 +206,14 @@ function main() {
   let next = 0;
   let live = 0;
   const finish = () => {
-    const sum = { pairs: all.pairs.length, scenarios: results.length, states: 0, orders: 0, capped: 0, cappedNames: [], violations: {}, cfDiffering: 0, ms: Date.now() - t0 };
+    const sum = { pairs: all.pairs.length, scenarios: results.length, states: 0, orders: 0, capped: 0, cappedNames: [], timeCapped: 0, timeCappedNames: [],
+      violations: {}, cfDiffering: 0, ms: Date.now() - t0 };
     let big = BigInt(0);
     for (const r of results) {
       sum.states += r.states;
       if (r.orders) { big += BigInt(r.orders); }
       if (r.capped) { sum.capped += 1; sum.cappedNames.push(r.name + '(' + r.states + ')'); }
+      if (r.timeCapped) { sum.timeCapped += 1; sum.timeCappedNames.push(r.name + '(' + r.states + ')'); }
       for (const k of Object.keys(r.violations)) { sum.violations[k] = (sum.violations[k] || 0) + r.violations[k]; }
       if (r.cf && r.cf.differing) { sum.cfDiffering += r.cf.differing; }
     }
@@ -225,7 +231,7 @@ function main() {
     };
     w.on('message', (r) => {
       results.push(r);
-      if (!quietOut || r.codes.length || r.capped) { console.log(JSON.stringify(Object.assign({}, r, { traces: r.codes.length ? r.traces : undefined }))); }
+      if (!quietOut || r.codes.length || r.capped || r.timeCapped) { console.log(JSON.stringify(Object.assign({}, r, { traces: r.codes.length ? r.traces : undefined }))); }
       give();
     });
     w.on('exit', (code) => {

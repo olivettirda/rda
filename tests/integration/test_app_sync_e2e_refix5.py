@@ -90,23 +90,26 @@ def _delete_end(s):
             "errors": _errors(look), "look": _seen(look)}
 
 
-def test_R3_01_Ctrl_S_뒤의_Delete_는_내보낸_파일에_들지_않고_받지_않음(run):
-    """[재수정 5차] 내보내기 잠금 동안(누름~그 요청의 답) 누른 Delete 는 받지 않고 '내보낼 내용을 정하는 중이라 받지 않았습니다…' 를
-    알립니다(재수정 4차에는 내보낸 뒤로 미뤘으나 끊김·되돌리기와 겹치면 앞 답의 차례에 따라 끝이 달랐음: R4-01·R4-03). 내보낸 파일에는
-    2번만 빠지고, 끝에도 2번만 빠져 있습니다(두 갈래 같음)."""
+def test_R3_01_Ctrl_S_뒤의_Delete_는_내보낸_파일에_들지_않고_평소대로_받음(run):
+    """[재수정 6차 R5-01·R4-03] 재수정 5차의 잠금(누른 뒤의 Delete 를 받지 않음)을 없앴습니다. 누른 뒤의 Delete 는 평소대로 받아 끝에
+    2·4 가 빠지고, 내보낸 파일에는 2번만 빠집니다(서버가 예약이 닿은 때를 누른 때로 삼고 창마다 cseq 차례로 받음). 'held' 는 첫 빼기
+    답을 붙잡아 둘째 Delete 가 그 답 뒤에 서고(누를 때 보낸 빼기 1), 'normal' 은 바로 나갑니다(2). 두 갈래 끝이 같습니다."""
     held = step(run, "ctrl_s_then_delete_held")
-    assert any(LINE_TOAST in t for t in held["toastsAtPress"]), ("첫 빼기 답을 붙잡은 동안 Ctrl+S 는 이어 내보내기를 겁니다",
-                                                                 held["toastsAtPress"])
+    # 가는 중인 첫 빼기는 예약이 기다리지 않습니다(서버가 창마다 cseq 차례로 그 빼기를 예약 앞에 받음). 그래서 예전의 '앞서 누른 작업이
+    # 끝나면…' 알림 없이 예약이 바로 나가 곧 내보냅니다
+    assert held["exportSentAtPress"] is True, "예약은 누를 때 바로 나갑니다"
+    assert not any(LINE_TOAST in t for t in held["toastsAtPress"]), held["toastsAtPress"]
+    assert held["editsAtPress"] == 1, ("둘째 Delete 는 cap 뒤에 섭니다", held["editsAtPress"])
+    assert step(run, "ctrl_s_then_delete_normal")["editsAtPress"] == 2, "조용한 사진에서는 둘째 Delete 가 바로 나갑니다"
     for order in ("held", "normal"):
         s = step(run, "ctrl_s_then_delete_" + order)
         assert s["firstStatus"] == 200, (order, s["firstStatus"])
-        assert s["editsAtPress"] == 1, (order, "둘째 Delete 는 보내지 않습니다", s["editsAtPress"])
-        assert any(EXPORT_LOCKED in t for t in s["toastsAtPress"]), (order, s["toastsAtPress"])
+        assert not any(EXPORT_LOCKED in t for t in s["toastsAtPress"]), (order, s["toastsAtPress"])
         assert not any(EXPORT_BUSY in t or EXPORT_DEFER in t for t in s["toastsAtPress"]), (order, s["toastsAtPress"])
         end = _delete_end(s)
         assert end["exports"] == 1 and end["exportedRows"] == end["rowsAll"] - 1, (order, "내보낸 파일에는 2번만 빠짐", end)
-        assert end["editSent"] == 1 and end["editStatuses"] == [200], (order, end)
-        assert end["excluded"] == [2] and end["serverExcluded"] == [2], (order, end)
+        assert end["editSent"] == 2 and end["editStatuses"] == [200, 200], (order, end)
+        assert end["excluded"] == [2, 4] and end["serverExcluded"] == [2, 4], (order, end)
         assert end["errors"] == [], (order, end)
 
 

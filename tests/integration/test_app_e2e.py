@@ -104,7 +104,8 @@ DISCONNECTED = "프로그램과 연결이 끊겼습니다. 실행.bat을 두 번
 DISCONNECTED_LOSS = "내보내지 않은 작업은 다시 열면 남아 있지 않습니다."
 EXPORT_BUSY = "내보내는 중에는 바꿀 수 없습니다. 내보내기가 끝난 뒤에 다시 해 주십시오."
 EXPORT_DEFER = "내보내기 요청을 보낸 뒤에 적용합니다. 지금 내보내는 파일에는 들어가지 않습니다."
-# [재수정 5차] 내보내기 잠금(누름~그 요청의 답) 동안의 진행 글과, 그 동안 누른 바꾸는 입력을 받지 않을 때의 알림
+# [재수정 5차] 내보내기 잠금(누름~그 요청의 답) 동안의 진행 글과, 그 동안 누른 바꾸는 입력을 받지 않을 때의 알림.
+# 재수정 6차에 잠금을 없앴으므로 이제는 나오지 않아야 하는 글입니다(PLAN 24.8 의 51)
 EXPORT_PREPARING = "내보낼 내용을 정하는 중입니다. 그동안 설정과 편집은 잠깁니다."
 EXPORT_LOCKED = "내보낼 내용을 정하는 중이라 받지 않았습니다. 잠긴 칸이 풀리면 다시 해 주십시오."
 EXPORT_UNSENT = "아직 분석하지 않은 설정이 있어 내보내지 않았습니다."
@@ -1303,8 +1304,9 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     assert first["toast"] == EXPORT_AFTER_ANALYSIS and first["live"] == EXPORT_AFTER_ANALYSIS
     assert toast["n"] == live["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     # [재수정 5차] 이어 내보내기를 기다리는 동안에도 '내보내는 중'이 보입니다(PLAN 24.8 의 47. 예전 단언은 'export' 없음)
+    # [재수정 6차] 누를 때 고친 값이 줄에 서 있으므로 예약의 cap 이 그 뒤에 섭니다(exportAfter. PLAN 24.8 의 53)
     assert first["exportAfter"] is True and "export" in first["busy"], \
-        "먼저 다시 분석합니다(내보내기 요청은 아직 보내지 않고 이어 내보내기로 기다리며, 잠금은 보입니다)"
+        "먼저 다시 분석합니다(예약의 cap 이 고친 값 뒤에서 기다리며, '내보내는 중'이 보입니다)"
     # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
     ok, exporting = notice_before_export(after, live, first_with_live(after, s["toast"])[0])
     assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
@@ -1329,7 +1331,7 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     assert [float(line[2]) for line in table[1:]] == [row["Area"] for row in again["rows"]], "고친 값으로 잰 면적"
     # 막혔던 내보내기(보내지 않은 설정)는 결과 폴더를 만들지 않았습니다: 이 폴더와 그 뒤의 Ctrl+S 내보내기, 둘뿐입니다
     assert sorted(os.listdir(run["results_detail"])) == sorted(
-        [os.path.basename(folder), os.path.basename(step(run, "export_lock")["exportPath"])])
+        [os.path.basename(folder), os.path.basename(step(run, "export_then_delete")["exportPath"])])
 
 
 def test_최소_면적으로_지운_조각_수를_설정_칸에_보인다(run, engine):
@@ -1340,29 +1342,26 @@ def test_최소_면적으로_지운_조각_수를_설정_칸에_보인다(run, e
         assert step(run, name)["minAreaRemoved"] == "최소 면적보다 작아 지운 조각 %d개" % removed, name
 
 
-def test_내보내기_잠금_동안_누른_Delete_는_받지_않고_알리며_CtrlS_로_누른_때의_표를_내보낸다(run):
-    """U-12·재수정 5차(재수정 4차 R3-05 를 바꿈): 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내기 요청의 답 전에(잠금 동안) Delete 를
-    누릅니다. 그 동안은 '내보낼 내용을 정하는 중입니다…' 가 보이고 설정 칸과 [분석]·되돌리기·물체 빼기 단추가 잠기며, 누른 Delete 는
-    받지 않고 '내보낼 내용을 정하는 중이라 받지 않았습니다…' 를 알립니다(재수정 4차에는 내보낸 뒤로 미뤘으나, 앞 답이 닿는 때에 따라
-    끝이 달라(R4-01·R4-03) 받지 않기로 바꿈. PLAN 24.8 의 45). 내보낸 표에는 5번이 그대로 있고, 끝에도 5번은 빠지지 않습니다.
-    예전(P-03)의 '내보내는 중에는 바꿀 수 없습니다' 는 이 입력에 쓰지 않습니다."""
-    s = step(run, "export_lock")
+def test_내보내기를_누른_뒤의_Delete_는_잠금_없이_받고_CtrlS_로_누른_때의_표를_내보낸다(run):
+    """U-12·재수정 6차 R5-01·R4-03(재수정 5차의 잠금을 없앰, PLAN 24.8 의 51): 5번을 고르고 Ctrl+S 로 내보낸 뒤, 내보내기 예약
+    요청이 서버에 닿기 전에(그 요청을 1.5초 늦춤) Delete 를 누릅니다. 설정 칸과 편집 단추는 잠기지 않고 '내보낼 내용을 정하는 중'
+    글도 없으며, Delete 는 평소대로 받아 끝에 5번이 빠집니다. 서버가 창마다 cseq 차례로 받으므로 늦춘 예약이 먼저 처리되어 내보낸
+    표에는 5번이 그대로 있습니다(누른 때의 표). 예전(P-03)의 '내보내는 중에는 바꿀 수 없습니다' 도 쓰지 않습니다."""
+    s = step(run, "export_then_delete")
     pressed, after = texts_after(s, "Delete")
     assert "export" in pressed["busy"], "내보내는 동안 Delete 를 눌렀습니다: %s" % pressed
     during = s["during"]
-    assert "export" in during["busy"] and during["fence"] is True, during
-    assert during["progress"] == EXPORT_PREPARING, during["progress"]
-    for name in ("analyze-button", "undo-button", "exclude-button", "split-toggle", "min-area-input", "dpi-input",
-                 "settings-reset-button", "export-button"):
-        assert name in during["disabled"], "내보내기 잠금 동안 잠급니다: %s" % name
-    locked, _ = first_with_live(after, EXPORT_LOCKED)
-    assert locked["toast"] == EXPORT_LOCKED, locked
-    assert all(e["toast"] not in (EXPORT_BUSY, EXPORT_DEFER) and e["live"] not in (EXPORT_BUSY, EXPORT_DEFER) for e in after), after
+    assert "export" in during["busy"], during
+    for name in ("split-toggle", "min-area-input", "dpi-input", "settings-reset-button", "exclude-button"):
+        assert name not in during["disabled"], "내보내기를 누른 뒤에도 잠그지 않습니다: %s" % name
+    shown = [t for e in after for t in (e["toast"], e["live"])]
+    assert EXPORT_LOCKED not in shown and EXPORT_PREPARING not in shown, after
+    assert EXPORT_BUSY not in shown and EXPORT_DEFER not in shown, after
     assert any(e["toast"] == "사진 1장, 물체 36개를 내보냈습니다." for e in after), after
     assert s["exportCount"] == "사진 1장 · 물체 36개 · 파일 5개"
-    assert s["excludedAfter"] == [] and s["excludedRows"] == [] and s["selectedRows"] == [5], "받지 않은 Delete 는 끝에도 없습니다"
+    assert s["excludedAfter"] == [5] and s["excludedRows"] == [5], "받은 Delete 는 끝에 5번을 뺍니다"
     for name in ("analyze-button", "export-button", "split-toggle", "min-area-input", "dpi-input", "settings-reset-button"):
-        assert name not in s["disabled"], "내보낸 뒤에는 다시 쓸 수 있습니다: %s" % name
+        assert name not in s["disabled"], "내보낸 뒤에도 쓸 수 있습니다: %s" % name
     assert s["focus"] == "object-table", "표에서 Ctrl+S 를 눌렀으면 초점은 표에 남습니다"
     assert os.path.dirname(s["exportPath"]) == run["results_detail"]
     with open(os.path.join(s["exportPath"], "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
@@ -1565,9 +1564,11 @@ def test_프로그램이_뺀_물체가_있는_0개도_앞의_글_그대로다(ru
     assert s["minAreaRemoved"] == "최소 면적보다 작아 지운 조각 3개", "칸 아래의 글은 그대로 지운 조각 수를 알립니다"
 
 
-def test_분석이_도는_동안_CtrlS_를_누르면_끝난_뒤_한_번_내보낸다(run, engine):
+def test_분석이_도는_동안_CtrlS_를_누르면_끝난_뒤_누른_만큼_내보낸다(run, engine):
     """R2-01: 처음 하는 분석이 도는 동안 Ctrl+S 를 두 번 눌렀습니다. 버리지 않고 일어날 일을 한 문장으로 알리고,
-    분석이 끝나면 이어서 한 번만 내보냅니다. 처음 분석이므로 '고친 값으로'라고 하지 않습니다."""
+    분석이 끝나면 이어서 내보냅니다. 처음 분석이므로 '고친 값으로'라고 하지 않습니다.
+    [재수정 6차] 두 번 누르면 두 번 내보냅니다(PLAN 24.8 의 52. 재수정 5차까지는 '두 번 눌러도 한 번'). 결과 폴더가 둘이고
+    둘 다 그 분석의 결과입니다."""
     s = step(run, "export_running")
     # 누른 뒤 처음 나온 알림 글(바뀔 때마다 적은 기록에서 봅니다. 그 사이에 분석 진행 글로 바뀔 수 있음. 2026-12-10)
     pressed, after = texts_after(s, "Control+s")
@@ -1578,20 +1579,24 @@ def test_분석이_도는_동안_CtrlS_를_누르면_끝난_뒤_한_번_내보�
     assert during["toast"] == EXPORT_AFTER_RUNNING == during["live"]
     assert "고친 값" not in during["toast"]
     # [재수정 5차] 이어 내보내기를 기다리는 동안에도 '내보내는 중'이 보입니다(PLAN 24.8 의 47. 예전 단언은 'export' 없음)
-    assert during["exportAfter"] is True and "export" in during["busy"], \
-        "내보내기 요청은 아직 보내지 않고 이어 내보내기로 기다리며, 잠금은 보입니다"
+    # [재수정 6차] 예약은 누를 때 서버로 갑니다(24.8 의 51·53). 예약의 cap 이 화면 줄에 서는지(exportAfter)는 누를 때 분석 요청의
+    # 답을 이미 받았는지에 따라 갈리는 속 상태라 보지 않습니다(서버가 그 분석에 핀하든 cap 으로 정하든 끝이 같음. 이 흐름에서도
+    # 돌릴 때마다 True·False 가 갈렸음)
+    assert "export" in during["busy"], "누른 때부터 그 분석이 끝나 내보낼 때까지 '내보내는 중'이 보입니다"
     # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
     ok, exporting = notice_before_export(after, during, first_with_live(after, s["toast"])[0])
     assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
     n = len(engine["otsu"]["rows"])
-    assert s["exportPosts"] == 1, "두 번 눌러도 내보내기는 한 번입니다"
+    assert s["exportPosts"] == 2, "[재수정 6차] 두 번 누르면 두 번 내보냅니다(PLAN 24.8 의 52)"
     assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다." % n and s["rowCount"] == n
     assert errors(s) == [] and s["app"]["exportAfter"] is False
-    folder = s["exportPath"]
-    assert os.path.dirname(folder) == run["results_finish"] and os.path.isdir(folder)
-    with open(os.path.join(folder, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
-        table = list(csv.reader(f))
-    assert len(table) - 1 == n and set(line[0] for line in table[1:]) == {"현미 600dpi.png"}
+    folders = s["exportFolders"]
+    assert len(folders) == 2 and s["exportPath"] in folders, "결과 폴더가 둘이고 화면은 그 가운데 하나를 보입니다"
+    for folder in folders:
+        assert os.path.dirname(folder) == run["results_finish"] and os.path.isdir(folder)
+        with open(os.path.join(folder, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:
+            table = list(csv.reader(f))
+        assert len(table) - 1 == n and set(line[0] for line in table[1:]) == {"현미 600dpi.png"}
 
 
 def test_보내지_않은_설정이_있는_사진은_목록에서도_다시_분석_필요로_보인다(run):
@@ -1629,7 +1634,11 @@ def test_이어_내보내기가_실패하면_잠깐_알림을_바로_거둔다(r
     assert first["live"] == EXPORT_CHAIN_FAILED and first["exportAfter"] is False
     assert [n["source"] for n in errors(s)] == ["analyze", "export-chain"]
     assert errors(s)[1]["text"] == "오류 " + EXPORT_CHAIN_FAILED
-    assert s["exportPosts"] == step(run, "export_running")["exportPosts"], "내보내지 않았습니다"
+    # [재수정 6차] 내보내기 예약은 누를 때 서버로 갑니다(PLAN 24.8 의 51). 예전에는 화면이 분석 거절을 보고 요청을 보내지
+    # 않았습니다. 내보내지 않았다는 것은 새 결과 폴더가 없는 것으로 봅니다.
+    running = step(run, "export_running")
+    assert s["exportPosts"] == running["exportPosts"] + 1, "누를 때 예약 하나가 나갑니다"
+    assert s["exportFolders"] == running["exportFolders"], "내보내지 않았습니다(결과 폴더가 늘지 않음)"
     assert s["noticeCounter"] == "오류 2" and s["toast"] == ""
 
 
@@ -1733,9 +1742,10 @@ def test_막힌_내보내기는_사진을_목록에서_빼면_풀린다(run, eng
         table = list(csv.reader(f))
     assert table[0] == HEADER_MM + SG_HEADER_MM and len(table) - 1 == n      # SG 3단계: 맨 끝에 SG 여섯 열
     assert set(line[0] for line in table[1:]) == {"현미 600dpi.png", "세 원 600dpi.png"}, "뺀 사진은 나가지 않습니다"
-    # 막힌 내보내기와 실패한 이어 내보내기는 결과 폴더를 만들지 않았습니다: 분석 중 Ctrl+S 의 폴더와 이 폴더, 둘뿐입니다
+    # 막힌 내보내기와 실패한 이어 내보내기는 결과 폴더를 만들지 않았습니다: 분석 중 Ctrl+S 의 폴더(재수정 6차: 두 번 눌러 둘)와
+    # 이 폴더뿐입니다
     assert sorted(os.listdir(run["results_finish"])) == sorted(
-        [os.path.basename(step(run, "export_running")["exportPath"]), os.path.basename(folder)])
+        [os.path.basename(f) for f in step(run, "export_running")["exportFolders"]] + [os.path.basename(folder)])
 
 
 def test_뺐던_사진을_다시_열면_분석과_뺀_물체와_되돌리기가_그대로다(run):
@@ -1786,7 +1796,9 @@ def test_분석_작업이_오류로_끝나면_이어_내보내기를_그만두�
     during = first_change(pressed, after, "toast")
     assert first_change(pressed, after, "live")["n"] == during["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     assert during["analyzing"] == "true" and during["toast"] == EXPORT_AFTER_RUNNING == during["live"]
-    assert during["exportAfter"] is True, "분석이 끝나면 이어서 내보내려고 걸어 둡니다"
+    # [재수정 6차] 예약은 누를 때 서버로 가고 서버가 그 분석에 핀합니다(24.8 의 53). 예약의 cap 이 화면 줄에 서는지(exportAfter)는
+    # 누를 때 분석 요청의 답을 받았는지에 따라 갈리는 속 상태라 보지 않고, '내보내는 중'이 보이는지를 봅니다
+    assert "export" in during["busy"], "분석이 끝나면 이어서 내보내려고 걸어 둡니다"
     failed, previous = first_with_live(after, EXPORT_CHAIN_FAILED)
     first = dict(failed, ms=failed["t"] - during["t"])
     assert first["ms"] < TOAST_SECONDS_MS, "잠깐 알림이 스스로 사라지기(3초) 전에 본 값이어야 합니다: %s" % first["ms"]
@@ -1799,15 +1811,19 @@ def test_분석_작업이_오류로_끝나면_이어_내보내기를_그만두�
     assert "'%s'가 연 뒤에 바뀌었습니다." % FINISH_COPY in errors(s)[0]["text"]
     assert errors(s)[0]["buttons"] == [FINISH_COPY + " 다시 읽기"]
     assert errors(s)[1]["text"] == "오류 " + EXPORT_CHAIN_FAILED
-    assert s["exportPosts"] == step(run, "removed_export")["exportPosts"], "내보내지 않았습니다"
+    # [재수정 6차] 누를 때 예약은 나가고(PLAN 24.8 의 51) 서버가 핀한 분석의 오류로 그만둡니다. 결과 폴더는 늘지 않습니다.
+    removed_export = step(run, "removed_export")
+    assert s["exportPosts"] == removed_export["exportPosts"] + 1, "누를 때 예약 하나가 나갑니다"
+    assert s["exportFolders"] == removed_export["exportFolders"], "내보내지 않았습니다(결과 폴더가 늘지 않음)"
     assert s["noticeCounter"] == "오류 2"
     # [다시 읽기]로 바뀐 사진(축척 없는 합성 사진)을 읽어 분석했습니다. 그동안에도 내보내지 않았습니다.
     done = step(run, "copy_analyzed")
     assert done["status"] == "analyzed" and done["head"] == HEAD_PX and errors(done) == []
     assert done["exportPosts"] == s["exportPosts"], "분석이 끝나도 그만둔 내보내기는 다시 나가지 않습니다"
+    assert done["exportFolders"] == s["exportFolders"]
     assert sorted(os.listdir(run["results_finish"])) == sorted(
-        [os.path.basename(step(run, "export_running")["exportPath"]),
-         os.path.basename(step(run, "removed_export")["exportPath"])]), "결과 폴더가 더 생기지 않았습니다"
+        [os.path.basename(f) for f in step(run, "export_running")["exportFolders"]]
+        + [os.path.basename(step(run, "removed_export")["exportPath"])]), "결과 폴더가 더 생기지 않았습니다"
 
 
 def test_뺀_뒤_바뀐_사진을_다시_열면_되살렸다고_하지_않고_새로_읽었다고_알린다(run):

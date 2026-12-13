@@ -110,10 +110,15 @@ def _export_end(s):
 
 
 def test_R1_02_줄에_둔_되돌리기가_내보내기에_실림(run):
+    """[재수정 6차] 예약은 누를 때 서버로 갑니다(PHASE4_PLAN 24.8 의 51). A 는 줄에 보내지 않은 되돌리기가 있어 hold 로 가고, 서버는
+    화면이 A 의 줄을 다 보낸 뒤(cap) A 를 정합니다. 그래서 예전 단언('A 의 줄이 끝나기 전에 내보내기를 보내지 않음')을 '누른 때의
+    예약이 A 를 기다리고 그 작업이 아직 끝나지 않음'으로 바꿨습니다. 내보낸 A 가 되돌린 값인지는 그대로 봅니다."""
     held = step(run, "undo_queued_export_held")
     assert held["undoAtPress"] == 0, "분석 답을 붙잡은 동안 되돌리기는 줄에 둡니다(보려는 순서)"
     assert held["undoBeforeDeliver"] == 0, "Ctrl+S 를 누른 때 되돌리기가 아직 서버에 가지 않았어야 합니다(보려는 순서)"
-    assert held["exportedAtPress"] is False, "A 의 줄이 끝나기 전에 내보내기를 보냈습니다"
+    assert held["exportedAtPress"] is True, "누를 때 내보내기 예약이 나가지 않았습니다"
+    assert held["waitingAtPress"] == [held["ids"]["A"]], (held["waitingAtPress"], held["ids"])
+    assert held["exportStateAtPress"] == "queued", "A 의 줄이 끝나기 전에 내보내기 작업이 돌았습니다: %s" % held["exportStateAtPress"]
     assert any("이어서 내보냅니다" in t for t in held["toastsAtPress"]), held["toastsAtPress"]
     for order in ("held", "normal"):
         s = step(run, "undo_queued_export_" + order)

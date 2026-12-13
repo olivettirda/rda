@@ -115,20 +115,28 @@ def _error_export(s):
 
 
 def test_func7_첫_누름은_두_차례_모두_내보내지_않고_이어_내보내기_글(run):
+    """[재수정 6차] 예약은 누를 때 서버로 가고(PHASE4_PLAN 24.8 의 51), 화면이 모르는 채 끝난 내 분석의 오류는 서버가 한 번 막습니다
+    (24.8 의 54: 작업 오류 export_chain). 그래서 첫 누름의 내보내기 요청은 0 이 아니라 1 이고, 그 작업은 결과 폴더 없이
+    export_chain 으로 끝납니다. 보이는 끝(첫 누름 뒤 [analyze, export-chain] 글)은 예전과 같습니다. 'press_first' 의 보려는 순서는
+    '분석 요청의 답을 화면이 아직 받지 않은 때 누름'(누른 뒤 busy 에 analyze-request)입니다."""
     for order in ("press_first", "error_first"):
         s = step(run, "error_export_" + order)
         e = _error_export(s)
-        assert e["exports"][0] == 0, (order, e)
+        assert e["exports"][0] == 1, (order, e)
+        first = s["firstExport"]
+        assert first is not None and (first["status"], first["code"], first["folder"]) == ("error", "export_chain", False), (order, first)
         assert [src for src, _ in e["first"]] == ["analyze", "export-chain"], (order, e["first"])
-    assert step(run, "error_export_press_first")["afterPress"]["exportAfter"], "Ctrl+S 가 이어 내보내기로 걸리지 않았습니다(보려는 순서가 아님)"
+    assert "analyze-request" in step(run, "error_export_press_first")["afterPress"]["busy"], \
+        "누를 때 분석 요청의 답을 이미 받았습니다(보려는 순서가 아님)"
 
 
 def test_func7_둘째_누름은_두_차례_모두_보냄(run):
     for order in ("press_first", "error_first"):
         s = step(run, "error_export_" + order)
         e = _error_export(s)
-        assert e["exports"] == (0, 1) and s["exported"] is True, (order, e)
+        assert e["exports"] == (1, 2) and s["exported"] is True, (order, e)
         assert s["export"] is not None and s["export"]["status"] == "error", (order, s["export"])
+        assert s["export"]["code"] != "export_chain" and s["export"]["folder"] is False, (order, s["export"])
 
 
 def test_func7_두_차례의_끝에_보이는_것이_같음(run):

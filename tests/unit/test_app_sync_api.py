@@ -15,6 +15,7 @@
 import collections
 import os
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -793,6 +794,8 @@ def test_P1_축척과_빼기도_같고_이름이_없으면_예전처럼_판_번�
     assert e.value.code == "version_conflict"
     rig.sess.undo(pid, rig.info(pid)["version"])
     # 읽기 요청은 맞닿음: 남이 바꾼 뒤 그 화면이 다시 읽으면 다음 명령을 받습니다
+    # [재수정 6차 R5-02] 서버가 모르는 이름의 첫 줄 명령은 판 번호로 판정하므로, 창 w2 를 먼저 엽니다(사진 정보 물음에 이름을 실음)
+    rig.sess.info(pid, client="w2")
     rig.sess.edit(pid, {"action": "exclude", "labels": [3], "base_version": 0, "client": "w2"})
     rig.load(pid, reload=False)
     rig.sess.request_load(pid, client="w1")
@@ -828,3 +831,376 @@ def test_P1_화면_서버도_이름을_넘긴다(tmp_path):
         while q.gates:
             q.finish_next()
         client.session.close()
+
+
+# -- 재수정 6차: 서버가 누른 때를 정함(내보내기 예약·창마다 차례), 처음 연 창 알기(R5-02), 폴더 적용 창마다 판정(R5-03) --------
+
+def _grab(rig):
+    """내보내기 작업이 받은 내용(사진마다 번호·뺀 물체·축척 dpi·까락 커널·구멍 메우기)을 적고 파일은 쓰지 않습니다."""
+    got = []
+
+    def fake(items, left_out, report, definition=None):
+        got.append([(it["id"], tuple(it["user_excluded"]), it["scale"].get("dpi"),
+                     it["result"]["conditions"]["objects"]["thin_kernel"],
+                     it["result"]["conditions"]["objects"]["fill"]) for it in items])
+        return {"n": len(items), "left_out": left_out}
+    rig.sess._export_work = fake
+    return got
+
+
+def _reserve(rig, key="k1", client="w1", **kw):
+    kw.setdefault("hold", [])
+    kw.setdefault("seqs", {})
+    return rig.sess.request_export(None, None, client=client, key=key, **kw)
+
+
+def test_R6_기다릴_것이_없는_내보내기는_닿은_때의_내용이고_뒤에_누른_빼기는_들지_않는다(rig):
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    out = _reserve(rig, cur=pid)
+    assert out["waiting"] == [] and out["image_ids"] == [pid]
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": 0, "client": "w1"})   # 누른 뒤의 Delete
+    rig.finish()
+    assert got == [[(pid, (), None, "disk", True)]]
+
+
+def test_R6_도는_내_분석에_핀하고_누른_뒤의_설정_바꾸기는_내보내기에_들지_않는다(rig):
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})       # 누르기 전의 모양 단추(작업 대기)
+    out = _reserve(rig, cur=pid)
+    assert out["waiting"] == [pid] and out["job_id"]
+    assert rig.q.get(out["job_id"])["status"] == "queued"
+    rig.analyze(pid, client="w1", seq=3, settings={"fill": False})               # 누른 뒤의 바꾸기(앞 작업을 밀어냄)
+    first = rig.finish()                                                         # 핀한 작업: 밀렸지만 끝까지 계산
+    assert first["status"] == "superseded"
+    rig.finish()                                                                 # 누른 뒤의 작업은 사진에 적용
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "done", view
+    assert got == [[(pid, (), None, "rect", True)]]
+    assert rig.info(pid)["settings"]["given"]["fill"] is False
+
+
+def test_R6_줄에_남은_사진은_cap_을_받을_때_정하고_그_뒤_명령은_들지_않는다(rig):
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    out = _reserve(rig, hold=[pid], cur=pid)
+    assert out["waiting"] == [pid]
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": 0, "client": "w1"})   # 누르기 전에 줄에 선 빼기
+    assert rig.sess.capture_export("k1", pid, client="w1")["waiting"] == []
+    rig.sess.edit(pid, {"action": "exclude", "labels": [2], "base_version": 0, "client": "w1"})   # 누른 뒤의 빼기
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "done", view
+    assert got == [[(pid, (1,), None, "disk", True)]]
+    assert rig.sess.capture_export("k1", pid, client="w1")["ok"] is False        # 끝난 예약: 아무것도 하지 않음
+
+
+def test_R6_두_번_누른_내보내기는_늘_두_번_내보낸다(rig):
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    a = _reserve(rig, key="k1", cur=pid)
+    b = _reserve(rig, key="k2", cur=pid)
+    assert a["job_id"] != b["job_id"] and a["waiting"] == b["waiting"] == [pid]
+    rig.finish()
+    for out in (a, b):
+        assert rig.q.wait(out["job_id"], timeout=WAIT_S)["status"] == "done"
+    assert got == [[(pid, (), None, "rect", True)]] * 2
+
+
+def test_R6_핀한_작업이_오류면_예약은_export_chain_으로_끝난다(rig):
+    pid = _analyzed(rig)
+    _grab(rig)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    out = _reserve(rig, cur=pid)
+    rig.finish_broken(pid)
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "error" and view["error"]["code"] == "export_chain"
+    assert (view["error"]["message"], view["error"]["advice"]) == S.TEXT["export_chain"]
+
+
+def test_R6_보던_사진이_아닌_사진의_핀한_작업이_오류면_지금_분석을_내보낸다(rig):
+    """[재수정 6차] 다른 사진(누를 때 보던 사진이 아님)의 핀한 작업이 오류면 그 사진은 오류 앞의 지금 분석을 내보냅니다. 화면이 그 오류를
+    받은 뒤 눌렀을 때 서버가 지금 사진을 내보내는 것과 같게(예전 failed_left_out 은 그 둘이 갈렸음. 탐색기 CF)."""
+    pid = _analyzed(rig)
+    other = rig.ready("나")
+    rig.analyze(other, client="w1", seq=1)
+    rig.finish()
+    got = _grab(rig)
+    rig.analyze(other, client="w1", seq=2, settings={"thin_kernel": "rect"})     # 다른 사진에서 누르기 전에 바꿈
+    out = _reserve(rig, cur=pid)
+    assert out["waiting"] == [other]
+    rig.finish_broken(other)
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "done", view
+    assert got == [[(pid, (), None, "disk", True), (other, (), None, "disk", True)]]   # 오류 앞의(rect 가 아닌) 분석
+    assert view["result"]["left_out"] == []
+    assert "failed_left_out" not in S.TEXT
+
+
+def test_R6_누를_때_답을_받지_못한_분석을_실은_작업이_예약보다_먼저_오류로_끝나도_export_chain(rig):
+    """[재수정 6차] seqs 사진: 누를 때 답을 받지 못한 내 분석 요청(번호 2)을 실은 작업이, 예약이 서버에 닿기 전에 오류로 끝났어도 핀한 작업의
+    오류와 같게 정합니다(보던 사진이면 export_chain, 다른 사진이면 오류 앞의 지금 분석). 한 오류는 내보내기를 한 번만 막습니다(_chained):
+    그 오류로 이미 그만둔 뒤에 다시 누른 예약은 지금 분석을 내보냅니다. 예전에는 cap 을 기다렸다가 그때의 옛 분석을 내보내, 작업의 오류가
+    예약보다 먼저 끝났는지(서버 쪽 때)와 화면이 그 오류를 cap 앞에 알았는지(답이 닿은 차례)에 따라 끝이 갈렸습니다."""
+    pid = _analyzed(rig)
+    other = rig.ready("나")
+    rig.analyze(other, client="w1", seq=1)
+    rig.finish()
+    got = _grab(rig)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    rig.finish_broken(pid)                                                       # 예약이 닿기 전에 오류로 끝남
+    out = _reserve(rig, key="k1", seqs={pid: 2}, cur=pid)
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "error" and view["error"]["code"] == "export_chain", view
+    assert view["error"]["image_id"] == pid and view["error"]["job_id"]
+    # 다른 사진(cur 가 아님)에서는 그 사진의 오류 앞 분석을 내보냄. 보던 사진은 이미 그 오류로 한 번 막았으므로(k1) 지금 분석을 내보냄
+    rig.analyze(other, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    rig.finish_broken(other)
+    out2 = _reserve(rig, key="k2", seqs={other: 2}, cur=pid)
+    assert out2["waiting"] == []
+    rig.finish()                                                                 # 내보내기 작업
+    view2 = rig.q.wait(out2["job_id"], timeout=WAIT_S)
+    assert view2["status"] == "done", view2
+    assert view2["result"]["left_out"] == []
+    rig.analyze(pid, client="w1", seq=3, settings={"fill": False})
+    out3 = _reserve(rig, key="k3", hold=[], seqs={pid: 3}, cur=pid)             # 번호 3 을 쥔 작업에 핀
+    assert out3["waiting"] == [pid]
+    rig.finish_broken(pid)
+    assert rig.q.wait(out3["job_id"], timeout=WAIT_S)["error"]["code"] == "export_chain"
+    out4 = _reserve(rig, key="k4", hold=[pid], seqs={pid: 3}, cur=pid)          # 같은 오류로 다시: cap 으로 정해도 한 번만 막음
+    assert out4["waiting"] == [pid]
+    rig.sess.capture_export("k4", pid, client="w1")
+    assert rig.q.wait(out4["job_id"], timeout=WAIT_S)["status"] == "done"
+    assert got == [[(pid, (), None, "disk", True), (other, (), None, "disk", True)]] * 2
+
+
+def test_R6_모르는_화면의_첫_줄_명령은_판_충돌이어도_그_화면을_안다(rig):
+    """[재수정 6차 R5-02] 서버가 모르는 화면의 첫 줄 명령은 판 번호로 판정하고, 받아들였든 409(최신 상태를 함께 보냄)든 그 화면을 압니다.
+    그래서 다음 명령은 화면 이름으로(그 뒤 남이 바꿨는지) 판정합니다."""
+    pid = _analyzed(rig)
+    v = rig.info(pid)["version"]
+    with pytest.raises(S.SessionError) as e:
+        rig.sess.undo(pid, v - 1, client="w9")                                   # 모르는 화면, 옛 판
+    assert e.value.code == "version_conflict"
+    assert "w9" in rig.sess.sync_clients
+    rig.sess.undo(pid, v - 1, client="w9")                                       # 이제 아는 화면: 남의 바꿈이 없어 받음
+    assert rig.info(pid)["version"] == v + 1
+
+
+def test_R6_화면이_그만두면_export_stopped(rig):
+    pid = _analyzed(rig)
+    out = _reserve(rig, hold=[pid], cur=pid)
+    rig.sess.capture_export("k1", pid, client="w1", abort=True)
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "error" and view["error"]["code"] == "export_stopped"
+
+
+def test_R6_seqs_받아들인_요청은_핀하고_거절된_요청은_cap_을_기다린다(rig):
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    out = _reserve(rig, key="k1", seqs={pid: 2}, cur=pid)
+    assert out["waiting"] == [pid]
+    rig.finish()
+    assert rig.q.wait(out["job_id"], timeout=WAIT_S)["status"] == "done"
+    # 번호 3 은 서버에 닿지 않았음(거절된 것과 같음): 화면이 다시 보낸 뒤 cap 으로 알릴 때까지 기다림
+    out2 = _reserve(rig, key="k2", seqs={pid: 3}, cur=pid)
+    assert out2["waiting"] == [pid]
+    rig.analyze(pid, client="w1", seq=3, settings={"fill": False})
+    rig.sess.capture_export("k2", pid, client="w1")
+    rig.finish()
+    assert rig.q.wait(out2["job_id"], timeout=WAIT_S)["status"] == "done"
+    assert got == [[(pid, (), None, "rect", True)], [(pid, (), None, "rect", False)]]
+
+
+def test_R6_이름이_없으면_예전처럼_바로_내보낸다(rig):
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    out = rig.sess.request_export(None, None)
+    assert "waiting" not in out
+    rig.finish()
+    assert got == [[(pid, (), None, "disk", True)]]
+
+
+def test_R6_차례기는_창마다_cseq_차례로_처리한다():
+    from plantimg.app.server import Sequencer
+    seq = Sequencer(wait_s=2.0)
+    done = []
+
+    def go(n, delay):
+        time.sleep(delay)
+        seq.enter("w1", n)
+        done.append(n)
+        seq.leave("w1", n)
+
+    ts = [threading.Thread(target=go, args=(2, 0.0)), threading.Thread(target=go, args=(1, 0.2))]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(5)
+    assert done == [1, 2]
+    # 다른 창은 기다리지 않고, 앞 번호가 끝내 오지 않으면 wait_s 뒤에 처리
+    t0 = time.monotonic()
+    seq2 = Sequencer(wait_s=0.3)
+    seq2.enter("w2", 3)
+    assert 0.25 <= time.monotonic() - t0 < 2.0
+    seq2.leave("w2", 3)
+    t0 = time.monotonic()
+    seq2.enter("w2", 2)                                  # 이미 지난 번호: 기다리지 않음
+    assert time.monotonic() - t0 < 0.2
+
+
+def test_R5_02_처음_연_창은_서버가_알고_모르는_창은_판_번호로_판정한다(rig):
+    pid = _analyzed(rig)
+    v = rig.info(pid)["version"]
+    rig.sess.state(client="w4")                                       # 창 w4 를 엶(아무것도 누르지 않음)
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": v, "client": "w1"})   # w1 이 1 을 뺌
+    with pytest.raises(S.SessionError) as e:                          # Z3: 보지 못한 w4 의 Ctrl+Z
+        rig.sess.undo(pid, v, client="w4")
+    assert e.value.code == "other_changed"
+    with pytest.raises(S.SessionError) as e:                          # 서버가 모르는 창(밀려난 이름 등)은 판 번호로
+        rig.sess.undo(pid, v, client="w3")
+    assert e.value.code == "version_conflict"
+    assert rig.info(pid)["version"] == v + 1                          # w1 의 빼기가 지켜짐
+    rig.sess.info(pid, client="w5")                                   # 사진 정보 물음도 창을 알림(맞닿음은 아님)
+    rig.sess.edit(pid, {"action": "exclude", "labels": [2], "base_version": 0, "client": "w1"})
+    with pytest.raises(S.SessionError) as e:
+        rig.sess.undo(pid, 0, client="w5")
+    assert e.value.code == "other_changed"
+
+
+def test_R5_02_화면_서버의_state_info_물음이_이름을_넘긴다(tmp_path):
+    q = GatedQueue()
+    folder = os.path.join(str(tmp_path), "사진")
+    os.makedirs(folder)
+    path = os.path.join(folder, "가.png")
+    make_scene(path)
+    client = Api(make_app(tmp_path, jobs=q))
+    try:
+        (pid,) = client.open(path)
+        client.post("/api/images/%s/load" % pid, {"client": "w1"})
+        q.finish_next()
+        client.post("/api/images/%s/analyze" % pid, {"base_version": client.version(pid), "client": "w1", "seq": 1})
+        q.finish_next()
+        v = client.version(pid)
+        assert client.get("/api/state?client=w2").status_code == 200
+        assert client.get("/api/images/%s?client=w3" % pid).status_code == 200
+        client.post("/api/images/%s/edit" % pid, {"action": "exclude", "labels": [1], "base_version": v, "client": "w1"})
+        for name in ("w2", "w3"):
+            assert_error(client.post("/api/images/%s/undo" % pid, {"base_version": v, "client": name}), 409, "other_changed")
+    finally:
+        while q.gates:
+            q.finish_next()
+        client.session.close()
+
+
+def test_R5_03_이름_있는_폴더_적용은_판_번호가_아니라_창마다_판정한다(rig):
+    a = rig.ready("가")
+    b = rig.ready("나")
+    rig.sess.state(client="w1")
+    v = rig.info(a)["version"]
+    rig.sess.set_scale(a, {"method": "dpi", "dpi": 300, "base_version": v, "client": "w1"})       # 내 축척(답이 늦음)
+    out = rig.sess.apply_scale_to_folder(a, base_version=v, client="w1")                            # Z22: 옛 판 번호로도 받음
+    assert out["applied"] == 1 and rig.info(b)["scale"]["dpi"] == 300
+    rig.sess.set_scale(a, {"method": "dpi", "dpi": 600, "base_version": rig.info(a)["version"]})   # 이름 없는 다른 창
+    with pytest.raises(S.SessionError) as e:                                                         # Z4: 남이 바꾼 뒤
+        rig.sess.apply_scale_to_folder(a, base_version=rig.info(a)["version"], client="w1")
+    assert e.value.code == "other_changed"
+    assert rig.sess.apply_scale_to_folder(a, base_version=0, client="w1")["applied"] == 1           # 거절이 맞닿음
+    with pytest.raises(S.SessionError) as e:                                                         # 이름이 없으면 예전처럼
+        rig.sess.apply_scale_to_folder(a, base_version=0)
+    assert e.value.code == "version_conflict"
+
+
+def test_R6_같은_작업에_핀한_예약_둘은_그_오류로_먼저_누른_것만_그만둔다(rig):
+    """[재수정 6차] 한 오류는 내보내기를 한 번만 막습니다. 작업이 도는 동안 두 번 누르면 둘 다 그 작업에 핀하는데, 오류로 끝나면 먼저 누른
+    예약만 export_chain 이고 뒤의 것은 지금(오류 앞의) 분석을 내보냅니다(그 오류를 받은 뒤 다시 누른 것과 같게. 탐색기 I6d)."""
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    a = _reserve(rig, key="k1", cur=pid)
+    b = _reserve(rig, key="k2", cur=pid)
+    assert a["waiting"] == b["waiting"] == [pid]
+    rig.finish_broken(pid)
+    assert rig.q.wait(a["job_id"], timeout=WAIT_S)["error"]["code"] == "export_chain"
+    assert rig.q.wait(b["job_id"], timeout=WAIT_S)["status"] == "done"
+    assert got == [[(pid, (), None, "disk", True)]]
+
+
+def test_R6_화면이_보낸_ok_job_의_오류로는_그만두지_않는다(rig):
+    """[재수정 6차] 화면이 이미 그 오류로 [내보내기]를 한 번 막았으면(ok_job) 서버는 그 오류로 다시 그만두지 않습니다."""
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    rig.finish_broken(pid)
+    jid = rig.sess.images[pid].sync_fails[-1]["job_id"]
+    out = _reserve(rig, key="k1", cur=pid, ok_job=jid)
+    rig.finish()   # 내보내기 작업
+    assert rig.q.wait(out["job_id"], timeout=WAIT_S)["status"] == "done"
+    assert got == [[(pid, (), None, "disk", True)]]
+    with pytest.raises(S.SessionError) as e:
+        rig.sess.request_export(None, None, client="w1", key="k2", hold=[], seqs={}, cur=pid, ok_job=3)
+    assert e.value.code == "bad_request"
+
+
+def test_R6_오류_뒤에_성공한_분석이_있으면_그_오류로_막지_않는다(rig):
+    """[재수정 6차] 서버는 마지막으로 끝난 분석 뒤의 내 작업 오류만 봅니다(그 뒤에 성공한 분석이 그 오류를 덮음)."""
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
+    rig.finish_broken(pid)
+    rig.analyze(pid, client="w1", seq=3, settings={"fill": False})
+    rig.finish()
+    out = _reserve(rig, key="k1", cur=pid)
+    rig.finish()   # 내보내기 작업
+    assert rig.q.wait(out["job_id"], timeout=WAIT_S)["status"] == "done"
+    assert got == [[(pid, (), None, "disk", False)]]
+
+
+def test_R6_cap_을_기다리는_사진을_남이_바꾸면_그_바꿈_앞_내용으로_정한다(rig):
+    """[재수정 6차 짝 시험] 예약이 서버에 닿은 뒤에 닿은 남의 바꿈은 그 예약의 내보낸 내용에 들지 않습니다. 화면이 그 사진을
+    hold 했는지(누를 때 축척 답을 받았는지)와 무관하게: hold 하지 않았으면 예약 때 뜨고, hold 했으면 남의 바꿈 직전에 정합니다
+    (session._settle_caps. 고치기 전에는 cap 때 떠서 남이 뺀 물체 1 이 들었음)."""
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    out = _reserve(rig, hold=[pid], cur=pid)
+    assert out["waiting"] == [pid]
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": rig.info(pid)["version"],
+                        "client": "w2"})                                         # 다른 창의 Delete(처음 보는 창: 판 번호로 판정)
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "done", view
+    assert got == [[(pid, (), None, "disk", True)]]
+    assert rig.sess.capture_export("k1", pid, client="w1")["ok"] is False        # 이미 정한 예약: 늦은 cap 은 아무것도 하지 않음
+    # hold 하지 않은 같은 누름(예약 때 바로 뜸)과 같음
+    got.clear()
+    out2 = _reserve(rig, key="k2", cur=pid)
+    rig.finish()   # 내보내기 작업
+    assert rig.q.wait(out2["job_id"], timeout=WAIT_S)["status"] == "done"
+    assert got == [[(pid, (1,), None, "disk", True)]]                            # 그 뒤의 누름에는 듦
+
+
+def test_R6_cap_을_기다리는_사진을_남이_분석에_넣어도_그_앞_내용으로_정하고_내_명령은_정하지_않는다(rig):
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    out = _reserve(rig, hold=[pid], cur=pid)
+    rig.sess.edit(pid, {"action": "exclude", "labels": [2], "base_version": 0, "client": "w1"})   # 내 누르기 전 명령: 정하지 않음
+    assert rig.q.get(out["job_id"])["status"] == "queued"
+    rig.analyze(pid, client="w2", seq=1, settings={"thin_kernel": "rect"})       # 다른 창의 모양 단추: 그 앞 내용으로 정함
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "done", view
+    assert got == [[(pid, (2,), None, "disk", True)]]
+    rig.finish()                                                                 # 다른 창의 분석
+
+
+def test_R6_cap_을_기다리는_사진을_남이_목록에서_빼면_빼기_앞_내용으로_넣는다(rig):
+    """[재수정 6차 짝 시험 t3-scale-export+otherRemove1] 고치기 전에는 cap 때 사진이 없어 no_images 로 끝났습니다(hold 하지
+    않은 같은 누름은 예약 때 떠서 그 사진을 내보냄)."""
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    out = _reserve(rig, hold=[pid], cur=pid)
+    rig.sess.remove_image(pid)                                                   # 다른 창의 [목록에서 빼기]
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "done", view
+    assert got == [[(pid, (), None, "disk", True)]]
+    assert rig.sess.capture_export("k1", pid, client="w1")["ok"] is False

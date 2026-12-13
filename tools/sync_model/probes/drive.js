@@ -32,7 +32,13 @@ function enqueue(W, who, cmds) {
       W.notes.push(Object.assign({ who: who, at: W.n }, cmd));
       say(W, '   [' + who + ' 화면 글] ' + cmd.what + '/' + (cmd.source || '') + (cmd.id ? ' ' + cmd.id : '') + (cmd.job ? ' ' + cmd.job : '')
         + (cmd.status !== undefined ? ' status ' + cmd.status : '') + (cmd.clearError !== undefined ? ' clearError=' + cmd.clearError : '') + (cmd.again ? ' (다시 띄움)' : ''));
-    } else if (cmd.c === 'export') { W.notes.push({ who: who, at: W.n, c: 'export' }); say(W, '   [' + who + '] 내보내기 요청이 나감'); }
+    } else if (cmd.c === 'export') {
+      // [재수정 6차] 누를 때 바로 내보내기 예약을 보냄(key·hold·seqs·cur). 서버가 닿은 때를 누른 때로 삼음
+      W.notes.push({ who: who, at: W.n, c: 'export', key: cmd.key, hold: cmd.hold, seqs: cmd.seqs, cur: cmd.cur });
+      W.net.push({ who: who, phase: 'req', kind: 'export', id: null, body: { client: who, key: cmd.key, hold: cmd.hold || [], seqs: cmd.seqs || {}, cur: cmd.cur || null, ok_job: cmd.ok || null }, ctx: { key: cmd.key } });
+      say(W, '   [' + who + '] 내보내기 요청이 나감(' + cmd.key + (cmd.hold && cmd.hold.length ? ' hold ' + cmd.hold.join(',') : '')
+        + (cmd.seqs && Object.keys(cmd.seqs).length ? ' seqs ' + JSON.stringify(cmd.seqs) : '') + ')');
+    }
   }
 }
 function user(W, who, ev, label) {
@@ -53,7 +59,10 @@ function serveModel(W, m) {
     return r;
   }
   if (m.kind === 'scale') { const r = Server.setScale(S, m.id, m.body); if (r.status === 200 && r.job_id) { S.jobs[r.job_id].by = m.who; } return r; }
-  if (m.kind === 'info') { return Server.info(S, m.id); }
+  if (m.kind === 'info') { if (Server.register) { Server.register(S, m.who); } return Server.info(S, m.id); }       // ?client= (R5-02)
+  if (m.kind === 'export') { return Server.exportReserve ? Server.exportReserve(S, m.body) : { status: 200 }; }   // 고치기 전 모형에는 예약이 없음
+  if (m.kind === 'cap') { return Server.exportCapture(S, m.body); }
+  if (m.kind === 'folder') { return Server.applyFolder(S, m.id, m.body); }
   if (m.kind === 'load') { return Server.load(S, m.id, m.body); }
   if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version, m.body.client); }
   if (m.kind === 'remove') { return Server.removeImage(S, m.id); }
@@ -69,6 +78,7 @@ function desc(m) {
   if (b.scale !== undefined) { parts.push('scale=' + (typeof b.scale === 'string' ? b.scale : JSON.stringify(b.scale))); }
   if (b.base_version !== undefined) { parts.push('판 ' + b.base_version); }
   if (b.seq !== undefined && m.kind === 'analyze') { parts.push('seq ' + b.seq); }
+  if (b.key !== undefined) { parts.push('key ' + b.key + (b.abort ? ' 그만둠' : '')); }
   return m.who + ' 의 ' + m.kind + '(' + m.id + (parts.length ? ', ' + parts.join(' ') : '') + ')';
 }
 function match(m, sel) {
@@ -93,7 +103,21 @@ function rcv(W, sel) {
   const i = find(W, (m) => m.phase === 'ans' && match(m, sel), 'ans ' + JSON.stringify(sel));
   const m = W.net.splice(i, 1)[0];
   say(W, '화면이 답을 받음: ' + desc(m) + ' → ' + m.res.http + (m.res.error ? ' ' + m.res.error.code : ''));
+  if (m.kind === 'export') { enqueue(W, m.who, step(W, m.who, { t: 'exported' })); return; }     // 예약의 답(작업 번호)은 화면 밖(app.js)
   enqueue(W, m.who, step(W, m.who, { t: 'reply', req: m, res: m.res }));
+}
+/** 끝난 내보내기들(서버 모형 S.exportsDone): [{client, key, job, items | error}] */
+function exports_(W) { return W.S.exportsDone || []; }
+/** 화면 밖(app.js)이 내보내기 작업의 끝을 받음: 'export_chain' 오류면 규칙에 chain 사건({id, job})을 넣습니다(아직 넣지 않은 것만) */
+function ends(W, who) {
+  W.endsSeen = W.endsSeen || {};
+  for (const e of W.S.exportsDone || []) {
+    const k = e.client + '|' + e.key;
+    if (e.client !== who || W.endsSeen[k]) { continue; }
+    W.endsSeen[k] = true;
+    say(W, who + ' 화면이 내보내기 ' + e.key + ' 의 끝(' + (e.error || '완료') + ')을 받음');
+    if (e.error === 'export_chain') { enqueue(W, who, step(W, who, { t: 'chain', id: e.id, job: e.aj, key: e.key })); }
+  }
 }
 /** 요청 또는 답이 끊김 */
 function lose(W, sel) {
@@ -146,7 +170,7 @@ function view(W, who, id) {
     server: { version: S.version, rev: S.rev, analyzed: S.analyzed, settings: S.settings, scale: S.scale, pending: S.pending ? S.pending.job_id : null, fails: S.fails, done: S.done },
     screen: im && im.snap ? { rev: im.rev, version: im.snap.version, ov: im.ov, shown: Client.shownFlat(C, id), running: ind.running, waiting: ind.waiting,
       err: im.err || null, unsure: im.unsure } : { rev: im ? im.rev : null, snap: null, gone: im ? im.gone : null },
-    client: { current: C.current, fresh: C.fresh, loading: C.loading, wait: C.wait, exportAfter: C.exportAfter || null, viewReady: Client.viewReady(C) },
+    client: { current: C.current, fresh: C.fresh, loading: C.loading, wait: C.wait, caps: (C.queue || []).filter((q) => q.ev.t === 'cap').map((q) => q.id + '/' + q.key).concat((C.caps || []).map((c) => c.id + '/' + c.key + '(늦은)')), viewReady: Client.viewReady(C) },
   };
 }
 /** 화면을 처음 열고 사진을 골라 조용해질 때까지 */
@@ -159,4 +183,5 @@ function print(W, title) {
   console.log('=== ' + title + ' (규칙: ' + (process.env.PROBE_RULES || 'new') + ') ===');
   for (const l of W.log) { console.log(l); }
 }
-module.exports = { Client, Server, world, addClient, user, srv, rcv, lose, both, online, tick, timer, job, end, drain, view, open, print, say, clone };
+module.exports = { Client, Server, world, addClient, user, srv, rcv, lose, both, online, tick, timer, job, end, drain, view, open, print, say, clone,
+  exports: exports_, ends };

@@ -725,10 +725,11 @@ def test_R2_01_분석이_도는_동안의_내보내기는_버리지_않고_이�
     running = note.split("if (cmd.source === 'export-after-running') {")[1].split("} else {")[0]
     assert "toast(TEXT.exportAfterRunning)" in running and "announce(TEXT.exportAfterRunning)" in running
     key = function_body(js, "onGlobalKey")
-    # [재수정 4차] 내보내는 중(isBusy('export'))에 누른 Ctrl+S 도 startExport 에 넣어 '받지 않았습니다' 글을 띄웁니다(예전에는 말없이 버림)
+    # [재수정 4차] 내보내는 중(isBusy('export'))에 누른 Ctrl+S 도 startExport 에 넣습니다(예전에는 말없이 버림)
     assert re.search(r"!\$\('export-button'\)\.disabled\s*\|\|\s*isBusy\('export'\)\s*\|\|\s*analysisRunning\(\)", key), \
-        "Ctrl+S 는 [내보내기]가 잠겨 있어도 분석이 도는 중이면 받고, 내보내는 중이면 받지 않는다는 글을 띄웁니다"
-    assert "toast(TEXT.exportAgain)" in body, "내보내는 중에 다시 누른 것은 받지 않았다고 알립니다"
+        "Ctrl+S 는 [내보내기]가 잠겨 있어도 분석이 도는 중이거나 내보내는 중이면 받습니다"
+    # [재수정 6차 R4-04] 내보내는 중에 다시 누른 것도 내보냅니다(두 번 누르면 두 번). 예전처럼 받지 않는다는 글로 막지 않습니다
+    assert "isBusy(" not in body and "TEXT.exportAgain" not in js, "내보내는 중에 다시 누른 것을 막지 않습니다"
 
 
 def test_R2_03_이어_내보내기를_그만둘_때_그_잠깐_알림만_거둔다(js):

@@ -251,16 +251,11 @@ def test_sg_texts_in_script(js, js_text):
 def test_export_locks_and_state_keys(js_text):
     # [재수정 4차 R3-05] 설정 칸(얇은 부분 지우기·최소 면적·설정 되돌리기·방법·커널)은 내보내기 작업이 도는 동안에는 잠그지 않습니다.
     # 규칙을 거치지 않고 서버를 바로 바꾸는 폴더 전체 축척 단추만 작업 끝까지 잠급니다(EXPORT_LOCK_IDS).
-    # [재수정 5차] [내보내기]를 누른 때부터 그 요청의 답까지(내보내기 잠금)는 규칙이 바꾸는 입력을 받지 않으므로 화면도 그 칸들을 잠급니다
-    # (FENCE_LOCK_IDS·FENCE_LOCK_GROUPS: 재수정 3차까지의 P-03 목록에서 폴더 단추를 뺀 것)
-    ids = re.search(r"const EXPORT_LOCK_IDS = \[([^\]]*)\];", js_text).group(1)
-    assert re.findall(r"'([a-z-]+)'", ids) == ["scale-folder-button"]
-    fence = re.search(r"const FENCE_LOCK_IDS = \[([^\]]*)\];", js_text).group(1)
-    assert re.findall(r"'([a-z-]+)'", fence) == ["dpi-input", "scale-ruler-button", "scale-file-button", "scale-none-button",
-                                                "scale-exif-button", "manual-input", "split-toggle", "fill-toggle",
-                                                "edges-toggle", "min-area-input", "thin-input", "settings-reset-button"]
-    groups = re.search(r"const FENCE_LOCK_GROUPS = \[([^\]]*)\];", js_text).group(1)
-    assert re.findall(r"'([a-z-]+)'", groups) == ["method-control", "thin-kernel-control"]
+    # [재수정 5차] [내보내기]를 누른 때부터 그 요청의 답까지(내보내기 잠금)는 그 칸들을 잠갔습니다(FENCE_LOCK_IDS·FENCE_LOCK_GROUPS).
+    # [재수정 6차] 내보내기 잠금을 없앴습니다: 서버가 누른 때의 내용을 정하므로 누른 뒤의 입력은 평소대로 받습니다. [같은 폴더에 적용]도
+    # 규칙의 줄 명령이라 내보내는 동안 잠그지 않습니다(EXPORT_LOCK_IDS 없음). 다시 생기면 잠금이 답 시점에 따라 받거나 거절합니다(R5-01)
+    for name in ("EXPORT_LOCK_IDS", "FENCE_LOCK_IDS", "FENCE_LOCK_GROUPS"):
+        assert not re.search(r"const %s = \[" % name, js_text), name
     # PlantimgApp.getState 에 더한 열쇠(흐름·캡처 도구가 읽습니다). 열쇠가 있는지만 봅니다(값을 만드는 식은 고쳐 쓸 수 있게.
     # SG 화면 재수정 VT-04)
     start = js_text.index("getState: function () {")
@@ -495,8 +490,8 @@ function renderLocks() {}
              "refreshCurrent", "analysisRunning", "debounce", "cancelDebounce", "numberWaiting",
              # 재수정 3차 (ㄱ): runSync 는 줄에서 없어진 축척을 기다리던 곳을 풉니다(이 시험에서는 기다리는 곳이 없음)
              "takeScaleWaiter", "settleScaleWaiters",
-             # 재수정 4차: runSync 는 내보내기 울타리를 봅니다. 재수정 5차: 기다리던 파일 열기를 푸는 대신 잠금을 화면에 맞춤
-             "syncExportFence")
+             # 재수정 6차: 내보내기 잠금(syncExportFence)은 없앴고, 사진 정보 물음에 화면 이름을 붙입니다(?client=, R5-02)
+             "clientQuery")
     body = js_class(js_text, "ApiError") + js_class(js_text, "NetworkError") \
         + "\n".join(js_any_function(js_text, n) for n in names)
     run = """
@@ -552,7 +547,7 @@ async function main() {
 }
 """
     got = run_node_async(tmp_path, stubs + body + run, {"sync": SYNC_JS})
-    ask = "GET /api/images/p1"
+    ask = "GET /api/images/p1?client=w1"          # [재수정 6차 R5-02] 사진 정보 물음에 화면 이름을 붙여 서버가 창을 앎
     assert got["none"] == {"got": False, "calls": [], "polls": []}
     assert got["lost"] == {"got": False, "calls": [ask, "error:load"], "polls": []}
     for name in ("stale", "switched", "rejected"):

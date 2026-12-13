@@ -65,23 +65,29 @@ CASES = [
     # queuedScaleDrop). R2-01~R2-07 의 화면 쪽(괄호 안은 고친 줄을 되돌린 흉내·규칙 변종)
     "R2-01 줄에 선 축척의 답", "R2-01 줄에 선 축척의 답(queuedScaleDrop)",
     "R2-01 편집의 답 전에 친 dpi", "R2-01 되돌리기의 답 전에 친 dpi",
-    "R2-02 이어 내보내기를 걸어 둔 뒤의 빼기", "R2-02 이어 내보내기를 걸어 둔 뒤의 빼기(분석 답 먼저)",
-    "R2-02 이어 내보내기를 걸어 둔 뒤의 빼기(noExported)",
+    # [재수정 6차] R2-02 는 '내보내기를 누른 뒤의 빼기'(잠금 없이 줄에 섬). 흉내 noExported 는 규칙이 exported 를 셈에만 써 지움
+    "R2-02 내보내기를 누른 뒤의 빼기", "R2-02 내보내기를 누른 뒤의 빼기(분석 답 먼저)",
     "R2-03 늦은 편집의 답 뒤의 Ctrl+Z", "R2-03 늦은 편집의 답 뒤의 Ctrl+Z(noClone+infoWrite)",
     "R2-04 다른 사진의 축척이 도는 동안 되돌릴 것 없는 사진의 Ctrl+Z",
     "R2-04 다른 사진의 축척이 도는 동안 되돌릴 것 없는 사진의 Ctrl+Z(변종 noNothingCheck)",
-    "R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림", "R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림(변종 toastRunning)",
+    # [재수정 6차] R2-05 는 기다릴 것이 없어 알림이 없음(변종 toastRunning 은 다른 끝을 내지 않아 지움)
+    "R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림",
     "R2-07 되돌리기로 분석이 바뀌면 고른 물체를 비움", "R2-07 되돌리기로 분석이 바뀌면 고른 물체를 비움(keepSelection)",
     # 재수정 4차(2026-12-12): R3-05(내보내기를 누른 뒤의 목록 빼기를 세 때에, 흉내 removeLocked 는 예전 removeImage 의 잠금)와
     # R3-07(결과 물음의 404, 흉내 resultErr 는 예전 loadResult 의 catch)
     "R3-05 내보내기를 누른 뒤의 목록 빼기(요청이 가는 동안)", "R3-05 내보내기를 누른 뒤의 목록 빼기(요청의 답 뒤 작업 중)",
     "R3-05 내보내기를 누른 뒤의 목록 빼기(끝난 뒤)",
-    "R3-05 내보내기를 누른 뒤의 목록 빼기(요청이 가는 동안)(removeLocked)",
-    "R3-05 내보내기를 누른 뒤의 목록 빼기(요청의 답 뒤 작업 중)(removeLocked)",
     "R3-07 결과 물음의 404", "R3-07 결과 물음의 404(그사이 다른 사진으로 옮김)", "R3-07 결과 물음의 404(resultErr)",
-    # 재수정 5차(2026-12-12): R4-04(울타리 동안 보이는 '내보내는 중'과 잠금)·R4-06(편집의 404 는 오류 글 없이 빠짐)
-    "R4-04 이어 내보내기를 건 동안 보이는 잠금과 둘째 Ctrl+S", "R4-04 이어 내보내기를 건 동안 보이는 잠금과 둘째 Ctrl+S(fenceHidden)",
+    # 재수정 5차(2026-12-12): R4-06(편집의 404 는 오류 글 없이 빠짐). R4-04 는 재수정 6차에 '두 번 누르면 두 번'으로 바꿈
+    "R4-04 내보내는 중의 둘째 Ctrl+S",
     "R4-06 다른 창이 뺀 사진의 물체 빼기(404)", "R4-06 다른 창이 뺀 사진의 물체 빼기(404)(edit404Err)",
+    # 재수정 6차(2026-12-12): R4-04(흉내 exportOnce: 내보내는 중의 둘째 누름을 받지 않음), R5-01 의 화면 쪽(흉내 olderErr: 앞 누름의 늦은
+    # 오류를 띄움, lastAny: 마지막 내보내기를 닿은 차례대로), R5-03 의 화면 쪽([같은 폴더에 적용]이 줄 명령)
+    "R4-04 내보내는 중의 둘째 Ctrl+S(exportOnce)",
+    "R5-01 앞 내보내기의 오류가 둘째 누름 앞에 닿음", "R5-01 앞 내보내기의 오류가 둘째 누름 뒤에 닿음",
+    "R5-01 앞 내보내기의 오류가 둘째 누름 뒤에 닿음(olderErr)",
+    "R5-01 두 내보내기의 끝이 거꾸로 닿음", "R5-01 두 내보내기의 끝이 거꾸로 닿음(lastAny)",
+    "R5-03 같은 폴더에 적용(편집 답 먼저)", "R5-03 같은 폴더에 적용(편집 답 나중)",
 ]
 
 # 순서와 무관한 구조(PHASE4_PLAN 24장)로 없앤 판정 장치(01b85bf 의 app.js 에 있던 함수와 보기용 사본). 다시 생기면 판정이 둘이 됩니다
@@ -128,15 +134,17 @@ def test_해석기_함수가_app_js_에_있다(js_text):
     assert "PlantimgSync.create(" in js_text
 
 
-def test_배선_시험_예순넷_경우가_app_js_에서_뗀_함수로_모두_맞다():
+def test_배선_시험_예순일곱_경우가_app_js_에서_뗀_함수로_모두_맞다():
     """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종), F9라(흐름 scale_pick_other_window 가 찾은 것: [수동 값]만 골라
     막힌 내보내기의 글이 축척 작업이 도는 동안 지워지면 안 됨. 흉내 unsentOnly 포함), F12(재수정 1차 func-8: 이어 내보내기를 그만두면
     '끝나면 이어서 내보냅니다' 알림을 거둠. 흉내 dropNoHide 포함), 재수정 2차의 R1-01·R1-06·R1-03·R1-04(각각 고친 줄을 되돌린
     흉내 goneFirstClears·editDrop·dpiSyncAny 포함), 재수정 3차의 R2-01~R2-05·R2-07(흉내 queuedScaleDrop·noExported·infoWrite·
     keepSelection, 규칙 변종 noClone·noNothingCheck·toastRunning 포함. R1-04 의 판 충돌 경우는 줄 규칙으로 생기지 않아 R2-01 의
     '줄에 선 축척의 답'으로 바꿈), 재수정 4차의 R3-05·R3-07(흉내 removeLocked·resultErr 포함. 경우 52 → 60), 재수정 5차의
-    R4-04·R4-06(흉내 fenceHidden·edit404Err 포함. 경우 60 → 64. R2-02·R3-05 의 기대는 울타리 동안의 빼기를 받지 않는 것으로 바꿈)가
-    app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
+    R4-04·R4-06(흉내 fenceHidden·edit404Err 포함. 경우 60 → 64. R2-02·R3-05 의 기대는 울타리 동안의 빼기를 받지 않는 것으로 바꿈),
+    재수정 6차의 R4-04·R5-01·R5-03(내보내기 잠금을 없애고 서버가 누른 때의 내용을 정함. 흉내 exportOnce·olderErr·lastAny 포함. 지운 것:
+    흉내 noExported·removeLocked(둘)·fenceHidden, 변종 toastRunning — 잠금이 없거나 다른 끝을 내지 않음. 경우 64 → 67. R2-02·R3-05·R2-05·
+    F12 의 기대는 잠금 없이 받는 것으로 바꿈)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
     흉내·변종은 같은 걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
     _need_node()
     began = time.monotonic()
@@ -150,7 +158,7 @@ def test_배선_시험_예순넷_경우가_app_js_에서_뗀_함수로_모두_�
     bad = [x for x in rows if not x["ok"]]
     assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)[:4000]
     assert [x["case"] for x in rows] == CASES
-    assert summary[0]["total"] == len(CASES) == 64 and summary[0]["ok"] == 64
+    assert summary[0]["total"] == len(CASES) == 67 and summary[0]["ok"] == 67
     assert done.returncode == 0, done.stderr[-2000:]
     assert took < TIME_LIMIT
 
@@ -174,9 +182,10 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
     got = json.loads(done.stdout)
     assert got == {"app:two-gates": [1], "app:dedupe": [1], "app:unsentOnly": [1], "app:dropNoHide": [1], "sync:reloadAny": [1], "sync:exportAll": [1],
                    "sync:noRejectErr": [1], "app:goneFirstClears": [1], "app:editDrop": [1], "app:dpiSyncAny": [1],
-                   "app:scaleFirstAnswer": [1], "app:queuedScaleDrop": [1], "app:noExported": [1], "app:infoWrite": [1],
-                   "app:keepSelection": [1], "sync:noClone": [1], "sync:noNothingCheck": [1], "sync:toastRunning": [1],
-                   "app:removeLocked": [1], "result:resultErr": [1], "app:fenceHidden": [1], "app:edit404Err": [1]}
+                   "app:scaleFirstAnswer": [1], "app:queuedScaleDrop": [1], "app:infoWrite": [1],
+                   "app:keepSelection": [1], "sync:noClone": [1], "sync:noNothingCheck": [1],
+                   "result:resultErr": [1], "app:edit404Err": [1],
+                   "app:exportOnce": [1], "app:olderErr": [1], "app:lastAny": [1]}
 
 
 def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):
@@ -284,15 +293,17 @@ def test_보이는_사진_정보의_칸을_직접_고치지_않는다(js_text):
 def test_빼기_되살리기_단추와_Delete_는_같은_길이고_도는_동안_잠그지_않는다(js_text):
     """재수정 3차 (ㅁ) R2-06: [빼기]·[되살리기] 단추와 Delete 는 같은 함수(excludeSelected·includeSelected)로 규칙에 넣고, 분석·편집이 도는
     동안에도 잠그지 않습니다(규칙이 그 사진의 줄 뒤에 둠). 재수정 4차(R3-05)부터는 내보내는 동안에도 잠그지 않습니다(누른 때가 내보내기
-    요청의 답 앞이면 규칙이 그 뒤로 미루고, 뒤면 바로 보냄. 예전 P-03 잠금은 누른 때에 따라 받거나 거절했음). [재수정 5차] 내보내기 잠금
-    동안(누름~그 요청의 답)만은 잠급니다(규칙도 받지 않음. exportLockOn). 되돌리기·다시 하기 단추도 도는 동안 잠그지 않습니다(Ctrl+Z·Ctrl+Y
-    와 같은 길). 표가 보이는 사진 정보의 판과 맞지 않으면(새 결과를 받는 중) 빼지 않습니다(tableCurrent)."""
+    요청의 답 앞이면 규칙이 그 뒤로 미루고, 뒤면 바로 보냄. 예전 P-03 잠금은 누른 때에 따라 받거나 거절했음). [재수정 5차]에 둔 내보내기
+    잠금(누름~그 요청의 답, exportLockOn)은 [재수정 6차]에 없앴습니다(서버가 누른 때의 내용을 정하므로 누른 뒤의 입력은 평소대로). 되돌리기·
+    다시 하기 단추도 도는 동안 잠그지 않습니다(Ctrl+Z·Ctrl+Y 와 같은 길). 표가 보이는 사진 정보의 판과 맞지 않으면(새 결과를 받는 중)
+    빼지 않습니다(tableCurrent)."""
     raw = {n: js_text[s:e] for n, s, e in _functions(js_text)}
     code = {n: js_tokens(t)[2] for n, t in raw.items()}
     # 글(문자열)은 js_tokens 가 비우므로 글이 든 단언은 raw 에서, 들지 않은 것은 주석을 뺀 code 에서 봅니다
-    assert "const fence = exportLockOn();" in raw["updateTableTools"]
-    assert "setDisabled($('exclude-button'), !canExclude || fence, ['object-table']);" in raw["updateTableTools"]
-    assert "setDisabled($('include-button'), !canInclude || fence, ['object-table']);" in raw["updateTableTools"]
+    whole = js_tokens(js_text)[2]                    # 주석·글을 뺀 코드(없앤 함수 이름은 주석에만 남음)
+    assert "exportLockOn" not in whole and "exportFenceOn" not in whole and "exportLocked" not in whole
+    assert "setDisabled($('exclude-button'), !canExclude, ['object-table']);" in raw["updateTableTools"]
+    assert "setDisabled($('include-button'), !canInclude, ['object-table']);" in raw["updateTableTools"]
     assert "analysisRunning()" not in code["updateTableTools"] and "isBusy(" not in code["updateTableTools"]
     assert "on('exclude-button', 'click', excludeSelected);" in js_text and "on('include-button', 'click', includeSelected);" in js_text
     assert re.search(r"e\.key === 'Delete'[^}]*excludeSelected\(\)", raw["onGlobalKey"], re.S)
@@ -300,9 +311,9 @@ def test_빼기_되살리기_단추와_Delete_는_같은_길이고_도는_동안
         assert "if (!tableCurrent())" in code[name] and "analysisRunning()" not in code[name] and "isBusy(" not in code[name], name
         assert "editRequest('/edit'" in raw[name], name
     actions = code["updateActions"]
-    # 되돌리기·다시 하기 단추: 읽는 동안과 내보내기 잠금 동안만(요청을 보낸 뒤 작업이 도는 동안은 잠그지 않음, 재수정 4·5차)
-    assert "const locked = !loaded || fence;" in actions and "const fence = exportLockOn();" in actions
-    assert "setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request') || fence, ['object-table']);" in raw["updateActions"]
+    # 되돌리기·다시 하기 단추: 읽는 동안만(내보내는 동안도 잠그지 않음, 재수정 6차)
+    assert "const locked = !loaded;" in actions and "fence" not in actions
+    assert "setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request'), ['object-table']);" in raw["updateActions"]
 
 
 def test_분석이_바뀐_장을_보이면_고른_물체를_비운다(js_text):

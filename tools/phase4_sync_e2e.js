@@ -353,6 +353,8 @@ class Recorder {
           item.rev = json.sync ? json.sync.rev : null;
         } else if (kind === 'job') {
           item.state = json.status;
+        } else if (kind === 'export' && Array.isArray(json.waiting)) {
+          item.waiting = json.waiting;       // [재수정 6차] 예약이 cap 을 기다리는 사진
         }
       }, () => null));
     });
@@ -1688,7 +1690,9 @@ async function exportAnswered(w, ms) {
   }
 }
 
-/** 마지막 내보내기 작업의 끝(서버에 물음): {status, images} 또는 null */
+/** 마지막 내보내기 작업의 끝(서버에 물음): {status, names, folder, code, images} 또는 null.
+    [재수정 6차] code: 오류로 끝났으면 그 까닭(export_chain 등), images: 결과 폴더의 분석조건.json 에서 사진 이름마다
+    {dpi, kernel}(내보낸 축척과 모양 단추. 예약이 누를 때 나가므로 '무엇을 내보냈는지'를 파일로 봅니다) */
 async function exportedOf(w) {
   await w.rec.flush();
   const exp = w.rec.answers.filter((r) => r.kind === 'export').pop();
@@ -1698,7 +1702,17 @@ async function exportedOf(w) {
   await serverJobEnd(w, exp.job, 20000);
   const res = await w.page.request.get(new URL('/api/jobs/' + encodeURIComponent(exp.job), w.url).toString());
   const job = await res.json();
-  return { status: job.status, names: ((job.result || {}).images || []).map((im) => im.name), folder: Boolean((job.result || {}).folder) };
+  const folder = (job.result || {}).folder;
+  let images = null;
+  if (job.status === 'done' && folder) {
+    images = {};
+    const cond = JSON.parse(fs.readFileSync(path.join(folder, '분석조건.json'), 'utf8').replace(/^\uFEFF/, ''));
+    for (const im of cond.images || []) {
+      images[im.name] = { dpi: (im.scale || {}).dpi, kernel: (im.settings || {}).thin_kernel };
+    }
+  }
+  return { status: job.status, names: ((job.result || {}).images || []).map((im) => im.name), folder: Boolean(folder),
+           code: (job.error || {}).code || null, images: images };
 }
 
 /* R1. edit_409_*(SUITE-01): 큰 사진 A(분석함). 표의 물체 하나를 고르고(되돌리기 차례는 먼저 물체 하나를 빼 둠) → [빼기] 또는
@@ -1706,6 +1720,8 @@ async function exportedOf(w) {
        서버에서 끝남 → 붙잡은 편집 요청을 서버에 보냄(옛 판이라 409). first: 'edit' 이면 409 를 화면에 준 뒤 작업 묻기를 풂,
        'job' 이면 작업 묻기를 풀어 화면이 끝을 받은 뒤 409 를 줌. 서버 쪽 차례는 두 갈래가 같습니다.
        조건: K 202·done, 편집 409. 단언(파이썬): 두 갈래 모두 내보내기 한 번, 걸어 둔 것이 남지 않음.
+       [재수정 6차] 예약은 누를 때 나가 K 에 핀합니다(24.8 의 51). 조건을 '누른 뒤 K 가 서버에서 아직 돎'(kAtPress)으로, 내보낸
+       A 가 K 의 결과([정사각형])인지를 더 봅니다.
        [재수정 4차 (나), 2026-12-12] 이 화면의 분석 요청은 보낸 편집의 답 뒤에 나가므로(PHASE4_PLAN 24.8 의 40) 편집보다 먼저
        서버에 닿는 분석 K 는 다른 창이 하듯 서버에 바로 넣습니다(모양 [정사각형]. 규칙 시험 SUITE01 의 busy·job 과 같은 맞춤).
        편집 요청이 가는 동안 화면은 그 사진의 사진 정보를 다시 묻지 않으므로(R13) K 를 409 답의 사진 상태로 처음 압니다. 그래서
@@ -1741,6 +1757,7 @@ async function editConflictChain(ctx, kind, first) {
   w.rig.jobHold = first === 'edit' ? (n) => n === out.K : null;
   await w.page.keyboard.press('Control+s');
   out.afterPress = await look(w.page);
+  out.kAtPress = await jobState(w, out.K);      // [재수정 6차] 누른 뒤 K 가 서버에서 아직 돎(예약이 K 에 핀함: 보려는 순서)
   ed.toServer.open();
   const er = await within(ed.answered.p, WAIT_MS, '편집 요청의 답');
   out.edit = { status: er.status, code: er.json && er.json.error ? er.json.error.code : null };
@@ -1862,7 +1879,9 @@ STEPS.push({ name: 'number_remove_back_loading', group: 'refix', fn: async (ctx)
        닿게 함(200 작업 S 또는 202 작업 K) → Ctrl+S(도는 중이라 걸어 둠) → 그 뒤에 화면에는 끊김으로 줌. 화면은 다음에 성공한
        답(목록·작업 묻기)에서 연결이 돌아온 것을 알고 사진 정보를 다시 받습니다.
        조건: 축척 200(작업) 또는 분석 202, 누른 때 걸어 둠. 단언(파이썬): 내보내기 요청 한 번(서버에서 작업이 끝난 뒤), 내보낸
-       결과에 A, 걸어 둔 것이 남지 않음(export_after_lost_answer 의 '끊김을 처리한 뒤 누름'과 끝이 같음). */
+       결과에 A, 걸어 둔 것이 남지 않음(export_after_lost_answer 의 '끊김을 처리한 뒤 누름'과 끝이 같음).
+       [재수정 6차] 예약은 누를 때 나갑니다(PHASE4_PLAN 24.8 의 51). 조건을 '누른 뒤 J 가 서버에서 아직 끝나지 않음'(jAtPress)으로,
+       단언을 '내보내기 요청 한 번, 내보낸 A 가 J 의 결과(300 dpi 또는 [정사각형])'로 바꿨습니다. */
 async function lostAfterCtrlS(ctx, kind) {
   const w = ctx.w;
   const out = { kind: kind, lost: [] };
@@ -1886,6 +1905,7 @@ async function lostAfterCtrlS(ctx, kind) {
   const jEnd = watchEnd(w, out.job, ends, 'J');
   await w.page.keyboard.press('Control+s');
   out.afterPress = await look(w.page);
+  out.jAtPress = await jobState(w, out.job);    // [재수정 6차] 누른 뒤 J 가 서버에서 아직 끝나지 않음(보려는 순서)
   slot.toScreen.open();
   await within(slot.delivered.p, WAIT_MS, '끊김을 화면에 줌');
   out.lostAt = Date.now() - w.rec.t0;
@@ -1907,7 +1927,9 @@ STEPS.push({ name: 'analyze_lost_after_ctrl_s', group: 'refix', fn: (ctx) => los
        다른 창이 A 에 분석을 넣어 끝남(판 번호가 오름) → 붙잡은 축척 요청을 서버에 보냄(옛 판이라 409).
        조건: 누른 때 축척 요청이 붙잡혀 있음, 다른 창의 분석 202·done, 축척 409. 단언(파이썬): 누를 때 내보내기 요청 없이 '분석이 끝나면
        이어서 내보냅니다' 알림, 축척이 거절된 뒤에도 내보내기 요청 0, '내보내지 않았습니다' 글(export-chain), 걸어 둔 것이 남지 않음
-       (01b85bf 는 누르자마자 옛 축척으로 내보냄. PLAN 24.8). */
+       (01b85bf 는 누르자마자 옛 축척으로 내보냄. PLAN 24.8).
+       [재수정 6차] 예약은 누를 때 나가므로(24.8 의 51) 내보내기 요청은 누를 때 1, 끝에도 1 이고, 그 작업은 결과 폴더 없이 끝납니다
+       (화면이 축척 거절을 받고 예약을 그만둠). 알림·글·걸어 둔 것이 남지 않음은 그대로입니다. */
 STEPS.push({ name: 'scale_held_ctrl_s_conflict', group: 'refix', fn: async (ctx) => {
   const w = ctx.w;
   const out = {};
@@ -1936,6 +1958,8 @@ STEPS.push({ name: 'scale_held_ctrl_s_conflict', group: 'refix', fn: async (ctx)
   await within(put.delivered.p, WAIT_MS, '축척 답을 화면에 줌');
   out.exported = await exportAnswered(w, 2500);
   await calm(w);
+  out.export = await exportedOf(w);             // [재수정 6차] 누를 때 나간 예약의 끝(결과 폴더가 없어야 함)
+  out.exportsEnd = w.rec.requests.filter((r) => r.kind === 'export').length;
   out.end = await endOf(w);
   return out;
 } });
@@ -2108,6 +2132,8 @@ for (const when of ['before_leave', 'on_b', 'back_loading', 'back_ready']) {
        서버 쪽 차례는 두 갈래가 같습니다(분석 202·오류). 단언(파이썬): 첫 누름 뒤에는 두 갈래 모두 내보내기 요청 없이 '다시 분석하지
        못해 내보내지 않았습니다' 글(export-chain), 둘째 누름은 두 갈래 모두 내보내기 요청 하나(서버가 정함: 바뀐 파일이라 내보내기 오류).
        두 갈래의 보이는 끝이 같음. 고치기 전(33f1ef4 까지)에는 error_first 의 첫 누름이 곧바로 내보내기 요청을 보냈습니다.
+       [재수정 6차] 예약은 누를 때 나가고 서버가 화면이 모르는 내 작업의 오류로 한 번 막습니다(24.8 의 51·54). 그래서 첫 누름의
+       내보내기 요청은 1(작업 오류 export_chain, 결과 폴더 없음), 둘째 누름까지 2 입니다. 보이는 글은 그대로입니다.
        'closed': error_first 와 같되 Ctrl+S 앞에 사용자가 분석 오류 글을 [닫기]로 닫음(사건 seen) → 첫 누름이 곧바로 내보내기 요청을
        보냄(오류를 확인했으므로 막지 않음. 사용자 행동이 다른 길이라 앞 두 갈래와 끝이 달라도 됨). */
 async function errorExport(ctx, order) {
@@ -2157,6 +2183,7 @@ async function errorExport(ctx, order) {
     await calm(w);
     out.first = await look(w.page);
     out.exportsFirst = await exportsNow();
+    out.firstExport = await exportedOf(w);      // [재수정 6차] 첫 누름의 예약이 어떻게 끝났는지(서버가 막으면 export_chain)
     await w.page.keyboard.press('Control+s');
     out.exported = await exportAnswered(w, 8000);
     await calm(w);
@@ -2437,7 +2464,9 @@ for (const order of ['first', 'normal']) {
        'held': 분석 답을 화면 앞에서 붙잡은 채 B 로 옮기고, 서버에서 작업이 끝난 뒤 Ctrl+S, 그다음 답을 줌 / 'normal': 답을 주고 A 의
        되돌리기와 다시 분석까지 조용해진 뒤 B 로 옮겨 Ctrl+S. 서버 쪽 차례는 같습니다(분석 → 작업 끝 → 되돌리기 → 다시 분석 → 내보내기).
        단언(파이썬): 두 갈래 모두 내보내기가 한 번이고, 내보낸 A 의 모양 단추가 처음 값(되돌린 값)이며 서버의 A 와 같음.
-       고치기 전(c0c98e1)에는 'held' 의 Ctrl+S 가 A 의 줄을 기다리지 않고 곧바로 내보내 A 를 [정사각형]으로 내보냈습니다. */
+       고치기 전(c0c98e1)에는 'held' 의 Ctrl+S 가 A 의 줄을 기다리지 않고 곧바로 내보내 A 를 [정사각형]으로 내보냈습니다.
+       [재수정 6차] 예약은 누를 때 나갑니다(24.8 의 51). 'held' 의 조건을 '누른 때의 예약이 A 를 기다리고(waitingAtPress) 그 작업이
+       아직 돌지 않음(exportStateAtPress queued)'으로 봅니다. */
 async function undoQueuedExport(ctx, order) {
   const w = ctx.w;
   const out = { order: order };
@@ -2468,6 +2497,11 @@ async function undoQueuedExport(ctx, order) {
     await w.page.keyboard.press('Control+s');
     out.exportedAtPress = await exportAnswered(w, 800);
     out.undoBeforeDeliver = (await undos()) - before;
+    // [재수정 6차] 예약은 누를 때 나갑니다. 그 답의 기다리는 사진(A 의 줄)과, 그때 내보내기 작업이 아직 끝나지 않았는지를 적습니다
+    await w.rec.flush();
+    const pressed = w.rec.answers.filter((q) => q.kind === 'export').pop();
+    out.waitingAtPress = pressed ? (pressed.waiting || null) : null;
+    out.exportStateAtPress = pressed && pressed.job ? await jobState(w, pressed.job) : null;
     out.afterPress = await look(w.page);
     out.toastsAtPress = await toastsOf(w.page);
     hold.toScreen.open();
@@ -2733,11 +2767,16 @@ for (const order of ['held', 'normal']) {
        화면이 끝을 모르는 채 누른 뒤 풂. 서버 쪽 차례(분석 → 끝 → 내보내기)는 같습니다.
        [재수정 5차] 이어 내보내기를 기다리는 동안은 내보내기 잠금이라 빼기를 받지 않고 '내보낼 내용을 정하는 중이라 받지 않았습니다…'를
        알립니다(재수정 3·4차에는 내보내기 뒤로 미루고 '빼는 중'. PLAN 24.8 의 46). 내보낸 뒤 사용자가 다시 빼면 빠집니다.
+       [재수정 6차 R5-01·R4-03] 잠금을 없앰: 누른 뒤의 빼기는 받아 A 의 줄(분석의 끝·cap 뒤)에 섰다가 나가 끝에 A 가 빠집니다(다시 빼지
+       않음). 내보낸 사진은 누른 때 정한 A·B.
        단언(파이썬): 두 갈래 모두 내보내기가 한 번이고 내보낸 사진이 A·B 둘, 잠금 동안의 빼기는 나가지 않고 알림, 다시 뺀 뒤 A 가 빠지고
        B 를 봄. 고치기 전(163a0ad)에는 빼기가 바로 나가(분석이 끝난 뒤) 내보낸 사진이 차례에 따라 B 하나이거나 내보내기가 사라졌습니다. */
 async function ctrlSThenRemove(ctx, order) {
   const w = ctx.w;
   const out = { order: order };
+  // [재수정 6차] 누른 뒤의 빼기는 분석의 끝을 기다렸다 곧바로 나가므로, 그 끝에 화면이 받는 결과·윤곽 물음보다 먼저 서버에 닿을 수
+  // 있습니다(그 404 not_found_image 는 app.js loadResult 가 '빠짐'으로 처리: 오류 글 없음, 끝 단언이 봄). 그 두 물음의 404 만 받아 둡니다
+  w.watch.allow(404, 'GET', /\/(result|outlines)$/);
   const two = await prepTwo(ctx, 'base');
   out.ids = { A: two.a.id, B: two.b.id };
   out.names = { A: path.basename(two.a.file), B: path.basename(two.b.file) };
@@ -2776,11 +2815,9 @@ async function ctrlSThenRemove(ctx, order) {
   }
   out.exported = await exportAnswered(w, 15000);
   await calm(w);
-  // [재수정 5차] 잠금 동안의 빼기는 받지 않았으므로 내보낸 뒤 다시 뺌(사용자가 '잠긴 칸이 풀리면 다시 해 주십시오'를 따름)
-  out.removeSentBeforeRetry = await sentTo(w, removePath);
-  out.listedBeforeRetry = await w.page.evaluate((id) => Boolean(document.querySelector('.file-item[data-image-id="' + id + '"]')), two.a.id);
-  await w.page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') < 0, null, { timeout: WAIT_MS });
-  await act.remove(w, two.a.id);
+  // [재수정 6차 R5-01·R4-03] 누른 뒤의 빼기는 받아 그 사진의 줄(분석의 끝·cap 뒤)에 섰다가 나갑니다. 다시 빼지 않습니다
+  await w.page.waitForFunction((id) => !document.querySelector('.file-item[data-image-id="' + id + '"]'), two.a.id,
+    { timeout: WAIT_MS });
   await calm(w);
   await serverIdle(w, two.b.id);
   await calm(w);
@@ -2916,8 +2953,8 @@ for (const order of ['held', 'normal']) {
   STEPS.push({ name: 'undo_b_while_a_scale_' + order, group: 'refix4', fn: (ctx) => undoBWhileAScale(ctx, order) });
 }
 
-/* T5. export_toast_*(R2-05): 사진 A(분석함). 'edit': 물체 2 를 누르고 Delete(답을 화면 앞에서 붙잡음) → Ctrl+S /
-       'analysis': 모양 단추 [정사각형](답을 붙잡음) → Ctrl+S. 그다음 답을 줌.
+/* T5. export_toast_*(R2-05): 사진 A(분석함). 'edit': 물체 2 를 누르고 Delete(답을 화면 앞에서 붙잡음) → [재수정 6차] 물체 4 를
+       누르고 Delete(줄에 섬) → Ctrl+S / 'analysis': 모양 단추 [정사각형](답을 붙잡음) → Ctrl+S. 그다음 답을 줌.
        단언(파이썬): 'edit' 은 '앞서 누른 작업이 끝나면 이어서 내보냅니다.', 'analysis' 는 '분석이 끝나면 이어서 내보냅니다.' 알림이 뜨고,
        둘 다 내보내기가 한 번. 고치기 전(163a0ad)에는 'edit' 에서도 '분석이 끝나면 …' 이 떴습니다. */
 async function exportToast(ctx, kind) {
@@ -2935,9 +2972,18 @@ async function exportToast(ctx, kind) {
   }
   const r = await within(plan.answered.p, WAIT_MS, '앞 요청의 답');
   out.firstStatus = r.status;
+  if (kind === 'edit') {
+    // [재수정 6차] 가는 중인 빼기 하나는 기다리지 않습니다(서버가 창마다 cseq 차례로 받아 예약에 듦). 그 답을 기다려 줄에 선 둘째
+    // 빼기(물체 4)가 있어야 예약이 그 사진의 cap 을 기다리고 '앞서 누른 작업이 끝나면…' 알림이 뜹니다
+    await w.page.click(rowSel(4));
+    await w.page.keyboard.press('Delete');
+    await sleep(100);
+    out.editsBeforePress = await sentTo(w, infoPath(a.id) + '/edit');
+  }
   await w.page.keyboard.press('Control+s');
   await sleep(300);
   out.exportedAtPress = await exportAnswered(w, 100);
+  out.exportingAtPress = await exportingShown(w);
   out.toastsAtPress = await toastsOf(w.page);
   plan.toScreen.open();
   await within(plan.delivered.p, WAIT_MS, '앞 답을 화면에 줌');
@@ -3093,6 +3139,8 @@ async function tableRows(w) {
        서버 쪽 차례(빼기 2 → 내보내기)는 두 갈래가 같습니다. 단언(파이썬): 두 갈래 모두 내보낸 행 수가 물체 수 - 1(2번만 빠짐).
        [재수정 5차] 둘째 Delete 는 내보내기 잠금 동안이라 받지 않고(보내지 않음) '내보낼 내용을 정하는 중이라 받지 않았습니다…' 를
        알리며, 끝에 2 만 빠짐(재수정 4차에는 내보내기 요청의 답 뒤에 보내 2·4 가 빠졌음).
+       [재수정 6차 R5-01·R4-03] 잠금을 없앰: 둘째 Delete 는 평소대로 받아 끝에 2·4 가 빠지고 내보낸 파일에는 2 만 빠짐. 'held' 의 둘째
+       빼기는 A 의 줄에서 cap 뒤에 서고(누를 때 보낸 빼기 1), 'normal' 은 바로 나가(2) 서버가 cseq 차례로 예약 뒤에 받음.
        고치기 전(dfa2867)에는 'held' 의 둘째 빼기가 이어 내보내기보다 먼저 나가 내보낸 파일에서 4 도 빠졌고(R3-01), 'normal' 은
        '내보내는 중에는 바꿀 수 없습니다' 로 거절되어 끝에 4 가 빠지지 않았습니다(R3-05 와 같은 잠금). */
 async function ctrlSThenDelete(ctx, order) {
@@ -3122,9 +3170,8 @@ async function ctrlSThenDelete(ctx, order) {
     await within(ex.arrived.p, WAIT_MS, '내보내기 요청이 나감');
   } else {
     await sleep(200);
-    if (w.rec.requests.some((q) => q.kind === 'export')) {
-      throw new NotMade('첫 빼기 답을 붙잡았는데 내보내기가 바로 나갔습니다');
-    }
+    // [재수정 6차] 예약은 누를 때 바로 나갑니다(A 는 첫 빼기 답을 기다리므로 hold: 그 답 뒤에 cap 으로 정함)
+    out.exportSentAtPress = w.rec.requests.some((q) => q.kind === 'export');
   }
   await w.page.click(rowSel(4));
   await w.page.keyboard.press('Delete');
@@ -3231,7 +3278,7 @@ for (const order of ['held', 'normal']) {
 
 // ---------------------------------------------------------------------------
 // 재수정 5차(2026-12-12): R4-02·R4-04·R4-06 의 걸음(group 'refix6', tests/integration/test_app_sync_e2e_refix6.py).
-// R4-01·R4-03(잠금 동안 누른 Delete·Ctrl+Z)은 refix5 의 ctrl_s_then_delete_* 와 test_app_e2e 의 export_lock 이, R3-06·R4-05 는
+// R4-01·R4-03(누른 뒤의 Delete·Ctrl+Z)은 refix5 의 ctrl_s_then_delete_* 와 test_app_e2e 의 export_then_delete 가, R3-06·R4-05 는
 // refix5 의 undo_queued_other_* 와 서버 시험(test_app_sync_api)이 봅니다. 걸음마다 고치기 전 판(2f0dad0)에서 실패하는 것을 먼저
 // 보았습니다(docs/PHASE4_PLAN.md 24.16).
 // ---------------------------------------------------------------------------
@@ -3273,6 +3320,9 @@ async function ctrlSTwice(ctx, order) {
     await calm(w);
   }
   await w.page.focus(sel('object-table'));
+  // [재수정 6차] 보려는 순서: 'held' 는 분석 답을 화면 앞에서 붙잡은 채 누름. 예약은 누를 때 바로 나가 그 답이 곧 오므로(예전 이어
+  // 내보내기를 기다리지 않음) '내보내기 답이 아직 없음'이 아니라 '누를 때 분석 답이 화면에 닿지 않았음'으로 봅니다
+  out.analyzeDeliveredAtPress = post.delivered.fired;
   await w.page.keyboard.press('Control+s');
   await sleep(400);
   out.shownAfterFirst = await exportingShown(w);
@@ -3308,24 +3358,30 @@ for (const order of ['held', 'normal']) {
   STEPS.push({ name: 'ctrl_s_twice_' + order, group: 'refix6', fn: (ctx) => ctrlSTwice(ctx, order) });
 }
 
-/* lock_time(24.8 의 45 의 잰 값): 사진 A(분석함). (가) 조용한 사진에서 Ctrl+S, (나) 모양 단추를 누르고 곧바로 Ctrl+S(분석을 기다리는
-       이어 내보내기). 잠금은 누른 때부터 내보내기 요청의 답이 화면에 닿을 때까지이므로, 누른 때와 그 답이 닿은 때(쪽이 적은 시각)의
-       차이를 잽니다(ms). 단언은 둘 다 10초 안인 것만 봅니다(잰 값은 문서에 적음). */
-async function lockTime(ctx) {
+/* press_no_lock(재수정 6차 R5-01·R4-03, 24.8 의 51. 재수정 5차의 lock_time 을 바꿈): 사진 A(분석함). (가) 조용한 사진에서 Ctrl+S,
+       (나) 모양 단추를 누르고 곧바로 Ctrl+S(분석을 기다리는 예약). 누르기 바로 전과 누른 100ms 뒤에 잠긴 칸(재수정 5차 잠금이 잠그던
+       칸)을 적고, 예약 요청의 답까지 걸린 시간을 잽니다. 단언(파이썬): 누름이 잠그는 칸이 없고(뒤 ⊆ 앞), 답은 10초 안 */
+const LOCK_IDS = ['min-area-input', 'dpi-input', 'settings-reset-button', 'split-toggle', 'analyze-button', 'undo-button', 'exclude-button'];
+async function pressNoLock(ctx) {
   const w = ctx.w;
   const out = {};
   await prep(ctx, 'base', 'A');
+  const lockedNow = () => w.page.evaluate((ids) => ids.filter((id) => document.getElementById(id)
+    && document.getElementById(id).disabled), LOCK_IDS);
   const measure = async (before) => {
-    const t0 = Date.now() - w.rec.t0;
     await w.page.focus(sel('object-table'));
+    const lockedBefore = await lockedNow();
+    const t0 = Date.now() - w.rec.t0;
     await w.page.keyboard.press('Control+s');
+    await sleep(100);
+    const lockedAfterPress = await lockedNow();
     await notExporting(w);
     await w.rec.flush();
     const ans = w.rec.answers.filter((x) => x.kind === 'export' && x.t >= t0).shift();
     if (!ans) {
       throw new NotMade('내보내기 요청의 답이 적히지 않았습니다');
     }
-    return { lockMs: Math.round(ans.t - t0), before: before };
+    return { answerMs: Math.round(ans.t - t0), lockedBefore: lockedBefore, lockedAfterPress: lockedAfterPress, before: before };
   };
   out.quiet = await measure('quiet');
   await calm(w);
@@ -3337,7 +3393,7 @@ async function lockTime(ctx) {
   return out;
 }
 
-STEPS.push({ name: 'lock_time', group: 'refix6', fn: (ctx) => lockTime(ctx) });
+STEPS.push({ name: 'press_no_lock', group: 'refix6', fn: (ctx) => pressNoLock(ctx) });
 
 /* Y14. other_removed_analyze_*(R4-06): 사진 B·A(A 를 봄). 모양 단추 [정사각형] → 그 분석 요청을 서버 앞에서 붙잡은 동안 다른 창이 A 를
        목록에서 뺌 → 요청을 서버에 보냄(404 not_found_image). 'held': 빠진 것을 목록 물음으로 알기 전에 404 를 받음 / 'list_first':

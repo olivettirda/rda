@@ -108,7 +108,7 @@ function wrapNew(Sync, file) {
           if (j >= 0) { c._q = true; gone.splice(j, 1); }
           continue;
         }
-        if (c.c !== 'http' || ['undo', 'redo', 'edit', 'scale', 'remove'].indexOf(c.kind) < 0) { continue; }
+        if (c.c !== 'http' || ['undo', 'redo', 'edit', 'scale', 'remove', 'folder'].indexOf(c.kind) < 0) { continue; }   // [재수정 6차] folder 도 줄 명령
         const i = gone.findIndex((q) => q.id === c.id && q.ev.t === c.kind);
         if (i >= 0) { c._o = gone[i]._s; gone.splice(i, 1); continue; }
         if (ev._s !== undefined) { c._o = ev._s; } else if (ev.t === 'reply' && ev.req && ev.req._o !== undefined && ev.req.kind === c.kind) { c._o = ev.req._o; }

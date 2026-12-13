@@ -165,6 +165,7 @@ class JobQueue:
          'elapsed_s'(시작부터 지금 또는 끝까지의 초, 시작 전이면 0.0), 'result'(done 일 때), 'error'(error 일 때:
          {'code', 'message', 'advice', ('names', 'detail')})}
     wait(job_id, timeout=None) -> get() 과 같은 dict(끝날 때까지 기다림. 시험과 도구용)
+    reserve(kind, ...) -> 번호만 먼저 매긴 작업(재수정 6차 내보내기 예약). start(job_id, work) 로 돌리고 fail(job_id, error) 로 끝냄.
     busy() -> 돌고 있거나 기다리는 작업이 있으면 True
     active_for(image_id) -> 그 사진의 작업이 돌고 있거나 기다리면 True(목록에서 빼기를 막을 때 씁니다)
     close() : 일꾼을 멈춥니다(남은 작업은 돌리지 않음).
@@ -195,6 +196,50 @@ class JobQueue:
             self._trim()
             self._cond.notify_all()
             return job.id
+
+    def reserve(self, kind, image_id=None, steps=3, text="앞 작업이 끝나기를 기다리고 있습니다"):
+        """[재수정 6차] 작업 번호만 먼저 매깁니다(상태 'queued', 일꾼 줄에는 아직 넣지 않음). start 로 돌리거나 fail 로 끝냅니다.
+        내보내기 예약(Session.request_export 의 hold·seqs)이 누른 때에 번호를 돌려주고, 기다리던 사진을 다 뜬 뒤에 돌립니다."""
+        with self._cond:
+            if self._closed:
+                raise RuntimeError("작업 줄이 닫혔습니다.")
+            job = _Job("j%d" % next(self._ids), str(kind), image_id, int(steps), None)
+            job.text = text
+            self._jobs[job.id] = job
+            self._trim()
+            self._cond.notify_all()
+            return job.id
+
+    def start(self, job_id, work, steps=None):
+        """reserve 로 매긴 작업을 일꾼 줄에 넣습니다. 이미 넣었거나 끝났거나 모르는 번호면 False."""
+        if not callable(work):
+            raise ValueError("work 는 함수여야 합니다.")
+        with self._cond:
+            job = self._jobs.get(job_id)
+            if job is None or job.status != "queued" or job.work is not None or job in self._queue:
+                return False
+            job.work = work
+            if steps is not None:
+                job.steps = int(steps)
+            job.text = "차례를 기다리고 있습니다"
+            self._queue.append(job)
+            self._cond.notify_all()
+            return True
+
+    def fail(self, job_id, error):
+        """reserve 로 매긴 작업을 돌리지 않고 오류로 끝냅니다(error: {'code', 'message', 'advice', ...}). 모르는 번호·이미
+        돌린 작업이면 False."""
+        with self._cond:
+            job = self._jobs.get(job_id)
+            if job is None or job.status != "queued" or job.work is not None or job in self._queue:
+                return False
+            job.status = "error"
+            job.error = dict(error)
+            job.finished = time.monotonic()
+            job.text = error.get("message", "")
+            self._trim()
+            self._cond.notify_all()
+            return True
 
     def get(self, job_id):
         with self._lock:

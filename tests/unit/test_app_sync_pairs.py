@@ -43,7 +43,8 @@ FLIGHT = 189
 ON_B = 72
 TRIPLES = 87
 MAX_STATES = 60000
-LIMIT_S = 550.0                       # 재수정 3차 150초, 재수정 4차 360초(잰 236초). 재수정 5차에 넓힌 뒤 잰 367초의 약 1.5 배
+LIMIT_S = 750.0                       # 재수정 3차 150초, 재수정 4차 360초(잰 236초), 재수정 5차 550초(잰 367초의 약 1.5 배).
+                                      # 재수정 6차: 시나리오마다 90초(R5-05)·예약 걸음으로 잰 499초의 약 1.5 배
 FULL_JOBS = 4
 # 고친 sync.js 로 혼자 돌려 잰 값(2026-12-12 재수정 4차, 3.13 과 같은 PC, 일꾼 4, 236초): 상태 합 3,216,546, 차례 수
 # 64,901,881,508,551, 한도에 걸린 시나리오 24 개(모두 분석 중 시작 또는 줄 명령 시작 + 다른 창·끊김·사진 옮기기 둘, 또는 조용한
@@ -53,10 +54,18 @@ FULL_JOBS = 4
 # '+onB' 판 11 개와 빼기 뒤의 다른 사진 갈래·조용한 시작의 설정 → 옮김 + 다른 창. 모두 어김 0). 고치기 전 sync.js·server_rules.js(2f0dad0)로는
 # PLAN 24.16 의 어김.
 # 하한은 상태 합의 90 %, 한도에 걸린 수의 상한은 잰 수 + 2(한도에 걸리는 것은 상태 수로 정해지므로 늘면 탐색이 넓어진 것)
-STATES_MEASURED = 4648913
-CAPPED_MEASURED = 37
+# 재수정 6차(2026-12-13, 같은 PC, 일꾼 4, --secs 90, 499초): 상태 합 6,301,924, 상태 수 한도에 걸린 시나리오 53 개, 시간 한도 0, 어김 0
+# (logs 의 refix6_pairs2). 늘어난 까닭: 내보내기 예약의 걸음(예약이 서버에 닿음·cap·작업 끝)과 창마다 차례(cseq)로 시나리오마다 상태가
+# 늘어 60,000 에 닿는 시나리오가 늘었습니다. 고치기 전(5차 판) 코드로 이 53 개를 같은 설정으로 돌린 수는 PLAN 24.17 에 적었습니다.
+# 고치기 전 6차 판(settleCaps 없음)은 CF 4(t3-scale-export+otherRemove1·+flight 각 2: logs 의 refix6_pairs)
+STATES_MEASURED = 6301924
+CAPPED_MEASURED = 53
 STATES_MIN = int(STATES_MEASURED * 0.9)
 CAPPED_MAX = CAPPED_MEASURED + 2
+# [재수정 6차 R5-05] 예전에는 시간 한도(시나리오마다 20초)에 걸린 것도 '한도에 걸림'으로 함께 셌습니다. 시간 한도는 PC 부하로 정해져,
+# 느린 PC 에서는 상태 수 한도까지 보지 못한 시나리오가 CAPPED_MAX 안에서 통과할 수 있었습니다. 이제 상태 수 한도에 걸린 것만 CAPPED_MAX 와
+# 견주고, 시간 한도는 상태 수 한도(60,000)에 먼저 닿을 만큼 넉넉히(SCENARIO_S) 주어 시간 한도에 걸린 시나리오는 0 이어야 합니다
+SCENARIO_S = 90
 ACTIONS = ("change", "number", "manual", "scale", "analyze", "exclude", "include", "undo", "redo", "remove", "reopen", "pick", "save",
            "other", "lose", "error", "otherRemove")
 EVENTS = ("other", "lose", "error", "otherRemove")
@@ -139,19 +148,23 @@ def test_짝_전부가_어김_없이_돌고_한도에_걸린_수를_알린다():
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "pairs.json")
         t0 = time.monotonic()
-        rows = _node(["pairs.js", "--jobs", str(jobs), "--max", str(MAX_STATES), "--quiet", "--json", out], limit + 120)
+        rows = _node(["pairs.js", "--jobs", str(jobs), "--max", str(MAX_STATES), "--secs", str(SCENARIO_S), "--quiet", "--json", out],
+                     limit + 120)
         took = time.monotonic() - t0
         with open(out, encoding="utf-8") as f:
             full = json.load(f)
     s = rows[-1]
-    print("짝 시험: 짝 %d, 시나리오 %d, 상태 %d, 차례 %s, 한도에 걸림 %d, 어김 %s, %.1f초(일꾼 %d)"
-          % (s["pairs"], s["scenarios"], s["states"], s["orders"], s["capped"], s["violations"], took, jobs))
+    print("짝 시험: 짝 %d, 시나리오 %d, 상태 %d, 차례 %s, 상태 한도에 걸림 %d, 시간 한도에 걸림 %d, 어김 %s, %.1f초(일꾼 %d)"
+          % (s["pairs"], s["scenarios"], s["states"], s["orders"], s["capped"], s["timeCapped"], s["violations"], took, jobs))
     for name in s["cappedNames"]:
-        print("  한도에 걸림: " + name)
+        print("  상태 한도에 걸림: " + name)
+    for name in s["timeCappedNames"]:
+        print("  시간 한도에 걸림: " + name)
     bad = ["%s: 어김 %s" % (r["name"], r["violations"]) for r in full["results"] if r["violations"]]
     assert not bad, "\n".join(bad[:20])
     assert s["violations"] == {} and s["cfDiffering"] == 0, s
     assert s["pairs"] == PAIRS and s["scenarios"] == SCENARIOS, s
     assert s["states"] >= STATES_MIN, "상태 합 %d < 하한 %d" % (s["states"], STATES_MIN)
-    assert s["capped"] <= CAPPED_MAX, "한도에 걸린 시나리오 %d > %d: %s" % (s["capped"], CAPPED_MAX, s["cappedNames"])
+    assert s["capped"] <= CAPPED_MAX, "상태 한도에 걸린 시나리오 %d > %d: %s" % (s["capped"], CAPPED_MAX, s["cappedNames"])
+    assert s["timeCapped"] == 0, "시간 한도(%d초)에 걸린 시나리오 %d: %s" % (SCENARIO_S, s["timeCapped"], s["timeCappedNames"])
     assert took < limit, "짝 시험이 %.1f초 걸림(한도 %.0f초, 일꾼 %d)" % (took, limit, jobs)

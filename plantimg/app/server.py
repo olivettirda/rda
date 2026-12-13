@@ -32,6 +32,8 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
                                                → 내보내기 작업 {'job_id', 'definition'}. 끝나면 export_id.
                                                'definition' 이 'SG' 이고 사진 모두에 SG 값이 있으면 QA 그림에 SG
                                                길이·폭 선을 넣습니다(Session.request_export)
+    POST /api/export/capture                   [재수정 6차] {'key', 'image_id', 'client', 'abort'} → 예약한 내보내기의 그
+                                               사진 내용을 정함(Session.capture_export)
     POST /api/reveal                           {'export_id'} → 서버가 만든 결과 폴더만 엽니다
     GET  /api/jobs/<id>                        작업 상태
     GET  /fonts/<파일>                          plantimg/fonts 의 OTF
@@ -40,6 +42,11 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
 순서와 무관한 설정 맞추기(PHASE4_PLAN 24.3, Session 의 모듈 설명): 사진 정보에 'sync', 목록의 사진 줄과 목록 전체에 'rev' 를
 보탭니다. 분석 요청 본문의 선택 값 'client'·'seq'·'opened', 축척 요청 본문의 선택 값 'client'·'opened' 는 본문 그대로
 Session 에 넘깁니다(없으면 지금과 같음). 맞지 않는 요청은 409 'stale_request' 와 'state' 로 답합니다.
+
+[재수정 6차] 창마다 차례(Sequencer): 바꾸는 요청(POST·PUT) 본문에 'client'(1~64자)와 'cseq'(1 이상의 정수)가 함께 있으면, 같은
+창의 요청을 cseq 차례대로 처리합니다(앞 번호가 아직 오지 않았으면 SEQ_WAIT_S 초까지 기다린 뒤 그냥 처리). 브라우저가 두 요청을
+다른 연결로 보내 서버에 닿는 차례가 바뀌어도, 사용자가 누른 차례대로 처리됩니다(예: [내보내기] 뒤에 누른 물체 빼기). GET 은
+기다리지 않습니다. GET /api/state·/api/images/<id> 의 ?client= 는 서버가 그 화면을 알게 합니다(재수정 6차 R5-02).
 
 보안(계획 12장)
 - Host 가 127.0.0.1:포트 나 localhost:포트 가 아니면 403 'bad_host'(DNS 재바인딩 막기). /api/ping 도 봅니다.
@@ -54,12 +61,16 @@ Session 에 넘깁니다(없으면 지금과 같음). 맞지 않는 요청은 40
 - 정적 파일과 첫 화면은 기억하지 않게(no-store) 보내고, 형식(MIME)은 이 파일의 MIME_TYPES 로 정합니다.
 """
 
+import collections
+import functools
 import hmac
 import math
 import os
 import secrets
 import subprocess
 import sys
+import threading
+import time
 
 import numpy as np
 from flask import Flask, Response, request, send_from_directory
@@ -195,6 +206,50 @@ def open_folder(folder):
         subprocess.Popen(["xdg-open", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+SEQ_WAIT_S = 3.0          # [재수정 6차] 앞 번호의 요청을 기다리는 가장 긴 시간(초)
+SEQ_KEEP = 1024           # 차례를 기억하는 화면 수(넘치면 가장 오래 쓰지 않은 것부터 잊음)
+
+
+class Sequencer:
+    """[재수정 6차] 화면(client)마다 바꾸는 요청을 cseq 차례대로 처리합니다. enter(client, cseq) 가 앞 번호가 끝나기를(그 화면의
+    마지막으로 끝난 번호 + 1 이 될 때까지, 처음 보는 화면은 0 에서) wait_s 초까지 기다리고, leave 가 끝난 번호를 적습니다.
+    이미 끝난 번호보다 작거나 같은 번호(늦게 온 요청)는 기다리지 않습니다."""
+
+    def __init__(self, wait_s=SEQ_WAIT_S, keep=SEQ_KEEP):
+        self.wait_s = float(wait_s)
+        self.keep = int(keep)
+        self._cond = threading.Condition()
+        self._done = collections.OrderedDict()      # client → 끝낸 가장 큰 차례 번호
+
+    def enter(self, client, cseq):
+        end = time.monotonic() + self.wait_s
+        with self._cond:
+            while cseq > self._done.get(client, 0) + 1:
+                left = end - time.monotonic()
+                if left <= 0:
+                    break
+                self._cond.wait(left)
+
+    def leave(self, client, cseq):
+        with self._cond:
+            self._done[client] = max(self._done.pop(client, 0), cseq)
+            while len(self._done) > self.keep:
+                self._done.popitem(last=False)
+            self._cond.notify_all()
+
+
+def _seq_of(data):
+    """요청 본문의 (client, cseq). 둘 중 하나라도 맞지 않으면 None."""
+    if not isinstance(data, dict):
+        return None
+    client, cseq = data.get("client"), data.get("cseq")
+    if not isinstance(client, str) or not 0 < len(client) <= 64:
+        return None
+    if isinstance(cseq, bool) or not isinstance(cseq, int) or cseq < 1:
+        return None
+    return client, cseq
+
+
 def create_app(token=None, cookie=None, port=8765, session=None, results_dir=None, static_dir=STATIC_DIR,
                fonts_dir=FONTS_DIR, reveal=None, dialog_runner=None, dialog_platform=None, run_id=None):
     """화면 서버의 Flask 앱을 만듭니다.
@@ -222,6 +277,23 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
     cookie_name = cookie_name_for(port)
     hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
     origins = {"http://127.0.0.1:%d" % port, "http://localhost:%d" % port}
+
+    sequencer = Sequencer()
+
+    def in_order(view):
+        """바꾸는 요청을 창마다 cseq 차례로 처리합니다(Sequencer). 본문을 미리 읽어 같은 dict 를 view 에 넘깁니다."""
+        @functools.wraps(view)
+        def wrapped(*args, **kwargs):
+            data = body_json()
+            key = _seq_of(data)
+            if key is None:
+                return view(data, *args, **kwargs)
+            sequencer.enter(*key)
+            try:
+                return view(data, *args, **kwargs)
+            finally:
+                sequencer.leave(*key)
+        return wrapped
 
     app = Flask("plantimg.app", static_folder=None)
     app.json = _JSONProvider(app)
@@ -368,7 +440,7 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
 
     @app.route("/api/state")
     def state():
-        return ok(session.state())
+        return ok(session.state(client=request.args.get("client")))
 
     @app.route("/api/dialog", methods=["POST"])
     def dialog():
@@ -389,14 +461,15 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
         return error(status, http, out["message"], out["advice"], extra={"status": status, "tried": out["tried"]})
 
     @app.route("/api/open", methods=["POST"])
-    def open_paths():
-        data = body_json()
+    @in_order
+    def open_paths(data):
+        # [재수정 6차] 화면이 'client'·'cseq' 를 실으면 그 창의 다른 바꾸는 요청과 같은 차례로 처리합니다(본문의 나머지는 예전과 같음)
         return ok(session.open_paths(text=data.get("text"), paths=data.get("paths")))
 
     @app.route("/api/images/<image_id>/load", methods=["POST"])
-    def load(image_id):
+    @in_order
+    def load(data, image_id):
         # 본문은 없어도 됩니다. {'reload': true} 이면 지금 보는 사진이어도 파일을 다시 읽습니다(검증 U-02).
-        data = body_json()
         reload = data.get("reload", False)
         if not isinstance(reload, bool):
             raise SessionError("bad_request", *ERRORS["bad_request"], status=400)
@@ -405,7 +478,7 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
 
     @app.route("/api/images/<image_id>")
     def image_info(image_id):
-        return ok(session.info(image_id))
+        return ok(session.info(image_id, client=request.args.get("client")))
 
     @app.route("/api/images/<image_id>/tiles/<int:level>/<int:tx>_<int:ty>.jpg")
     def tile(image_id, level, tx, ty):
@@ -415,17 +488,19 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
         return resp
 
     @app.route("/api/images/<image_id>/scale", methods=["PUT"])
-    def scale(image_id):
-        return ok(session.set_scale(image_id, body_json()))
+    @in_order
+    def scale(data, image_id):
+        return ok(session.set_scale(image_id, data))
 
     @app.route("/api/images/<image_id>/scale/apply-folder", methods=["POST"])
-    def apply_folder(image_id):
-        data = body_json()
+    @in_order
+    def apply_folder(data, image_id):
         return ok(session.apply_scale_to_folder(image_id, data.get("base_version"), client=data.get("client")))
 
     @app.route("/api/images/<image_id>/analyze", methods=["POST"])
-    def analyze(image_id):
-        return ok(session.request_analysis(image_id, body_json()), 202)
+    @in_order
+    def analyze(data, image_id):
+        return ok(session.request_analysis(image_id, data), 202)
 
     @app.route("/api/images/<image_id>/result")
     def result(image_id):
@@ -440,28 +515,39 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
         return resp
 
     @app.route("/api/images/<image_id>/edit", methods=["POST"])
-    def edit(image_id):
-        return ok(session.edit(image_id, body_json()))
+    @in_order
+    def edit(data, image_id):
+        return ok(session.edit(image_id, data))
 
     @app.route("/api/images/<image_id>/undo", methods=["POST"])
-    def undo(image_id):
-        data = body_json()
+    @in_order
+    def undo(data, image_id):
         return ok(session.undo(image_id, data.get("base_version"), client=data.get("client")))
 
     @app.route("/api/images/<image_id>/redo", methods=["POST"])
-    def redo(image_id):
-        data = body_json()
+    @in_order
+    def redo(data, image_id):
         return ok(session.redo(image_id, data.get("base_version"), client=data.get("client")))
 
     @app.route("/api/images/<image_id>/remove", methods=["POST"])
-    def remove(image_id):
-        body_json()                  # 본문은 쓰지 않지만, 읽지 못하는 본문은 다른 POST 처럼 400 으로 답합니다
+    @in_order
+    def remove(data, image_id):
+        # 본문은 차례(client·cseq) 말고는 쓰지 않지만, 읽지 못하는 본문은 다른 POST 처럼 400 으로 답합니다
         return ok(session.remove_image(image_id))
 
     @app.route("/api/export", methods=["POST"])
-    def export():
-        data = body_json()
-        return ok(session.request_export(data.get("image_ids"), data.get("definition")), 202)
+    @in_order
+    def export(data):
+        # [재수정 6차] client·key 가 있으면 내보내기 예약(hold·seqs·cur). 없으면 예전과 같음(Session.request_export)
+        return ok(session.request_export(data.get("image_ids"), data.get("definition"), client=data.get("client"),
+                                         key=data.get("key"), hold=data.get("hold"), seqs=data.get("seqs"),
+                                         cur=data.get("cur"), ok_job=data.get("ok_job")), 202)
+
+    @app.route("/api/export/capture", methods=["POST"])
+    @in_order
+    def export_capture(data):
+        return ok(session.capture_export(data.get("key"), data.get("image_id"), client=data.get("client"),
+                                         abort=data.get("abort", False)))
 
     @app.route("/api/reveal", methods=["POST"])
     def reveal_folder():

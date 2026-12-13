@@ -49,6 +49,19 @@ const lib = require('./phase4_lib.js');
 const args = lib.parseArgs(process.argv.slice(2));
 const TOAST_GONE_MS = 6000;
 
+/** 늦춘 요청을 이어 보냅니다. 늦추는 동안 그 요청이 이미 끝났으면(화면이 거둔 물음 등. Playwright 가 'Route is already
+    handled' 를 던짐) 더 할 일이 없으므로 넘어갑니다. 그 밖의 오류는 그대로 던집니다(재수정 6차: 내보내기를 두 번 누르면
+    두 번 내보내 작업 물음이 늘어, 늦춘 물음이 이미 처리된 채 이어 보내려다 도구가 멈췄음). */
+async function continueRoute(route) {
+  try {
+    await route.continue();
+  } catch (e) {
+    if (!/already handled/i.test(String(e && e.message))) {
+      throw e;
+    }
+  }
+}
+
 function readConfig() {
   if (!args.config || !args.report) {
     process.stderr.write('쓰는 법: node tools/phase4_e2e.js --config <설정.json> --report <보고.json>\n');
@@ -737,29 +750,24 @@ async function detailFlow(flow, config) {
   await flow.waitNewVersion(version);
   await lib.waitStatus(page, 'analyzed');
 
-  // 내보내기 잠금 동안 누른 Delete(재수정 5차: [내보내기]를 누른 때부터 그 요청의 답까지는 '내보낼 내용을 정하는 중'이라 설정·편집을
-  // 잠그고, 그 동안 누른 바꾸는 입력은 받지 않고 알립니다. 재수정 4차의 '내보낸 뒤로 미룸'은 앞 답이 닿는 때에 따라 끝이 달라 없앴음).
-  // Ctrl+S 로 내보냅니다(U-12). 그 사이를 놓치지 않게 내보내기 요청(POST /api/export)만 서버 앞에서 1.5초 늦춥니다.
+  // 내보내기를 누른 뒤의 Delete(재수정 6차 R5-01·R4-03: 재수정 5차의 '내보낼 내용을 정하는 중' 잠금을 없앰. PLAN 24.8 의 51).
+  // 누른 뒤의 입력은 평소대로 받습니다. 서버는 내보내기 예약(POST /api/export)이 닿은 때를 누른 때로 삼고 창마다 cseq 차례로 받으므로,
+  // 그 요청을 서버 앞에서 1.5초 늦춰 Delete 가 먼저 서버 앞에 닿아도 내보낸 표는 누른 때의 것(5번 있음)이고 끝에는 5번이 빠집니다.
+  // Ctrl+S 로 내보냅니다(U-12).
   const slowExport = async (route) => {
     if (route.request().method() === 'POST') {
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
-    await route.continue();
+    await continueRoute(route);
   };
-  // Delete 를 받지 않는다는 잠깐 알림도 누른 직후에 한 번만 읽지 않고, 바뀔 때마다 적은 기록에서 봅니다.
+  // 알림은 누른 직후에 한 번만 읽지 않고, 바뀔 때마다 적은 기록에서 봅니다.
   await page.click(lib.sel('object-row-5'));
   await flow.waitToastGone();
   await page.route(/\/api\/export$/, slowExport);
   const takeLockTexts = await flow.watchTexts();
   await page.keyboard.press('Control+s');
-  await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') >= 0
-    && document.getElementById('min-area-input').disabled, null, { timeout: lib.WAIT_MS });
-  // 진행 글은 잠깐 기다렸다 보입니다(PROGRESS_DELAY_MS). 요청을 1.5초 늦췄으므로 그 안에 '내보낼 내용을 정하는 중입니다…' 가 보입니다
-  await page.waitForFunction(() => !document.getElementById('progress-box').hidden
-    && document.getElementById('progress-text').textContent.indexOf('내보낼 내용을 정하는 중') === 0, null, { timeout: lib.WAIT_MS });
+  await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') >= 0, null, { timeout: lib.WAIT_MS });
   const during = await lib.snapshot(page);
-  const duringProgress = await page.evaluate(() => document.getElementById('progress-text').textContent);
-  const lockedNow = await page.evaluate(() => window.PlantimgApp.getState().sync.fence);
   await page.keyboard.press('Delete');
   await flow.waitToastWith('내보냈습니다.');
   await flow.settle();
@@ -767,8 +775,8 @@ async function detailFlow(flow, config) {
   await page.unroute(/\/api\/export$/, slowExport);
   const excludedAfter = await page.evaluate(() => Array.from(document.querySelectorAll('[id="object-table-body"] tr.is-excluded'))
     .map((tr) => Number(tr.dataset.label)));
-  await flow.record('export_lock', { during: { disabled: during.disabled, busy: during.app.busy, progress: duringProgress, fence: lockedNow },
-                                     texts: lockTexts, excludedAfter: excludedAfter });
+  await flow.record('export_then_delete', { during: { disabled: during.disabled, busy: during.app.busy },
+                                            texts: lockTexts, excludedAfter: excludedAfter });
 
   // 좁고 낮은 창(D-08·U-13): 표가 사진을 밀어내지 않고, 도구 막대가 창 밖으로 넘치지 않습니다
   const size = page.viewportSize();
@@ -1024,6 +1032,28 @@ async function finishFlow(flow, config) {
       exportPosts.push(req.url());
     }
   });
+  // [재수정 6차] 끝난 내보내기 작업의 결과 폴더(작업 물음의 답에서 모음). 두 번 누르면 두 번 내보내므로(PLAN 24.8 의 52)
+  // 화면의 '마지막 내보내기' 하나로는 만든 폴더를 다 알 수 없습니다.
+  const exportFolders = new Set();
+  const folderReads = new Set();
+  page.on('response', (res) => {
+    if (res.request().method() !== 'GET' || !/^\/api\/jobs\/[^/]+$/.test(new URL(res.url()).pathname)) {
+      return;
+    }
+    const read = res.json().then((job) => {
+      if (job && job.status === 'done' && job.result && typeof job.result.folder === 'string' && job.result.export_id) {
+        exportFolders.add(job.result.folder);
+      }
+    }).catch(() => {
+      // 본문을 읽지 못한 답(늦춘 물음을 화면이 거둠 등)은 건너뜁니다
+    }).finally(() => folderReads.delete(read));
+    folderReads.add(read);
+  });
+  /** 지금까지 끝난 내보내기의 결과 폴더(읽는 중인 답의 본문까지 기다림) */
+  const foldersNow = async () => {
+    await Promise.all(Array.from(folderReads));
+    return Array.from(exportFolders).sort();
+  };
   // 잠깐 알림·화면 낭독기 글·이어 내보내기 예약·하는 일은 한 번 읽지 않고 flow.watchTexts 의 기록으로 봅니다.
   /** '주의·알림' 칸이 인스펙터의 보이는 자리에 들어와 있는지와 초점 */
   const noticePlace = () => page.evaluate(() => {
@@ -1115,11 +1145,12 @@ async function finishFlow(flow, config) {
   await flow.waitToastWith('목록에서 뺐습니다.');
   await flow.record('removed_other', { button: removeButton });
 
-  // (R2-01) 분석이 도는 동안 Ctrl+S: 버리지 않고, 분석이 끝나면 이어서 한 번만 내보냅니다.
+  // (R2-01) 분석이 도는 동안 Ctrl+S: 버리지 않고, 분석이 끝나면 이어서 내보냅니다.
+  // [재수정 6차] 두 번 누르면 두 번 내보냅니다(PLAN 24.8 의 52. 재수정 5차까지는 한 번). 둘 다 끝난 뒤에 적습니다.
   // 분석이 너무 빨리 끝나 그 사이를 놓치지 않게, 작업 상태를 묻는 요청의 답만 0.7초 늦춥니다.
   const slow = async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 700));
-    await route.continue();
+    await continueRoute(route);
   };
   // 누른 직후에 한 번만 읽지 않고, 알림 글이 바뀔 때마다 적은 기록에서 봅니다(그 사이에 분석 진행 글로 바뀔 수 있음).
   await flow.waitToastGone();
@@ -1128,11 +1159,14 @@ async function finishFlow(flow, config) {
   await page.waitForFunction(() => document.body.dataset.analyzing === 'true', null, { timeout: lib.WAIT_MS });
   const takeRunningTexts = await flow.watchTexts();
   await page.keyboard.press('Control+s');
-  await page.keyboard.press('Control+s');              // 한 번 더 눌러도 내보내기는 한 번입니다
+  await page.keyboard.press('Control+s');              // [재수정 6차] 한 번 더 누르면 한 번 더 내보냅니다
   await flow.waitToastWith('내보냈습니다.');
+  await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('export') < 0, null, { timeout: lib.WAIT_MS });
+  await flow.settle();
   const runningTexts = await takeRunningTexts();
   await page.unroute(/\/api\/jobs\//, slow);
-  await flow.record('export_running', { texts: runningTexts, exportPosts: exportPosts.length });
+  await flow.record('export_running', { texts: runningTexts, exportPosts: exportPosts.length,
+                                        exportFolders: await foldersNow() });
 
   // (R2-02) 보내지 않은 설정이 있는 사진은 파일 목록에서도 '다시 분석 필요'(↻)로 보입니다. 그 값으로 분석하면 풀립니다.
   await page.click(seg('method-control', 'manual'));
@@ -1161,7 +1195,7 @@ async function finishFlow(flow, config) {
   await page.keyboard.press('Control+s');
   await page.waitForSelector(errorOf('export-chain'), { timeout: lib.WAIT_MS });
   const chainTexts = await takeChainTexts();
-  await flow.record('chain_failed', { texts: chainTexts, exportPosts: exportPosts.length });
+  await flow.record('chain_failed', { texts: chainTexts, exportPosts: exportPosts.length, exportFolders: await foldersNow() });
   version = await flow.version();
   await page.click(lib.sel('settings-reset-button'));
   await flow.waitNewVersion(version);
@@ -1268,11 +1302,24 @@ async function finishFlow(flow, config) {
   await flow.record('remove_blocked', { exportPosts: exportPosts.length });
   // 그 사진을 목록에서 뺍니다(마우스): X 는 올려야 보입니다. 지금 보는 사진을 뺐으므로 다음 사진으로 옮겨 갑니다.
   const row = fileRow(baseName(scenes.noscale));
-  const opacityOf = () => page.locator(row + ' .file-remove').evaluate((node) => getComputedStyle(node).opacity);
+  // 목록을 다시 그리는 사이(5초 물음 등)에 떨어진 마디를 읽으면 '' 가 나옵니다. 그때는 다시 올려 다시 읽습니다(재수정 6차: 흐름이
+  // 한 번 '' 를 읽어 실패함. 화면의 동작이 아니라 읽는 때의 경쟁)
+  const opacityOf = async (hover) => {
+    for (let i = 0; i < 20; i += 1) {
+      if (hover) {
+        await page.hover(row + ' .file-item');
+      }
+      const value = await page.locator(row + ' .file-remove').evaluate((node) => (node.isConnected ? getComputedStyle(node).opacity : ''));
+      if (value !== '') {
+        return value;
+      }
+      await page.waitForTimeout(50);
+    }
+    return '';
+  };
   await page.mouse.move(700, 20);
-  const opacity = { away: await opacityOf() };
-  await page.hover(row + ' .file-item');
-  opacity.over = await opacityOf();
+  const opacity = { away: await opacityOf(false) };
+  opacity.over = await opacityOf(true);
   await page.click(row + ' .file-remove');
   await flow.waitToastWith('목록에서 뺐습니다.');
   await flow.waitPhoto(baseName(scenes.suspect));
@@ -1280,7 +1327,7 @@ async function finishFlow(flow, config) {
   // 빼고 나면 내보내기가 풀립니다
   await page.click(lib.sel('export-button'));
   await flow.waitToastWith('내보냈습니다.');
-  await flow.record('removed_export', { exportPosts: exportPosts.length });
+  await flow.record('removed_export', { exportPosts: exportPosts.length, exportFolders: await foldersNow() });
   // 같은 경로를 다시 열면 분석과 뺀 물체가 돌아옵니다. 되돌리기 기록도 그대로입니다(Ctrl+Z 로 뺀 물체가 돌아옴).
   await flow.waitToastGone();
   await lib.pastePath(page, 'path-input', scenes.noscale);
@@ -1332,13 +1379,13 @@ async function finishFlow(flow, config) {
   await page.waitForSelector(errorOf('export-chain'), { timeout: lib.WAIT_MS });
   const failTexts = await takeFailTexts();
   await page.unroute(/\/api\/jobs\//, slow);
-  await flow.record('running_failed', { texts: failTexts, exportPosts: exportPosts.length });
+  await flow.record('running_failed', { texts: failTexts, exportPosts: exportPosts.length, exportFolders: await foldersNow() });
   // 알림의 [다시 읽기]로 바뀐 사진을 읽고 분석합니다(축척 없는 합성 사진이라 px 입니다)
   await page.focus(errorOf('analyze') + ' .notice-action button');
   await page.keyboard.press('Enter');
   await lib.waitStatus(page, 'ready');
   await analyze();
-  await flow.record('copy_analyzed', { exportPosts: exportPosts.length });
+  await flow.record('copy_analyzed', { exportPosts: exportPosts.length, exportFolders: await foldersNow() });
 
   // (V2-06) 분석한 사진을 목록에서 빼고, 원본을 또 다른 합성 사진으로 덮어쓴 뒤 같은 경로를 다시 엽니다. 서버는 그 번호로
   // 되살리지만 읽을 때 바뀐 것을 알아채 앞 분석을 지웁니다. 화면은 '되살렸습니다'가 아니라 '새로 읽었습니다'를 알립니다.

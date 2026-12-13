@@ -39,10 +39,9 @@ const REAL = ['syncShape', 'runSync', 'renderSync', 'syncTimer', 'waitNumber', '
   'goneCurrent', 'renderDpiField', 'takeDpiSync',
   // 재수정 3차(2026-12-12): 빼기도 규칙의 줄 명령(실행기 sendRemove). 내보내기 요청의 답을 규칙에 알림(exported)
   'sendRemove', 'putScale', 'takeScaleWaiter', 'settleScaleWaiters',
-  // 재수정 4차(2026-12-12): 내보내기 울타리(규칙의 fencedOf)를 보는 잠금(R3-05)
-  'exportFenceOn', 'exportLocked',
-  // 재수정 5차(2026-12-12): 울타리를 '내보내는 중'으로 보이고 잠금(syncExportFence·exportLockOn), 파일 열기 거절(openLocked)
-  'syncExportFence', 'exportLockOn', 'openLocked'];
+  // 재수정 6차(2026-12-12): 재수정 4·5차의 내보내기 울타리·잠금(exportFenceOn·exportLocked·syncExportFence·exportLockOn·openLocked)은
+  // 없앴습니다. 내보내기 예약(sendExport 가 서버 모형의 exportReserve 로 감), cap(sendCap), [같은 폴더에 적용](sendFolder)을 진짜로 씀
+  'sendExport', 'sendCap', 'sendFolder', 'takeLastExport', 'exportSerial', 'startExport', 'applyScaleToFolder', 'clientQuery'];
 const CONSTS = ['POLL_MS', 'NUMBER_WAIT_MS', 'PING_MS', 'PING_LOST_MS'];
 
 /* 화면 함수의 가짜. 창의 state 를 쓰는 것이 있어 묶음 안에 글로 둡니다 */
@@ -81,7 +80,6 @@ const FAKES = `
   function busyEnd(key) { state.busy.delete(key); }
   function setProgress(key, text) { env.calls.push(['setProgress', key]); }
   function clearProgress(key) { env.calls.push(['clearProgress', key]); }
-  function renderLocks() { env.locks.push(exportLockOn()); }          // 진짜 renderLocks 가 칸을 잠그는지(울타리 동안)
   function toast(text) { env.toasts.push(text); }
   function hideToast(texts) { env.calls.push(['hideToast', texts]); }
   function announce(text) { env.said.push(text); }
@@ -104,24 +102,11 @@ const FAKES = `
   }
   function followJob(jobId, key) { return env.followJob(jobId, key); }
   function request(method, url, body, options) { return env.request(method, url, body, options); }
-  function sendExport(payload, sent) {
-    // sent: 내보내기 요청의 답을 받았을 때 부름(진짜 sendExport 의 finally). holdExport 면 release 때까지 답을 붙잡음.
-    // [재수정 4차 R3-05] 진짜 sendExport 처럼 요청이 가는 동안(과 그 작업을 따라가는 동안) 'export' 바쁨을 켭니다(잠금이 이것을 봄).
-    // [재수정 5차] 진짜처럼 state.exportSending 으로 따로 세고, 끝나면 syncExportFence 가 바쁨을 끕니다(울타리 동안은 이미 켜져 있음)
-    if (state.exportSending) { return undefined; }
-    env.exports.push(clone(payload));
-    state.exportSending = true;
-    busyBegin('export');
-    const done = () => { state.exportSending = false; syncExportFence(); };
-    // holdExportJob: 요청의 답(sent) 뒤에도 내보내기 작업을 따라가는 동안의 바쁨을 다음 release 까지 붙잡음
-    const fin = () => {
-      if (sent) { sent(); }
-      if (env.holdExportJob) { env.held.push(done); } else { done(); }
-    };
-    if (env.holdExport) { return new Promise((ok) => env.held.push(() => { fin(); ok(); })); }
-    fin();
-    return undefined;
-  }
+  function leftOutItems(list) { return (list || []).map((x) => String(x.id || x)); }
+  function skippedItems(list) { return (list || []).map((x) => String(x.id || x)); }
+  function renderExport() { env.calls.push(['renderExport', state.lastExport ? state.lastExport.export_id : null]); }
+  function isNumber(x) { return typeof x === 'number' && isFinite(x); }
+  function exportFailed(error) { env.exportFails.push(error.code || null); env.calls.push(['exportFailed', error.code || null]); }
   function clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
 `;
 const FAKE_NAMES = (FAKES.match(/function (\w+)\(/g) || []).map((s) => s.slice(9, -1));
@@ -180,7 +165,8 @@ function buildUi(appText) {
   parts.push('return {state: state, timers: timers, ApiError: ApiError, NetworkError: NetworkError, runSync: runSync, '
     + 'selectImage: selectImage, removeImage: removeImage, editRequest: editRequest, pollList: pollList, refreshList: refreshList, '
     + 'onListAnswer: onListAnswer, listTicket: listTicket, connectionBack: connectionBack, pendingScaleOf: pendingScaleOf, '
-    + 'numberWaiting: numberWaiting, syncState: syncState, putScale: putScale};');
+    + 'numberWaiting: numberWaiting, syncState: syncState, putScale: putScale, startExport: startExport, '
+    + 'applyScaleToFolder: applyScaleToFolder};');
   // eslint-disable-next-line no-new-func
   return new Function('env', parts.join('\n'));
 }
@@ -217,20 +203,22 @@ const APP_VARIANTS = {
   // 재수정 3차(2026-12-12)에서 고친 줄을 되돌린 흉내
   // queuedScaleDrop(R2-01 의 화면 쪽): 줄에 섰다가 나간 축척의 답을 누른 곳(자로 정하기의 [적용])에 넘기지 않음
   queuedScaleDrop: [{ find: '        if (cmd.ctx && cmd.ctx.queued) {\n          takeScaleWaiter(cmd);\n        }\n', replace: '' }],
-  // noExported(R2-02): 내보내기 요청의 답을 규칙에 알리지 않음(누른 뒤의 빼기가 끝내 나가지 않음)
-  noExported: [{ find: "          runSync({t: 'exported'});\n", replace: '' }],
   // infoWrite(R2-03): 편집의 답으로 보이는 사진 정보의 판 번호를 직접 고침(예전 applyEdit 의 state.info.version = …)
   infoWrite: [{ find: '    state.version = Math.max(state.version, answer.version);\n',
     replace: '    state.version = Math.max(state.version, answer.version);\n    state.info.version = answer.version;\n' }],
   // keepSelection(R2-07): 그 장이 가리키는 분석이 바뀌어도 표에서 고른 물체를 비우지 않음
   keepSelection: [{ find: '      if (changed && state.selection.size) {\n', replace: '      if (false) {\n' }],
-  // 재수정 4차(2026-12-12)에서 고친 줄을 되돌린 흉내
-  // removeLocked(R3-05): 내보내기 요청이 가는 동안의 목록 빼기를 화면이 거절함(예전 removeImage 의 exportLocked())
-  removeLocked: [{ find: '    if (!imageBrief(id)) {\n      return;\n    }\n    clearError(\'remove\');\n',
-    replace: '    if (!imageBrief(id) || exportLocked()) {\n      return;\n    }\n    clearError(\'remove\');\n' }],
-  // 재수정 5차(2026-12-12)에서 고친 줄을 되돌린 흉내
-  // fenceHidden(R4-04): 울타리 동안(이어 내보내기를 걸었거나 요청이 가는 중) '내보내는 중'을 켜지 않음(재수정 4차처럼 요청을 보낸 뒤만 켬)
-  fenceHidden: [{ find: '    const on = fence || state.exportSending;\n', replace: '    const on = state.exportSending;\n' }],
+  // [재수정 6차] 재수정 4·5차의 흉내 removeLocked(R3-05)·fenceHidden(R4-04)은 그 잠금을 없애 지웠습니다(찾을 글이 없음)
+  // 재수정 6차(2026-12-12)에서 고친 줄을 되돌린 흉내
+  // exportOnce(R4-04): 내보내는 중에 누른 [내보내기]·Ctrl+S 를 받지 않음(재수정 4·5차처럼 'export' 바쁨이면 글만 띄움)
+  exportOnce: [{ find: "  function startExport(imageIds, definition) {\n    const payload",
+    replace: "  function startExport(imageIds, definition) {\n    if (isBusy('export')) {\n      toast(TEXT.exportBusy);\n      return;\n    }\n    const payload" }],
+  // olderErr(R5-01 의 화면 쪽): 앞서 누른 내보내기의 오류 글을 다시 누른 뒤에 닿아도 띄움
+  olderErr: [{ find: "        } else if (latest()) {\n          exportFailed(error);\n        }\n",
+    replace: "        } else {\n          exportFailed(error);\n        }\n" }],
+  // lastAny(R5-01 의 화면 쪽): 마지막 내보내기 기록을 답이 닿은 차례대로 바꿈(서버가 끝낸 차례를 보지 않음)
+  lastAny: [{ find: "    if (!record || (state.lastExport && exportSerial(record) < exportSerial(state.lastExport))) {\n",
+    replace: "    if (!record) {\n" }],
   // edit404Err(R4-06): 편집·되돌리기의 404 not_found_image 에도 오류 글을 띄움(예전 applyEdit)
   edit404Err: [{ find: "      if (!(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')) {\n",
     replace: '      if (true) {\n' }],
@@ -250,10 +238,10 @@ const LOCAL_SYNC = {
     replace: "    out.push({ c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error });" }],
 };
 // 재수정 3차: noClone(R2-03, 규칙이 받아들인 장을 화면에 넘기는 장과 같은 물건으로 둠), noNothingCheck(R2-04, 되돌릴 것이 없어도 보냄),
-// toastRunning(R2-05, 앞 편집의 답만 기다려도 '분석이 끝나면…')
+// (toastRunning 은 재수정 6차에 지움)
 LOCAL_SYNC.noClone = [{ find: '      im.snap = clone(snap);', replace: '      im.snap = snap;' }];
 LOCAL_SYNC.noNothingCheck = [{ find: "    if (nothingToDo(im, ev.t)) { return; }", replace: '' }];
-LOCAL_SYNC.toastRunning = [{ find: "source: anaBusy(st, hold) ? 'export-after-running' : 'export-after-line'", replace: "source: 'export-after-running'" }];
+// [재수정 6차] toastRunning(R2-05)은 지웠습니다: 편집의 답만 기다리는 동안의 Ctrl+S 는 기다릴 것이 없어 알림을 띄우지 않으므로 다른 끝을 내지 않음
 const FROM_MUTANTS = ['noReload', 'D4-noRewait', 'D5-noOpened', 'D6-anyAsk'];
 const TMP_DIRS = [];
 
@@ -276,7 +264,7 @@ function loadSync(name) {
 const APP_TEXT = fs.readFileSync(APP_PATH, 'utf8');
 /** app.js 의 TEXT 가운데 경우가 견주는 글(이어 내보내기 알림) */
 const TEXTS = {};
-for (const key of ['exportAfterRunning', 'exportAfterLine', 'exportLocked', 'exportLockedOpen', 'exportBusy', 'exportAgain']) {
+for (const key of ['exportAfterRunning', 'exportAfterLine', 'exportAfterAnalysis', 'exportBusy']) {
   const m = APP_TEXT.match(new RegExp('\\n    ' + key + ": '([^']+)'"));
   if (!m) { throw new Error('app.js 의 TEXT 에 ' + key + ' 가 없음'); }
   TEXTS[key] = m[1];
@@ -312,8 +300,14 @@ function briefs(S) {
 }
 function listAnswer(S) { return { http: 200, rev: Server.listRev(S), images: briefs(S), recipe: clone(Rules.RECIPE) }; }
 
-function parseUrl(method, url) {
+function parseUrl(method, url0) {
+  // [재수정 6차 R5-02] GET 의 ?client=(서버가 창을 앎)는 떼고 봅니다(모형은 물음의 client 를 쓰지 않음)
+  const url = String(url0).split('?')[0];
   if (url === '/api/state') { return { kind: 'list', id: '*' }; }
+  if (url === '/api/export') { return { kind: 'export', id: '*' }; }
+  if (url === '/api/export/capture') { return { kind: 'cap', id: '*' }; }
+  const f = url.match(/^\/api\/images\/([^/]+)\/scale\/apply-folder$/);
+  if (f) { return { kind: 'folder', id: decodeURIComponent(f[1]) }; }
   const m = url.match(/^\/api\/images\/([^/]+)(?:\/(analyze|scale|load|remove|undo|redo|edit))?$/);
   if (!m) { throw new Error('배선 시험이 모르는 요청: ' + method + ' ' + url); }
   return { kind: m[2] || 'info', id: decodeURIComponent(m[1]) };
@@ -338,16 +332,22 @@ function addUi(W, who) {
     el(id) { return id === 'dpi-input' ? dpiEl : el; },
     dpiEl: dpiEl, holdResult: false, held: [],
     release() { const h = this.held.splice(0); for (const ok of h) { ok(); } },
-    calls: [], toasts: [], said: [], scaleErrors: [], exports: [], locks: [], listDraws: 0, draft: 'V',
+    calls: [], toasts: [], said: [], scaleErrors: [], exports: [], exportFails: [], listDraws: 0, draft: 'V',
     rowsOf(id) { const img = W.S.images[id]; return img && img.done && img.done.n_rows ? img.done.n_rows : 0; },
     request(method, url, body, options) {
       const p = parseUrl(method, url);
+      if (p.kind === 'cap' && body && body.image_id) { p.id = body.image_id; }
+      if (p.kind === 'export') { this.exports.push(clone(body)); }          // 서버에 보낸 내보내기 예약(누른 차례)
       return new Promise((resolve, reject) => {
         W.net.push({ who: who, phase: 'req', kind: p.kind, id: p.id, body: body === undefined ? null : clone(body),
           opts: options || {}, resolve: resolve, reject: reject });
       });
     },
     followJob(jobId, key) {
+      if (String(key).startsWith('export:')) {
+        // 내보내기 작업: 서버 모형이 그 예약을 끝내면(S.exportsDone) drain·expEnd 가 끝을 줌
+        return new Promise((resolve) => { W.net.push({ who: who, phase: 'poll', kind: 'expoll', id: '*', job: jobId, resolve: resolve }); });
+      }
       if (key === 'load') {
         const d = W.loadJobs[jobId];
         return Promise.resolve({ status: d.state === 'error' ? 'error' : 'done', result: { notice: d.notice || '' }, error: d.error || null });
@@ -429,6 +429,9 @@ function serve(W, m) {
   else if (m.kind === 'undo') { r = Server.undo(S, m.id, m.body.base_version, m.body.client); }
   else if (m.kind === 'redo') { r = Server.redo(S, m.id, m.body.base_version, m.body.client); }
   else if (m.kind === 'edit') { r = Server.edit(S, m.id, m.body.base_version, m.body.client); }
+  else if (m.kind === 'export') { r = Server.exportReserve(S, m.body); }
+  else if (m.kind === 'cap') { r = Server.exportCapture(S, m.body); }
+  else if (m.kind === 'folder') { r = Server.applyFolder(S, m.id, m.body); }
   else { throw new Error('모르는 요청 ' + m.kind); }
   if ((m.kind === 'undo' || m.kind === 'redo') && r.status === 200) { r.changed = changedParts(before, img); }
   if (m.kind === 'edit' && r.status === 200) { r.changed = ['exclusions']; }
@@ -557,16 +560,38 @@ async function end(W, who, jobId) {
   m.resolve({ id: jobId, status: W.S.jobs[jobId].status });
   await flush(W);
 }
+/** 서버 모형이 끝낸 내보내기 예약(S.exportsDone)의 기록. 없으면 null */
+function exportRecord(W, jobId) { return (W.S.exportsDone || []).find((x) => x.job === jobId) || null; }
+/** 내보내기 작업의 끝이 화면에 닿음(진짜 followJob 이 돌려주는 꼴로). sel: {who, job} */
+async function expEnd(W, sel) {
+  const i = W.net.findIndex((x) => x.phase === 'poll' && x.kind === 'expoll' && (!sel.who || x.who === sel.who)
+    && (!sel.job || x.job === sel.job) && exportRecord(W, x.job));
+  if (i < 0) { throw new Error('끝난 내보내기 작업을 묻는 것이 없음 ' + JSON.stringify(sel)); }
+  const m = W.net.splice(i, 1)[0];
+  const rec = exportRecord(W, m.job);
+  say(W, m.who + ' 화면이 내보내기 ' + m.job + ' 의 끝(' + (rec.error || 'done') + ')을 받음');
+  if (rec.error) {
+    m.resolve({ id: m.job, status: 'error', error: { code: rec.error, image_id: rec.id || null, job_id: rec.aj || null } });
+  } else {
+    const ids = rec.items.map((x) => x.split(':')[0]);
+    m.resolve({ id: m.job, status: 'done', result: { export_id: m.job, image_ids: ids, n_rows: ids.length, items: rec.items.slice(),
+      left_out: rec.left.map((x) => ({ id: x.split(':')[0], code: x.split(':')[1] })) } });
+  }
+  await flush(W);
+  return rec;
+}
 /** 가는 것(작업 줄과 0.5초 타이머 포함)을 차례대로 다 처리해 조용하게 만듦 */
 async function drain(W, max) {
   for (let g = 0; g < (max || 300); g += 1) {
     const i = W.net.findIndex((m) => m.phase === 'req' || m.phase === 'ans'
-      || (m.phase === 'poll' && W.S.jobs[m.job] && W.S.jobs[m.job].status !== 'queued'));
+      || (m.phase === 'poll' && m.kind !== 'expoll' && W.S.jobs[m.job] && W.S.jobs[m.job].status !== 'queued')
+      || (m.phase === 'poll' && m.kind === 'expoll' && exportRecord(W, m.job)));
     if (i >= 0) {
       const m = W.net[i];
       m.tag = m.tag || ('d' + W.n + '.' + g);
       if (m.phase === 'req') { srv(W, { who: m.who, kind: m.kind, id: m.id, tag: m.tag }); }
       else if (m.phase === 'ans') { await rcv(W, { who: m.who, kind: m.kind, id: m.id, tag: m.tag }); }
+      else if (m.kind === 'expoll') { await expEnd(W, { who: m.who, job: m.job }); }
       else { await end(W, m.who, m.job); }
       continue;
     }
@@ -1028,8 +1053,9 @@ async function f12(mode) {
   const hidden = hid.some((c) => (c[1] || []).indexOf(toasted[0]) >= 0);
   const chainErr = u.state.errors.some((x) => x.source === 'export-chain');
   return { W: W, name: 'F12 이어 내보내기를 그만두면 알림을 거둠' + (mode ? '(' + mode + ')' : ''),
-    obs: { toasted: toasted, hidden: hidden, chainErr: chainErr, exports: u.env.exports.length },
-    ok: toasted.length === 1 && chainErr && u.env.exports.length === 0 && (mode ? !hidden : hidden) };
+    obs: { toasted: toasted, hidden: hidden, chainErr: chainErr, exports: u.env.exports.length, fails: u.env.exportFails.slice() },
+    // [재수정 6차] 누를 때 바로 예약을 보내고(exports 1), 서버가 그 분석의 오류로 예약을 그만둔 것('export_chain')을 규칙에 넣어 글을 띄움
+    ok: toasted.length === 1 && chainErr && u.env.exports.length === 1 && u.env.exportFails.length === 0 && (mode ? !hidden : hidden) };
 }
 
 /* R1-01(재수정 2차): 보던 사진 A 를 내가 뺌. 앞서 떠난 A 의 사진 정보 물음이 빼기 뒤에 서버에 닿아 404 가 빼기의 답보다 먼저 화면에 닿음.
@@ -1161,38 +1187,28 @@ async function r201(kind) {
       && u.env.scaleErrors.filter((e) => e).length === 0 };
 }
 
-/* R2-02(재수정 3차): A 의 분석이 도는 동안 Ctrl+S(이어 내보내기를 걸어 둠) 뒤 A 를 목록에서 뺌. 내보낼 사진 묶음은 누를 때 정하므로
-   분석의 답이 빼기 앞에 닿든 뒤에 닿든 내보낸 묶음에 A 가 들어감. [재수정 5차] 그 빼기는 내보내기 잠금 동안이라 받지 않고 알림(재수정
-   3·4차에는 답 뒤로 미룸). 답 뒤에 다시 빼면 나감. 흉내 noExported 는 내보내기의 답을 규칙에 알리지 않아 잠금이 풀리지 않고 다시 뺀 것도
-   받지 않음 */
+/* R2-02(재수정 3차): A 의 분석이 도는 동안 Ctrl+S 뒤 A 를 목록에서 뺌. 내보낸 내용에는 누를 때의 A(K1 로 분석한 것)가 들어감.
+   [재수정 6차] 잠금 없이 받습니다: 그 빼기는 A 줄(분석의 답과 뒤따르는 사진 상태, cap)과 도는 분석이 끝난 뒤에 나가 받아들여지고(재수정 3차
+   (ㄹ)), 서버는 예약이 닿은 때(누른 때)의 A 를 정했으므로 내보낸 내용에는 K1 로 분석한 A 가 들어감. 분석의 답이 누름 앞에 닿든 뒤에 닿든 같음 */
 async function r202(mode, early) {
   const W = world({ mode: mode });
   await open(W, 'w1', 'A');
   const u = W.uis.w1;
-  u.env.holdExport = true;
   await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, '모양 단추 K1');
   if (early) { await both(W, { who: 'w1', kind: 'analyze' }); }
-  await act(W, 'w1', { t: 'export', payload: { images: ['A', 'B'] }, ids: null }, 'Ctrl+S(분석이 끝나면 이어 내보냄)');
+  await act(W, 'w1', { t: 'export', payload: { imageIds: null, definition: null }, ids: null }, 'Ctrl+S(분석이 끝나면 이어 내보냄)');
   await removeImage(W, 'w1', 'A');
-  const removingShown = W.Sync.removingOf(u.state.sync, 'A');
   const removeSentEarly = W.net.some((m) => m.kind === 'remove');
   await drain(W);
-  const exportsBeforeAnswer = u.env.exports.length;
-  const removeBeforeAnswer = W.net.some((m) => m.kind === 'remove') || W.S.images.A.removed;
-  const locked = u.env.toasts.filter((x) => x === TEXTS.exportLocked).length;
-  u.env.release();                                                    // 내보내기 요청의 답이 닿음
-  await flush(W);
-  await drain(W);
-  const removedAfterAnswer = Boolean(W.S.images.A.removed);
-  await removeImage(W, 'w1', 'A');                                    // 답 뒤에 다시 뺌
-  await drain(W);
+  const rec = exportRecord(W, 'e1');
+  const items = rec && rec.items ? rec.items : [];
+  const removedFirst = Boolean(W.S.images.A.removed);
   const s = screen(W, 'w1');
-  return { W: W, name: 'R2-02 이어 내보내기를 걸어 둔 뒤의 빼기' + (early ? '(분석 답 먼저)' : '') + (mode ? '(' + mode + ')' : ''),
-    obs: { removingShown: removingShown, removeSentEarly: removeSentEarly, locked: locked, exports: u.env.exports, removeBeforeAnswer: removeBeforeAnswer,
-      removedAfterAnswer: removedAfterAnswer, removedAtEnd: Boolean(W.S.images.A.removed), current: s.id },
-    ok: !removingShown && !removeSentEarly && locked === 1 && exportsBeforeAnswer === 1 && !removeBeforeAnswer && !removedAfterAnswer
-      && JSON.stringify(u.env.exports) === JSON.stringify([{ images: ['A', 'B'] }])
-      && (mode ? !W.S.images.A.removed : Boolean(W.S.images.A.removed)) };
+  return { W: W, name: 'R2-02 내보내기를 누른 뒤의 빼기' + (early ? '(분석 답 먼저)' : '') + (mode ? '(' + mode + ')' : ''),
+    obs: { removeSentEarly: removeSentEarly, exports: u.env.exports.length, items: items, removedFirst: removedFirst,
+      removedAtEnd: Boolean(W.S.images.A.removed), current: s.id },
+    ok: u.env.exports.length === 1 && items.length === 1 && items[0].indexOf('A:') === 0 && items[0].indexOf('"K1"') >= 0
+      && !removeSentEarly && removedFirst && s.id === null && !s.errors.remove };
 }
 
 /* R2-03(재수정 3차): 물체 빼기(e1)의 답을 붙잡은 채 다른 설정을 바꿔 분석이 끝나고(판 v+2) 그 장을 받은 뒤 e1 의 답(v+1)이 늦게 닿음. 그
@@ -1270,8 +1286,9 @@ async function r204(variant) {
     ok: variant ? (sentUndo || Boolean(s.errors.edit)) : (s.id === 'B' && !sentUndo && !s.errors.edit) };
 }
 
-/* R2-05(재수정 3차): 물체 빼기의 답만 기다리는 동안 Ctrl+S 의 알림은 '앞서 누른 작업이 끝나면 이어서 내보냅니다.'. 규칙 변종 toastRunning 은
-   '분석이 끝나면…'을 띄움 */
+/* R2-05(재수정 3차 → 6차): 물체 빼기의 답만 기다리는 동안 Ctrl+S. [재수정 6차] 바로 예약을 보내고(서버가 창마다 차례로 처리하므로 앞서 보낸
+   빼기 뒤의 A 를 정함) 기다리는 것이 없어 '…끝나면 이어서 내보냅니다' 알림도 띄우지 않음(재수정 5차까지는 '앞서 누른 작업이 끝나면…').
+   규칙 변종 toastRunning 은 이 경우 다른 끝을 내지 않아(알림을 띄우는 갈래에 닿지 않음) 지웠습니다 */
 async function r205(variant) {
   const W = world({ sync: variant });
   await open(W, 'w1', 'A');
@@ -1285,8 +1302,7 @@ async function r205(variant) {
   await drain(W);
   return { W: W, name: 'R2-05 편집의 답만 기다릴 때의 이어 내보내기 알림' + (variant ? '(변종 ' + variant + ')' : ''),
     obs: { toasts: shown, exports: u.env.exports.length },
-    ok: u.env.exports.length === 1 && shown.length === 1
-      && (variant ? shown[0] === TEXTS.exportAfterRunning : shown[0] === TEXTS.exportAfterLine) };
+    ok: u.env.exports.length === 1 && shown.length === 0 };
 }
 
 /* R2-07(재수정 3차): 표에서 물체를 고른 뒤 Ctrl+Z(분석을 되돌림). 그 답이 받아들여져 그 장이 가리키는 분석이 바뀌면 고른 물체를 비움(물체
@@ -1308,47 +1324,30 @@ async function r207(mode) {
     ok: W.S.images.A.settings.given.k !== 'K1' && (mode ? kept.length === 1 : kept.length === 0) };
 }
 
-/* R3-05(재수정 4차): [내보내기]를 누른 뒤 세 때(요청이 가는 동안, 요청의 답 뒤 작업을 따라가는 동안, 끝난 뒤)에 목록에서 B 를 뺌.
-   화면은 거절하지 않고 규칙에 넣습니다. [재수정 5차] 요청이 가는 동안(내보내기 잠금)이면 규칙이 받지 않고 알림('내보낼 내용을 정하는
-   중이라…' 하나. 재수정 4차에는 답 뒤로 미룸), 답 뒤면 바로 보냅니다. 흉내 removeLocked 는 예전처럼 'export' 바쁨 동안 화면이 거절함
-   (첫째·둘째 때 '내보내는 중에는 바꿀 수 없습니다') */
+/* R3-05(재수정 4차): [내보내기]를 누른 뒤 세 때(예약 요청이 가는 동안, 그 답 뒤 작업을 따라가는 동안, 끝난 뒤)에 목록에서 B 를 뺌.
+   [재수정 6차] 잠금이 없어 세 때 모두 바로 보내 빠지고, 서버가 예약이 닿은 때(누른 때)의 B 를 정하므로 내보낸 내용에는 세 때 모두 B 가
+   들어감(분석한 사진). 거절 글('내보내는 중에는…')도 없음 */
 async function r305(mode, when) {
-  const W = world({ mode: mode });
+  const W = world({ mode: mode, analyzedB: true });
   await open(W, 'w1', 'A');
   const u = W.uis.w1;
-  u.env.holdExport = when !== 'after';
-  u.env.holdExportJob = when === 'job';
-  await act(W, 'w1', { t: 'export', payload: { images: ['A', 'B'] }, ids: null }, 'Ctrl+S');
-  if (when === 'job') { u.env.release(); await flush(W); }            // 요청의 답이 닿음(작업은 아직 따라가는 중)
+  await act(W, 'w1', { t: 'export', payload: { imageIds: null, definition: null }, ids: null }, 'Ctrl+S');
+  if (when !== 'flight') { await both(W, { who: 'w1', kind: 'export' }); }   // 예약 요청의 답이 닿음(작업은 아직 따라가는 중)
+  if (when === 'after') { await drain(W); }
   const busy = u.state.busy.has('export');
   const toasts0 = u.env.toasts.length;
   await removeImage(W, 'w1', 'B');
-  const removingShown = W.Sync.removingOf(u.state.sync, 'B');
-  const sentBeforeAnswer = W.net.some((m) => m.kind === 'remove');
-  await drain(W);
-  const removedEarly = Boolean(W.S.images.B.removed);
-  u.env.release();
-  await flush(W);
-  await drain(W);
-  u.env.release();
-  await flush(W);
+  const sent = W.net.some((m) => m.kind === 'remove');
   await drain(W);
   const toasts = u.env.toasts.slice(toasts0);
   const removed = Boolean(W.S.images.B.removed);
+  const rec = exportRecord(W, 'e1');
+  const items = rec && rec.items ? rec.items.map((x) => x.split(':')[0]) : [];
   const label = when === 'flight' ? '요청이 가는 동안' : (when === 'job' ? '요청의 답 뒤 작업 중' : '끝난 뒤');
-  let ok;
-  if (mode) {
-    ok = when === 'after' ? removed : (!removed && toasts.indexOf(TEXTS.exportBusy) >= 0);
-  } else if (when === 'flight') {
-    ok = busy && !removingShown && !sentBeforeAnswer && !removedEarly && !removed && toasts.indexOf(TEXTS.exportLocked) >= 0
-      && toasts.indexOf(TEXTS.exportBusy) < 0;
-  } else {
-    ok = removed && toasts.indexOf(TEXTS.exportBusy) < 0 && toasts.indexOf(TEXTS.exportLocked) < 0 && (when !== 'job' || busy);
-  }
   return { W: W, name: 'R3-05 내보내기를 누른 뒤의 목록 빼기(' + label + ')' + (mode ? '(' + mode + ')' : ''),
-    obs: { busy: busy, removingShown: removingShown, sentBeforeAnswer: sentBeforeAnswer, removedEarly: removedEarly, removed: removed,
-      toasts: toasts },
-    ok: ok };
+    obs: { busy: busy, sent: sent, removed: removed, items: items, toasts: toasts, busyEnd: u.state.busy.has('export') },
+    ok: sent && removed && items.join() === 'A,B' && toasts.indexOf(TEXTS.exportBusy) < 0 && !u.state.busy.has('export')
+      && (when === 'after' ? !busy : busy) };
 }
 
 /* R3-07(재수정 4차): 결과(표·윤곽) 물음이 404 not_found_image(그사이 사진이 목록에서 빠짐)이면 '사진 번호 …을(를) 찾지 못했습니다' 오류
@@ -1389,38 +1388,103 @@ async function r307(mode, moved) {
     obs: { calls: env.calls }, ok: ok };
 }
 
-/* R4-04(재수정 5차): 분석이 도는 동안 Ctrl+S(이어 내보내기를 걺) 뒤 또 Ctrl+S. 울타리 동안 '내보내는 중'(busy 'export')이 켜져 [내보내기]가
-   잠겨 보이고 칸도 잠기며(renderLocks), 둘째 누름은 받지 않는다는 글('앞서 누른 내보내기를 처리하는 중이라…'). 내보내기는 한 번.
-   요청의 답과 작업이 끝나면 꺼짐. 흉내 fenceHidden 은 재수정 4차처럼 요청을 보낸 뒤에만 켜, 누를 때 잠금이 보이지 않음 */
+/* R4-04(재수정 5차 → 6차): 분석이 도는 동안 Ctrl+S 뒤 또 Ctrl+S. [재수정 6차] 두 번 누르면 두 번 내보냅니다(예약 둘. 둘 다 누를 때 돌던
+   분석(K1)의 결과를 넣음). '내보내는 중'은 둘 다 끝나야 꺼짐. 흉내 exportOnce 는 재수정 4·5차처럼 내보내는 중의 둘째 누름을 받지 않음
+   (앞 내보내기의 끝이 둘째 누름 앞에 닿았는지에 따라 한 번·두 번으로 갈리던 것) */
 async function r404(mode) {
   const W = world({ mode: mode });
   await open(W, 'w1', 'A');
   const u = W.uis.w1;
   await act(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1(분석이 돎)');
   srv(W, { who: 'w1', kind: 'analyze' });
-  u.env.holdExport = true;
-  await act(W, 'w1', { t: 'export', payload: { images: ['A'] }, ids: null }, 'Ctrl+S(이어 내보내기)');
-  const chained = Boolean(W.Sync.exportAfterOf(u.state.sync));
-  const busyChained = u.state.busy.has('export');
-  const lockedChained = u.env.locks.length > 0 && u.env.locks[u.env.locks.length - 1] === true;
-  const t0 = u.env.toasts.length;
-  // 진짜 startExport 처럼: 'export' 바쁨이면 화면이 글을 띄우고, 아니면 규칙에 넣음(규칙도 울타리 동안 받지 않음)
+  say(W, 'w1 사용자: Ctrl+S');
+  u.startExport();
+  await flush(W);
+  const busyFirst = u.state.busy.has('export');
   say(W, 'w1 사용자: Ctrl+S 또');
-  if (u.state.busy.has('export')) { u.env.toasts.push(TEXTS.exportAgain); } else { u.runSync({ t: 'export', draft: 'V', payload: { images: ['A'] }, ids: null }); }
-  await flush(W);
-  const again = u.env.toasts.slice(t0).filter((x) => x === TEXTS.exportAgain).length;
-  await drain(W);
-  const exportsHeld = u.env.exports.length;
-  u.env.release();
+  u.startExport();
   await flush(W);
   await drain(W);
+  const recs = (W.S.exportsDone || []).map((r) => ({ job: r.job, items: r.items || [], error: r.error || null }));
   const busyEnd = u.state.busy.has('export');
-  const lockedEnd = u.env.locks.length > 0 && u.env.locks[u.env.locks.length - 1] === true;
-  const obs = { chained: chained, busyChained: busyChained, lockedChained: lockedChained, again: again, exports: exportsHeld,
-    busyEnd: busyEnd, lockedEnd: lockedEnd };
-  return { W: W, name: 'R4-04 이어 내보내기를 건 동안 보이는 잠금과 둘째 Ctrl+S' + (mode ? '(' + mode + ')' : ''), obs: obs,
-    ok: mode ? (chained && !busyChained && again === 1 && exportsHeld === 1)
-      : (chained && busyChained && lockedChained && again === 1 && exportsHeld === 1 && !busyEnd && !lockedEnd) };
+  const last = u.state.lastExport ? u.state.lastExport.export_id : null;
+  const obs = { busyFirst: busyFirst, exports: u.env.exports.length, recs: recs, busyEnd: busyEnd, last: last,
+    toasts: u.env.toasts.filter((x) => x === TEXTS.exportBusy).length };
+  const k1 = (r) => r.items.length === 1 && r.items[0].indexOf('"K1"') >= 0;
+  return { W: W, name: 'R4-04 내보내는 중의 둘째 Ctrl+S' + (mode ? '(' + mode + ')' : ''), obs: obs,
+    ok: mode ? (u.env.exports.length === 1 && obs.toasts === 1)
+      : (busyFirst && u.env.exports.length === 2 && recs.length === 2 && recs.every(k1) && !busyEnd && last === 'e2' && obs.toasts === 0) };
+}
+
+/* R5-01(재수정 6차) 화면 쪽 (가): 내보내기를 두 번 눌렀고 첫째가 오류로 끝남. 그 오류의 끝이 둘째 누름 앞에 닿든(order='before') 뒤에
+   닿든('after') 끝에 남는 글은 같음(둘째를 누를 때 내보내기 글을 지우고, 앞 누름의 늦은 오류는 띄우지 않음). 흉내 olderErr 는 늦게 닿은 앞
+   오류를 띄움 */
+async function r501err(mode, order) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  say(W, 'w1 사용자: Ctrl+S(첫째)');
+  u.startExport();
+  await flush(W);
+  await both(W, { who: 'w1', kind: 'export' });
+  const r1 = exportRecord(W, 'e1');
+  if (r1) { r1.error = 'same_name'; delete r1.items; say(W, '서버: 첫째 내보내기가 오류(same_name)로 끝남'); }
+  if (order === 'before') { await expEnd(W, { who: 'w1', job: 'e1' }); }
+  say(W, 'w1 사용자: Ctrl+S(둘째)');
+  u.startExport();
+  await flush(W);
+  await both(W, { who: 'w1', kind: 'export' });
+  await expEnd(W, { who: 'w1', job: 'e2' });
+  if (order === 'after') { await expEnd(W, { who: 'w1', job: 'e1' }); }
+  await drain(W);
+  const s = screen(W, 'w1');
+  const obs = { errors: Object.keys(s.errors), fails: u.env.exportFails.slice(), last: u.state.lastExport ? u.state.lastExport.export_id : null };
+  return { W: W, name: 'R5-01 앞 내보내기의 오류가 둘째 누름 ' + (order === 'before' ? '앞' : '뒤') + '에 닿음' + (mode ? '(' + mode + ')' : ''),
+    obs: obs,
+    ok: mode ? obs.fails.length === 1 && order === 'after' && obs.last === 'e2'
+      : (!s.errors.export && obs.last === 'e2' && (order === 'before' ? obs.fails.length === 1 : obs.fails.length === 0)) };
+}
+
+/* R5-01(재수정 6차) 화면 쪽 (나): 두 내보내기의 끝이 거꾸로 닿음(둘째가 먼저). 마지막 내보내기 기록은 서버가 나중에 끝낸 것(결과 폴더
+   번호 e2). 흉내 lastAny 는 닿은 차례대로 바꿔 첫째(e1)가 남음 */
+async function r501last(mode) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  say(W, 'w1 사용자: Ctrl+S 두 번');
+  u.startExport();
+  u.startExport();
+  await flush(W);
+  await both(W, { who: 'w1', kind: 'export' });
+  await both(W, { who: 'w1', kind: 'export' });
+  await expEnd(W, { who: 'w1', job: 'e2' });
+  await expEnd(W, { who: 'w1', job: 'e1' });
+  await drain(W);
+  const last = u.state.lastExport ? u.state.lastExport.export_id : null;
+  return { W: W, name: 'R5-01 두 내보내기의 끝이 거꾸로 닿음' + (mode ? '(' + mode + ')' : ''), obs: { last: last, exports: u.env.exports.length },
+    ok: u.env.exports.length === 2 && (mode ? last === 'e1' : last === 'e2') };
+}
+
+/* R5-03(재수정 6차) 화면 쪽: [같은 폴더에 적용]은 규칙의 줄 명령(A 줄의 앞 편집의 답 뒤에 나감)이고, 받아들여지면 몇 장에 적용했는지
+   알리고 목록을 다시 받음. 편집의 답이 누름 앞에 닿든(order='before') 뒤에 닿든('after') 서버가 받아들임(화면 이름으로 판정) */
+async function r503(mode, order) {
+  const W = world({ mode: mode, analyzedB: true });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  say(W, 'w1 사용자: 물체 빼기(2)');
+  u.editRequest('/edit', { action: 'exclude', labels: [2] });
+  await flush(W);
+  if (order === 'before') { await drain(W); }
+  say(W, 'w1 사용자: [같은 폴더에 적용]');
+  u.applyScaleToFolder();
+  await flush(W);
+  const sentBeforeEdit = order === 'after' && W.net.some((m) => m.kind === 'folder');
+  await drain(W);
+  const s = screen(W, 'w1');
+  const told = u.env.toasts.filter((x) => x.indexOf('같은 폴더') === 0).length;
+  return { W: W, name: 'R5-03 같은 폴더에 적용(편집 답 ' + (order === 'before' ? '먼저' : '나중') + ')' + (mode ? '(' + mode + ')' : ''),
+    obs: { sentBeforeEdit: sentBeforeEdit, told: told, scaleErrors: u.env.scaleErrors.filter((e) => e), errors: Object.keys(s.errors) },
+    ok: !sentBeforeEdit && told === 1 && u.env.scaleErrors.filter((e) => e).length === 0 };
 }
 
 /* R4-06(재수정 5차): 보던 사진 A 를 다른 창이 목록에서 뺀 뒤(이 창은 아직 모름) 물체 빼기를 누름 → 서버 404 not_found_image. 화면은 오류 글을
@@ -1458,14 +1522,18 @@ const CASES = [
   () => r101(''), () => r101('goneFirstClears'), () => r106(''), () => r106('editDrop'),
   () => r103(''), () => r103('dpiSyncAny'), () => r104(''), () => r104('queuedScaleDrop'),
   // 재수정 3차(2026-12-12): R2-01~R2-07 의 화면 쪽. 괄호 안은 고친 줄을 되돌린 흉내·변종(같은 걸음에서 다른 끝)
-  () => r201('edit'), () => r201('undo'), () => r202('', false), () => r202('', true), () => r202('noExported', false),
-  () => r203(false), () => r203(true), () => r204(''), () => r204('noNothingCheck'), () => r205(''), () => r205('toastRunning'),
+  // [재수정 6차] r202('noExported') 는 지웠습니다(규칙이 exported 를 셈에만 써 흉내가 다른 끝을 내지 않음)
+  () => r201('edit'), () => r201('undo'), () => r202('', false), () => r202('', true),
+  () => r203(false), () => r203(true), () => r204(''), () => r204('noNothingCheck'), () => r205(''),
   () => r207(''), () => r207('keepSelection'),
   // 재수정 4차(2026-12-12): R3-05·R3-07 의 화면 쪽
-  () => r305('', 'flight'), () => r305('', 'job'), () => r305('', 'after'), () => r305('removeLocked', 'flight'), () => r305('removeLocked', 'job'),
+  () => r305('', 'flight'), () => r305('', 'job'), () => r305('', 'after'),
   () => r307('', false), () => r307('', true), () => r307('resultErr', false),
   // 재수정 5차(2026-12-12): R4-04·R4-06 의 화면 쪽
-  () => r404(''), () => r404('fenceHidden'), () => r406(''), () => r406('edit404Err'),
+  () => r404(''), () => r406(''), () => r406('edit404Err'),
+  // 재수정 6차(2026-12-12): R4-04·R5-01·R5-03 의 화면 쪽
+  () => r404('exportOnce'), () => r501err('', 'before'), () => r501err('', 'after'), () => r501err('olderErr', 'after'),
+  () => r501last(''), () => r501last('lastAny'), () => r503('', 'before'), () => r503('', 'after'),
 ];
 
 const UNHANDLED = [];
