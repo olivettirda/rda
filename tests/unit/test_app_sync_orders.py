@@ -42,12 +42,19 @@ DEEP = os.environ.get("PLANTIMG_SYNC_DEEP") == "1"
 
 # [재수정 6차] c5 가 내보내기 예약·cap·작업 끝의 차례가 늘어 혼자 51초(상태 166,337)라 c5 에 70초를 따로 주고 파일 한도를 120초로
 # 올렸습니다(빠른 묶음 전체의 상태 수는 줄지 않음)
-QUICK_FILE_LIMIT_S = 120.0
+# [재수정 7차] 누른 명령을 누를 때 다 보내게 되어(줄 없음) 같은 때 가는 요청이 늘고 그 답·뒤따르는 사진 정보가 엇갈리는 차례가 늘어,
+# c3·q3c·q4c·q4d·n4 가 20초에 끝까지 돌지 못했습니다(같은 탐색기로 고치기 전 규칙 → 고친 뒤 상태 수: 아래 QUICK_MIN 의 주석,
+# logs/refix7_prefix_counts.log·refix7_slow5.log). 다섯과 새 r7-w12 에 시간을 따로 주고 파일 한도를 올렸습니다(검사·한도 상태 수는 그대로이고
+# 다섯 모두 끝까지 돎)
+QUICK_FILE_LIMIT_S = 300.0
 QUICK_SCENARIO_S = 20
 # 진짜 sync.js 로는 c10 의 상태가 78,011 개(설계 모형은 31,256 개)라 이 PC 에서 혼자 돌려도 19.5초쯤 걸립니다. 20초 한도에서는
 # 끝까지 돌지 못할 때가 있어 40초로 둡니다(보고의 deviations). 화면 둘 m3·y7 도 두 코어 부하에서 20초 한도의 0.5~0.6 을 써서
 # (검증 SUITE-03) 같은 40초로 둡니다. 화면 하나·화면 둘 이름이 겹치지 않아 한 표에 둡니다(PLAN 24.9 의 9)
-QUICK_SCENARIO_OWN_S = {"c10-bad-value-error": 40, "m3-noHint-ok": 40, "y7-undo-then-change": 40, "c5-export-error": 70}
+QUICK_SCENARIO_OWN_S = {"c10-bad-value-error": 40, "m3-noHint-ok": 40, "y7-undo-then-change": 40, "c5-export-error": 70,
+                        "c3-undo-error": 90, "q3c-scale-undo-redo-export": 90, "q4c-toggle-undo-switch-export": 90,
+                        "q4d-toggle-undo-switch-export-error": 150, "n4-edit-export-undo-other": 60, "r7-w12-edit-scale-export-other": 45,
+                        "r7-c3-toggle-analyze-other": 60}
 MUTANT_LIMIT_S = 120.0
 MUTANT_S = 20
 DEEP_ONE_S = 240
@@ -78,9 +85,12 @@ QUICK_MIN = {
     "c2-clear": 5422,                     # 6,025
     "c3-undo-error": 5782,               # 37,965 → 재수정 3차 8,613(고치기 전 42,695) → 재수정 4차 6,425(고치기 전 10,794)
     # [재수정 6차] 내보내기 예약(닿음·cap·작업 끝을 화면이 받음)과 그동안의 분석이 엇갈리는 차례가 늘었습니다(고치기 전 13,734 에 I6k 50)
-    "c5-export-error": 149703,            # 9,392 → 재수정 6차 166,337(고치기 전 13,734, I6k)
+    # [재수정 7차] c5·c10·n6b·z6·z6b: 누른 명령을 누를 때 보내고 예약이 cap 을 기다리지 않아(줄·cap 걸음이 없어짐) 상태가 줄었습니다. 같은
+    # 탐색기로 고치기 전 규칙(8316269 의 sync.js·server_rules.js)을 돌린 수 → 고친 뒤 수(logs/refix7_prefix_counts2.log·refix7_quick_after3.log).
+    # 하한은 고친 뒤 수의 90 %
+    "c5-export-error": 52789,             # 9,392 → 재수정 6차 166,337(고치기 전 13,734, I6k) → 재수정 7차 58,655(고치기 전 166,337)
     "c7a-number-other-error-tick": 10477,  # 11,642
-    "c10-bad-value-error": 70209,         # 78,011
+    "c10-bad-value-error": 38195,         # 78,011 → 재수정 7차 42,439(고치기 전 79,822)
     "s1-any2-error": 10586,               # 14,547 → 재수정 4차 11,763(고치기 전 14,495)
     "s7-lost-connection": 14532,          # 23,444(재수정 1차 func-2 뒤 23,402) → 재수정 3차 18,443(고치기 전 26,873) → 재수정 4차 16,147(고치기 전 19,719)
     "f2-unanalyzed-other-undo": 3795,     # 4,217
@@ -158,7 +168,7 @@ QUICK_MIN = {
     "n4-edit-export-undo-other": 3091,   # 3,435(고치기 전 7,097, I6u·CF: Y4 R4-03)
     "n5-toggle-undo-other": 10815,       # 12,017(고치기 전 13,607, CF: Y10 R4-05)
     "n6-export-toggle-otherremove": 102,  # 114(고치기 전 126, I4g: Y14 R4-06)
-    "n6b-toggle-analyze-otherremove": 3158,  # 3,509(고치기 전 3,595, I4g: R4-06)
+    "n6b-toggle-analyze-otherremove": 2690,  # 3,509(고치기 전 3,595, I4g: R4-06) → 재수정 7차 2,989(고치기 전 3,185)
     "n7-edit-scale-other": 3289,         # 3,655(고치기 전 4,014, CF: X9a R4-05)
     "n8-edit-undo-other-lose": 8586,     # 9,540(고치기 전 10,882, CF: X9b 꼴 R3-06)
     # 재수정 6차(2026-12-13): 재확인 5차가 찾은 꼴(refix6). 고친 규칙으로 잰 수의 90 %. 괄호 안은 같은 탐색기로 고치기 전 규칙(8323582 의
@@ -170,8 +180,24 @@ QUICK_MIN = {
     "z22-other-folder": 623,             # 693(고치기 전 202, CF: R5-03 [같은 폴더에 적용]의 판)
     "z4-edit-folder": 18,                # 20(고치기 전 15, CF: R5-03 앞 편집 답 전의 [같은 폴더에 적용])
     "z5-edit-edit-export-lose": 1540,    # 1,712(고치기 전 444, 어김 0. 끊긴 cap 을 다시 보냄: R-lostScaleDrops 를 잡는 자리)
-    "z6-scale-export-other": 31212,      # 34,681(고치기 전 34,277 CF 7: 예약 뒤 다른 창의 물체 빼기가 cap 을 기다린 사진에만 들어감)
-    "z6b-scale-export-otherremove": 2224,  # 2,472(고치기 전 2,409 CF 2: 예약 뒤 다른 창이 뺀 사진이 묶음에 들거나 no_images)
+    "z6-scale-export-other": 16389,      # 34,681(고치기 전 34,277 CF 7: 예약 뒤 다른 창의 물체 빼기가 cap 을 기다린 사진에만 들어감) → 재수정 7차 18,210(고치기 전 34,681)
+    "z6b-scale-export-otherremove": 1141,  # 2,472(고치기 전 2,409 CF 2: 예약 뒤 다른 창이 뺀 사진이 묶음에 들거나 no_images) → 재수정 7차 1,268(고치기 전 2,472)
+    # 재수정 7차(2026-12-13): 재확인 6차가 찾은 꼴(R6-01~R6-04). 고친 규칙으로 잰 수의 90 %. 괄호 안은 같은 탐색기로 고치기 전 규칙(8316269 의
+    # sync.js·server_rules.js)을 돌린 수와 그때 걸린 검사(고친 뒤에는 모두 어김 0. logs/refix7_prefix_counts3.log·refix7_r7_counts_after.log)
+    "r7-w8-edit-switch-remove-export": 231,        # 257(고치기 전 139, CF: W8 R6-01)
+    "r7-w1-edit-edit-switch-export-folder": 1282,  # 1,425(고치기 전 770, CF: W1 R6-02)
+    "r7-w1b-edit-edit-switch-folder": 199,         # 222(고치기 전 104, CF: W1b R6-03)
+    "r7-w12-edit-scale-export-other": 35324,       # 39,249(고치기 전 20,221, CF 4: W12 R6-03)
+    "r7-w12b-edit-scale-other": 3453,              # 3,837(고치기 전 1,536, CF: W12 의 내보내기 없는 꼴)
+    "r7-w5-edit-edit-export-lose2": 7295,          # 8,106(고치기 전 7,101, I6·I6w: W5 R6-04)
+    "r7-w5b-scale-export-lose2": 2368,             # 2,632(고치기 전 13,304, I6·I6w·CF: W5 의 축척 꼴)
+    # 재수정 7차 넓힌 짝 시험(+prompt)이 찾은 꼴(PLAN 24.8 의 67): 다시 실린 옛 값을 서버가 다시 얹어 되돌리기·작업 오류·다른 창의 바꿈을
+    # 덮음. 괄호: 다시 얹는 서버(변종 R7-srvResend, c4 는 R7-srvNoRetry)로 잰 수와 걸린 검사, 8316269 로 잰 수(logs/refix7_dedup_mut_probe.log·
+    # refix7_prefix_cf8.json)
+    "r7-c1-toggle-undo-number": 3438,              # 3,820(다시 얹으면 3,849 CF 1. 8316269 는 277 어김 0: 되돌리기를 줄에서 기다렸음)
+    "r7-c2-toggle-number-err": 746,                # 829(다시 얹으면 831 CF 1. 8316269 도 739 CF 1)
+    "r7-c3-toggle-analyze-other": 30913,           # 34,348(다시 얹으면 34,554 CF 2. 8316269 는 25,978 CF 3)
+    "r7-c4-unanalyzed-toggle-analyze-err": 416,    # 463(sync_retry 없으면 463 I2 20)
 }
 QUICK2_MIN = {
     "m3-noHint-ok": 16290,                # 48,856 → 재수정 3차 26,680(고치기 전 58,118) → 재수정 4차 18,100(고치기 전 26,680)
@@ -186,7 +212,8 @@ D_MUTANTS = ("D1-noReopenInfo", "D2-dropOnReject", "D3-rejectNow", "D4-noRewait"
              "D7-noViewing", "D7-noAgain", "D7-relNoRevert", "D7-revertApplied", "D8-poll404", "D8-broken")
 # [재수정 6차] 변종은 은퇴했지만(바꿀 글자가 없어짐) 이름 붙은 순서는 새 규칙에서 어김이 없는지 그대로 보는 것
 D_ORDER_ONLY = ("D7-chainDrop",)
-R_ORDER_ONLY = ("R-otherDropsOnError",)
+# [재수정 7차] R-exportIgnoresQueue 도 은퇴(예약의 hold 가 없어짐). 그 이름 붙은 순서는 새 규칙에서 어김 0 인지 그대로 봄
+R_ORDER_ONLY = ("R-otherDropsOnError", "R-exportIgnoresQueue")
 # [재수정 6차] 서버가 창마다 cseq 차례로 받아(Sequencer) 생기지 않게 된 뒤바뀜에서 멈춘 이름 붙은 순서(replay.js 의 HELD)
 HELD = "창마다 차례(cseq)라 생기지 않는 걸음: "
 TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClearsAll", "m5-noReload")
@@ -194,7 +221,7 @@ TWO_MUTANTS = ("m1-noRelevance", "m2-dropOnHeld", "m3-noHint-ok", "m4-doneClears
 R_MUTANTS = ("R-editNoSettle", "R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
              "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop",
              # 재수정 2차(2026-12-12): R1-06·R1-02·R1-04 를 고친 줄을 되돌린 변종
-             "R-editNoQueue", "R-exportIgnoresQueue", "R-scaleNoResend")
+             "R-editNoQueue", "R-scaleNoResend")
 # 그 가운데 이름 붙은 순서(replay.js 의 R_ORDERS)가 있는 것
 R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "R-lostLoadNoReload", "R-awayRejectShown", "R-errorExportFirst",
                    "R-queueDrop", "R-queueNoDrain", "R-queueSwitchDrop", "R-editNoQueue", "R-exportIgnoresQueue", "R-otherDropsOnError",
@@ -202,7 +229,8 @@ R_ORDER_MUTANTS = ("R-d4BackNoSend", "R-lostAnalyzeDrops", "R-lostScaleDrops", "
 R_MUTANT_LIMIT_S = 120.0
 # 재수정 3차(2026-12-12): 짝 생성기(pairs.js)가 고치기 전 규칙에서 찾은 순서(R2-01~R2-05, R3-01~R3-03)를 고친 줄을 되돌린 변종.
 # 시나리오는 scenarios.js 의 refix3(짝 시험의 같은 한도)이고 빠른 묶음에도 듭니다
-R3_MUTANTS = ("R3-lineIgnored", "R3-noPre", "R3-noClone", "R3-noNothingCheck", "R3-toastRunning", "R3-editIgnored",
+# [재수정 7차] R3-noPre 은퇴(누르기 전 빼기를 기다리던 hold 가 없어짐. 빼기를 줄에 되살린 R7-removeQueue 가 같은 걱정을 봄)
+R3_MUTANTS = ("R3-lineIgnored", "R3-noClone", "R3-noNothingCheck", "R3-toastRunning", "R3-editIgnored",
               "R3-unsentNoFresh")
 R3_MUTANT_LIMIT_S = 90.0
 # 재수정 4차(2026-12-12): R3-01~R3-06·R3-08 을 고친 줄을 되돌린 변종(울타리·설정 분석 미룸·분석 요청의 줄·빼기 때 기다림 지움·누를 때의
@@ -223,6 +251,16 @@ R5_MUTANT_LIMIT_S = 90.0
 R6_MUTANTS = ("R6-noInOrder", "R6-noLatestKey", "R6-clientBlocksMine", "R6-pinTwice", "R6-noChained", "R6-srvUnknown", "R6-srvFolderVersion",
               "R6-noSettleCaps")
 R6_MUTANT_LIMIT_S = 90.0
+# 재수정 7차(2026-12-13): 화면의 줄·예약의 hold/cap 을 없애고 누른 명령을 누를 때 보낸 것(R6-01·R6-03·R6-04), 빼기의 aid(edit_stale),
+# 요청 거절의 내보내기 막음을 서버로(R6-02 의 거절 갈래·func-7) 옮긴 것을 되돌린 변종. 은퇴: R-exportIgnoresQueue·R3-noPre(hold 가 없어짐).
+# 같은 뜻이 된 변종(ok): R4-anaNoLine·R-queueNoDrain·R-queueSwitchDrop·R5-leaveNotAway(줄이 늘 빔), R-lostScaleDrops(cap 다시 보내기)·
+# R6-noSettleCaps(이 화면은 cap 을 보내지 않음. 서버의
+# _settle_caps 는 test_app_sync_api.py 의 R6 cap 시험 셋이 봄). 기대 검사가 바뀐 변종: D1-noReopenInfo(+I5r)·D3-rejectNow(+I6e)·
+# R6-noInOrder(+I9s)는 더 잡고, R5-P1off 는 I3f(줄에 섰다가 더 새 판을 실음)가 생기지 않아 I3u 로만 잡힘. D7-revertApplied 는 서버 모형의
+# 아는 화면 판 번호 생략(knownV)도 함께 끔(겹 막음. 이 줄만 되돌리면 bad 시나리오 12 개 모두 어김 0: logs/refix7_d7_probe.log)
+R7_MUTANTS = ("R7-cmdQueue", "R7-removeQueue", "R7-capsBack", "R7-noAid", "R7-srvNoAid", "R7-srvNoReject",
+              "R7-srvResend", "R7-srvNoRetry", "R7-coversResent")
+R7_MUTANT_LIMIT_S = 90.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
 # 않음. PLAN 18.8). 깃발이 PRE_* 인 순서는 01b85bf(OLD) 에서는 이미 고쳐져 있어 어김이 없어야 합니다.
@@ -347,7 +385,7 @@ def test_변종의_바꿀_글자가_규칙_파일에_꼭_한_번_있고_아니�
     with open(SERVER_PATH, encoding="utf-8") as f:
         server_text = f.read()
     names = [m["name"] for m in mutants]
-    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_MUTANTS + R6_MUTANTS:
+    for want in PLAN_MUTANTS + D_MUTANTS + TWO_MUTANTS + R_MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_MUTANTS + R6_MUTANTS + R7_MUTANTS:
         assert names.count(want) == 1, want
     for m in mutants:
         text = server_text if m["file"] == "server" else sync_text
@@ -538,7 +576,8 @@ def test_재수정_4차에서_고친_줄을_되돌린_변종이_그_지적의_�
 
 def test_재수정_5차에서_고친_줄을_되돌린_변종이_그_지적의_시나리오에서_잡힌다():
     """R5 변종: 내보내기 잠금 동안 누른 입력을 알리지 않음(I-lock), 다른 창이 뺀 사진의 404 답에 오류 글(I4g), 떠날 때 줄에 선 분석에
-    떠났음을 적지 않음(I5a·CF), 서버의 P1 판정(다른 창 변경 뒤 첫 줄 명령 409 other_changed)을 끔(I3f), 잠금 동안의 줄 명령을 받지 않는
+    떠났음을 적지 않음(I5a·CF. [재수정 7차] 줄이 늘 비어 같은 뜻의 변종), 서버의 P1 판정(다른 창 변경 뒤 첫 줄 명령 409 other_changed)을
+    끔(I3f. [재수정 7차] I3u), 잠금 동안의 줄 명령을 받지 않는
     줄을 뺌(I-lock·I9e, R4-01 은 n3·R4-03 은 n4), 이어 내보내기를 기다리는 동안 잠김을 보이지 않음(CF, R4-04)을 되돌리면 그 지적의
     시나리오에서 적어 둔 검사로 잡힙니다. 같은 지적이 고치기 전 sync.js·server_rules.js(2f0dad0)에서도 같은 시나리오의 검사로 나왔습니다(PLAN 24.16)."""
     _need_node()
@@ -557,7 +596,7 @@ def test_재수정_6차에서_고친_줄을_되돌린_변종이_그_지적의_�
     """R6 변종: 서버 차례기(cseq)를 끔(I9e), 앞 예약의 그만둠 글을 뒤에 다시 눌렀어도 띄움(CF), 내 작업 오류도 화면이 막음(I6k·I6d),
     같은 작업에 핀한 예약 둘을 그 오류로 둘 다 그만둠(I6d), 서버가 그 오류로 그만둔 것을 적지 않음(CF), 사진 정보 물음으로 창을 알지
     않고 모르는 창의 판 번호도 보지 않음(I3u, Z3), 폴더 적용을 판 번호로 판정(CF, Z22), 예약 뒤 다른 창의 바꿈·빼기가 cap 을 기다리던
-    사진을 먼저 정하지 않음(CF, z6b)을 되돌리면 그 지적의 시나리오에서 잡힙니다. 같은 시나리오를 고치기 전 규칙(8323582)으로 돌리면 I6k(z1·z1b·z1c·n1·n1b·n4)·I3u(z3)·CF(z22·z4·n1)로 잡혔습니다(PLAN 24.17)."""
+    사진을 먼저 정하지 않음(CF, z6b. [재수정 7차] 이 화면은 cap 을 보내지 않아 같은 뜻의 변종)을 되돌리면 그 지적의 시나리오에서 잡힙니다. 같은 시나리오를 고치기 전 규칙(8323582)으로 돌리면 I6k(z1·z1b·z1c·n1·n1b·n4)·I3u(z3)·CF(z22·z4·n1)로 잡혔습니다(PLAN 24.17)."""
     _need_node()
     got, meta, took = _mutants(R6_MUTANTS, R6_MUTANT_LIMIT_S)
     bad = []
@@ -568,6 +607,25 @@ def test_재수정_6차에서_고친_줄을_되돌린_변종이_그_지적의_�
         bad += _check_mutant(name, got[name], meta[name])
     assert not bad, "\n".join(bad)
     assert took < R6_MUTANT_LIMIT_S, "R6 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R6_MUTANTS), took, R6_MUTANT_LIMIT_S)
+
+
+def test_재수정_7차에서_고친_줄을_되돌린_변종이_그_지적의_시나리오에서_잡힌다():
+    """R7 변종: 앞 요청이 도는 동안 누른 줄 명령을 화면의 줄에 둠(CF·I6u, W12), 목록에서 빼기를 줄에 둠(CF·I6u, W8), 답을 기다리는 축척이
+    있는 사진을 예약이 기다리고 cap 을 뒤에 보냄(I6·I6w, W5 의 축척 갈래), 빼기에 aid 를 싣지 않음·서버가 aid 를 보지 않음(I9a), 서버가 요청
+    거절로 [내보내기]를 막지 않음(I6e)을 되돌리면 그 지적의 시나리오에서 잡힙니다. 같은 시나리오를 고치기 전 규칙(8316269)으로 돌리면
+    r7-w8·w1·w1b·w12·w12b·w5·w5b 가 CF·I6·I6w 로 잡혔습니다(PLAN 24.18, logs/refix7_prefix_scen.log).
+    넓힌 짝 시험(+prompt)이 찾은 것: 서버가 다시 실린 옛 값을 다시 얹음(CF, r7-c1), 분석 전 사진의 작업 오류로 버려진 변경을 다시 얹지
+    않음(I2, r7-c4), 화면이 옛 값을 다시 실은 요청으로 분석한 사진의 작업 오류를 덮음(CF·I2, r7-c2)도 잡힙니다(PLAN 24.8 의 67)."""
+    _need_node()
+    got, meta, took = _mutants(R7_MUTANTS, R7_MUTANT_LIMIT_S)
+    bad = []
+    for name in R7_MUTANTS:
+        if name not in got:
+            bad.append("%s: 결과가 없음" % name)
+            continue
+        bad += _check_mutant(name, got[name], meta[name])
+    assert not bad, "\n".join(bad)
+    assert took < R7_MUTANT_LIMIT_S, "R7 변종 %d개가 %.1f초 걸림(한도 %.0f초)" % (len(R7_MUTANTS), took, R7_MUTANT_LIMIT_S)
 
 
 def _prefix_match(name, table):

@@ -220,8 +220,9 @@ const APP_VARIANTS = {
   lastAny: [{ find: "    if (!record || (state.lastExport && exportSerial(record) < exportSerial(state.lastExport))) {\n",
     replace: "    if (!record) {\n" }],
   // edit404Err(R4-06): 편집·되돌리기의 404 not_found_image 에도 오류 글을 띄움(예전 applyEdit)
-  edit404Err: [{ find: "      if (!(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')) {\n",
-    replace: '      if (true) {\n' }],
+  // [재수정 7차] 그 줄에 '되돌릴 것 없음·edit_stale 은 조용히(quiet)'가 붙었습니다. 흉내는 404 만 다시 띄웁니다
+  edit404Err: [{ find: "      if (!quiet && !(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')) {\n",
+    replace: '      if (!quiet) {\n' }],
 };
 
 /* 규칙 변종 가운데 mutants.js 에 없는 것(설계 기록 sync_core.js 의 깃발과 같은 뜻으로 글을 바꿈).
@@ -233,14 +234,17 @@ const LOCAL_SYNC = {
     replace: 'const trusted = id === st.current && !st.loading;' }],
   exportAll: [{ find: '      if (im.gone || !im.snap || (ids && ids.indexOf(id) < 0)) { return false; }',
     replace: '      if (im.gone || !im.snap) { return false; }' }],
-  noRejectErr: [{ find: "    pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost },\n"
+  // [재수정 7차] 거절 글에 status·code 를 함께 적게 되어 찾는 글을 두 줄에서 세 줄로 늘림
+  noRejectErr: [{ find: "    pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost,\n"
+      + "      status: r.status, code: r.error && r.error.code ? r.error.code : null },\n"
       + "      { c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error }, out);",
     replace: "    out.push({ c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error });" }],
 };
 // 재수정 3차: noClone(R2-03, 규칙이 받아들인 장을 화면에 넘기는 장과 같은 물건으로 둠), noNothingCheck(R2-04, 되돌릴 것이 없어도 보냄),
 // (toastRunning 은 재수정 6차에 지움)
 LOCAL_SYNC.noClone = [{ find: '      im.snap = clone(snap);', replace: '      im.snap = snap;' }];
-LOCAL_SYNC.noNothingCheck = [{ find: "    if (nothingToDo(im, ev.t)) { return; }", replace: '' }];
+// [재수정 7차] 앞 답을 기다리는 동안(lineBusy)은 화면이 정하지 않고 보내므로 그 조건이 함께 붙었습니다
+LOCAL_SYNC.noNothingCheck = [{ find: "    if (!lineBusy(st, st.current) && nothingToDo(im, ev.t)) { return; }", replace: '' }];
 // [재수정 6차] toastRunning(R2-05)은 지웠습니다: 편집의 답만 기다리는 동안의 Ctrl+S 는 기다릴 것이 없어 알림을 띄우지 않으므로 다른 끝을 내지 않음
 const FROM_MUTANTS = ['noReload', 'D4-noRewait', 'D5-noOpened', 'D6-anyAsk'];
 const TMP_DIRS = [];
@@ -1083,7 +1087,8 @@ async function r101(mode) {
 }
 
 /* R1-06(재수정 2차) 화면 쪽: 첫 물체 빼기의 답을 기다리는 동안 둘째 빼기를 누름. 규칙이 줄에 두었다가 첫 빼기 뒤의 사진 상태를 받은 뒤
-   보내므로 서버에 빼기가 둘 닿고(판 번호 둘 오름) 판 충돌이 없음. 흉내 editDrop 은 둘째를 말없이 버림(서버에 하나만 닿음) */
+   보내므로 서버에 빼기가 둘 닿고(판 번호 둘 오름) 판 충돌이 없음. 흉내 editDrop 은 둘째를 말없이 버림(서버에 하나만 닿음)
+   [재수정 7차 R6-01] 둘째 빼기도 누를 때 나갑니다(줄 없음. queued 0). 서버가 창의 차례(cseq)로 첫 빼기 뒤에 처리해 빼기가 둘 닿음 */
 async function r106(mode) {
   const W = world({ mode: mode });
   await open(W, 'w1', 'A');
@@ -1102,7 +1107,7 @@ async function r106(mode) {
   const edits = W.S.images.A.version - v0;
   return { W: W, name: 'R1-06 첫 빼기의 답 전에 누른 둘째 빼기' + (mode ? '(' + mode + ')' : ''),
     obs: { queued: queued, editsAtServer: edits, errors: Object.keys(s.errors) },
-    ok: mode ? (queued === 0 && edits === 1) : (queued === 1 && edits === 2 && !s.errors.edit) };
+    ok: mode ? (queued === 0 && edits === 1) : (queued === 0 && edits === 2 && !s.errors.edit) };
 }
 
 /* R1-03(재수정 2차): dpi 칸에 초점을 둔 채 300 Enter, 그 답 전에 450 Enter(줄에 둠). 300 의 작업이 끝난 사진 정보를 그리는 일이 결과
@@ -1138,7 +1143,9 @@ async function r103(mode) {
 /* R1-04(재수정 2차) → R2-01(재수정 3차) 화면 쪽: 300 의 답을 받고 그 작업이 서버에서 끝났는데 뒤따른 사진 정보가 닿기 전에 450 을 침(자로
    정하기의 [적용]과 같은 putScale). 450 은 그 사진 상태를 받을 때까지 줄에 섰다가 그 판 번호로 나가 받아들여지고(판 충돌이 없음),
    누른 곳의 약속이 그 답(true)으로 풀리며 축척 오류 글이 없음. 흉내 queuedScaleDrop 은 줄에서 나간 축척의 답을 누른 곳에 넘기지 않아
-   false 로 풀림(자가 닫히지 않음). 예전의 판 충돌 뒤 다시 보내기(흉내 scaleFirstAnswer)는 이 줄 때문에 내 창에서는 생기지 않음 */
+   false 로 풀림(자가 닫히지 않음). 예전의 판 충돌 뒤 다시 보내기(흉내 scaleFirstAnswer)는 이 줄 때문에 내 창에서는 생기지 않음
+   [재수정 7차 R6-01] 450 은 누를 때 나갑니다(queued false). 서버가 이름으로 판정해(P1) 판 충돌 없이 받아들이고 그 답(true)으로 풀림.
+   줄에서 나가는 축척이 없어 흉내 queuedScaleDrop 이 바꾸는 줄은 지나가지 않으므로 그 판도 같은 끝(true)이어야 합니다(같은 뜻의 흉내) */
 async function r104(mode) {
   const W = world({ mode: mode });
   await open(W, 'w1', 'A');
@@ -1157,13 +1164,14 @@ async function r104(mode) {
   const conflicts = W.log.filter((l) => l.indexOf('scale') >= 0 && l.indexOf('version_conflict') >= 0).length;
   return { W: W, name: 'R2-01 줄에 선 축척의 답' + (mode ? '(' + mode + ')' : ''),
     obs: { queued: queued, answer: answer, serverScale: s.server.scale, conflicts: conflicts, scaleErrors: u.env.scaleErrors.filter((e) => e) },
-    ok: queued && s.server.scale === 'dpi:450' && conflicts === 0 && u.env.scaleErrors.filter((e) => e).length === 0
-      && (mode ? answer === false : answer === true) };
+    ok: !queued && s.server.scale === 'dpi:450' && conflicts === 0 && u.env.scaleErrors.filter((e) => e).length === 0
+      && answer === true };
 }
 
 /* R2-01(재수정 3차): 물체 빼기(편집)의 답 전에 dpi 를 바꿈. 축척은 편집의 답과 판이 오른 사진 상태를 받을 때까지 줄에 섰다가 그 판
    번호로 나감(예전에는 바로 나가 서버가 옛 판 번호라며 409). 되돌리기 뒤도 같음. 규칙 변종 없이 고친 줄 자체를 봄(탐색기 I3k·변종
-   scaleNoWait 가 같은 것을 봄) */
+   scaleNoWait 가 같은 것을 봄)
+   [재수정 7차 R6-01] 축척도 누를 때 나갑니다(queued false). 서버가 창의 차례로 편집·되돌리기 뒤에 처리하고 이름으로 판정해 판 충돌이 없음 */
 async function r201(kind) {
   const W = world();
   await open(W, 'w1', 'A');
@@ -1183,13 +1191,15 @@ async function r201(kind) {
   return { W: W, name: 'R2-01 ' + (kind === 'undo' ? '되돌리기' : '편집') + '의 답 전에 친 dpi',
     obs: { queued: queued, answer: answer, serverScale: s.server.scale, conflicts: conflicts, errors: Object.keys(s.errors),
       scaleErrors: u.env.scaleErrors.filter((e) => e) },
-    ok: queued && answer === true && s.server.scale === 'dpi:450' && conflicts === 0 && !s.errors.edit
+    ok: !queued && answer === true && s.server.scale === 'dpi:450' && conflicts === 0 && !s.errors.edit
       && u.env.scaleErrors.filter((e) => e).length === 0 };
 }
 
 /* R2-02(재수정 3차): A 의 분석이 도는 동안 Ctrl+S 뒤 A 를 목록에서 뺌. 내보낸 내용에는 누를 때의 A(K1 로 분석한 것)가 들어감.
    [재수정 6차] 잠금 없이 받습니다: 그 빼기는 A 줄(분석의 답과 뒤따르는 사진 상태, cap)과 도는 분석이 끝난 뒤에 나가 받아들여지고(재수정 3차
-   (ㄹ)), 서버는 예약이 닿은 때(누른 때)의 A 를 정했으므로 내보낸 내용에는 K1 로 분석한 A 가 들어감. 분석의 답이 누름 앞에 닿든 뒤에 닿든 같음 */
+   (ㄹ)), 서버는 예약이 닿은 때(누른 때)의 A 를 정했으므로 내보낸 내용에는 K1 로 분석한 A 가 들어감. 분석의 답이 누름 앞에 닿든 뒤에 닿든 같음
+   [재수정 7차 R6-01·PLAN 24.8 의 61] 빼기는 누를 때 나가고, 서버는 A 의 분석 작업이 도는 동안이라 409 busy 로 받지 않습니다(글이 뜸:
+   '분석이 끝나지 않아 받지 않았습니다'). 내보낸 내용은 예전과 같이 K1 로 분석한 A 이고, A 는 목록에 남아 보던 사진 그대로입니다 */
 async function r202(mode, early) {
   const W = world({ mode: mode });
   await open(W, 'w1', 'A');
@@ -1208,7 +1218,7 @@ async function r202(mode, early) {
     obs: { removeSentEarly: removeSentEarly, exports: u.env.exports.length, items: items, removedFirst: removedFirst,
       removedAtEnd: Boolean(W.S.images.A.removed), current: s.id },
     ok: u.env.exports.length === 1 && items.length === 1 && items[0].indexOf('A:') === 0 && items[0].indexOf('"K1"') >= 0
-      && !removeSentEarly && removedFirst && s.id === null && !s.errors.remove };
+      && removeSentEarly && !removedFirst && !W.S.images.A.removed && s.id === 'A' && Boolean(s.errors.remove) };
 }
 
 /* R2-03(재수정 3차): 물체 빼기(e1)의 답을 붙잡은 채 다른 설정을 바꿔 분석이 끝나고(판 v+2) 그 장을 받은 뒤 e1 의 답(v+1)이 늦게 닿음. 그
@@ -1466,7 +1476,8 @@ async function r501last(mode) {
 }
 
 /* R5-03(재수정 6차) 화면 쪽: [같은 폴더에 적용]은 규칙의 줄 명령(A 줄의 앞 편집의 답 뒤에 나감)이고, 받아들여지면 몇 장에 적용했는지
-   알리고 목록을 다시 받음. 편집의 답이 누름 앞에 닿든(order='before') 뒤에 닿든('after') 서버가 받아들임(화면 이름으로 판정) */
+   알리고 목록을 다시 받음. 편집의 답이 누름 앞에 닿든(order='before') 뒤에 닿든('after') 서버가 받아들임(화면 이름으로 판정)
+   [재수정 7차 R6-02] 폴더 적용도 누를 때 나갑니다(편집 답 나중이면 편집의 답 전에 나감: sentBeforeEdit). 서버가 창의 차례로 편집 뒤에 처리 */
 async function r503(mode, order) {
   const W = world({ mode: mode, analyzedB: true });
   await open(W, 'w1', 'A');
@@ -1484,7 +1495,8 @@ async function r503(mode, order) {
   const told = u.env.toasts.filter((x) => x.indexOf('같은 폴더') === 0).length;
   return { W: W, name: 'R5-03 같은 폴더에 적용(편집 답 ' + (order === 'before' ? '먼저' : '나중') + ')' + (mode ? '(' + mode + ')' : ''),
     obs: { sentBeforeEdit: sentBeforeEdit, told: told, scaleErrors: u.env.scaleErrors.filter((e) => e), errors: Object.keys(s.errors) },
-    ok: !sentBeforeEdit && told === 1 && u.env.scaleErrors.filter((e) => e).length === 0 };
+    ok: (order === 'after' ? sentBeforeEdit : true) && told === 1 && u.env.scaleErrors.filter((e) => e).length === 0
+      && Object.keys(s.errors).length === 0 };
 }
 
 /* R4-06(재수정 5차): 보던 사진 A 를 다른 창이 목록에서 뺀 뒤(이 창은 아직 모름) 물체 빼기를 누름 → 서버 404 not_found_image. 화면은 오류 글을

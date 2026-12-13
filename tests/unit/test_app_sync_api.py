@@ -347,7 +347,7 @@ def test_5_오류면_fails_에_한_줄이고_error_는_작업_보기와_같으�
     sy = rig.sync(pid)
     assert sy["pending"] is None and sy["applied"] == {} and sy["done"] is None
     assert sy["fails"] == [{"job_id": job, "rev": sy["rev"], "error": view["error"], "lost": {"w1": 1}, "by": ["w1"],
-                            "since": since, "analyzed": False}]
+                            "since": since, "analyzed": False, "low": {"w1": 0}}]   # low: 재수정 7차(그때의 applied)
     assert sy["fails"][0]["error"]["image_ids"] == [pid]                  # 화면이 [다시 읽기] 단추를 붙임(F8)
     # 적용된 것 이하의 번호는 lost 에 넣지 않음
     rig.analyze(pid, client="w1", seq=2)
@@ -363,6 +363,7 @@ def test_5_오류면_fails_에_한_줄이고_error_는_작업_보기와_같으�
     last = sy["fails"][-1]
     assert last["job_id"] == jobs[0] and last["error"] == view["error"]
     assert last["lost"] == {"w2": 4} and last["by"] == ["w2", "w1", "w3"] and last["analyzed"] is True
+    assert last["low"] == {"w2": 0}                                        # 버려진 범위의 아래는 lost 에 든 화면만(재수정 7차)
     assert sy["applied"] == {"w1": 2}
     # 열 번 넘게 오류가 나면 최근 8개만 남음
     jobs = []
@@ -373,6 +374,7 @@ def test_5_오류면_fails_에_한_줄이고_error_는_작업_보기와_같으�
     assert len(fails) == S.SYNC_FAILS_KEEP == 8
     assert [f["job_id"] for f in fails] == jobs[-8:]
     assert [f["lost"] for f in fails] == [{"w1": 10 + i} for i in range(2, 10)]
+    assert [f["low"] for f in fails] == [{"w1": 2}] * 8                    # 그때마다의 applied(재수정 7차)
     assert all(f["rev"] < g["rev"] for f, g in zip(fails, fails[1:]))
 
 
@@ -426,7 +428,11 @@ def test_6_같은_화면의_옛_번호는_409_stale_request_이고_판_번호를
     assert e.status == 409 and e.extra["state"] == rig.info(pid) == before
     assert (e.message, e.advice) == S.TEXT["stale_request"]
     assert before["sync"]["pending"]["job_id"] == job and before["sync"]["seen"] == {"w1": 5}
-    e = rejected(lambda: rig.analyze(pid, client="w1", seq=4, base_version=before["version"] - 1), "version_conflict")
+    # [재수정 7차] 아는 화면(w1)의 분석 요청은 판 번호를 보지 않으므로(화면이 앞 답을 기다리지 않고 보냄) 옛 판 번호여도 번호로만 판정합니다.
+    # 서버가 모르는 화면은 예전처럼 판 번호를 먼저 봅니다(그 화면을 아는 화면으로 적지도 않음)
+    e = rejected(lambda: rig.analyze(pid, client="w1", seq=4, base_version=before["version"] - 1), "stale_request")
+    assert e.status == 409
+    e = rejected(lambda: rig.analyze(pid, client="w9", seq=4, base_version=before["version"] - 1), "version_conflict")
     assert e.status == 409
     job2 = rig.analyze(pid, client="w1", seq=5)["job_id"]                  # 같은 번호는 받음
     job3 = rig.analyze(pid, client="w2", seq=1)["job_id"]                  # 다른 화면의 번호는 따로 셈
@@ -996,7 +1002,7 @@ def test_R6_화면이_그만두면_export_stopped(rig):
     assert view["status"] == "error" and view["error"]["code"] == "export_stopped"
 
 
-def test_R6_seqs_받아들인_요청은_핀하고_거절된_요청은_cap_을_기다린다(rig):
+def test_R6_seqs_받아들인_요청은_핀하고_받아들여지지_않은_요청은_바로_정한다(rig):
     pid = _analyzed(rig)
     got = _grab(rig)
     rig.analyze(pid, client="w1", seq=2, settings={"thin_kernel": "rect"})
@@ -1004,14 +1010,15 @@ def test_R6_seqs_받아들인_요청은_핀하고_거절된_요청은_cap_을_�
     assert out["waiting"] == [pid]
     rig.finish()
     assert rig.q.wait(out["job_id"], timeout=WAIT_S)["status"] == "done"
-    # 번호 3 은 서버에 닿지 않았음(거절된 것과 같음): 화면이 다시 보낸 뒤 cap 으로 알릴 때까지 기다림
+    # [재수정 7차 R6-04] 번호 3 은 받아들여지지 않았음: 서버는 창마다 cseq 차례로 받으므로 내보내기가 닿을 때 누르기 전 요청은 이미 다
+    # 닿았고(거절·끊김), 화면은 cap 을 보내지 않습니다. 기다리지 않고 지금 내용으로 정하고, 뒤에 닿은 요청은 들지 않습니다
+    # (예전: cap 을 기다려, cap 과 그 다시 보냄을 잃으면 예약이 끝나지 않음)
     out2 = _reserve(rig, key="k2", seqs={pid: 3}, cur=pid)
-    assert out2["waiting"] == [pid]
+    assert out2["waiting"] == []
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (out2["job_id"], "done")   # 바로 넣은 내보내기 작업(문을 엶)
     rig.analyze(pid, client="w1", seq=3, settings={"fill": False})
-    rig.sess.capture_export("k2", pid, client="w1")
     rig.finish()
-    assert rig.q.wait(out2["job_id"], timeout=WAIT_S)["status"] == "done"
-    assert got == [[(pid, (), None, "rect", True)], [(pid, (), None, "rect", False)]]
+    assert got == [[(pid, (), None, "rect", True)], [(pid, (), None, "rect", True)]]
 
 
 def test_R6_이름이_없으면_예전처럼_바로_내보낸다(rig):
@@ -1204,3 +1211,233 @@ def test_R6_cap_을_기다리는_사진을_남이_목록에서_빼면_빼기_앞
     assert view["status"] == "done", view
     assert got == [[(pid, (), None, "disk", True)]]
     assert rig.sess.capture_export("k1", pid, client="w1")["ok"] is False
+
+
+# ---- [재수정 7차] 화면이 누를 때 바로 보냄(창마다 cseq 차례가 전역 한 줄)에 맞춘 서버 판정(PHASE4_PLAN 24.8 의 60~64) ----
+
+def test_R7_아는_화면의_분석_요청은_판_번호를_보지_않고_이름이_없거나_모르는_화면은_예전처럼_본다(rig):
+    """화면은 앞 편집의 답을 기다리지 않고 분석 요청을 보내므로, 실은 판 번호가 서버보다 옛것일 수 있습니다. 아는 화면(이름·번호가 맞음)
+    이면 판 번호로 거절하지 않습니다(다시 보내면 뒤에 누른 요청 뒤로 밀림). 이름이 없거나 서버가 모르는 화면은 예전처럼 판 번호."""
+    pid = _analyzed(rig)
+    v0 = rig.info(pid)["version"]
+    rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": v0, "client": "w1"})       # 답을 받기 전에
+    out = rig.sess.request_analysis(pid, {"base_version": v0, "client": "w1", "seq": 2, "settings": {"fill": False}})
+    assert out["job_id"] and rig.sync(pid)["pending"]["acks"]["w1"] == 2
+    for body in ({"base_version": v0}, {"base_version": v0, "client": "w9", "seq": 1}):
+        with pytest.raises(S.SessionError) as e:
+            rig.sess.request_analysis(pid, dict(body, settings={"fill": True}))
+        assert (e.value.status, e.value.code) == (409, "version_conflict")
+    with pytest.raises(S.SessionError) as e:                    # 번호가 더 새 요청보다 작으면 예전처럼 stale_request
+        rig.sess.request_analysis(pid, {"base_version": v0, "client": "w1", "seq": 1, "settings": {"fill": True}})
+    assert e.value.code == "stale_request"
+
+
+def test_R7_편집이_실은_분석_보관본_번호가_지금과_다르면_409_edit_stale(rig):
+    """편집(물체 빼기·되살리기)은 누를 때 보던 분석의 보관본 번호(sync.aid)를 싣습니다. 서버에서 그 사이 분석이 바뀌었으면(새 분석이
+    끝남·되돌리기가 다른 분석으로 돌림) 그 물체 번호는 다른 물체일 수 있으므로 409 edit_stale(최신 상태를 함께)로 받지 않습니다.
+    싣지 않으면 예전과 같습니다(옛 화면)."""
+    pid = _analyzed(rig)
+    aid = rig.sync(pid)["aid"]
+    assert aid == rig.sess.images[pid].analysis
+    rig.analyze(pid, client="w1", seq=2, settings={"fill": False})
+    rig.finish()
+    now = rig.sync(pid)["aid"]
+    assert now != aid
+    with pytest.raises(S.SessionError) as e:
+        rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": 0, "client": "w1", "aid": aid})
+    assert (e.value.status, e.value.code) == (409, "edit_stale")
+    assert e.value.extra["state"]["sync"]["aid"] == now
+    assert (e.value.message, e.value.advice) == S.TEXT["edit_stale"]
+    out = rig.sess.edit(pid, {"action": "exclude", "labels": [1], "base_version": 0, "client": "w1", "aid": now})
+    assert out["changed"] == ["exclusions"]
+    out = rig.sess.edit(pid, {"action": "exclude", "labels": [2], "base_version": out["version"], "client": "w1"})
+    assert out["changed"] == ["exclusions"]
+
+
+def test_R7_seqs_의_받아들여지지_않은_요청은_cap_을_기다리지_않고_바로_정한다(rig):
+    """R6-04: 화면은 cap 을 보내지 않습니다. 서버는 창마다 차례로 받으므로 내보내기가 닿을 때 누르기 전 요청은 이미 다 닿아 있고,
+    seqs 의 번호가 받아들여지지 않았으면(거절·끊김) 기다리지 않고 지금 내용으로 정합니다(예전: cap 을 기다려, cap 을 잃으면 끝나지 않음)."""
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    out = _reserve(rig, key="k1", seqs={pid: 3}, cur=None)
+    assert out["waiting"] == []
+    assert rig.finish()["status"] == "done"                          # 바로 넣은 내보내기 작업(문을 엶)
+    assert got == [[(pid, (), None, "disk", True)]]
+
+
+def test_R7_보던_사진의_마지막_분석_요청이_거절됐으면_서버가_내보내기를_한_번_막는다(rig):
+    """보던 사진(cur)에 이 화면이 보낸 마지막 분석 요청이 거절됐으면(오류 글이 뜨는 거절) 그 거절의 답이 누름 앞에 닿았든 뒤에 닿았든
+    서버가 내보내기를 한 번 막습니다(export_chain, job_id 'rej:번호'). 화면이 그 글을 닫았거나 막힌 것을 받았으면(ok_job) 막지 않고,
+    한 거절은 한 번만 막습니다. 뒤에 받아들여진 요청이 있으면 막지 않습니다."""
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    with pytest.raises(S.SessionError) as e:
+        rig.sess.request_analysis(pid, {"base_version": 0, "client": "w1", "seq": 2, "settings": {"thin_kernel": "zz"}})
+    assert e.value.code == "bad_thin_kernel"
+    other = _reserve(rig, key="k0", client="w2", cur=pid)            # 다른 화면은 막지 않음
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (other["job_id"], "done")
+    ok = _reserve(rig, key="k1", cur=pid, ok_job="rej:2")             # 화면이 그 글을 닫음
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (ok["job_id"], "done")
+    out = _reserve(rig, key="k2", seqs={pid: 2}, cur=pid)
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "error" and view["error"]["code"] == "export_chain", view
+    assert (view["error"]["image_id"], view["error"]["job_id"]) == (pid, "rej:2")
+    again = _reserve(rig, key="k3", cur=pid)                          # 한 번만 막음
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (again["job_id"], "done")
+    with pytest.raises(S.SessionError):
+        rig.sess.request_analysis(pid, {"base_version": 0, "client": "w1", "seq": 3, "settings": {"thin_kernel": "zz"}})
+    rig.analyze(pid, client="w1", seq=4, settings={"fill": False})    # 뒤에 받아들여진 요청
+    rig.finish()
+    last = _reserve(rig, key="k4", cur=pid)
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (last["job_id"], "done")
+    assert len(got) == 4
+
+
+def test_R7_떠난_뒤_글이_없는_거절과_뺐다가_다시_연_사진의_옛_거절로는_막지_않는다(rig):
+    """[재수정 7차] 화면은 요청을 보낸 뒤 그 사진을 떠났으면 그 거절 글을 띄우지 않습니다(재수정 1차 func-6). 그 요청 번호 이하를 본문
+    away 로 실으면 서버는 그 거절로 내보내기를 막지 않습니다(거절 답이 누름 앞에 닿았든 뒤에 닿았든 같게: 화면은 떠날 때 번호를 적음).
+    away 보다 새 요청의 거절은 막습니다. 목록에서 뺐다가 다시 연 사진은 빼기 전 요청의 거절로 막지 않습니다(화면이 그 글을 넘기지 않음. R14).
+    away 꼴이 맞지 않으면 400 bad_request."""
+    pid = _analyzed(rig)
+    _grab(rig)
+    with pytest.raises(S.SessionError):
+        rig.sess.request_analysis(pid, {"base_version": 0, "client": "w1", "seq": 2, "settings": {"thin_kernel": "zz"}})
+    gone = _reserve(rig, key="k1", cur=pid, away=2)
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (gone["job_id"], "done")
+    with pytest.raises(S.SessionError):
+        rig.sess.request_analysis(pid, {"base_version": 0, "client": "w1", "seq": 3, "settings": {"thin_kernel": "zz"}})
+    out = _reserve(rig, key="k2", cur=pid, away=2)
+    view = rig.q.wait(out["job_id"], timeout=WAIT_S)
+    assert view["status"] == "error" and (view["error"]["code"], view["error"]["job_id"]) == ("export_chain", "rej:3"), view
+    with pytest.raises(S.SessionError):
+        rig.sess.request_analysis(pid, {"base_version": 0, "client": "w1", "seq": 4, "settings": {"thin_kernel": "zz"}})
+    rig.sess.remove_image(pid)
+    rig.sess.open_paths(paths=[rig.paths["가"]])
+    back = _reserve(rig, key="k3", cur=pid)
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (back["job_id"], "done")
+    for bad in (-1, "2", True, 1.5):
+        with pytest.raises(S.SessionError) as e:
+            _reserve(rig, key="k4", cur=pid, away=bad)
+        assert e.value.code == "bad_request"
+
+
+def test_R7_보던_사진의_마지막_축척_요청이_거절됐으면_한_번_막고_오류마다_한_번씩만_막는다(rig):
+    """[재수정 7차] 축척 요청의 거절(글이 뜨는 거절)도 보던 사진의 내보내기를 한 번 막습니다(job_id 'srej:번호'). 예전에는 화면이 그 축척을
+    기다리던 예약만 그만둬, 거절 답이 누름 앞에 닿았는지에 따라 막거나 내보냈습니다(func-10). 그 뒤 받아들여진 축척이 있으면 막지 않습니다.
+    서로 다른 두 오류(분석 요청 거절·축척 거절)는 각각 한 번씩만 막습니다: 막은 오류를 화면 하나·예약 하나가 아니라 모음으로 적으므로,
+    본문 ok_job 이 어느 것이든 두 오류가 번갈아 막지 않습니다."""
+    pid = _analyzed(rig)
+    got = _grab(rig)
+    with pytest.raises(S.SessionError):
+        rig.sess.request_analysis(pid, {"base_version": 0, "client": "w1", "seq": 2, "settings": {"thin_kernel": "zz"}})
+    with pytest.raises(S.SessionError) as e:
+        rig.sess.set_scale(pid, {"method": "dpi", "dpi": -5, "base_version": 0, "client": "w1"})
+    assert e.value.status == 400
+    tokens = []
+    for key, ok in (("k1", None), ("k2", "rej:2"), ("k3", None)):
+        out = _reserve(rig, key=key, cur=pid, ok_job=ok if ok else (tokens[-1] if tokens else None))
+        view = rig.finish() if out["job_id"] in rig.q.gates else rig.q.wait(out["job_id"], timeout=WAIT_S)
+        assert view["id"] == out["job_id"], view
+        if view["status"] == "error":
+            assert view["error"]["code"] == "export_chain", view
+            tokens.append(view["error"]["job_id"])
+        else:
+            tokens.append("done")
+    assert tokens[0] == "rej:2" and tokens[1].startswith("srej:") and tokens[2] == "done", tokens
+    for key, ok in (("k4", "rej:2"), ("k5", tokens[1]), ("k6", None)):                  # 어느 ok 로도 다시 막지 않음
+        out = _reserve(rig, key=key, cur=pid, ok_job=ok)
+        assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (out["job_id"], "done")
+    with pytest.raises(S.SessionError):
+        rig.sess.set_scale(pid, {"method": "dpi", "dpi": -5, "base_version": 0, "client": "w1"})
+    rig.scale(pid, method="dpi", dpi=300, client="w1")               # 뒤에 받아들여진 축척
+    rig.finish()
+    out = _reserve(rig, key="k7", cur=pid)
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (out["job_id"], "done")
+    other = _reserve(rig, key="k8", client="w2", cur=pid)            # 다른 화면은 막지 않음
+    assert (lambda v: (v["id"], v["status"]))(rig.finish()) == (other["job_id"], "done")
+    assert len(got) == 6
+
+
+# ---------------------------------------------------------------------------
+# 재수정 7차(짝 시험 '+prompt' 가 찾은 것): 받아들인 요청이 실어 간 변경을 다시 얹지 않음(session._drop_resent, PLAN 24.8 의 67)
+# 화면은 앞 답을 기다리지 않고 보내므로, 받지 않은 변경으로 남은 옛 값을 다음 요청이 다시 싣습니다. 서버가 그것을 다시 얹으면 그 사이
+# 다른 창의 바꿈·되돌리기·작업 오류를 덮어써, 답이 화면에 닿은 차례에 따라 끝이 갈렸습니다(탐색기 CF 8 시나리오)
+# ---------------------------------------------------------------------------
+
+def test_R7_받아들인_요청이_실어_간_변경은_다시_얹지_않아_다른_창의_뒤_바꿈이_남는다(rig):
+    pid = _analyzed(rig)
+    rig.analyze(pid, client="w1", seq=3, settings={"fill": False}, marks={"s:fill": 2})
+    assert rig.finish()["status"] == "done"
+    rig.analyze(pid, client="w2", seq=1, settings={"fill": True})                # 다른 창이 뒤에 바꿈
+    assert rig.finish()["status"] == "done"
+    # w1 은 다른 창의 바꿈과 자기 요청의 적용을 아직 모른 채, 옛 fill(번호 2)과 새 exclude_edges(번호 4)를 함께 실음
+    rig.analyze(pid, client="w1", seq=5, settings={"fill": False, "exclude_edges": False}, marks={"s:fill": 2, "s:exclude_edges": 4})
+    assert rig.finish()["status"] == "done"
+    given = rig.info(pid)["settings"]["given"]
+    assert given["fill"] is True and given["exclude_edges"] is False
+    # 다시 고른 값(번호가 seen 보다 큼)은 얹음
+    rig.analyze(pid, client="w1", seq=7, settings={"fill": False}, marks={"s:fill": 6})
+    assert rig.finish()["status"] == "done"
+    assert rig.info(pid)["settings"]["given"]["fill"] is False
+    # marks 가 없으면(옛 화면·시험 도구) 예전처럼 실은 것을 다 얹음
+    rig.analyze(pid, client="w2", seq=2, settings={"fill": True})
+    rig.finish()
+    rig.analyze(pid, client="w1", seq=9, settings={"fill": False})
+    rig.finish()
+    assert rig.info(pid)["settings"]["given"]["fill"] is False
+
+
+def test_R7_되돌리기가_되돌린_변경과_방법을_옛_값으로_다시_얹지_않는다(rig):
+    pid = _analyzed(rig)
+    rig.analyze(pid, client="w1", seq=3, method="triangle", marks={"method": 2})
+    assert rig.finish()["status"] == "done"
+    v = rig.info(pid)["version"]
+    rig.sess.undo(pid, v, client="w1")                                             # 그 분석을 되돌림 → otsu
+    assert rig.info(pid)["settings"]["method"] == "otsu"
+    rig.analyze(pid, client="w1", seq=5, method="triangle", settings={"fill": False}, marks={"method": 2, "s:fill": 4})
+    assert rig.finish()["status"] == "done"
+    info = rig.info(pid)
+    assert info["settings"]["method"] == "otsu" and info["settings"]["given"]["fill"] is False
+
+
+def test_R7_분석한_사진의_작업_오류로_버려진_변경은_옛_번호로_다시_실어도_얹지_않는다(rig):
+    pid = _analyzed(rig)
+    rig.analyze(pid, client="w1", seq=3, settings={"fill": False}, marks={"s:fill": 2})
+    assert rig.finish_broken(pid)["status"] == "error"
+    sy = rig.sync(pid)
+    assert sy["fails"][-1]["lost"] == {"w1": 3} and sy["fails"][-1]["analyzed"] is True
+    # 화면이 그 오류를 받기 전에 보낸 요청(옛 fill 을 다시 실음): 화면은 오류를 받으면 fill 을 되돌리고 글을 띄우므로 서버도 얹지 않음
+    rig.analyze(pid, client="w1", seq=5, settings={"fill": False, "exclude_edges": False}, marks={"s:fill": 2, "s:exclude_edges": 4})
+    pend = rig.sync(pid)["pending"]
+    assert "fill" not in pend["settings"]["given"] and pend["settings"]["given"]["exclude_edges"] is False
+    assert rig.finish()["status"] == "done"
+    assert "fill" not in rig.info(pid)["settings"]["given"]
+
+
+def test_R7_분석_전_사진의_작업_오류로_버려진_변경은_다음에_받아들이는_요청이_다시_실으면_얹는다(rig):
+    pid = rig.ready()
+    rig.analyze(pid, client="w1", seq=2, settings={"fill": False}, marks={"s:fill": 1})
+    assert rig.finish_broken(pid)["status"] == "error"
+    assert rig.sync(pid)["fails"][-1]["analyzed"] is False
+    # 분석 전 사진: 화면은 버려진 변경을 남겨 다음 [분석]에 다시 실음(오류를 받기 전이든 뒤든) → 얹음
+    rig.analyze(pid, client="w1", seq=4, settings={"fill": False}, marks={"s:fill": 1})
+    assert rig.sync(pid)["pending"]["settings"]["given"]["fill"] is False
+    assert rig.finish()["status"] == "done"
+    # 다시 얹은 뒤로는 옛 번호를 다시 실어도 얹지 않음(다른 창의 뒤 바꿈이 남음)
+    rig.analyze(pid, client="w2", seq=1, settings={"fill": True})
+    rig.finish()
+    rig.analyze(pid, client="w1", seq=6, settings={"fill": False}, marks={"s:fill": 1})
+    rig.finish()
+    assert rig.info(pid)["settings"]["given"]["fill"] is True
+
+
+def test_R7_거절된_요청이_실은_변경은_예전처럼_다음_요청이_다시_실으면_얹는다(rig):
+    """거절(400 등)은 seen 을 올리지 않으므로, 거절된 요청이 실은 변경은 다음 요청이 다시 실으면 얹습니다(화면의 F13·D3 규칙과 같음)."""
+    pid = _analyzed(rig)
+    rejected(lambda: rig.analyze(pid, client="w1", seq=3, method="manual", settings={"fill": False},
+                                 marks={"method": 2, "s:fill": 2}), "bad_manual_value")
+    rig.analyze(pid, client="w1", seq=5, method="manual", value=90, settings={"fill": False},
+                marks={"method": 2, "s:fill": 2, "value": 4})
+    assert rig.finish()["status"] == "done"
+    info = rig.info(pid)
+    assert info["settings"]["method"] == "manual" and info["settings"]["value"] == 90 and info["settings"]["given"]["fill"] is False

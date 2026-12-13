@@ -326,6 +326,11 @@ class Run:
                 client = self.line_client(op)
                 if client is not None:
                     body["client"] = client
+                if img is not None and img.analysis is not None and rng.random() < 0.3:
+                    # [재수정 7차] 누를 때 보던 분석 보관본 번호(aid). 반은 지금 것, 반은 옛것(409 edit_stale)
+                    stale = rng.random() < 0.5
+                    op["aid"] = "stale" if stale else "cur"
+                    body["aid"] = ("old-" + img.analysis) if stale else img.analysis
                 res = sess.edit(iid, body)
                 obs = {"status": 200, "version": res["version"], "changed": bool(res["changed"])}
             elif kind in ("select", "reload", "broken"):

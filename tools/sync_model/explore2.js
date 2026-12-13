@@ -17,6 +17,7 @@
    쓰는 법: node explore2.js <시나리오|all> [--max N] [--secs S] [--traces N] */
 const crypto = require('crypto');
 const Rules = require('./rules.js');
+const { resentLost } = require('./lost_by_job.js');              // [재수정 7차] ACC·ACC2 의 면제(작업 오류로 버려진 다시 실은 칸)
 const Client = Rules.load(process.env.EXPLORE2_CLIENT || 'new');
 const Server = Rules.server();
 const toWire = Rules.toWire;
@@ -89,6 +90,7 @@ function serveModel(W, m, viol) {
     return r;
   }
   if (m.kind === 'analyze') {
+    const lostByJob = resentLost(S, m.id, m.body);
     const res = Server.analyze(S, m.id, m.body);
     if (res.status === 202) {
       S.jobs[res.job_id].by = m.who;
@@ -97,6 +99,8 @@ function serveModel(W, m, viol) {
         const got = flat(S.images[m.id].pending.settings);
         for (const slot of SLOTS) {
           const mine = G.latest[m.who][m.id][slot];
+          // [재수정 7차] 분석한 사진의 작업 오류로 버려진 변경을 다시 실은 칸은 서버가 얹지 않고 화면이 오류 글과 함께 되돌립니다(lost_by_job.js)
+          if (lostByJob[slot]) { continue; }
           if (mine !== undefined && m.shown[slot] === mine && got[slot] !== mine && !G.over[m.who][m.id][slot] && !G.undone[m.who][m.id][slot]) {
             viol('ACC2 받아들인 설정에 보낼 때 화면의 내 값이 없음(' + m.who + ', ' + slot + ')'); break;
           }
@@ -119,7 +123,7 @@ function serveModel(W, m, viol) {
   if (m.kind === 'export') { return Server.exportReserve(S, m.body); }   // [재수정 6차] 내보내기 예약(닿은 때가 누른 때)
   if (m.kind === 'cap') { return Server.exportCapture(S, m.body); }      // [재수정 6차] 그 사진의 내용을 지금 정함
   if (m.kind === 'load') { return Server.load(S, m.id, m.body); }
-  if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version, m.body.client); }
+  if (m.kind === 'edit') { return Server.edit(S, m.id, m.body.base_version, m.body.client, m.body.aid); }
   if (m.kind === 'undo' || m.kind === 'redo') {
     const r = m.kind === 'undo' ? Server.undo(S, m.id, m.body.base_version, m.body.client) : Server.redo(S, m.id, m.body.base_version, m.body.client);
     if (r.status === 200 && m.kind === 'undo') { for (const c of Object.keys(W.C)) { for (const s of SLOTS) { G.undone[c][m.id][s] = true; } } }
@@ -202,7 +206,8 @@ function clientStep(W, who, ev, viol, userRemoved) {
       // 예전의 '기다리는 중인데 내보냄'(I6)은 이 모형에서 어김이 아닙니다
       W.G.outs[who] += 1;
       const m = { who: who, phase: 'req', kind: 'export', id: null, ctx: { key: cmd.key || null },
-        body: { client: who, key: cmd.key || null, hold: (cmd.hold || []).slice(), seqs: clone(cmd.seqs || {}), cur: cmd.cur || null, ok_job: cmd.ok || null } };
+        body: { client: who, key: cmd.key || null, hold: (cmd.hold || []).slice(), seqs: clone(cmd.seqs || {}), cur: cmd.cur || null, ok_job: cmd.ok || null,
+          away: cmd.away || 0 } };
       if (IN_ORDER) { W.G.cs[who] = (W.G.cs[who] || 0) + 1; m.cs = W.G.cs[who]; }
       W.net.push(m);
     } else if (cmd.c === 'export') {

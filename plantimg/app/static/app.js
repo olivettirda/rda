@@ -3883,11 +3883,10 @@
       return null;
     }
     const kind = path === '/undo' ? 'undo' : (path === '/redo' ? 'redo' : 'edit');
-    // 판 번호는 규칙이 채웁니다. 사진을 다 읽지 않았으면 보내지 않습니다. 되돌리기·다시 하기는 분석·축척·앞 편집이 도는 동안이면
-    // 규칙이 줄에 두었다가 막던 것이 풀리면 보냅니다(그때 실행기 sendEdit 가 보내고 알림을 띄움. 재수정 1차 func-3).
-    // 물체 빼기·되살리기도 앞 편집의 답을 기다리는 동안이면 규칙이 줄에 둡니다(예전에는 여기서 말없이 버려, 앞 답이 둘째 누름 전에
-    // 닿았는지에 따라 빠진 물체 수가 달랐음. 재수정 2차 R1-06). [재수정 3차 (ㄱ)] 분석·축척이 도는 동안의 빼기도 줄에 둡니다(보낼 때
-    // 그 사진의 분석이 누를 때와 다르면 보내지 않고 알림)
+    // 판 번호는 규칙이 채웁니다. 사진을 다 읽지 않았으면 보내지 않습니다. [재수정 7차 R6-01] 앞 요청이 도는 동안에 누른 것도 규칙이
+    // 누를 때 바로 보내고(실행기 sendEdit), 서버가 창마다 누른 차례(cseq)로 처리합니다. 분석이 도는 중이면 서버가 409 busy 로 받지 않아
+    // 글이 뜨고, 빼기·되살리기는 누를 때 보던 분석의 보관본 번호(aid)를 실어 그사이 분석이 바뀌었으면 서버가 받지 않습니다(알림 edit-stale).
+    // 예전(재수정 1~6차)에는 규칙이 줄에 두었다가 보냈습니다(줄을 기다리는 동안 빼기·내보내기가 끼어들어 끝이 갈림: R6-01~R6-03)
     const sent = runSync(kind === 'edit' ? {t: 'edit', body: body || {}} : {t: kind})
       .find((cmd) => cmd.c === 'http' && cmd.kind === kind);
     return sent && sent.done ? sent.done : null;
@@ -3924,7 +3923,11 @@
       res = replyOf(e);        // 판 번호가 어긋났으면(409) 답에 든 사진 상태를 규칙이 받습니다
       // [재수정 5차 R4-06] 그 사진이 이미 빠졌으면(404 not_found_image) 글을 띄우지 않습니다: 규칙이 빠짐으로 보고 목록을 다시 받습니다
       // (다른 창이 뺀 것을 목록 묻기로 먼저 알았을 때와 같게)
-      if (!(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')) {
+      // [재수정 7차 R6-01] 누를 때 바로 보낸 명령을 서버가 앞 명령 뒤에 처리하다 받지 않은 것 가운데, 되돌릴(다시 할) 것이 없음은
+      // 예전에 줄에서 말없이 버리던 것과 같게 글을 띄우지 않고, 누른 뒤 분석이 바뀜(edit_stale)은 규칙이 알림(edit-stale)을 띄웁니다
+      const quiet = e instanceof ApiError && e.status === 409
+        && (e.code === 'nothing_to_undo' || e.code === 'nothing_to_redo' || e.code === 'edit_stale');
+      if (!quiet && !(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')) {
         reportError('edit', e, {imageId: id});
       }
     } finally {
@@ -4162,7 +4165,7 @@
           body.definition = payload.definition;
         }
         Object.assign(body, {client: state.sync.me, key: cmd.key, hold: cmd.hold || [], seqs: cmd.seqs || {},
-                             cur: cmd.cur || null, ok_job: cmd.ok || null});
+                             cur: cmd.cur || null, ok_job: cmd.ok || null, away: cmd.away || 0});
         answer = await request('POST', '/api/export', body);
       } catch (e) {
         if (latest()) {

@@ -22,6 +22,8 @@
      unsure·ug  서버가 내 요청을 받았는지 모름과 그 세대(R13).  poll: 묻는 작업 번호(R7).  cover: 오류로 버려진 변경을 더 새 요청이
             다시 실어 감(R8).  gone: 목록에서 빠짐.
      ended  묻던 작업의 끝을 받았는데 판이 오른 사진 상태를 아직 받지 못함(그 작업 번호. 재수정 3차 '사진마다 한 줄')
+     awayUpto [재수정 7차] 보낸 뒤 사용자가 이 사진을 떠났거나 이 사진을 보지 않을 때 보낸 내 분석 요청 번호 가운데 가장 큰 것. 그 요청의
+            거절은 글을 띄우지 않으므로, [내보내기] 예약에 실어 서버가 그 거절로 내보내기를 막지 않게 합니다(away)
    snap 은 받은 답을 복사해 둔 것입니다. 화면(app.js)에 넘기는 view 명령의 snap 과 같은 물건이 아니므로, 화면이 받은 장을 고쳐도
    규칙의 판 번호·되돌리기 기록은 바뀌지 않습니다(재수정 3차 R2-03).
    '누가 어떤 답을 먼저 받았는가'는 어디에도 적지 않습니다. 사진 상태의 판정은 adopt 하나가 합니다. */
@@ -67,7 +69,7 @@
 
   function blank() {
     return { rev: 0, epoch: 0, snap: null, ov: {}, poll: null, gone: false, err: null, unsure: false, ug: 0, hint: 0,
-      flying: [], ok: 0, cover: null, sent: [], rej: null, rjx: 0, vask: 0, lastSent: 0, under: [], maybe: [] };
+      flying: [], ok: 0, cover: null, sent: [], rej: null, rjx: 0, vask: 0, lastSent: 0, under: [], maybe: [], carried: {} };
   }
 
   /** 서버가 그 요청을 받았는지 모르게 됨(연결 끊김). 세대를 올려, 그 앞에 물은 사진 정보 답이 이것을 풀지 못하게 합니다 */
@@ -197,6 +199,12 @@
     }
     if (Object.keys(s).length) { b.settings = s; }
     if (ov.reset) { b.reset_settings = true; }
+    // [재수정 7차] 실은 칸마다 그 변경의 번호(marks). 서버는 이 화면이 앞서 보내 받아들인 요청(sync.seen)이 이미 실어 간 변경을 다시 얹지
+    // 않습니다(session._drop_resent). 화면이 앞 답을 기다리지 않고 보내므로, 받지 않은 변경으로 남아 다시 실린 옛 값이 그 사이 다른 창의
+    // 바꿈·되돌리기를 덮어쓰면 답이 닿은 차례에 따라 끝이 갈립니다(PLAN 24.8 의 67)
+    const marks = {};
+    for (const slot of Object.keys(ov)) { marks[slot] = ov[slot].seq; }
+    if (Object.keys(marks).length) { b.marks = marks; }
     return b;
   }
 
@@ -257,15 +265,31 @@
     for (const e of im.under) { fn(e); }
   }
 
-  /** 번호 L 까지를 실었던 요청이 버려졌을 때, 그 변경을 이 화면의 더 새 분석 요청이 다시 실어 갔는지(가는 중이거나 202) */
-  function covers(im, L) {
+  /** 번호 L 까지를 실었던 요청이 버려졌을 때, 그 변경을 이 화면의 더 새 분석 요청이 다시 실어 갔는지(가는 중이거나 202).
+      byJob: 분석한 사진에서 받아들여진 뒤 작업 오류로 버려진 변경(sync.fails 의 lost). [재수정 7차] 서버는 받아들인 요청이 실어 간 변경을
+      다시 얹지 않으므로(_drop_resent. 분석 전 사진의 오류만 다시 얹음) 더 새 요청이 옛 값을 다시 실어도 덮지 못합니다. ov 에 남은 번호 L
+      이하의 칸마다, 거절되지 않은 더 새 요청(번호 > L)이 그 칸을 번호 L 보다 큰 변경(사용자가 다시 고름)으로 실었을 때만 덮습니다
+      (carried: 요청 번호 → 실은 칸의 변경 번호. 답을 잃은 요청이 다시 고른 값을 실었는데 되돌림이 옛 값을 ov 에 되살린 때도 그 요청으로 봄).
+      low: 그 오류의 버려진 범위의 아래(sync.fails 의 low. 번호 low 이하는 앞 작업이 이미 적용한 변경이라 보지 않음) */
+  function covers(im, L, byJob, low) {
+    if (byJob) {
+      const newer = Object.keys(im.carried).filter((r) => Number(r) > L).map((r) => im.carried[r]);
+      const left = lostSlots(im, low || 0, L);
+      if (!left.every((slot) => newer.some((m) => (m[slot] || 0) > L))) { return false; }
+    }
     return im.ok > L || im.flying.some((s) => s > L) || im.maybe.some((s) => s > L) || Boolean(im.qana);
+  }
+
+  /** [재수정 7차] 작업 오류로 버려진 내 칸: 번호가 low 보다 크고 L 이하인 ov 칸(low 이하는 앞 작업이 적용한 것. 화면이 그 작업의
+      끝남을 못 보고 오류를 먼저 받아도 그 칸을 오류로 잃은 것으로 치지 않음) */
+  function lostSlots(im, low, L) {
+    return Object.keys(im.ov).filter((s) => im.ov[s].seq > low && im.ov[s].seq <= L);
   }
 
   /** 오류로 버려진 변경을 '더 새 요청이 다시 실어 감'으로 두었는데(cover) 그 요청이 받아들여지지 않았으면 지금 되돌립니다 */
   function recheckCover(im, out) {
-    if (!im || im.gone || !im.cover || covers(im, im.cover.need)) { return; }
-    const lost = im.cover.analyzed ? Object.keys(im.ov).filter((s) => im.ov[s].seq <= im.cover.need) : [];
+    if (!im || im.gone || !im.cover || covers(im, im.cover.need, im.cover.analyzed, im.cover.low)) { return; }
+    const lost = im.cover.analyzed ? lostSlots(im, im.cover.low || 0, im.cover.need) : [];
     if (im.cover.analyzed) { dropUpTo(im, im.cover.need); }
     const need = im.cover.need;
     const top = im.err;
@@ -359,14 +383,15 @@
         if (e.t === 'fail') {
           const f = e.f;
           const L = (f.lost || {})[me] || 0;                       // 그 작업이 쥐고 있다가 버린 내 번호(없으면 0)
+          const low = (f.low || {})[me] || 0;                      // [재수정 7차] 그때 이미 적용된 내 번호(버려진 것은 low 초과 L 이하)
           const mine = L > 0 || (f.by || []).indexOf(me) >= 0;     // 내 요청(분석·축척)이 그 작업 줄에 실려 있었음
           const watched = prev > 0 && (prev >= f.since || viewing); // 그 작업 줄이 기다리는 것을 이 화면이 봤거나, 사용자가 줄곧 보고 있음
           if (L > 0) { im.sent = im.sent.filter((x) => x.seq > L); }   // 그 번호까지의 내 요청은 서버가 버렸음
           if (!mine && !watched) { continue; }                      // 남의 작업의, 본 적 없는 오류: 알리지 않음
-          const covered = L > 0 && covers(im, L);                   // 버려진 변경을 내 더 새 요청이 다시 실어 감
+          const covered = L > 0 && covers(im, L, f.analyzed, low);  // 버려진 변경을 내 더 새 요청이 다시 실어 감
           // lost: 오류와 함께 되돌려 잃은 내 칸들. 뒤에 보내는 요청이 그 칸들을 다 다시 실으면(사용자가 새 값을 침) 그 요청이 적용될 때
           // 이 글을 지웁니다(sendAnalysis. D7: 오류가 그 요청을 보내기 전에 닿든 뒤에 닿든 같게)
-          const lost = L > 0 && !covered && f.analyzed ? Object.keys(im.ov).filter((s) => im.ov[s].seq <= L) : [];
+          const lost = L > 0 && !covered && f.analyzed ? lostSlots(im, low, L) : [];
           pushErr(im, { job: f.job_id, rev: f.rev, mine: mine, covered: covered, need: L, user: false, analyzed: f.analyzed, lost: lost },
             { c: 'note', what: 'error', source: 'analyze', id: id, job: f.job_id, error: f.error }, out);
           // 이어 내보내기는 그만둡니다(R12). 다만 [내보내기]를 누르기 전에 보낸 내 더 새 요청(번호 > L)이 버려진 변경을 다시 실어
@@ -377,7 +402,7 @@
           if (st.chainSeen[id] === f.job_id) { im.err.refused = true; }
           // 오류로 버려진 내 변경은 오류 글과 함께 되돌립니다(그때 분석한 사진이었을 때. 분석 전 사진은 다음 [분석]에 다시 실음)
           if (L > 0 && !covered && f.analyzed) { dropUpTo(im, L); }
-          if (L > 0) { im.cover = covered ? { need: L, analyzed: f.analyzed } : null; }
+          if (L > 0) { im.cover = covered ? { need: L, analyzed: f.analyzed, low: low } : null; }
         } else {
           const d = e.d;
           // (라) 이 화면만 넣은 작업이 끝나 오른 판은 내 것으로 셉니다(줄에 선 명령의 판 번호)
@@ -400,6 +425,7 @@
       }
       // R4: 서버에 적용된 변경은 지웁니다. 적용된 뒤 누가 되돌려 '분석 전'이 된 사진에서도 지웁니다
       dropUpTo(im, sy.applied[me] || 0);
+      for (const r of Object.keys(im.carried)) { if (Number(r) <= (sy.applied[me] || 0)) { delete im.carried[r]; } }
       if (im.cover && (sy.applied[me] || 0) > im.cover.need) { im.cover = null; }
       if (id === st.current && !(st.view && st.view.id === id)) { st.view = { id: id, rev: sy.rev }; }
       ensurePoll(st, id, out);
@@ -440,11 +466,15 @@
     if (!im) { return; }
     for (const e of im.sent) { e.away = true; }
     if (im.rej) { im.rej.away = true; }
+    im.awayUpto = Math.max(im.awayUpto || 0, im.lastSent || 0);     // [재수정 7차] 떠나기 전에 보낸 요청의 거절은 내보내기를 막지 않음
     for (const q of st.queue) { if (q.id === id && q.ev.t === 'ana') { q.away = true; } }
   }
 
   /** 그 사진이 조용해졌으면(도는 분석·가는 요청·0.5초 기다림 없음) 이어서 내보냅니다(R12) */
-  /* [재수정 1차 func-3] 앞 요청이 도는 동안 누른 되돌리기·다시 하기·축척은 버리지 않고 줄에 두었다가, 그 명령을 막던 것이 풀리면
+  /* [재수정 7차] 아래 두 설명(재수정 1·3차)의 '줄에 둠'은 이제 없습니다. 누른 명령은 다 누를 때 보내고(userCmd·on.remove), 서버가 창마다
+     cseq 차례로 처리합니다. lineBusy 는 '되돌릴(다시 할) 것이 없음'을 화면의 받은 기록으로 정할 수 있는지(앞 답·사진 상태를 기다리는
+     중이면 서버가 정함)를 가릴 때만 씁니다. st.queue 는 늘 비어 있고 drain 은 옛 상태를 위해 남겨 둡니다.
+     [재수정 1차 func-3] 앞 요청이 도는 동안 누른 되돌리기·다시 하기·축척은 버리지 않고 줄에 두었다가, 그 명령을 막던 것이 풀리면
      차례대로 보냅니다(예전에는 말없이 버려, 앞 요청의 답이 다음 명령을 누르기 전에 닿았는지에 따라 끝 설정·축척이 달랐음).
      막는 것은 예전 그대로입니다: 축척은 앞 축척 요청의 답을 기다리는 동안, 되돌리기·다시 하기는 그 사진이 도는 동안(분석·축척)과
      앞 되돌리기·다시 하기·편집의 사진 상태를 받기 전(예전에는 화면이 편집 답을 기다리는 동안 받지 않았음). 줄에 무엇이 있으면 뒤에
@@ -495,7 +525,9 @@
   /** [재수정 4차 (나)] 분석 요청도 그 사진의 줄을 지킵니다: 보낸 줄 명령의 답·사진 상태를 기다리거나 줄에 명령이 서 있으면 그 뒤에 섭니다
       (R3-03: 예전에는 바로 나가, 줄에 선 되돌리기가 뒤에 누른 설정 분석을 되돌림). 도는 분석·작업만 있을 때는 지금처럼 바로 보냅니다(R16) */
   function anaBlocked(st, id) {
-    return (st.line[id] || 0) > 0 || st.queue.some((q) => q.id === id);
+    // [재수정 7차] 보낸 줄 명령의 답을 기다리지 않습니다: 서버가 창마다 cseq 차례로 받으므로 분석 요청은 앞서 누른 명령 뒤에 처리되고,
+    // 아는 화면의 분석 요청은 판 번호를 보지 않습니다(session._request_analysis). 줄에 서는 것이 없으므로 이 함수는 늘 거짓입니다
+    return st.queue.some((q) => q.id === id && q.ev.t !== 'cap');
   }
 
   /** 줄에 분석 요청 하나를 세웁니다. 실을 칸은 요청한 때의 ov 를 떠 둡니다(뒤에 비운 칸도 그때 보냈을 것이므로 싣고, 뒤에 고르기만 한
@@ -532,16 +564,16 @@
     return JSON.stringify([Boolean(s.analyzed), s.settings || null, s.scale === undefined ? null : s.scale, done]);
   }
 
-  /** 사용자 명령 하나: 지금 보낼 수 있으면 보내고, 막혀 있으면 줄에 둠 */
+  /** 사용자 명령 하나. [재수정 7차 R6-01~R6-03] 누를 때 바로 보냅니다(줄 없음). 서버가 창마다 cseq 차례로 받아 누른 차례대로 처리하므로
+      앞 요청의 답을 기다릴 까닭이 없고, 기다리면 기다린 명령이 다른 창이 뒤에 누른 변경이나 내 내보내기보다 늦게 닿습니다(W1·W8·W12).
+      앞 요청의 답을 기다리는 동안 누른 되돌리기·다시 하기는 되돌릴 것이 있는지 화면이 모르므로 보내고, 서버의 '되돌릴 것 없음'(409)은
+      조용히 넘깁니다(그 답이 먼저 닿았으면 보내지 않았을 것과 끝이 같게). 기다리는 것이 없으면 받은 기록으로 정합니다(단추가 잠긴 것과 같음).
+      그 사진의 분석 작업이 도는 동안이면 서버가 409 busy 로 받지 않고 화면은 그 글을 띄웁니다(예전에는 줄에 두었다가 작업 뒤에 보냄.
+      docs/PHASE4_PLAN.md 24.8 의 60) */
   function userCmd(st, ev, out) {
     if (!viewReady(st)) { return; }
     const im = st.images[st.current];
-    const q = { ev: clone(ev), id: st.current, epoch: im.epoch };
-    if (queuedFor(st, st.current) || lineBusy(st, st.current, q)) {
-      st.queue.push(stamp(st, q));
-      return;
-    }
-    if (nothingToDo(im, ev.t)) { return; }                          // (ㄷ) 되돌릴(다시 할) 것이 없음: 보내지 않음
+    if (!lineBusy(st, st.current) && nothingToDo(im, ev.t)) { return; }   // (ㄷ) 되돌릴(다시 할) 것이 없음: 보내지 않음
     sendCmd(st, st.current, ev, out);
   }
 
@@ -587,6 +619,10 @@
     // 물체 빼기·되살리기는 누를 때 정한 본문(뺄·되살릴 물체 번호)에 보낼 때의 판 번호를 싣습니다.
     // [재수정 5차 P1] 화면 이름을 실어, 서버가 판 번호 대신 '이 화면이 맞닿은 뒤 남이 바꿨는지'로 정합니다(R3-06·R4-05)
     const b = Object.assign({}, ev.t === 'edit' ? clone(ev.body || {}) : {}, { base_version: base, client: st.me });
+    // [재수정 7차] 물체 빼기·되살리기는 누를 때 보던 분석의 보관본 번호(sync.aid)를 싣습니다. 서버가 처리할 때 분석이 그와 다르면 그 물체
+    // 번호는 다른 물체일 수 있으므로 409 edit_stale 로 받지 않습니다(예전 줄의 edit-stale 을 서버가 누른 차례에서 정함)
+    const sy0 = im0 && im0.snap ? im0.snap.sync : null;
+    if (ev.t === 'edit' && sy0 && sy0.aid !== undefined) { b.aid = sy0.aid; }
     out.push({ c: 'http', kind: ev.t, id: id, body: b, ctx: ctx });
   }
 
@@ -719,6 +755,9 @@
     im.flying.push(seq);
     im.lastSent = seq;
     im.sent.push({ seq: seq, vals: clone(carry), away: Boolean(away) || id !== st.current });
+    im.carried[seq] = {};                                            // [재수정 7차] 실은 칸의 변경 번호(covers 의 byJob. 거절되면 지움)
+    for (const slot of Object.keys(carry)) { im.carried[seq][slot] = carry[slot].seq; }
+    if (Boolean(away) || id !== st.current) { im.awayUpto = Math.max(im.awayUpto || 0, seq); }   // [재수정 7차] 그 거절은 글이 없음
     // 오류·거절로 잃은 내 칸을 이 요청이 다 다시 실어 가면(분석 전 사진은 그 변경이 ov 에 남아 있음. 분석한 사진은 사용자가 그 칸에
     // 새 값을 쳤을 때) 그 글은 이 요청이 적용될 때 지웁니다(R9 의 covered. D3·D7: 글이 이 요청을 보내기 전에 닿든 뒤에 닿든 같게)
     eachErr(im, (e) => {
@@ -809,43 +848,35 @@
     for (const id of Object.keys(st.images)) {
       const im = st.images[id];
       if (im.gone || !im.snap || !want(id)) { continue; }
-      // hold: 줄에 누르기 전 명령·분석이 남은 사진(앞서 누른 내보내기의 cap 은 세지 않음: 그 cap 은 이 누름과 상관없음)
-      // seqs: 내 분석의 끝을 화면이 아직 모르는 사진(답을 받지 못한 요청, 받아들여져 도는 작업). hold 사진도 적습니다. 서버가 그 번호로
-      // 정하므로, 그 작업의 끝이 서버에서 누름 앞이었든 뒤였든, 화면이 202·작업 끝을 받았든 아니든 같게 정합니다(끝나 있으면 적용·오류,
-      // 아니면 그 작업에 핀)
-      const held = st.queue.some((q) => q.id === id && q.ev.t !== 'cap') || (im.scaling || 0) > 0;
-      if (held) { hold.push(id); }
+      // seqs: 내 분석의 끝을 화면이 아직 모르는 사진(답을 받지 못한 요청, 받아들여져 도는 작업). 서버가 그 번호로 정하므로, 그 작업의
+      // 끝이 서버에서 누름 앞이었든 뒤였든, 화면이 202·작업 끝을 받았든 아니든 같게 정합니다(끝나 있으면 적용·오류, 아니면 그 작업에 핀)
+      // [재수정 7차 R6-01·R6-04] hold 는 늘 비어 있습니다(옛 서버와 같은 본문 꼴로 빈 목록을 실음): 누른 명령은 다 누를 때 보냈고 서버가
+      // cseq 차례로 그 뒤에 이 예약을 받습니다(예전에는 줄·답을 기다리는 축척이 있는 사진에 cap 을 세워, cap 을 잃거나 빼기가 cap 앞에
+      // 닿으면 끝이 갈림)
       if (mineRunning(st, id)) { seqs[id] = im.lastSent; }
     }
     // [재수정 1차 func-7] 이 사진의 분석이 오류로 끝났거나 서버가 요청을 거절해 그 글이 보이는 채로 누르면, 처음 한 번은 내보내지 않고
-    // 이어 내보내기가 그 오류로 그만둘 때와 같은 글을 띄웁니다. 다시 누르면 보냅니다. 지금 사진이 줄을 기다리면(hold) 그 cap 을 보낼 때 봅니다
+    // 이어 내보내기가 그 오류로 그만둘 때와 같은 글을 띄웁니다. 다시 누르면 보냅니다. 화면이 막는 것은 blocksHere 의 글뿐이고, 내 작업의
+    // 오류·요청 거절은 서버가 예약을 받을 때 정합니다(재수정 6·7차)
     const im = cur ? st.images[cur] : null;
-    if (im && !im.gone && blocksHere(im) && hold.indexOf(cur) < 0) {
+    if (im && !im.gone && blocksHere(im)) {
       im.err.refused = true;
       out.push({ c: 'note', what: 'error', source: 'export-chain', id: cur, refused: true });
       return;
     }
-    // 보내지 않은 변경(R6): 줄을 기다리는 사진은 cap 을 보낼 때(누른 때까지의 칸만) 봅니다
-    const left = unsent(st, ids || null, true).filter((id) => hold.indexOf(id) < 0);
+    // 보내지 않은 변경(R6)
+    const left = unsent(st, ids || null, true);
     if (left.length) {
       out.push({ c: 'note', what: 'error', source: 'export-unsent', ids: left });
       return;
     }
     st.ekey += 1;
     const key = st.me + '-' + st.ekey;
-    const mark = st.seq;
-    for (const id of hold) {
-      const imh = st.images[id];
-      st.queue.push({ ev: { t: 'cap' }, id: id, epoch: imh.epoch, key: key, cur: cur, upto: imh.lastSent, mark: mark });
-    }
-    // seqs 사진의 cap 도 그 사진 줄에 섭니다(누른 뒤의 명령·분석은 그 뒤에 나감). 서버가 그 요청을 받아들였으면 이미 정했으므로 이 cap 은
-    // 무시되고, 거절·끊김이면 이 cap 이 정합니다. 줄에 서지 않으면 끊긴 요청 뒤에 누른 빼기가 cap 보다 먼저 닿아 내보낸 내용에 들 수 있음
-    for (const id of Object.keys(seqs)) {
-      if (hold.indexOf(id) >= 0) { continue; }                      // hold 사진의 cap 은 위에서 세움
-      st.queue.push({ ev: { t: 'cap' }, id: id, epoch: st.images[id].epoch, key: key, cur: cur, upto: seqs[id], mark: mark, late: true });
-    }
+    // [재수정 7차 R6-04] cap 은 세우지 않습니다. seqs 의 요청을 서버가 받아들이지 않았으면(거절·끊김) 서버가 예약을 받을 때 그 사진의 지금
+    // 내용으로 정합니다(예전에는 늦은 cap 을 기다려, cap 을 두 번 잃으면 예약이 끝나지 않음: W5)
     st.exporting += 1;
-    out.push({ c: 'export', payload: payload, key: key, hold: hold.slice(), seqs: clone(seqs), cur: cur || null, ok: okJob(st, cur) });
+    const away = im && !im.gone ? (im.awayUpto || 0) : 0;
+    out.push({ c: 'export', payload: payload, key: key, hold: hold.slice(), seqs: clone(seqs), cur: cur || null, ok: okJob(st, cur), away: away });
     // 알림(3초): 기다릴 것이 있으면 무엇이 끝나면 내보내는지. 지금 사진이 먼저입니다
     const waits = (id) => hold.indexOf(id) >= 0 || seqs[id] !== undefined
       || (id === cur ? running(st, id) : mineRunning(st, id));
@@ -862,7 +893,18 @@
       작업)의 오류는 서버가 예약 때·cap 때 정합니다(_unseen_fail. 본문 ok_job). 화면이 막으면, 앞 예약을 그 오류로 그만둔 서버의 답이
       다시 누름 앞에 닿았는지에 따라 한 번 막거나 두 번 막아 내보낸 것이 갈립니다(재수정 6차에서 탐색기 I6k 가 찾음) */
   function blocksHere(im) {
+    // [재수정 7차] 요청 거절 글도 서버가 정합니다(_unseen_reject: 이 화면이 그 사진에 보낸 마지막 분석 요청이 거절됐으면 예약을 한 번 그만둠).
+    // 화면이 막으면 거절 답이 누름 앞에 닿았는지에 따라 막거나 보내 끝이 갈립니다. 서버가 기록하지 않는 거절(판 번호 충돌을 두 번 받음 등)만
+    // 화면이 막습니다
+    if (im.err && im.err.request && srvRejected(im.err)) { return false; }
     return Boolean(im.err && !im.err.refused && !(im.err.job && im.err.mine));
+  }
+
+  /** [재수정 7차] 서버가 '마지막 분석 요청이 거절됨'으로 적는 거절인지(session.request_analysis: stale_request·version_conflict·no_version
+      과 끊김은 적지 않음) */
+  function srvRejected(e) {
+    const code = e.code || null;
+    return e.status > 0 && code !== 'stale_request' && code !== 'version_conflict' && code !== 'no_version';
   }
 
   /** [재수정 6차] 이 사진의 분석 오류 가운데 이미 [내보내기]를 한 번 막은 작업 번호(오류 글을 보고 막음·[닫기], 서버가 그 오류로 앞
@@ -872,6 +914,8 @@
     const im = id ? st.images[id] : null;
     if (!im || im.gone) { return null; }
     if (im.err && im.err.refused && im.err.job) { return im.err.job; }
+    // [재수정 7차] 한 번 막은(또는 [닫기]로 닫은) 요청 거절 글: 서버가 그 거절로 다시 막지 않게 'rej:번호'
+    if (im.err && im.err.refused && im.err.request && srvRejected(im.err)) { return 'rej:' + im.err.need; }
     return st.chainSeen[id] || null;
   }
 
@@ -914,8 +958,11 @@
       chainStop(st, id, out);
       return;
     }
-    pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost },
+    pushErr(im, { job: null, rev: im.rev, mine: true, covered: false, need: r.seq, user: false, analyzed: r.analyzed, request: true, lost: lost,
+      status: r.status, code: r.error && r.error.code ? r.error.code : null },
       { c: 'note', what: 'error', source: 'analyze-request', id: id, status: r.status, error: r.error }, out);
+    // [재수정 7차] 서버가 이 거절로 예약을 이미 그만둔 끝을 먼저 받았으면 이 글은 [내보내기]를 한 번 막은 것입니다(작업 오류의 chainSeen 과 같게)
+    if (im.err && im.err.request && st.chainSeen[id] === 'rej:' + r.seq) { im.err.refused = true; }
     chainStop(st, id, out);                                          // 이 거절로 [내보내기]를 막았음(func-7. 재수정 6차: 예약을 그만둠)
   }
 
@@ -1026,7 +1073,9 @@
       const id = ev.id;
       const im = id ? st.images[id] : null;
       if (id && ev.job) { st.chainSeen[id] = ev.job; }
-      if (im && !im.gone && im.err && (!ev.job || im.err.job === ev.job)) { im.err.refused = true; }
+      if (im && !im.gone && im.err && (!ev.job || im.err.job === ev.job || (im.err.request && ev.job === 'rej:' + im.err.need))) {
+        im.err.refused = true;
+      }
       // 화면이 이미 그 예약을 그만두며 글을 띄웠으면(sendCap 의 'export-chain') 다시 띄우지 않습니다. 아니면 그 예약의 남은 cap 을 버림
       if (ev.key && st.stopped[ev.key]) { return; }
       if (ev.key) { st.stopped[ev.key] = true; }
@@ -1060,11 +1109,8 @@
       // [재수정 4차 R3-04] 0.5초 기다리던 숫자는 누를 때 그만 기다립니다(줄에 두든 보내든 같게). 빼기가 거절되면 다시 기다림(D4)
       const hadWait = st.wait === id;
       if (hadWait) { st.wait = null; }
-      const q = { ev: { t: 'remove', id: id }, id: id, epoch: im ? im.epoch : 0, hadWait: hadWait };
-      if (queuedFor(st, id) || lineBusy(st, id, q)) {
-        st.queue.push(q);
-        return;
-      }
+      // [재수정 7차 R6-01] 누를 때 바로 보냅니다(줄 없음). 서버가 창마다 cseq 차례로 받으므로 앞서 누른 내 편집·분석 뒤, 뒤에 누른 [내보내기]
+      // 앞에 처리됩니다. 그 사진의 분석 작업이 도는 중이면 서버가 409 busy 로 받지 않고 글을 띄웁니다(24.8 의 60)
       sendRemove(st, id, out, hadWait);
     },
 
@@ -1213,6 +1259,7 @@
         } else {
           const entry = im ? im.sent.find((e) => e.seq === seq) : null;
           if (im) { im.sent = im.sent.filter((e) => e.seq !== seq); }   // 이 요청은 받아들여지지 않았음(D2)
+          if (im && http !== 0) { delete im.carried[seq]; }           // 거절: 그 요청이 실은 칸은 서버에 없음(답을 잃었으면 받았을 수 있어 둠)
           // 이 요청으로 덮었던 글은 덮개를 잃습니다(그 칸들을 다시 잃은 것으로 둠)
           if (im) {
             eachErr(im, (e) => {
@@ -1360,7 +1407,16 @@
         } else {
           unline(st, id);
           if (http === 409 && res.state) { adoptConflict(st, res.state, out, ctx.ask); }
-          out.push({ c: 'note', what: 'error', source: 'edit', id: id, status: http, error: res.error || null });
+          const code = res.error ? res.error.code : null;
+          if (http === 409 && (code === 'nothing_to_undo' || code === 'nothing_to_redo')) {
+            // [재수정 7차] 앞 요청의 답을 기다리는 동안 누른 되돌리기·다시 하기에 되돌릴 것이 없었음: 그 답이 먼저 닿았으면 보내지 않았을
+            // 것이므로 글 없이 넘깁니다(userCmd)
+          } else if (http === 409 && code === 'edit_stale') {
+            // [재수정 7차] 누를 때 보던 분석이 서버에서 바뀜: 예전 줄의 edit-stale 과 같은 알림(말없이 버리지 않음)
+            out.push({ c: 'note', what: 'toast', source: 'edit-stale', id: id });
+          } else {
+            out.push({ c: 'note', what: 'error', source: 'edit', id: id, status: http, error: res.error || null });
+          }
           // 409 의 사진 상태가 걸어 둔 이어 내보내기의 작업 끝을 담고 있을 수 있습니다: 축척 갈래와 같게 조용해졌으면 내보냅니다
           // (이 답이 작업 끝보다 먼저 닿든 나중에 닿든 끝이 같게. 재수정 1차 SUITE-01)
           settle(st, id, out);

@@ -1,19 +1,23 @@
 """[재수정 3차 (ㅅ), 재수정 4차 R3-08 에서 넓힘] 짝 시험: 사용자 동작 두 개의 '순서 있는 짝'을 모두 돌림(PHASE4_PLAN 24.8·24.14·24.15).
 
 tools/sync_model/pairs.js 가 사용자 동작 열일곱 가지(설정 바꾸기, 숫자 치기, [수동 값], 축척, [분석], 물체 빼기, 물체 되살리기,
-되돌리기, 다시 하기, 사진 빼기, 다시 열기, 다른 사진 고르기, Ctrl+S, 다른 창의 변경, 끊김·다시 이어짐, 작업 오류, 다른 창이 사진 빼기)에서 (앞, 뒤)
+되돌리기, 다시 하기, 사진 빼기, 다시 열기, 다른 사진 고르기, Ctrl+S, 다른 창의 변경, 끊김·다시 이어짐, 작업 오류, 다른 창이 사진 빼기. [재수정 7차] 같은 폴더에 적용을 더해 열여덟)에서 (앞, 뒤)
 짝을 모두 만들고, 같은 사진·다른 사진 갈래와 세 시작(조용한 시작·분석 중 시작·줄 명령이 가는 중인 시작 'line')으로 나눠, 짝마다
 탐색기(explore.js)로 답이 닿는 모든 차례를 돌립니다. 다른 사진 갈래에도 사건 짝(다른 창·끊김·작업 오류)을 둡니다. Ctrl+S 가 든
 시나리오는 내보내기 요청이 가는 동안의 차례도 보는 판('+flight')을 하나 더 돌립니다. 같은 시나리오가 되는 짝은 한 번만 돌립니다
-(짝 1,686, 시나리오 1,329. 재수정 4차는 짝 1,395, 시나리오 1,041, 재수정 3차는 짝 798, 시나리오 540).
+(짝 1,896, 시나리오 2,835. 재수정 6차는 짝 1,686, 시나리오 1,329, 재수정 4차는 짝 1,395, 시나리오 1,041, 재수정 3차는 짝 798, 시나리오 540).
+[재수정 7차 R6-05] 넓힌 것: 같은 폴더에 적용(이 동작이 든 시나리오는 B 도 분석했고 축척이 A 와 다름), 곧바로 닿음 판('+prompt' 1,314 개:
+보낸 요청이 그 걸음에 서버에 닿아, 합류 검사가 사용자 동작·다른 창·작업 끝·끊김의 차례가 같은 길을 견줌. 예전 합류 검사는 서버 쪽 사건 차례가
+같은 길만 견줘 화면이 요청을 답까지 미뤄 서버 차례가 바뀐 길(R6-01·R6-02·R6-03)을 견주지 않았음), 끊김 둘의 세 동작 꼴(편집·축척·설정 →
+[내보내기], 한 번 다시 보내는 요청이 둘 다 잃는 R6-04 W5 꼴).
 [재수정 5차 R3-08] 넓힌 것: 다른 창이 사진을 목록에서 빼는 사건(otherRemove), 앞 동작이 사진 빼기인 다른 사진 갈래, 다른 사진 갈래에서
 다른 창의 사건이 사용자가 옮겨 간 사진 B 에서 일어나는 판('+onB' 72개), 끊김이 편집·되돌리기·다시 하기·목록 빼기·내보내기 요청에도
 일어남(loseAll), 짝으로는 생기지 않는 세 동작 꼴('t3-' 87개: 잠금 동안 누름 → 떠났다가 돌아옴, 잠금 동안 누름 → 다시 Ctrl+S, 두 동작 +
 다른 창 변경·다른 창 빼기·끊김. 두 동작에는 편집 → 축척(X9a 꼴)도). 짝의 수에는 세 동작 꼴을 넣지 않습니다.
 
 이 파일이 보는 것:
-- 짝과 시나리오 수가 적어 둔 것과 같고, 열일곱 동작이 모두 앞에도 뒤에도 나오며, 세 시작·두 갈래가 모두 있고 '+flight'·'+onB' 판과
-  세 동작 꼴이 있다.
+- 짝과 시나리오 수가 적어 둔 것과 같고, 열여덟 동작이 모두 앞에도 뒤에도 나오며, 세 시작·두 갈래가 모두 있고 '+flight'·'+onB'·'+prompt'
+  판과 세 동작 꼴(끊김 둘 포함)이 있다.
 - 짝 전부를 돌려 어김 0, 합류(CF)에서 끝 상태가 다른 차례 0(끝 상태에는 내보낸 사진 묶음과 사진마다 내보낸 내용이 듦). 상태 수
   합이 하한 이상(헐거워져 탐색이 줄면 실패).
 - 상태 수 한도(시나리오마다 60,000)에 걸려 멈춘 시나리오의 수와 이름을 출력하고, 그 수가 적어 둔 상한 이하다.
@@ -37,11 +41,13 @@ TOOLS = os.path.join(ROOT, "tools", "sync_model")
 NODE = shutil.which("node")
 REQUIRE_BROWSER = "PLANTIMG_REQUIRE_BROWSER"
 
-PAIRS = 1686                          # 재수정 4차 1,395(재수정 5차: 다른 창이 사진 빼기 사건과 빼기 뒤의 다른 사진 갈래를 더함), 재수정 3차 798
-SCENARIOS = 1329                      # 재수정 4차 1,041('+flight' 189, '+onB' 72, 세 동작 꼴 87 포함)
-FLIGHT = 189
-ON_B = 72
-TRIPLES = 87
+PAIRS = 1896                          # 재수정 6차 1,686(재수정 7차: 같은 폴더에 적용을 더함), 재수정 4차 1,395, 재수정 3차 798
+SCENARIOS = 2835                      # 재수정 6차 1,329('+flight' 207, '+onB' 150, '+prompt' 1,314, 세 동작 꼴 159 포함)
+FLIGHT = 207                          # 재수정 6차 189
+ON_B = 150                            # 재수정 6차 72('+onB+prompt' 를 더함)
+TRIPLES = 159                         # 재수정 6차 87(끊김 둘 꼴 6 과 그 '+flight'·'+prompt' 를 더함)
+PROMPT = 1314                         # [재수정 7차 R6-05] 곧바로 닿음 판
+FOLDER = 348                          # [재수정 7차 R6-05] 같은 폴더에 적용이 든 시나리오
 MAX_STATES = 60000
 LIMIT_S = 750.0                       # 재수정 3차 150초, 재수정 4차 360초(잰 236초), 재수정 5차 550초(잰 367초의 약 1.5 배).
                                       # 재수정 6차: 시나리오마다 90초(R5-05)·예약 걸음으로 잰 499초의 약 1.5 배
@@ -67,7 +73,7 @@ CAPPED_MAX = CAPPED_MEASURED + 2
 # 견주고, 시간 한도는 상태 수 한도(60,000)에 먼저 닿을 만큼 넉넉히(SCENARIO_S) 주어 시간 한도에 걸린 시나리오는 0 이어야 합니다
 SCENARIO_S = 90
 ACTIONS = ("change", "number", "manual", "scale", "analyze", "exclude", "include", "undo", "redo", "remove", "reopen", "pick", "save",
-           "other", "lose", "error", "otherRemove")
+           "other", "lose", "error", "otherRemove", "folder")
 EVENTS = ("other", "lose", "error", "otherRemove")
 
 
@@ -92,12 +98,14 @@ def _node(args, timeout):
     return [json.loads(line) for line in res.stdout.splitlines() if line.strip().startswith("{")]
 
 
-def test_짝과_시나리오가_열일곱_동작의_순서_있는_짝을_모두_덮는다():
+def test_짝과_시나리오가_열여덟_동작의_순서_있는_짝을_모두_덮는다():
     _need_node()
     probe = ("const P = require('./pairs.js'); const b = P.build();"
              "console.log(JSON.stringify({ pairs: b.pairs, scenarios: b.scenarios.map((s) => s.name), triples: b.triples,"
              " onB: b.scenarios.filter((s) => s.otherImgs && s.otherImgs[0] === 'B').map((s) => s.name),"
-             " loseAll: b.scenarios.filter((s) => s.lose).every((s) => s.loseAll) }));")
+             " loseAll: b.scenarios.filter((s) => s.lose).every((s) => s.loseAll),"
+             " folder: b.scenarios.filter((s) => s.per && s.per.folder).map((s) => ({ name: s.name, bAnalyzed: Boolean(s.bAnalyzed),"
+             " bScale: s.bScale || null })) }));")
     got = _node(["-e", probe], 60)[0]
     assert len(got["pairs"]) == PAIRS
     assert len(set(got["scenarios"])) == len(got["scenarios"]) == SCENARIOS
@@ -130,7 +138,8 @@ def test_짝과_시나리오가_열일곱_동작의_순서_있는_짝을_모두_
     for n in flights:
         assert n[:-len("+flight")] in names, n
     # [재수정 5차] 다른 창의 사건이 옮겨 간 사진 B 에서 일어나는 판, 세 동작 꼴(재확인 4차의 Y2·Y3b·Y4·Y9·Y10·Y14 꼴), 끊김이 모든 요청에
-    assert len(got["onB"]) == ON_B and all(n.endswith("+onB") or n.endswith("+onB+flight") for n in got["onB"]), got["onB"][:5]
+    assert len(got["onB"]) == ON_B and all(n.endswith("+onB") or n.endswith("+onB+flight") or n.endswith("+onB+prompt")
+                                           for n in got["onB"]), got["onB"][:5]
     for n in got["onB"]:
         base = n.replace("+onB", "")
         assert base in names, n
@@ -139,6 +148,17 @@ def test_짝과_시나리오가_열일곱_동작의_순서_있는_짝을_모두_
                  "t3-edit-export-edit+lose1", "t3-toggle-undo+other1"):
         assert want in names, want
     assert got["loseAll"] is True
+    # [재수정 7차 R6-05] 곧바로 닿음 판: '+flight' 가 아닌 시나리오마다 하나('+flight' 판에는 없음)
+    prompts = [n for n in names if n.endswith("+prompt")]
+    assert len(prompts) == PROMPT, len(prompts)
+    for n in prompts:
+        assert n[:-len("+prompt")] in names and "+flight" not in n, n
+    # 같은 폴더에 적용이 든 시나리오는 B 도 분석했고 축척이 A 와 다름(같으면 적용할 것이 없어 폴더 걸음이 아무 일도 하지 않음)
+    assert len(got["folder"]) == FOLDER, len(got["folder"])
+    assert all(f["bAnalyzed"] and f["bScale"] for f in got["folder"]), [f for f in got["folder"] if not (f["bAnalyzed"] and f["bScale"])][:3]
+    # 끊김 둘(한 번 다시 보내는 요청이 둘 다 잃음. R6-04 W5 꼴)
+    for want in ("t3-edit-edit-export+lose2", "t3-scale-export+lose2", "t3-toggle-toggle-export+lose2", "t3-edit-edit-export+lose2+prompt"):
+        assert want in names, want
 
 
 def test_짝_전부가_어김_없이_돌고_한도에_걸린_수를_알린다():

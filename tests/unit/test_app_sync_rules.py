@@ -47,7 +47,7 @@ function snap(o) {
     id: o.id || 'p1', status: o.status || (analyzed ? 'analyzed' : 'ready'), version: o.version || 1, analyzed: analyzed,
     loaded: o.loaded === undefined ? true : o.loaded, settings: o.settings || clone(BASE),
     sync: { rev: o.rev || 1, opened: o.opened === undefined ? 1 : o.opened, pending: o.pending || null, applied: o.applied || {},
-      seen: o.seen || {}, fails: o.fails || [], done: o.done || null },
+      seen: o.seen || {}, fails: o.fails || [], done: o.done || null, aid: o.aid === undefined ? null : o.aid },
   };
 }
 function info(o) { return Object.assign({ http: 200 }, snap(o)); }
@@ -239,7 +239,10 @@ def test_R8_작업_오류는_내_것이거나_보던_것만_알리고_내_변경
     """R8: sync.fails 의 오류는 내 요청이 실렸거나(lost[나] > 0 또는 by 에 나), 이 화면이 그 기다림을 봤거나(prev >= since) 줄곧 보고
     있던 사진(viewing)일 때만 알립니다. 알릴 때 note 에 작업 번호와 error 를 싣습니다. 버려진 내 변경(lost[나] 이하)은 그때 분석한
     사진이면 함께 되돌리고, 내 더 새 요청이 다시 실어 가는 중이면(covered) 되돌리지 않습니다. 분석 전 사진은 다음 [분석]에 다시 싣도록
-    남깁니다."""
+    남깁니다.
+    [재수정 7차] 분석한 사진에서 '다시 실어 감'은 사용자가 그 칸에 새 값을 쳐(번호 > 잃은 번호) 더 새 요청이 실었을 때만입니다. 서버는
+    받아들인 요청이 실어 간 변경을 다시 얹지 않으므로(_drop_resent) 옛 값을 그대로 다시 실은 요청(T3 의 요청이 K1 을 함께 실음)은 덮지
+    못합니다: 예전 'covered' 경우는 이제 되돌리고(resent), 같은 칸을 다시 고른 경우(rechosen)가 덮습니다."""
     got = run_js(tmp_path, r"""
 const ERR = { code: 'engine_error', message: '분석하지 못했습니다.', advice: '다시 해 주십시오.' };
 const fail = (o) => Object.assign({ job_id: 'j1', rev: 4, error: ERR, lost: {}, by: [], since: 3, analyzed: true }, o);
@@ -254,13 +257,22 @@ out.mine = { note: note(c), ov: ovOf(a.st), err: S.errorOf(a.st, 'p1').job };
 a = open({ rev: 2 });
 c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ by: ['w1'], since: 9 })] }) });
 out.mineBy = note(c) !== null;
-// covered: 그 변경을 내 더 새 요청이 다시 실어 가는 중 → 알리되 되돌리지 않음
+// resent: 내 더 새 요청(T3)이 옛 K1 을 그대로 함께 실어 가는 중 → 서버가 다시 얹지 않으므로 덮지 못함: 알리고 K1 을 되돌림(재수정 7차)
 a = open({ rev: 2 });
 r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
 reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
-only(change(a.st, { t: 'T3' }), 'http', 'analyze');                       // 번호 4, 가는 중
+let r2 = only(change(a.st, { t: 'T3' }), 'http', 'analyze');              // 번호 4, 가는 중. K1 을 옛 번호로 실음
+out.resentMarks = r2.body.marks;
 c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'] })] }) });
 out.covered = { note: note(c) !== null, ov: ovOf(a.st), covered: S.errorOf(a.st, 'p1').covered };
+// rechosen: 오류를 받기 전에 사용자가 K1 을 다시 골라(새 번호) 더 새 요청이 실어 가는 중 → 덮음: 알리되 되돌리지 않음
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+r2 = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+out.rechosenMarks = r2.body.marks;
+c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'] })] }) });
+out.rechosen = { note: note(c) !== null, ov: ovOf(a.st), covered: S.errorOf(a.st, 'p1').covered };
 // notAnalyzed: 그 작업이 분석 전 사진의 것 → 알리되 변경은 남김
 a = open({ rev: 2, analyzed: false });
 change(a.st, { k: 'K1' });
@@ -286,11 +298,51 @@ out.neither = { note: note(c), err: S.errorOf(a.st, 'p1') };
                                                            "advice": "다시 해 주십시오."}, "source": "analyze"},
                            "ov": None, "err": "j1"}
     assert got["mineBy"] is True
-    assert got["covered"] == {"note": True, "ov": {"k": "K1", "t": "T3"}, "covered": True}
+    # [재수정 7차] 예전 기대: {"note": True, "ov": {"k": "K1", "t": "T3"}, "covered": True}(옛 값을 다시 실은 요청이 덮음)
+    assert got["resentMarks"] == {"s:k": 1, "s:t": 3}
+    assert got["covered"] == {"note": True, "ov": {"t": "T3"}, "covered": False}
+    assert got["rechosenMarks"] == {"s:k": 3}
+    assert got["rechosen"] == {"note": True, "ov": {"k": "K1"}, "covered": True}
     assert got["notAnalyzed"] == {"note": True, "ov": {"k": "K1"}}
     assert got["watched"] is True
     assert got["viewing"] is True
     assert got["neither"] == {"note": None, "err": None}
+
+
+def test_R7_작업_오류로_버려진_내_변경은_low_보다_크고_lost_이하인_것만이다(tmp_path):
+    """[재수정 7차, 고치는 중 찾은 것] 화면은 사진 상태를 건너뛰어 받을 수 있습니다: 앞 작업(j1, T1)의 끝남을 못 보고, 그 뒤 작업(j2, K2)의
+    오류를 먼저 받음. 그 오류의 lost[나] 는 4 이지만 번호 1(T1)은 j1 이 이미 적용했습니다(그때의 applied 2 = sync.fails 의 low).
+    버려진 것은 번호 2 초과 4 이하(K2)뿐이고, 사용자가 그 칸을 K3 으로 다시 골라 더 새 요청이 실어 가는 중이므로 덮입니다(covered).
+    고치기 전에는 T1 까지 버려진 것으로 쳐 덮지 못했고, 그 요청이 적용된 뒤에도 오류 글이 남았습니다(c12-toggle2-number-error·
+    r7-c5-number-toggle2-err 의 합류 어김: 장을 받는 차례에 따라 글이 남거나 지워짐). low 가 없는 옛 기록은 예전처럼 0 으로 봅니다."""
+    got = run_js(tmp_path, r"""
+const ERR = { code: 'engine_error' };
+function run(low) {
+  const a = open({ rev: 2 });
+  const r1 = only(change(a.st, { t: 'T1' }), 'http', 'analyze');
+  reply(a.st, r1, { http: 202, job_id: 'j1', version: 1 });
+  const r2 = only(change(a.st, { k: 'K2' }), 'http', 'analyze');
+  reply(a.st, r2, { http: 202, job_id: 'j2', version: 1 });
+  const r3 = only(change(a.st, { k: 'K3' }), 'http', 'analyze');       // 가는 중
+  const f = { job_id: 'j2', rev: 5, error: ERR, lost: { w1: r2.body.seq }, by: ['w1'], since: 4, analyzed: true };
+  if (low !== undefined) { f.low = { w1: low }; }
+  step(a.st, { t: 'snap', snap: snap({ rev: 5, applied: { w1: r1.body.seq }, seen: { w1: r2.body.seq }, fails: [f] }) });
+  const e = S.errorOf(a.st, 'p1');
+  const mid = { covered: e ? e.covered : null, ov: ovOf(a.st) };
+  reply(a.st, r3, { http: 202, job_id: 'j3', version: 2 });
+  step(a.st, { t: 'snap', snap: snap({ rev: 7, applied: { w1: r3.body.seq }, seen: { w1: r3.body.seq }, fails: [f],
+    done: { job_id: 'j3', rev: 7, since: 6, by: ['w1'], n_rows: 3, notice: '' } }) });
+  return { seqs: [r1.body.seq, r2.body.seq, r3.body.seq], marks: r3.body.marks, mid: mid, end: S.errorOf(a.st, 'p1') };
+}
+out.withLow = run(2);
+out.noLow = run(undefined);
+""")
+    assert got["withLow"]["seqs"] == [2, 4, 6] and got["withLow"]["marks"] == {"s:t": 1, "s:k": 5}
+    assert got["withLow"]["mid"] == {"covered": True, "ov": {"k": "K3"}}
+    assert got["withLow"]["end"] is None                                    # K3 이 적용되면 덮였던 오류 글을 지움
+    # low 가 없는 옛 기록: 번호 1(T1)까지 버려진 것으로 봐 덮지 못함(예전 그대로)
+    assert got["noLow"]["mid"] == {"covered": False, "ov": {"k": "K3"}}
+    assert got["noLow"]["end"] is not None
 
 
 def test_R9_R15_오류_글을_지우는_경우와_지우지_않는_경우(tmp_path):
@@ -319,14 +371,25 @@ step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.s
 c = step(a.st, { t: 'snap', snap: snap({ rev: 6, done: done({ by: ['w2'] }) }) });
 out.mineKept = { done: doneNote(c), err: S.errorOf(a.st, 'p1') !== null };
 // mineCovered: 잃은 변경을 내 더 새 요청이 실어 갔고 그 요청이 적용된 뒤의 끝남 → 지움
+// [재수정 7차] '다시 실음'은 사용자가 그 칸(K1)을 다시 골라 새 번호로 실었을 때입니다(예전에는 T3 의 요청이 옛 K1 을 함께 실은 것으로 셈)
 a = open({ rev: 2 });
 r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
 reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
-const r2 = only(change(a.st, { t: 'T3' }), 'http', 'analyze');
+let r2 = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
 step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'] })] }) });
 reply(a.st, r2, { http: 202, job_id: 'j2', version: 1 });
 c = step(a.st, { t: 'snap', snap: snap({ rev: 6, applied: { w1: r2.body.seq }, done: done({ by: ['w1'] }) }) });
 out.mineCovered = { done: doneNote(c), err: S.errorOf(a.st, 'p1') };
+// mineResent(재수정 7차): 더 새 요청(T3)이 옛 K1 을 그대로 함께 실음 → 서버가 다시 얹지 않으므로 덮지 못함 → 그 요청이 적용된 뒤의 끝남도
+// 글을 지우지 않음(K1 은 오류를 받을 때 되돌림)
+a = open({ rev: 2 });
+r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
+reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
+r2 = only(change(a.st, { t: 'T3' }), 'http', 'analyze');
+step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ lost: { w1: r.body.seq }, by: ['w1'] })] }) });
+reply(a.st, r2, { http: 202, job_id: 'j2', version: 1 });
+c = step(a.st, { t: 'snap', snap: snap({ rev: 6, applied: { w1: r2.body.seq }, done: done({ by: ['w1'] }) }) });
+out.mineResent = { done: doneNote(c), err: S.errorOf(a.st, 'p1') !== null, ov: ovOf(a.st) };
 // byUser: 오류 글이 보이는 동안 사용자가 단추를 누름 → 지움
 a = open({ rev: 2 });
 step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [fail({ by: ['w1'] })] }) });
@@ -351,6 +414,7 @@ out.timerBeforeSeen = { clear: pick(c, 'note', 'clear').filter((n) => n.source =
     # 보고 있는 사진의 끝남이라 알리기는 하되(viewing) 내 오류 글은 지우지 않음
     assert got["mineKept"] == {"done": [{"job": "j2", "clearError": False, "n_rows": 12, "notice": ""}], "err": True}
     assert got["mineCovered"] == {"done": [{"job": "j2", "clearError": True, "n_rows": 12, "notice": ""}], "err": None}
+    assert got["mineResent"] == {"done": [{"job": "j2", "clearError": False, "n_rows": 12, "notice": ""}], "err": True, "ov": None}
     assert got["byUser"] == {"clear": [True], "err": None}
     assert got["timerAfterSeen"] == {"clear": 1, "err": None}
     assert got["timerBeforeSeen"] == {"clear": 0, "err": True, "sent": 1}
@@ -430,8 +494,9 @@ out.lost = { errs: errs(c), running: S.running(a.st, 'p1') };
 
 def test_R12_내보내기를_누를_때_바로_예약을_보내고_기다릴_것은_서버에_알린다(tmp_path):
     """R12(재수정 6차): [내보내기]를 누르면 늘 바로 내보내기 예약(명령 export: payload 는 누를 때 받은 것 그대로, key·hold·seqs·cur)을
-    보냅니다. (가) 보는 사진의 내 분석 요청이 답을 기다리면 seqs 에 그 번호를 싣고 알림 export-after-running, 그 답을 받으면 늦은 cap 을
-    보냄(서버는 이미 정했으면 무시), (나) 숫자 칸이 기다리는 중이면 그 숫자를 지금 보내고(seqs) export-after-analysis, (다) 분석한 사진에
+    보냅니다. (가) 보는 사진의 내 분석 요청이 답을 기다리면 seqs 에 그 번호를 싣고 알림 export-after-running. [재수정 7차] cap 은
+    세우지도 보내지도 않습니다(서버가 창마다 차례로 받아 그 요청을 이미 처리했으므로 seqs 로 정함. 예전의 늦은 cap 은 두 번 잃으면 예약이
+    끝나지 않음: R6-04), (나) 숫자 칸이 기다리는 중이면 그 숫자를 지금 보내고(seqs) export-after-analysis, (다) 분석한 사진에
     받지 않은 변경이 있으면 내보내지 않고 글(export-unsent, 그 사진들), (라) 아니면 기다릴 것 없이 보냄. 두 번 누르면 두 번 보냄(열쇠가
     다름, R4-04). 기다리던 사진의 분석이 오류로 끝나면 서버가 예약을 그만두고(작업 오류 export_chain) 화면은 chain 사건으로
     글(export-chain)을 띄웁니다. 그 글은 [내보내기]를 한 번 막은 것으로 쳐 다음 누름은 보냅니다."""
@@ -476,8 +541,8 @@ out.afterChain = pick(c, 'export').length;
     assert got["again"] == "w1-2"
     assert got["running"] == {"toast": ["export-after-running"],
                               "e": {"payload": payload, "key": "w1-1", "hold": [], "seqs": {"p1": 2}, "cur": "p1"},
-                              "caps": [{"id": "p1", "key": "w1-1", "late": True}]}
-    assert got["accepted"] == {"cmds": ["http:info", "http:cap"], "caps": []}
+                              "caps": []}
+    assert got["accepted"] == {"cmds": ["http:info"], "caps": []}
     assert got["waiting"] == {"toast": ["export-after-analysis"], "sent": [{"t": "T1"}], "wait": None, "seqs": {"p1": 2}}
     assert got["unsent"] == {"errs": [["export-unsent", ["p1"]]], "exports": 0}
     assert got["idsOther"] == 1
@@ -529,18 +594,22 @@ def test_R14_목록에서_뺀_뒤의_옛_답과_열기_세대(tmp_path):
     """R14: 목록에서 빼면 그 사진의 세대(epoch)가 오르고 그 앞에 보낸 요청의 답은 버립니다(거절이어도 글을 띄우지 않음). 받아들여진
     답이면 그 요청이 다시 연 사진을 바꿨을 수 있으므로 사진 상태를 다시 받습니다. 사진을 열거나 뺄 때마다 목록 세대(openGen)가
     올라 그 앞에 물은 목록 답은 쓰지 않습니다.
-    [재수정 3차 (ㄱ)] 내 [빼기]는 그 사진의 분석 요청이 답을 기다리는 동안 줄에 서므로(사진마다 한 줄), 빼기 전 요청이 떠 있는 채로
-    사진이 빠지는 길은 다른 창의 빼기(사진 정보 물음이 404)입니다. 줄에 선 내 빼기는 사진이 빠지면 보내지 않고 버립니다."""
+    [재수정 7차 R6-01] 내 [빼기]는 그 사진의 분석 요청이 답을 기다려도 누를 때 바로 나갑니다(서버가 창마다 차례로 받으므로 앞서 보낸
+    분석 요청 뒤에 처리됨. 예전 재수정 3차 (ㄱ)에서는 줄에 섰음). 빼기 전 요청이 떠 있는 채로 사진이 빠지고(사진 정보 물음이 404 로
+    먼저 알든 빼기의 답으로 알든), 빼기의 답을 받을 때까지 '빼는 중'이며, 빼기 전 요청의 답은 다시 연 뒤에 닿아도 버립니다."""
     got = run_js(tmp_path, r"""
 let a = open({ rev: 2 });
 const st = a.st;
 const g0 = S.listTag(st);
 const r1 = only(change(st, { k: 'K1' }), 'http', 'analyze');
 const r2 = only(change(st, { t: 'X2' }), 'http', 'analyze');
-out.queued = { cmds: kinds(step(st, { t: 'remove', id: 'p1' })), removing: S.removingOf(st, 'p1') };
+const rm = step(st, { t: 'remove', id: 'p1' });
+out.sent = { cmds: kinds(rm), removing: S.removingOf(st, 'p1') };
 const gone = only(step(st, { t: 'online' }), 'http', 'info');
 let c = reply(st, gone, { http: 404, error: { code: 'not_found' } });
 out.removed = { cmds: kinds(c), rev: S.revOf(st, 'p1'), tagUp: S.listTag(st) > g0, removing: S.removingOf(st, 'p1') };
+c = reply(st, only(rm, 'http', 'remove'), { http: 200 });
+out.removeReply = { cmds: kinds(c), removing: S.removingOf(st, 'p1') };
 // 다시 엶
 const load = only(step(st, { t: 'select', id: 'p1' }), 'http', 'load');
 const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
@@ -551,9 +620,10 @@ out.oldReject = kinds(c);
 c = reply(st, r1, { http: 202, job_id: 'j1', version: 1 });
 out.oldAccepted = pick(c, 'http', 'info').map((x) => x.ctx.sure);
 """)
-    assert got["queued"] == {"cmds": [], "removing": True}
+    assert got["sent"] == {"cmds": ["http:remove"], "removing": True}
     assert got["removed"]["cmds"] == ["note:gone"] and got["removed"]["rev"] == 0 and got["removed"]["tagUp"] is True
-    assert got["removed"]["removing"] is False
+    assert got["removed"]["removing"] is True          # 빼기의 답을 받을 때까지 '빼는 중'
+    assert got["removeReply"] == {"cmds": [], "removing": False}
     assert got["reopenedTagUp"] is True
     assert got["oldReject"] == []
     assert got["oldAccepted"] == [True]
@@ -883,11 +953,11 @@ out.displaced = { asked: W.net.filter((m) => m.who === 'w1' && m.phase === 'req'
 
 def test_끝난_작업은_서버가_적용한_번호로_판정한다(tmp_path):
     """옛 시험 test_finished_job_clears_what_the_server_had_taken_by_the_time_it_ended 의 경우 이름을 그대로 씁니다(RCK-01).
-    분석 요청(K1)을 보낸 뒤 축척(s9)을 누릅니다. [재수정 3차 (ㄱ)] 축척은 그 사진의 분석 요청·작업이 답을 기다리는 동안 줄에 섰다가
-    작업이 끝나고 판이 오른 사진 상태를 받은 뒤에 나갑니다(예전에는 바로 나가 서버가 분석 작업을 밀어냈음). 새 규칙에서는 '누가 어느
-    번호로 따라갔는지'가 없고 끝난 뒤 받은 사진 상태의 applied 로만 판정하므로, 답이 닿는 차례와 무관하게 끝이 같습니다.
-      sent          분석 답이 축척을 누른 뒤에 닿음 → 축척은 줄에 섬, 끝나면 지움(도는 표시·따라가는 작업 없음)
-      sentNewFirst  분석 답이 축척을 누르기 전에 닿음 → 축척은 줄에 섬, sent 와 같음
+    분석 요청(K1)을 보낸 뒤 축척(s9)을 누릅니다. [재수정 7차] 축척은 누를 때 바로 나갑니다(서버가 창마다 cseq 차례로 받아 분석 요청 뒤에
+    처리하고, 도는 분석에 축척을 얹음. 재수정 3차 (ㄱ)~6차에서는 줄에 섰음). 새 규칙에서는 '누가 어느 번호로 따라갔는지'가 없고 끝난 뒤
+    받은 사진 상태의 applied 로만 판정하므로, 답이 닿는 차례와 무관하게 끝이 같습니다.
+      sent          분석 답이 축척을 누른 뒤에 닿음 → 축척은 바로 나감, 끝나면 지움(도는 표시·따라가는 작업 없음)
+      sentNewFirst  분석 답이 축척을 누르기 전에 닿음 → 축척은 바로 나감, sent 와 같음
       notAnswered   축척을 먼저 보내고 K1 을 보냄. 축척 작업이 끝날 때 분석 요청이 아직 서버에 닿지 않음 → 남김(그 요청이 가는 중)
       changedAfter  서버가 받은 뒤 또 바꿈([수동 값]만, 보내지 않음) → 그것만 남김
       waiting       번호는 같지만 숫자 칸이 0.5초를 기다리는 중 → 그 숫자를 남김
@@ -900,14 +970,14 @@ def test_끝난_작업은_서버가_적용한_번호로_판정한다(tmp_path):
       noOverlay     보낼 설정이 없음 → 그대로 끝남
       chain         위의 순서를 처음부터 끝까지 이음(RCK-01) → 끝나면 보낼 설정도 따라가는 작업도 없음"""
     got = run_js(tmp_path, DRIVE + r"""
-const queuedScale = [];
+const sentScale = [];
 function rck(first) {
   const W = D.world();
   D.open(W, 'w1', 'A');
   D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
   if (first === 'analyze') { D.both(W, { who: 'w1', kind: 'analyze' }); }       // 분석 답이 축척을 누르기 전에 닿음
   D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi');
-  queuedScale.push(!W.net.some((m) => m.kind === 'scale') && S.lineOf(W.clients.w1, 'A'));
+  sentScale.push(W.net.some((m) => m.kind === 'scale' && m.phase === 'req') && S.queuedOf(W.clients.w1, 'A').length === 0);
   if (first !== 'analyze') { D.both(W, { who: 'w1', kind: 'analyze' }); }
   return W;
 }
@@ -962,7 +1032,7 @@ S.step(W.clients.w1, { t: 'snap', snap: require(process.env.RULES_PATH).toWire(D
 out.noNumber = S.overlayOf(W.clients.w1, 'A');
 W = D.world(); D.open(W, 'w1', 'A'); D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi'); D.drain(W);
 out.noOverlay = look(W, 'w1', 'A');
-// chain(RCK-01 의 순서를 새 줄 규칙으로): 분석 요청과 줄에 선 축척, 분석 답, j1 끝남, j1 의 끝, 사진 정보, 축척, j2 끝남, j2 의 끝
+// chain(RCK-01 의 순서): 분석 요청과 바로 나간 축척, 분석 답, j1 끝남, j1 의 끝, 사진 정보, 축척, j2 끝남, j2 의 끝
 W = D.world(); D.open(W, 'w1', 'A');
 D.user(W, 'w1', { t: 'change', change: { settings: { k: 'K1' } } }, 'K1');
 D.user(W, 'w1', { t: 'scale', scale: 's9' }, 'dpi');
@@ -971,8 +1041,8 @@ D.rcv(W, { who: 'w1', kind: 'analyze' });
 D.job(W, 'done');
 D.drain(W);
 out.chain = look(W, 'w1', 'A');
-out.chainScale = W.S.images.A.scale;                         // 줄에 섰던 축척이 끝내 서버에 닿음
-out.queuedScale = queuedScale;
+out.chainScale = W.S.images.A.scale;                         // 축척이 서버에 닿음
+out.sentScale = sentScale;
 """, extra_env={"RULES_PATH": os.path.join(ROOT, "tools", "sync_model", "rules.js")})
     idle = {"ov": None, "running": False, "poll": None, "wait": None, "chain": False, "exports": 0, "current": "A"}
     assert got["sent"] == idle
@@ -988,7 +1058,7 @@ out.queuedScale = queuedScale;
     assert got["noNumber"] is None
     assert got["noOverlay"] == idle
     assert got["chain"] == idle
-    assert got["queuedScale"] == [True, True, True, True]      # rck 네 번 모두 축척이 줄에 섬
+    assert got["sentScale"] == [True, True, True, True]        # rck 네 번 모두 축척이 누를 때 나가고 줄에 서지 않음(재수정 7차)
     assert got["chainScale"] == "s9"
 
 
@@ -996,7 +1066,8 @@ def test_D7_D8_합류_검사가_찾은_순서의_규칙_쪽(tmp_path):
     """모든 순서 탐색기의 합류 검사(D7)와 새 사건(D8)이 찾아 메운 규칙을 한 걸음씩 봅니다.
       conflictView     409 판 번호 충돌의 state 가 더 새 rev 면 받아들이고 보입니다(view. R1·R10)
       chainCovered     이어 내보내기를 누르기 전에 보낸 내 더 새 요청이 오류로 버려진 변경을 다시 실어 가는 중이면 그 요청의
-                       결과를 기다립니다(오류가 누르기 전에 닿든 뒤에 닿든 같게)
+                       결과를 기다립니다(오류가 누르기 전에 닿든 뒤에 닿든 같게). [재수정 7차] 기다림은 서버가 합니다: 예약의 seqs 에
+                       그 요청 번호를 싣고, 화면은 오류를 받아도 예약을 그만두지 않습니다(cap 없음)
       revertApplied    거절된 요청의 칸을 되돌린 값이 서버가 이미 적용한 번호의 것이면 보낼 설정으로 두지 않습니다
       releaseReverts   0.5초 기다림 때문에 미뤄 둔 거절은, 기다리던 숫자를 보내지 않고 그만둘 때 그 칸을 되돌리며 띄웁니다
       brokenLoad       사진 읽기 실패 답(state 'error')을 받으면 그 사진을 보는 사진으로 두지 않습니다(D8)"""
@@ -1012,9 +1083,9 @@ a = open({ rev: 2 });
 r = only(change(a.st, { k: 'K1' }), 'http', 'analyze');
 reply(a.st, r, { http: 202, job_id: 'j1', version: 1 });
 const r2 = only(change(a.st, { t: 'T3' }), 'http', 'analyze');
-step(a.st, { t: 'export', payload: { images: ['p1'] }, ids: null, draft: null });
+const exc = only(step(a.st, { t: 'export', payload: { images: ['p1'] }, ids: null, draft: null }), 'export');
 c = step(a.st, { t: 'snap', snap: snap({ rev: 4, fails: [{ job_id: 'j1', rev: 4, error: { code: 'x' }, lost: { w1: r.body.seq }, by: ['w1'], since: 3, analyzed: true }] }) });
-out.chainCovered = { errs: errs(c), chain: Boolean(S.exportAfterOf(a.st)) };
+out.chainCovered = { errs: errs(c), seqs: exc.seqs["p1"] === r2.body.seq, stopped: S.stoppedOf(a.st, exc.key), caps: S.capsOf(a.st).length };
 // revertApplied
 a = open({ rev: 2 });
 change(a.st, { t: 'T1' }, true);
@@ -1040,7 +1111,7 @@ c = reply(a.st, ld, { http: 200, state: 'error', error: { code: 'unreadable' } }
 out.brokenLoad = { cmds: kinds(c), current: a.st.current, ready: S.viewReady(a.st) };
 """)
     assert got["conflictView"] == {"views": 1, "rev": 3}
-    assert got["chainCovered"] == {"errs": [["analyze", None]], "chain": True}
+    assert got["chainCovered"] == {"errs": [["analyze", None]], "seqs": True, "stopped": False, "caps": 0}
     assert got["revertApplied"] == {"ov": {"k": "K2"}, "errs": [["analyze-request", 400]]}
     assert got["deferred"] == {"errs": [], "ov": {"t": "T3", "k": "K2"}}
     assert got["releaseReverts"] == {"errs": [["analyze-request", 400]], "ov": {"settings": {"t": "T3"}, "method": "manual"}}
@@ -1230,7 +1301,8 @@ def test_이어_내보내기는_도는_중을_먼저_보고_두_갈래_모두_�
     """옛 시험 test_R2_01·test_R2_03(test_app_finish_fixes.py)과 SG 정의 시험(test_app_sg_lines.py)이 startExport·dropExportAfter
     안의 글자 차례로 보던 뜻을 규칙에서 봅니다. [재수정 6차] 화면은 누를 때 바로 예약을 보내고 서버가 내용을 정합니다.
       both     분석이 도는 중이면서 숫자 칸도 기다리는 중: [재수정 6차] 기다리던 숫자를 누를 때 보냄(누르기 전에 친 값은 내보내기에
-               듦. 알림 export-after-analysis). 그 요청의 답을 받으면 늦은 cap 을 보냄(after). 예전(검증 R2-01)에는 보내지 않았음
+               듦. 알림 export-after-analysis). 예전(검증 R2-01)에는 보내지 않았음. [재수정 7차] 그 요청 번호를 예약의 seqs 에 싣고
+               cap 은 세우지 않음(after 거짓. 서버가 창마다 차례로 받아 그 번호로 정함. 재수정 6차까지는 늦은 cap 을 보냄)
       running  도는 중 → 누를 때의 payload 로 바로 예약을 보냄
       waiting  숫자 기다림 → 그 숫자를 보내고 누를 때의 payload 로 예약을 보냄
       again    숫자 기다림 → P1 로 누름 → 도는 사이 P2 로 다시 누름 → [재수정 6차] 두 번 내보냄(R4-04: 예전에는 다시 누른 것을 받지
@@ -1248,7 +1320,8 @@ D.user(W, 'w1', { t: 'change', change: { settings: { t: 'T2' } }, wait: true }, 
 const sentBefore = W.net.filter((m) => m.kind === 'analyze').length;
 D.user(W, 'w1', { t: 'export', payload: P1, ids: null }, '내보내기');
 out.both = { toast: W.notes.filter((n) => n.what === 'toast').map((n) => n.source), wait: S.waitOf(W.clients.w1),
-  sent: W.net.filter((m) => m.kind === 'analyze').length - sentBefore, after: Boolean(S.exportAfterOf(W.clients.w1)) };
+  sent: W.net.filter((m) => m.kind === 'analyze').length - sentBefore, after: Boolean(S.exportAfterOf(W.clients.w1)),
+  seqs: W.notes.filter((n) => n.c === 'export').map((n) => [n.hold, n.seqs.A === W.net.filter((m) => m.kind === 'analyze').slice(-1)[0].body.seq]) };
 // 규칙이 낸 내보내기 명령의 payload 를 적어 둡니다
 let payloads = [];
 const realStep = D.Client.step;
@@ -1296,7 +1369,7 @@ out.dropped = { notes: W.notes.slice(before).filter((n) => n.what === 'error').m
   after: S.exportAfterOf(W.clients.w1), exports: W.notes.filter((n) => n.c === 'export').length,
   done: D.exports(W).map((e) => e.error || 'ok') };
 """, extra_env={"RULES_PATH": os.path.join(ROOT, "tools", "sync_model", "rules.js")})
-    assert got["both"] == {"toast": ["export-after-analysis"], "wait": None, "sent": 1, "after": True}
+    assert got["both"] == {"toast": ["export-after-analysis"], "wait": None, "sent": 1, "after": False, "seqs": [[[], True]]}
     assert got["running"] == [{"imageIds": None, "definition": "sg"}]
     assert got["waiting"] == {"toast": ["export-after-analysis"], "sent": [{"t": "T2"}],
                               "payloads": [{"imageIds": None, "definition": "sg"}], "after": None}
@@ -1414,7 +1487,9 @@ def test_func2_답을_잃은_분석_축척_뒤의_이어_내보내기는_다시_
     """분석(설정 단추) 또는 축척을 보내고 [내보내기](도는 중이라 걸어 둠) → 서버는 받았는데 답을 잃음(http 0) → 연결이 돌아와 다시
     물음. 잃은 답이 [내보내기]보다 먼저 닿든(before) 뒤에 닿든(after) 걸어 둔 것이 다시 물을 때까지 남고, 다시 물은 뒤 한 번
     내보냅니다. 요청이 서버에 닿지 못한 경우(reqLost)도 끝이 같습니다(내보냄 한 번). 고치기 전에는 after 에서 걸어 둔 것을 말없이
-    거둬 내보냄 0 이었습니다(검증 func-2. 24.9 #13 을 남은 위험에서 뺌)."""
+    거둬 내보냄 0 이었습니다(검증 func-2. 24.9 #13 을 남은 위험에서 뺌).
+    [재수정 7차] 화면은 걸어 두지 않고(cap 없음. chainKept 거짓) 누를 때 예약을 보내며, 서버가 그 예약을 꼭 한 번 끝냅니다(done: 서버에서
+    끝난 내보내기 하나, 오류 없음). 재수정 6차까지는 늦은 cap 을 다시 물은 뒤에 보냈습니다."""
     got = run_js(tmp_path, DRIVE + r"""
 function run(kind, when, where) {
   const W = D.world(); D.open(W, 'w1', 'A');
@@ -1429,7 +1504,8 @@ function run(kind, when, where) {
   D.drain(W);
   const l = look(W, 'w1', 'A');
   return { chainKept: mid.chain, exports: l.exports, chain: l.chain, running: l.running,
-    chainNotes: W.notes.filter((n) => n.who === 'w1' && n.source === 'export-chain').length };
+    chainNotes: W.notes.filter((n) => n.who === 'w1' && n.source === 'export-chain').length,
+    done: D.exports(W).map((e) => e.error || 'ok') };
 }
 for (const kind of ['analyze', 'scale']) {
   for (const when of ['before', 'after']) {
@@ -1438,7 +1514,7 @@ for (const kind of ['analyze', 'scale']) {
 }
 """)
     for key, r in got.items():
-        assert r == {"chainKept": True, "exports": 1, "chain": False, "running": False, "chainNotes": 0}, (key, r)
+        assert r == {"chainKept": False, "exports": 1, "chain": False, "running": False, "chainNotes": 0, "done": ["ok"]}, (key, r)
 
 
 # 검증 func-8: 보이는 차이가 있는데 상설 시험을 모두 지나던 변종(S05·S10·S15·S19·S24)을 잡는 경우. 경우마다 그 변종을 넣은
@@ -1455,18 +1531,22 @@ const ERR400 = { code: 'bad_settings', message: '받을 수 없는 값입니다.
     seen: { w1: r.body.seq } }));
   out.R6 = { flying: flying, pendingRunning: S.running(a.st, 'p1'), pendingWaiting: S.waiting(a.st, 'p1'), ov: ovOf(a.st) };
 }
-/* R11(S10)·func-10: 축척 요청이 가는 중의 [내보내기]는 그 사진을 hold 로 예약하고('끝나면 내보냅니다' 알림), 축척이 409·400 으로
-   거절되면 그 예약을 글과 함께 그만둠(내보내지 않음. 재수정 6차: cap 을 '그만둠'으로 보냄) */
+/* R11(S10)·func-10: 축척 요청이 가는 중의 [내보내기]는 바로 예약을 보내고('끝나면 내보냅니다' 알림), 축척이 409·400 으로 거절되면
+   그 예약을 글과 함께 그만둠(내보내지 않음). [재수정 7차] 그만두는 것은 서버입니다(마지막 축척 요청 거절 'srej:번호' 로 예약을 한 번
+   export_chain. hold·cap 없음): 화면은 거절 답으로 스스로 그만두지 않고(backNote 0), 서버의 끝(chain 사건)을 받아 글을 띄움 */
 for (const http of [409, 400]) {
   const a = open({ rev: 2 });
   const sc = only(step(a.st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
   const press = step(a.st, { t: 'export', payload: { images: ['p1'] }, draft: null });
   const res = http === 409 ? { http: 409, error: { code: 'version_conflict' }, state: snap({ rev: 3, version: 2 }) } : { http: 400, error: ERR400 };
   const back = reply(a.st, sc, res);
+  const backNote = pick(back, 'note', 'error').filter((n) => n.source === 'export-chain').length;
+  const ch = step(a.st, { t: 'chain', id: 'p1', job: 'srej:1', key: only(press, 'export').key });
   out['R11_' + http] = { pressExports: pick(press, 'export').length, pressToast: pick(press, 'note', 'toast').map((n) => n.source),
-    chainAtPress: true, exports: pick(back, 'export').length, chainNote: pick(back, 'note', 'error').filter((n) => n.source === 'export-chain').length,
+    pressHold: only(press, 'export').hold, exports: pick(back.concat(ch), 'export').length, backNote: backNote,
+    chainNote: pick(ch, 'note', 'error').filter((n) => n.source === 'export-chain').map((n) => n.id),
     chain: Boolean(S.exportAfterOf(a.st)), stopped: S.stoppedOf(a.st, only(press, 'export').key),
-    capAbort: pick(back, 'http', 'cap').map((c) => c.body.abort) };
+    capAbort: pick(back.concat(ch), 'http', 'cap').map((c) => c.body.abort), okNext: only(step(a.st, { t: 'export', payload: { images: ['p1'] }, draft: null }), 'export').ok };
 }
 /* R16(S15): 숫자를 친 뒤(0.5초 기다림) 그 칸을 비우면 보낼 것이 없으므로 기다림이 없어지고, 타이머가 와도 분석 요청이 없음 */
 {
@@ -1515,9 +1595,12 @@ def test_func8_보이는_차이가_있는_변종을_잡는_경우들(tmp_path):
     assert got["R6"] == {"flying": False, "pendingRunning": True, "pendingWaiting": False, "ov": {"k": "k9"}}, got["R6"]
     # [재수정 3차 (ㅂ) R2-05] 축척 요청의 답만 기다리면 '앞서 누른 작업이 끝나면 이어서 내보냅니다.'(export-after-line)
     for http in (409, 400):
-        # [재수정 6차] 예약은 누를 때 나가고(hold), 축척이 거절되면 cap 을 '그만둠'으로 보내 그 예약을 그만둠(파일 없음)
-        assert got["R11_%d" % http] == {"pressExports": 1, "pressToast": ["export-after-line"], "chainAtPress": True,
-                                        "exports": 0, "chainNote": 1, "chain": False, "stopped": True, "capAbort": [True]}, (http, got["R11_%d" % http])
+        # [재수정 7차] 예약은 누를 때 hold 없이 나가고, 축척이 거절되면 서버가 그 예약을 그만둠(파일 없음). 화면은 그 끝을 받아 글을
+        # 띄우고 그 예약을 그만둔 것으로 적으며, 다음 누름에 그 오류를 실어(ok) 서버가 다시 막지 않게 함. 서버 쪽은
+        # test_app_sync_api.py 의 test_R7_보던_사진의_마지막_축척_요청이_거절됐으면_… 이 봅니다
+        assert got["R11_%d" % http] == {"pressExports": 1, "pressToast": ["export-after-line"], "pressHold": [],
+                                        "exports": 0, "backNote": 0, "chainNote": ["p1"], "chain": False, "stopped": True,
+                                        "capAbort": [], "okNext": "srej:1"}, (http, got["R11_%d" % http])
     assert got["R16"] == {"waited": "p1", "wait": None, "timerAnalyze": 0, "ov": None}, got["R16"]
     assert got["D4"] == {"analyzeOnClick": 1, "wait": None, "timerAnalyze": 0}, got["D4"]
     assert got["D2"] == {"beforeApply": {"method": "manual", "value": 120}, "afterApply": {"method": "manual", "value": 120},
@@ -1617,7 +1700,11 @@ def test_func7_오류가_보이는_채로_누른_내보내기는_이어_내보�
     곧바로 내보내(서버의 내보내기 오류 글) 두 차례의 끝 글이 달랐습니다(검증 func-7, B2). [재수정 6차] pressFirst 의 첫 누름은 예약을
     바로 보내고, 오류를 알면 그 예약을 그만둡니다(작업 오류면 서버가 export_chain, 거절이면 화면이 cap 을 '그만둠'으로). 파일은 없습니다.
     내 작업의 오류(job)는 오류를 안 뒤에 눌러도 화면이 막지 않고 예약을 보내며 서버가 export_chain 으로 한 번 막습니다(blocksHere,
-    서버의 _unseen_fail. 화면이 막으면 앞 예약을 그만둔 답의 차례에 따라 한 번·두 번 막음: 탐색기 I6k·I6d)."""
+    서버의 _unseen_fail. 화면이 막으면 앞 예약을 그만둔 답의 차례에 따라 한 번·두 번 막음: 탐색기 I6k·I6d).
+    [재수정 7차] 요청 거절(reject)도 같습니다: 화면은 막지 않고 예약을 보내며 서버가 그 거절('rej:번호')로 한 번 막습니다(_unseen_reject.
+    화면이 막으면 거절 답이 누름 앞에 닿았는지에 따라 막거나 보냄). 요청을 보낸 뒤 그 사진을 떠났다 돌아오면(away) 그 요청의 거절은
+    막지 않습니다: 거절 답이 떠나기 전에 닿았든(away) 돌아온 뒤에 닿았든(awayLate) 같게(예전에는 앞의 것만 한 번 막아 답의 차례에
+    따라 갈렸음. 24.9 의 10). 화면은 떠날 때까지 보낸 번호를 예약의 away 에 싣습니다."""
     got = run_js(tmp_path, r"""
 function openTwo() {
   const st = S.create(ME, RECIPE);
@@ -1632,11 +1719,21 @@ function press(st) {
   const c = step(st, { t: 'export', draft: null, payload: { n: 1 } });
   const e = pick(c, 'export');
   return { exports: e.length, chainNotes: pick(c, 'note', 'error').filter((n) => n.source === 'export-chain').length,
-           toast: pick(c, 'note', 'toast').length, after: Boolean(S.exportAfterOf(st)), key: e.length ? e[0].key : null };
+           toast: pick(c, 'note', 'toast').length, after: Boolean(S.exportAfterOf(st)), key: e.length ? e[0].key : null,
+           away: e.length ? e[0].away : null, ok: e.length ? e[0].ok : null };
+}
+function goAwayAndBack(st) {
+  const l2 = only(step(st, { t: 'select', id: 'p2' }), 'http', 'load');
+  reply(st, only(reply(st, l2, { http: 200, state: 'done' }), 'http', 'info'), info({ id: 'p2', rev: 2 }));
+  const l1 = only(step(st, { t: 'select', id: 'p1' }), 'http', 'load');
+  reply(st, only(reply(st, l1, { http: 200, state: 'done' }), 'http', 'info'), info({ id: 'p1', rev: 4 }));
 }
 function run(kind, order) {
   const st = openTwo();
   const r = only(change(st, { k: 'K1' }), 'http', 'analyze');
+  const errJob = kind === 'job' ? 'j1' : 'rej:' + r.body.seq;          // 서버가 예약을 그만둘 때 싣는 오류(export_chain 의 job_id)
+  // 서버가 그 오류로 예약을 그만두는지: 내 작업의 오류는 늘, 요청 거절은 그 요청을 보낸 뒤 떠나지 않았을 때(away 보다 새 번호)
+  const blocks = (p) => kind === 'job' || p.away < r.body.seq;
   const notes = [];
   const keep = (list) => { for (const n of pick(list, 'note', 'error')) { notes.push(n.source); } return list; };
   const fail = () => {
@@ -1649,25 +1746,20 @@ function run(kind, order) {
   if (order === 'pressFirst') {
     presses.push(press(st));
     fail();
-    // [재수정 6차] 예약은 이미 나감. 작업 오류면 서버가 그 예약을 export_chain 으로 끝내고 화면 밖이 chain 사건을 넣음. 거절이면 화면이
-    // 늦은 cap 을 '그만둠'으로 보냄. 어느 쪽이든 그 예약은 파일을 쓰지 않음(stopped)
-    const caps = [];
-    if (kind === 'job') { keep(step(st, { t: 'chain', id: 'p1', job: 'j1', key: presses[0].key })); }
+    // [재수정 6차·7차] 예약은 이미 나감. 서버가 그 예약을 export_chain 으로 끝내고(작업 오류: _pinned_done, 거절: 예약 때 _unseen_reject.
+    // 서버는 창마다 차례로 받으므로 거절된 요청 뒤에 예약을 받음) 화면 밖이 chain 사건을 넣음. 그 예약은 파일을 쓰지 않음(stopped)
+    keep(step(st, { t: 'chain', id: 'p1', job: errJob, key: presses[0].key }));
     presses[0].stopped = S.stoppedOf(st, presses[0].key);
   }
+  else if (order === 'awayLate') { goAwayAndBack(st); fail(); }       // 거절 답이 떠났다 돌아온 뒤에 닿음
   else { fail(); }
-  if (order === 'away') {
-    const l2 = only(step(st, { t: 'select', id: 'p2' }), 'http', 'load');
-    reply(st, only(reply(st, l2, { http: 200, state: 'done' }), 'http', 'info'), info({ id: 'p2', rev: 2 }));
-    const l1 = only(step(st, { t: 'select', id: 'p1' }), 'http', 'load');
-    reply(st, only(reply(st, l1, { http: 200, state: 'done' }), 'http', 'info'), info({ id: 'p1', rev: 4 }));
-  }
+  if (order === 'away') { goAwayAndBack(st); }
   if (order !== 'pressFirst') {
     const p = press(st);
     notes.push(...(p.chainNotes ? ['export-chain'] : []));
-    if (kind === 'job' && p.key) {
-      // [재수정 6차] 내 작업의 오류는 화면이 막지 않고 서버가 예약 때 정함(_unseen_fail → export_chain). 서버의 그 답을 넣음
-      const ch = step(st, { t: 'chain', id: 'p1', job: 'j1', key: p.key });
+    if (p.key && blocks(p)) {
+      // [재수정 6차·7차] 내 작업의 오류·요청 거절은 화면이 막지 않고 서버가 예약 때 정함(_unseen_fail·_unseen_reject → export_chain)
+      const ch = step(st, { t: 'chain', id: 'p1', job: errJob, key: p.key });
       p.chainNotes += pick(ch, 'note', 'error').filter((n) => n.source === 'export-chain').length;
       p.stopped = S.stoppedOf(st, p.key);
     }
@@ -1678,23 +1770,36 @@ function run(kind, order) {
   return { first: presses[0], second: presses[1] };
 }
 for (const kind of ['job', 'reject']) {
-  for (const order of ['pressFirst', 'errorFirst', 'away']) { out[kind + ':' + order] = run(kind, order); }
+  for (const order of ['pressFirst', 'errorFirst', 'away', 'awayLate']) {
+    if (kind === 'job' && order === 'awayLate') { continue; }
+    out[kind + ':' + order] = run(kind, order);
+  }
 }
 """)
     for kind in ("job", "reject"):
-        for order in ("pressFirst", "errorFirst", "away"):
+        for order in ("pressFirst", "errorFirst", "away", "awayLate"):
+            if kind == "job" and order == "awayLate":
+                continue
             s = got[kind + ":" + order]
-            if order == "pressFirst" or kind == "job":
-                # [재수정 6차] 예약은 나갔으나 그만둠(파일 없음). 내 작업의 오류는 화면이 막지 않고 서버가 정함(blocksHere)
-                assert (s["first"]["exports"], s["first"]["chainNotes"], s["first"]["stopped"]) == (1, 1, True), (kind, order, s)
+            if kind == "reject" and order in ("away", "awayLate"):
+                # [재수정 7차] 떠나기 전에 보낸 요청의 거절은 막지 않음(예약의 away 가 그 번호 이상). 거절 답이 떠나기 전에 닿았든
+                # 돌아온 뒤에 닿았든 같음(예전에는 away 만 한 번 막음: 답의 차례에 따라 갈림)
+                assert (s["first"]["exports"], s["first"]["chainNotes"], s["first"]["away"] > 0) == (1, 0, True), (kind, order, s)
             else:
-                assert (s["first"]["exports"], s["first"]["chainNotes"]) == (0, 1), (kind, order, s)
+                # [재수정 6차·7차] 예약은 나갔으나 서버가 그만둠(파일 없음). 화면은 막지 않음(blocksHere)
+                assert (s["first"]["exports"], s["first"]["chainNotes"], s["first"]["stopped"]) == (1, 1, True), (kind, order, s)
             assert (s["second"]["exports"], s["second"]["chainNotes"], s["second"]["after"]) == (1, 0, False), (kind, order, s)
+    assert got["reject:away"]["first"]["away"] == got["reject:awayLate"]["first"]["away"]
+    for order in ("pressFirst", "errorFirst"):
+        # 다음 누름은 그 거절을 실어(ok) 서버가 다시 막지 않게 함
+        assert got["reject:" + order]["second"]["ok"].startswith("rej:"), got["reject:" + order]
 
 
 def test_func7_오류_글을_닫은_뒤에_누른_내보내기는_막지_않는다(tmp_path):
     """오류를 확인하라고 한 번 막는 것이므로, 사용자가 그 오류 글을 [닫기]로 닫았으면(사건 seen) 다음 누름은 곧바로 내보냅니다.
-    이어 내보내기가 그 오류로 그만둔 뒤(pressFirst)에도 같습니다. 닫지 않은 다른 사진의 오류는 그대로 막습니다(seen 은 그 사진만)."""
+    이어 내보내기가 그 오류로 그만둔 뒤(pressFirst)에도 같습니다. 닫지 않은 다른 사진의 오류는 그대로 막습니다(seen 은 그 사진만).
+    [재수정 7차] 요청 거절은 서버가 막으므로(_unseen_reject) 화면은 닫은 것을 예약의 ok('rej:번호')로 알립니다: 닫았으면 ok 를 싣고
+    (서버가 막지 않음), 닫지 않았으면 ok 없이 보내 서버가 막습니다(그 끝을 chain 사건으로 넣으면 글)."""
     got = run_js(tmp_path, r"""
 function openTwo() {
   const st = S.create(ME, RECIPE);
@@ -1709,10 +1814,17 @@ function press(st) {
   const c = step(st, { t: 'export', draft: null, payload: { n: 1 } });
   const e = pick(c, 'export');
   st.lastKey = e.length ? e[0].key : null;
-  return { exports: e.length, chainNotes: pick(c, 'note', 'error').filter((n) => n.source === 'export-chain').length };
+  const res = { exports: e.length, chainNotes: pick(c, 'note', 'error').filter((n) => n.source === 'export-chain').length,
+    ok: e.length ? e[0].ok : null };
+  // [재수정 7차] 서버는 ok 가 그 거절이 아니면 막음(_unseen_reject): 그 끝을 넣음
+  if (e.length && st.rej && res.ok !== st.rej) {
+    res.chainNotes += pick(step(st, { t: 'chain', id: 'p1', job: st.rej, key: e[0].key }), 'note', 'error').filter((n) => n.source === 'export-chain').length;
+  }
+  return res;
 }
 function failNow(st) {
   const r = only(change(st, { k: 'K1' }), 'http', 'analyze');
+  st.rej = 'rej:' + r.body.seq;
   return () => reply(st, r, { http: 400, error: { code: 'bad_settings' } });
 }
 const res = {};
@@ -1725,7 +1837,7 @@ st = openTwo();
 const fail = failNow(st);
 res.chainFirst = press(st);
 fail();
-res.chainFirst.stopped = S.stoppedOf(st, st.lastKey);           // [재수정 6차] 나간 예약을 거절로 그만둠
+res.chainFirst.stopped = S.stoppedOf(st, st.lastKey);           // [재수정 7차] 서버가 나간 예약을 거절로 그만둠(press 가 그 끝을 넣음)
 step(st, { t: 'seen', id: 'p1' });
 res.chainThenClosed = press(st);
 st = openTwo();
@@ -1735,10 +1847,11 @@ res.otherSeen = press(st);
 Object.assign(out, res);
 """)
     assert got["seenOut"] == 0, "닫기는 명령을 내지 않습니다"
-    assert (got["closed"]["exports"], got["closed"]["chainNotes"]) == (1, 0), got["closed"]
-    assert (got["chainFirst"]["exports"], got["chainFirst"]["stopped"]) == (1, True), got
-    assert (got["chainThenClosed"]["exports"], got["chainThenClosed"]["chainNotes"]) == (1, 0), got
-    assert (got["otherSeen"]["exports"], got["otherSeen"]["chainNotes"]) == (0, 1), "다른 사진의 오류 글을 닫은 것은 이 사진의 오류와 무관합니다"
+    assert (got["closed"]["exports"], got["closed"]["chainNotes"], got["closed"]["ok"][:4]) == (1, 0, "rej:"), got["closed"]
+    assert (got["chainFirst"]["exports"], got["chainFirst"]["stopped"], got["chainFirst"]["chainNotes"]) == (1, True, 1), got
+    assert (got["chainThenClosed"]["exports"], got["chainThenClosed"]["chainNotes"], got["chainThenClosed"]["ok"][:4]) == (1, 0, "rej:"), got
+    # 다른 사진의 오류 글을 닫은 것은 이 사진의 오류와 무관합니다: ok 없이 보내 서버가 한 번 막음
+    assert (got["otherSeen"]["exports"], got["otherSeen"]["chainNotes"], got["otherSeen"]["ok"]) == (1, 1, None), got["otherSeen"]
 
 
 FUNC3_JS = r"""
@@ -1793,16 +1906,19 @@ Object.assign(out, res);
 """
 
 
-def test_func3_앞_요청이_도는_동안_누른_되돌리기_다시_하기_축척은_버리지_않고_줄에_두었다가_보낸다(tmp_path):
+def test_func3_앞_요청이_도는_동안_누른_되돌리기_다시_하기_축척은_버리지_않고_누를_때_보낸다(tmp_path):
     """앞 요청의 답이 닿기 전에 누른 둘째 명령(되돌리기 뒤 다시 하기, 두 번째 dpi, 모양 단추 뒤 되돌리기)을 예전에는 말없이
-    버렸습니다(답이 먼저 닿으면 보냄: 답의 차례만으로 끝 설정·축척이 다름. 검증 func-3). 이제 규칙이 줄에 두었다가 막던 것이
-    풀리면 보냅니다. 판 번호는 보낼 때의 것입니다. 보낼 때 되돌릴(다시 할) 것이 없으면 버립니다(사진을 옮긴 때는 다음 시험)."""
+    버렸습니다(답이 먼저 닿으면 보냄: 답의 차례만으로 끝 설정·축척이 다름. 검증 func-3). 재수정 1차~6차는 규칙이 줄에 두었다가 막던 것이
+    풀리면 보냈습니다. [재수정 7차 R6-01~R6-03] 이제 누를 때 바로 보내고(서버가 창마다 cseq 차례로 받아 앞 요청 뒤에 처리), 뒤에 다시
+    보내는 것은 없습니다(꼭 한 번). 판 번호는 누를 때 아는 것이고, 서버는 아는 화면의 줄 명령에 판 번호를 보지 않습니다(_check_line).
+    도는 분석 뒤의 되돌리기는 서버가 409 busy 로 받지 않으면 글이 뜹니다(test_R7_작업이_도는_동안의_…). 사진을 옮긴 때는 다음 시험."""
     got = run_js(tmp_path, FUNC3_JS)
-    assert got["scaleSecondNow"] == [] and got["scaleAfterFirst"] == [], "앞 축척의 작업이 끝나기 전에는 보내지 않습니다"
-    assert got["scaleAfterJob"] == ['scale:{"method":"dpi","dpi":450,"base_version":3,"client":"w1","opened":1}'], got
-    assert got["redoNow"] == [] and got["redoAfterUndoAnswer"] == [], "되돌리기의 사진 상태를 받기 전에는 보내지 않습니다"
-    assert got["redoAfterInfo"] == ['redo:{"base_version":2,"client":"w1"}'], got
-    assert got["undoWhileRunning"] == [] and got["undoAfterJobDone"] == ['undo:{"base_version":2,"client":"w1"}'], got
+    once = lambda cmd: [cmd]
+    assert got["scaleSecondNow"] == once('scale:{"method":"dpi","dpi":450,"base_version":1,"client":"w1","opened":1}'), got
+    assert got["scaleAfterFirst"] == [] and got["scaleAfterJob"] == [], "누를 때 보낸 축척을 다시 보내지 않습니다"
+    assert got["redoNow"] == once('redo:{"base_version":1,"client":"w1"}'), got
+    assert got["redoAfterUndoAnswer"] == [] and got["redoAfterInfo"] == [], got
+    assert got["undoWhileRunning"] == once('undo:{"base_version":1,"client":"w1"}') and got["undoAfterJobDone"] == [], got
     assert got["undoNothingLeft"] == [], got
     assert got["scaleAfterSwitch"] == [], got
 
@@ -1828,7 +1944,7 @@ function toB(st, log) {
 const doneInfo = (r, extra) => Object.assign(info(Object.assign({ rev: 4, version: 2, settings: { method: 'otsu', value: null,
   resolved: { k: 'K1', t: 't0' } }, applied: { w1: r.body.seq }, seen: { w1: r.body.seq },
   done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }, extra || {})), { history: HIST });
-// 모양 단추 → 되돌리기(도는 중이라 줄에 둠) → B 로 옮김. 작업 끝이 화면에 옮기기 앞에 닿든(jobFirst) 뒤에 닿든(switchFirst)
+// 모양 단추 → 되돌리기(재수정 7차: 누를 때 나감) → B 로 옮김. 작업 끝이 화면에 옮기기 앞에 닿든(jobFirst) 뒤에 닿든(switchFirst)
 function undoSwitch(jobFirst) {
   const st = openTwo();
   const log = [];
@@ -1844,19 +1960,19 @@ const res = { jobFirst: undoSwitch(true), switchFirst: undoSwitch(false) };
 // 축척 두 번(앞 축척 답 전에 450) → B 로 옮김 → 앞 축척의 작업이 끝난 사진 상태(판 3)
 let st = openTwo();
 const s1 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
-step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } });
 const log = [];
+log.push(...sentOf(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } })));
 toB(st, log);
 const afterFirst = reply(st, s1, { http: 200, version: 2, job_id: 'j1' });
 log.push(...sentOf(afterFirst));
 log.push(...sentOf(reply(st, only(afterFirst, 'http', 'info'), Object.assign(info({ rev: 4, version: 3,
   done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }), { history: HIST }))));
 res.scaleSwitch = { log: log, queue: st.queue.length };
-// 줄에 둔 사진이 목록에서 빠지면(다른 창이 뺌: 사진 정보 404) 버림
+// 되돌리기를 누른 사진이 목록에서 빠져도(다른 창이 뺌: 사진 정보 404) 더 보내는 것이 없음
 st = openTwo();
 const r3 = only(change(st, { k: 'K1' }), 'http', 'analyze');
-step(st, { t: 'undo' });
 const log3 = [];
+log3.push(...sentOf(step(st, { t: 'undo' })));
 toB(st, log3);
 const follow3 = only(reply(st, r3, { http: 202, job_id: 'j1', version: 2 }), 'http', 'info');
 log3.push(...sentOf(reply(st, follow3, { http: 404, error: { code: 'not_found' } })));
@@ -1865,18 +1981,19 @@ Object.assign(out, res);
 """
 
 
-def test_func3_줄에_둔_명령은_사진을_옮겨도_버리지_않고_그_사진에_보낸다(tmp_path):
-    """도는 동안 누른 되돌리기·축척을 줄에 둔 채 다른 사진으로 옮겨도, 그 명령은 누른 사진에 보냅니다. 예전(func-3 첫 고침)에는
+def test_func3_누른_명령은_사진을_옮겨도_버리지_않고_그_사진에_보낸다(tmp_path):
+    """도는 동안 누른 되돌리기·축척을 다른 사진으로 옮겨도, 그 명령은 누른 사진에 보냅니다. 예전(func-3 첫 고침)에는
     옮길 때 버려, 앞 작업의 끝이 옮기기 앞에 화면에 닿으면 보내고 뒤에 닿으면 버렸습니다(답이 닿는 차례만으로 그 사진의 끝 설정이
-    다름). 그 사진이 목록에서 빠지면 버립니다."""
+    다름). 재수정 1~6차는 줄에 두었다가 보냈고, [재수정 7차] 이제 누를 때 그 사진에 바로 보냅니다(옮기기·작업 끝과 상관없이 한 번).
+    그 사진이 목록에서 빠지면 더 보내는 것이 없습니다."""
     got = run_js(tmp_path, FUNC3_SWITCH_JS)
-    want = ['undo@p1:{"base_version":2,"client":"w1"}']
+    want = ['undo@p1:{"base_version":1,"client":"w1"}']
     assert got["jobFirst"]["log"] == want and got["jobFirst"]["current"] == "p2", got["jobFirst"]
-    assert got["switchFirst"]["log"] == want, "작업 끝이 옮긴 뒤에 닿아도 줄에 둔 되돌리기를 p1 에 보내야 합니다: %s" % got["switchFirst"]
+    assert got["switchFirst"]["log"] == want, "작업 끝이 옮긴 뒤에 닿아도 되돌리기는 p1 에 한 번 가야 합니다: %s" % got["switchFirst"]
     assert got["jobFirst"]["queue"] == got["switchFirst"]["queue"] == 0
-    assert got["scaleSwitch"]["log"] == ['scale@p1:{"method":"dpi","dpi":450,"base_version":3,"client":"w1","opened":1}'], got["scaleSwitch"]
+    assert got["scaleSwitch"]["log"] == ['scale@p1:{"method":"dpi","dpi":450,"base_version":1,"client":"w1","opened":1}'], got["scaleSwitch"]
     assert got["scaleSwitch"]["queue"] == 0
-    assert got["gone"]["log"] == [] and got["gone"]["queue"] == 0, got["gone"]
+    assert got["gone"]["log"] == want and got["gone"]["queue"] == 0, got["gone"]
 
 
 # ---------------------------------------------------------------------------
@@ -1895,7 +2012,8 @@ const sentOf = (list) => pick(list, 'http').filter((c) => c.kind !== 'info').map
 const notes = (list, what) => pick(list, 'note').filter((c) => c.what === what).map((c) => c.source + ':' + c.id);
 const res = {};
 const DONE9 = { job_id: 'j9', rev: 4, since: 3, by: ['w1'] };
-// R1-06: 물체 빼기 두 번. 첫 빼기의 답이 닿기 전에 누른 둘째 빼기는 줄에 두었다가 첫 빼기 뒤의 사진 상태를 받은 뒤 보냄(판 번호는 그때의 것)
+// R1-06: 물체 빼기 두 번. 첫 빼기의 답이 닿기 전에 누른 둘째 빼기. [재수정 7차 R6-01] 누를 때 바로 나가고(판 번호는 누를 때 아는 것),
+// 서버가 창마다 cseq 차례로 첫 빼기 뒤에 처리합니다. 뒤에 다시 보내는 것은 없습니다
 let st = open1();
 const e1 = only(step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } }), 'http', 'edit');
 res.editFirst = e1.body;
@@ -1903,16 +2021,18 @@ res.editSecondNow = sentOf(step(st, { t: 'edit', body: { action: 'exclude', labe
 const afterE1 = reply(st, e1, { http: 200, version: 2, changed: ['exclusions'] });
 res.editAfterAnswer = sentOf(afterE1);
 res.editAfterInfo = sentOf(reply(st, only(afterE1, 'http', 'info'), info({ rev: 3, version: 2 })));
-// 줄에 둔 빼기를 보내기 전에 그 사진의 분석이 바뀌었으면(다른 결과의 물체 번호) 보내지 않고 알림
-st = open1();
+// 빼기는 누를 때 보던 분석의 보관본 번호(aid)를 싣습니다. 서버가 처리할 때 그 사진의 분석이 바뀌었으면(다른 결과의 물체 번호) 409
+// edit_stale 로 받지 않고, 화면은 알림(edit-stale)을 띄웁니다(다시 보내지 않음)
+st = open1('p1', { aid: 'a1' });
 const e2 = only(step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } }), 'http', 'edit');
-step(st, { t: 'edit', body: { action: 'exclude', labels: [4] } });
-const afterE2 = reply(st, e2, { http: 200, version: 2, changed: ['exclusions'] });
-const staleOut = reply(st, only(afterE2, 'http', 'info'), info({ rev: 4, version: 3, done: DONE9,
-  settings: { method: 'otsu', value: null, resolved: { k: 'K9', t: 't0' } } }));
-res.editStale = { sent: sentOf(staleOut), toasts: notes(staleOut, 'toast'), queue: st.queue.length };
-// [재수정 3차 (ㄱ) R3-01] 분석이 도는 동안의 빼기도 줄에 둠(예전에는 받지 않아, 그 분석이 거절된 답이 누름 앞에 닿았는지에 따라
-// 빠진 물체가 달랐음). 분석이 거절되면(결과가 그대로) 보내고, 분석이 끝나 결과가 바뀌면 보내지 않고 알림(edit-stale)
+const e3 = only(step(st, { t: 'edit', body: { action: 'exclude', labels: [4] } }), 'http', 'edit');
+res.editAid = [e2.body.aid, e3.body.aid];
+reply(st, e2, { http: 200, version: 2, changed: ['exclusions'] });
+const staleOut = reply(st, e3, { http: 409, error: { code: 'edit_stale' }, state: info({ rev: 4, version: 3, done: DONE9, aid: 'a9',
+  settings: { method: 'otsu', value: null, resolved: { k: 'K9', t: 't0' } } }) });
+res.editStale = { sent: sentOf(staleOut), toasts: notes(staleOut, 'toast'), errors: notes(staleOut, 'error'), queue: st.queue.length };
+// [재수정 3차 (ㄱ) R3-01 → 재수정 7차] 분석이 도는 동안의 빼기도 누를 때 나갑니다. 분석이 거절되면(결과가 그대로) 서버가 그 빼기를
+// 처리하고, 분석이 받아들여져 작업이 돌면 서버가 409 busy 로 받지 않아 오류 글이 뜹니다(답이 닿는 차례와 상관없이 서버 차례로 정함)
 st = open1();
 const ra = only(change(st, { t: 'X1' }), 'http', 'analyze');                  // 받지 않는 값(400)
 const whileRunning = step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } });
@@ -1921,33 +2041,35 @@ const rejOut = reply(st, ra, { http: 400, error: { code: 'bad_settings' } });
 res.editAfterReject = { sent: sentOf(rejOut), queue: st.queue.length };
 st = open1();
 const rb = only(change(st, { k: 'K1' }), 'http', 'analyze');
-step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } });
+const eb = only(step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } }), 'http', 'edit');
 const folb = only(reply(st, rb, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info');
+const busyb = reply(st, eb, { http: 409, error: { code: 'busy' } });
 const doneb = reply(st, folb, info({ rev: 4, version: 2, settings: { method: 'otsu', value: null, resolved: { k: 'K1', t: 't0' } },
   applied: { w1: rb.body.seq }, seen: { w1: rb.body.seq }, done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }));
-res.editAfterJob = { sent: sentOf(doneb), toasts: notes(doneb, 'toast'), queue: st.queue.length };
-// R1-02: A 에 되돌리기를 줄에 둔 채 B 로 옮겨 [내보내기]: 줄의 되돌리기를 보내고 그 사진 상태를 받은 뒤에 내보냄
+res.editAfterJob = { busy: { sent: sentOf(busyb), errors: notes(busyb, 'error'), toasts: notes(busyb, 'toast') },
+  done: { sent: sentOf(doneb), toasts: notes(doneb, 'toast') }, queue: st.queue.length };
+// R1-02: A 에서 되돌리기(분석이 도는 중) → B 로 옮겨 [내보내기]. [재수정 7차] 되돌리기는 누를 때 나가 서버가 409 busy 로 받지 않고(글이 뜸),
+// 예약도 누를 때 나가 서버가 그 뒤에 A 의 작업 끝을 기다려 정합니다. 화면이 세우는 cap 은 없습니다
 st = open1('p1');
 const r = only(change(st, { k: 'K1' }), 'http', 'analyze');
-step(st, { t: 'undo' });                                                      // 도는 중이라 줄에 둠
+const uPress = step(st, { t: 'undo' });
+res.undoPress = sentOf(uPress);
+const u = only(uPress, 'http', 'undo');
 const loadB = only(step(st, { t: 'select', id: 'p2' }), 'http', 'load');
 const askB = only(reply(st, loadB, { http: 200, state: 'done' }), 'http', 'info');
 reply(st, askB, info({ id: 'p2', rev: 1 }));
 const ex = step(st, { t: 'export', payload: { imageIds: null }, ids: null, draft: null });
 res.exportPress = { exports: pick(ex, 'export').length, toasts: notes(ex, 'toast'), after: (S.exportAfterOf(st) || {}).id || null,
-  hold: only(ex, 'export').hold };
+  hold: only(ex, 'export').hold, seqs: only(ex, 'export').seqs };
 const fol = only(reply(st, r, { http: 202, job_id: 'j1', version: 1 }), 'http', 'info');
+const undoBusy = reply(st, u, { http: 409, error: { code: 'busy' } });
+res.undoBusy = { sent: sentOf(undoBusy), errors: notes(undoBusy, 'error') };
 const jobDone = reply(st, fol, Object.assign(info({ id: 'p1', rev: 4, version: 2, settings: { method: 'otsu', value: null,
   resolved: { k: 'K1', t: 't0' } }, applied: { w1: r.body.seq }, seen: { w1: r.body.seq },
   done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }), { history: { can_undo: true, can_redo: false } }));
-const u = only(jobDone, 'http', 'undo');
-res.exportAfterJob = { caps: pick(jobDone, 'http', 'cap').length, undo: u.body };
-const afterU = reply(st, u, { http: 200, version: 3, changed: ['analysis'] });
-res.exportAfterUndoAnswer = pick(afterU, 'http', 'cap').length;
-const lastInfo = reply(st, only(afterU, 'http', 'info'), Object.assign(info({ id: 'p1', rev: 5, version: 3 }), { history: { can_undo: false, can_redo: true } }));
-res.exportAfterUndoInfo = pick(lastInfo, 'http', 'cap').length;
-// 줄에 명령을 둔 A 를 기다리던 내보내기: 그사이 A 가 목록에서 빠지면(다른 창이 뺌 등) 기다릴 것이 없으므로 내보냄(말없이 거두지 않음.
-// A 가 빠진 뒤에 누른 [내보내기]와 같은 끝)
+res.exportAfterJob = { sent: sentOf(jobDone), caps: pick(jobDone, 'http', 'cap').length };
+// A 의 작업을 기다리던 내보내기(B 에서 누름): 그사이 A 가 목록에서 빠지면(다른 창이 뺌 등) 화면은 그 사진을 잊고, 예약은 서버가 정합니다
+// (재수정 7차: 화면이 세우는 cap 이 없으므로 화면이 보낼 것도 없음)
 st = open1('p1');
 const r2 = only(change(st, { k: 'K1' }), 'http', 'analyze');
 step(st, { t: 'undo' });
@@ -1958,8 +2080,8 @@ const fol2 = only(reply(st, r2, { http: 202, job_id: 'j1', version: 1 }), 'http'
 const goneOut = reply(st, fol2, { http: 404, error: { code: 'not_found' } });
 res.exportOtherGone = { caps: pick(goneOut, 'http', 'cap').map((c) => c.body.abort), after: Boolean(S.exportAfterOf(st)), queue: st.queue.length,
   gone: pick(goneOut, 'note').filter((c) => c.what === 'gone').map((c) => c.id) };
-// 줄에 명령을 둔 A 를 기다리던 내보내기(B 에서 누름): 그사이 A 의 분석이 오류로 끝나도 그만두지 않고, A 가 조용해지면 내보냄(A 가 오류로
-// 끝난 뒤 B 에서 누른 [내보내기]도 내보내므로 끝이 같게). A 의 오류 글은 그대로이고, 막은 것으로 적지 않음(A 에서 다시 누르면 한 번 막힘)
+// A 의 작업을 기다리던 내보내기(B 에서 누름): 그사이 A 의 분석이 오류로 끝나도 화면은 그만두지 않음(A 가 오류로 끝난 뒤 B 에서 누른
+// [내보내기]도 내보내므로 끝이 같게). A 의 오류 글은 그대로이고, 막은 것으로 적지 않음(A 에서 다시 누르면 한 번 막힘)
 st = open1('p1');
 const r3 = only(change(st, { k: 'K1' }), 'http', 'analyze');
 step(st, { t: 'undo' });
@@ -1973,9 +2095,8 @@ const errOut = reply(st, fol3, Object.assign(info({ id: 'p1', rev: 4, version: 1
   { history: { can_undo: false, can_redo: false } }));
 res.exportOtherError = { caps: pick(errOut, 'http', 'cap').length, chain: pick(errOut, 'note', 'error').map((c) => c.source),
   after: Boolean(S.exportAfterOf(st)), queue: st.queue.length, refused: Boolean((S.errorOf(st, 'p1') || {}).refused) };
-// R1-04 → [재수정 3차 (ㄱ) R2-01]: 축척 300 의 답을 받고(작업 j1) 그 작업이 끝나 판이 오른 사진 상태를 받기 전에 친 450 은 줄에 섰다가
-// 그 사진 상태를 받은 뒤 그 판 번호(2)로 나감(판 번호 충돌이 나지 않음). 줄에 서는 때: 축척 답의 뒤따르는 사진 정보를 기다림,
-// 작업이 도는 중, 작업 끝을 받았으나 사진 상태를 아직 받지 못함. 그 뒤 다른 창 때문에 충돌하면 글을 띄움(끝없이 보내지 않음)
+// R1-04 → [재수정 3차 (ㄱ) R2-01] → [재수정 7차 R6-01]: 축척 300 의 답을 받고(작업 j1) 그 작업이 끝나 판이 오른 사진 상태를 받기 전에
+// 친 450 은 누를 때 나갑니다(판 번호는 누를 때 아는 1). 서버는 아는 화면의 줄 명령에 판 번호를 보지 않고 cseq 차례로 처리합니다
 st = open1();
 const s1 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
 const s1out = reply(st, s1, { http: 200, version: 1, job_id: 'j1' });          // 뒤따르는 사진 정보는 아직 닿지 않음
@@ -1983,12 +2104,20 @@ const s2press = step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } });
 const s1fol = reply(st, only(s1out, 'http', 'info'), info({ rev: 3, version: 1, pending: pending({ job_id: 'j1', kind: 'scale' }) }));
 const s1end = step(st, { t: 'jobEnd', id: 'p1', job: 'j1', view: { status: 'done' } });
 const s1last = reply(st, only(s1end, 'http', 'info'), info({ rev: 4, version: 2, done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }));
-const s2 = pick(s1last, 'http', 'scale');
-res.scaleSecondBase = s2.length ? s2[0].body.base_version : null;
 res.scaleQueued = { press: sentOf(s2press), fol: sentOf(s1fol), end: sentOf(s1end).length, last: sentOf(s1last),
   errors: notes(s1last, 'error') };
-if (s2.length) {
-  const twice = reply(st, s2[0], { http: 409, error: { code: 'version_conflict' }, state: info({ rev: 6, version: 3 }) });
+// 서버가 그 화면을 모를 때(서버를 다시 켬 등) 판 번호를 봐 409 version_conflict 가 되면: 보낸 뒤 바뀐 것이 이 화면이 넣은 작업 하나가 끝난
+// 것뿐이면 받은 판 번호로 한 번만 다시 보내고(R1-04), 또 충돌하면 글을 띄움(끝없이 보내지 않음)
+st = open1();
+const t1 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale');
+reply(st, t1, { http: 200, version: 1, job_id: 'j1' });
+const t2 = only(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 450 } }), 'http', 'scale');
+const resend = reply(st, t2, { http: 409, error: { code: 'version_conflict' }, state: info({ rev: 4, version: 2,
+  done: { job_id: 'j1', rev: 4, since: 3, by: ['w1'] } }) });
+const t3 = pick(resend, 'http', 'scale');
+res.scaleResend = { sent: sentOf(resend), errors: notes(resend, 'error') };
+if (t3.length) {
+  const twice = reply(st, t3[0], { http: 409, error: { code: 'version_conflict' }, state: info({ rev: 6, version: 3 }) });
   res.scaleResendTwice = { sent: sentOf(twice), errors: notes(twice, 'error') };
 }
 // 다른 창의 편집처럼 끝난 작업 없이 판 번호가 오른 충돌은 예전 그대로 글을 띄우고 다시 보내지 않음(두 창의 서버 차례는 순서 문제가 아님)
@@ -2010,33 +2139,37 @@ Object.assign(out, res);
 
 def test_refix2_앞_답을_기다리는_동안_누른_빼기_축척_내보내기는_답이_닿는_때와_상관없이_같은_끝(tmp_path):
     """재수정 2차. R1-06(func-3 의 남은 것): 첫 물체 빼기의 답이 닿기 전에 누른 둘째 빼기를 화면이 말없이 버렸습니다(빼진 물체
-    수가 답의 차례에 달림). 이제 규칙이 줄에 두었다가 첫 빼기 뒤의 사진 상태를 받은 뒤 보냅니다. 그사이 그 사진의 분석이 바뀌었으면
-    (물체 번호가 다른 결과) 보내지 않고 알립니다. [재수정 3차] 분석·축척이 도는 동안의 빼기도 줄에 둡니다(R3-01).
-    R1-02: 다른 사진(A)에 줄에 둔 되돌리기가 있으면 B 에서 누른 [내보내기]도 그 되돌리기를 보내고 그 사진 상태를 받은 뒤에 A 를 정합니다
-    (예전에는 바로 내보내 A 가 되돌리기 전 설정으로 나감. 재수정 6차: 예약은 바로 나가고 A 는 hold, 그 cap 이 되돌리기 뒤에 나감).
-    R1-04: 축척 작업이 서버에서 끝났는데 그 사진 상태가 닿기 전에 친 둘째 축척이 판 번호 충돌(409)이면 한 번 다시 보냅니다(예전에는
-    '사진 상태가 바뀌어…' 글을 띄우고 첫 축척으로 끝남). [재수정 3차 (ㄱ) R2-01] 이제 둘째 축척은 그 사진 상태를 받을 때까지 줄에
-    섰다가 그 판 번호로 나가므로 충돌하지 않습니다."""
+    수가 답의 차례에 달림). 재수정 2~6차는 규칙이 줄에 두었다가 첫 빼기 뒤의 사진 상태를 받은 뒤 보냈습니다.
+    R1-02: 다른 사진(A)에 둔 되돌리기가 있는데 B 에서 누른 [내보내기]가 되돌리기 전 설정으로 A 를 냈습니다.
+    R1-04: 축척 작업이 서버에서 끝났는데 그 사진 상태가 닿기 전에 친 둘째 축척이 판 번호 충돌(409)로 글만 띄웠습니다.
+    [재수정 7차 R6-01~R6-04] 이제 누른 명령은 다 누를 때 바로 나가고, 서버가 창마다 cseq 차례로(누른 차례) 처리합니다(아는 화면의 줄
+    명령에는 판 번호를 보지 않음). 그래서 답이 닿는 때와 상관없이 같은 끝입니다. 처리할 때 바뀐 것은 서버가 받지 않고 화면이 알립니다:
+    누를 때 보던 분석이 바뀐 빼기는 409 edit_stale(알림 edit-stale), 분석이 도는 중의 빼기·되돌리기는 409 busy(오류 글).
+    [내보내기]는 누를 때 예약이 나가고(hold 는 비고 화면이 세우는 cap 이 없음) 서버가 앞 명령들 뒤에 정합니다.
+    R1-04 의 한 번 다시 보내기는 서버가 화면을 모를 때(판 번호를 볼 때)를 위해 그대로 둡니다."""
     got = run_js(tmp_path, REFIX2_JS)
-    assert got["editFirst"] == {"action": "exclude", "labels": [2], "base_version": 1, "client": "w1"}, got["editFirst"]
-    assert got["editSecondNow"] == [] and got["editAfterAnswer"] == [], "첫 빼기 뒤의 사진 상태를 받기 전에는 보내지 않습니다"
-    assert got["editAfterInfo"] == ['edit:{"action":"exclude","labels":[4],"base_version":2,"client":"w1"}'], got["editAfterInfo"]
-    assert got["editStale"] == {"sent": [], "toasts": ["edit-stale:p1"], "queue": 0}, got["editStale"]
-    assert got["editWhileRunning"] == {"sent": [], "queue": 1}, got["editWhileRunning"]
-    assert got["editAfterReject"] == {"sent": ['edit:{"action":"exclude","labels":[2],"base_version":1,"client":"w1"}'], "queue": 0}, \
-        got["editAfterReject"]
-    assert got["editAfterJob"] == {"sent": [], "toasts": ["edit-stale:p1"], "queue": 0}, got["editAfterJob"]
-    # [재수정 6차] 예약은 누를 때 나가고(줄을 기다리는 A 는 hold), A 의 cap 이 줄의 되돌리기 뒤에 섰다가 그 사진 상태를 받은 뒤 나감
-    assert got["exportPress"] == {"exports": 1, "toasts": ["export-after-running:p1"], "after": "p1", "hold": ["p1"]}, got["exportPress"]
-    assert got["exportAfterJob"] == {"caps": 0, "undo": {"base_version": 2, "client": "w1"}}, got["exportAfterJob"]
-    assert got["exportAfterUndoAnswer"] == 0 and got["exportAfterUndoInfo"] == 1, got
-    assert got["exportOtherGone"] == {"caps": [False], "after": False, "queue": 0, "gone": ["p1"]}, got["exportOtherGone"]
-    assert got["exportOtherError"] == {"caps": 1, "chain": ["analyze"], "after": False, "queue": 0, "refused": False}, \
+    edit = lambda labels, base: 'edit:{"action":"exclude","labels":[%d],"base_version":%d,"client":"w1","aid":null}' % (labels, base)
+    assert got["editFirst"] == {"action": "exclude", "labels": [2], "base_version": 1, "client": "w1", "aid": None}, got["editFirst"]
+    assert got["editSecondNow"] == [edit(4, 1)], "둘째 빼기도 누를 때 나가야 합니다: %s" % got["editSecondNow"]
+    assert got["editAfterAnswer"] == [] and got["editAfterInfo"] == [], "누를 때 보낸 빼기를 다시 보내지 않습니다"
+    assert got["editAid"] == ["a1", "a1"], got["editAid"]
+    assert got["editStale"] == {"sent": [], "toasts": ["edit-stale:p1"], "errors": [], "queue": 0}, got["editStale"]
+    assert got["editWhileRunning"] == {"sent": [edit(2, 1)], "queue": 0}, got["editWhileRunning"]
+    assert got["editAfterReject"] == {"sent": [], "queue": 0}, got["editAfterReject"]
+    assert got["editAfterJob"] == {"busy": {"sent": [], "errors": ["edit:p1"], "toasts": []},
+                                   "done": {"sent": [], "toasts": []}, "queue": 0}, got["editAfterJob"]
+    assert got["undoPress"] == ['undo:{"base_version":1,"client":"w1"}'], got["undoPress"]
+    assert got["exportPress"] == {"exports": 1, "toasts": ["export-after-running:p1"], "after": None, "hold": [],
+                                  "seqs": {"p1": 2}}, got["exportPress"]
+    assert got["undoBusy"] == {"sent": [], "errors": ["edit:p1"]}, got["undoBusy"]
+    assert got["exportAfterJob"] == {"sent": [], "caps": 0}, got["exportAfterJob"]
+    assert got["exportOtherGone"] == {"caps": [], "after": False, "queue": 0, "gone": ["p1"]}, got["exportOtherGone"]
+    assert got["exportOtherError"] == {"caps": 0, "chain": ["analyze"], "after": False, "queue": 0, "refused": False}, \
         got["exportOtherError"]
-    assert got["scaleSecondBase"] == 2
-    assert got["scaleQueued"] == {"press": [], "fol": [], "end": 0,
-                                  "last": ['scale:{"method":"dpi","dpi":450,"base_version":2,"client":"w1","opened":1}'],
-                                  "errors": []}, got["scaleQueued"]
+    assert got["scaleQueued"] == {"press": ['scale:{"method":"dpi","dpi":450,"base_version":1,"client":"w1","opened":1}'],
+                                  "fol": [], "end": 0, "last": [], "errors": []}, got["scaleQueued"]
+    assert got["scaleResend"] == {"sent": ['scale:{"method":"dpi","dpi":450,"base_version":2,"client":"w1","opened":1}'],
+                                  "errors": []}, got["scaleResend"]
     assert got["scaleResendTwice"] == {"sent": [], "errors": ["scale:p1"]}, got["scaleResendTwice"]
     assert got["scaleOtherWindow"] == {"sent": [], "errors": ["scale:p1"]}, got["scaleOtherWindow"]
     # 다른 창이 넣은(또는 함께 실은) 작업이 끝난 충돌은 다시 보내지 않음(흐름 scale_held_ctrl_s_conflict 와 같은 꼴)
@@ -2096,7 +2229,8 @@ for (const early of [true, false]) {
   D.user(W, 'w1', { t: 'remove', id: 'A' }, 'A 빼기');
   D.drain(W);
   const locked = W.notes.filter((n) => n.source === 'export-locked').length;
-  res['r202_' + early] = { locked: locked, removed: Boolean(W.S.images.A.removed), exports: exportsOf(W), exported: exportedIds(W) };
+  res['r202_' + early] = { locked: locked, removed: Boolean(W.S.images.A.removed), exports: exportsOf(W), exported: exportedIds(W),
+    errors: W.notes.filter((n) => n.what === 'error').map((n) => n.source + ':' + ((n.error || {}).code || '')) };
 }
 // R2-02 의 다른 쪽: [내보내기]를 누르기 전에 보낸 빼기는 그 답을 받은 뒤에 내보냄(빠진 사진 없이). 빼기 답이 누름 앞이든 뒤든 같음
 for (const early of [true, false]) {
@@ -2141,17 +2275,21 @@ for (const early of [true, false]) {
   change(st, { k: 'K1' });
   res.r205analysis = toastsOf(step(st, { t: 'export', payload: { images: ['p1'] }, ids: null, draft: null }));
 }
-// R2-07 의 규칙 쪽: 되돌리기의 답 전에 누른 빼기는, 되돌리기가 분석을 바꾸면 보내지 않고 알림(edit-stale). 바꾸지 않으면(기록만) 보냄
+// R2-07 의 규칙 쪽: 되돌리기의 답 전에 누른 빼기. [재수정 7차] 누를 때 보던 분석의 보관본 번호(a7)를 싣고 바로 나가며, 서버가 되돌리기
+// 뒤에 처리할 때 분석이 바뀌었으면 409 edit_stale 로 받지 않고 화면은 알림(edit-stale)을 띄움. 바뀌지 않았으면(기록만) 서버가 처리함
 for (const changes of [true, false]) {
   const st = S.create(ME, RECIPE);
-  openOn(st, 'p1', { done: { job_id: 'j7', rev: 2, since: 1, by: ['w1'] } });
+  openOn(st, 'p1', { done: { job_id: 'j7', rev: 2, since: 1, by: ['w1'] }, aid: 'a7' });
   const u = only(step(st, { t: 'undo' }), 'http', 'undo');
   const press = step(st, { t: 'edit', body: { action: 'exclude', labels: [2] } });
+  const e = only(press, 'http', 'edit');
   const fol = only(reply(st, u, { http: 200, version: 2, changed: [changes ? 'analysis' : 'exclusions'] }), 'http', 'info');
-  const last = reply(st, fol, Object.assign(info({ id: 'p1', rev: 3, version: 2,
+  const last = reply(st, fol, Object.assign(info({ id: 'p1', rev: 3, version: 2, aid: changes ? 'a6' : 'a7',
     settings: changes ? { method: 'otsu', value: null, resolved: { k: 'K0', t: 't0' } } : clone(BASE),
     done: { job_id: 'j7', rev: 2, since: 1, by: ['w1'] } }), { history: { can_undo: false, can_redo: true } }));
-  res['r207_' + changes] = { press: sentOf3(press), sent: sentOf3(last), toasts: toastsOf(last), queue: st.queue.length };
+  const ans = reply(st, e, changes ? { http: 409, error: { code: 'edit_stale' } } : { http: 200, version: 3, changed: ['exclusions'] });
+  res['r207_' + changes] = { press: sentOf3(press), aid: e.body.aid, sent: sentOf3(last).concat(sentOf3(ans)),
+    toasts: toastsOf(last).concat(toastsOf(ans)), queue: st.queue.length };
 }
 // R3-02: A 의 분석 작업 끝을 받고 그 사진 상태를 아직 받지 못한 때 [수동 값]만 고르고 B 로 옮겨 Ctrl+S. A 의 사진 상태가 누름 앞에
 // 닿든 뒤에 닿든 같게 막음(보내지 않은 설정. 짝 시험이 고치기 전 규칙에서 찾은 p-running-toggle-pick-switch-export 의 차례)
@@ -2202,22 +2340,27 @@ def test_refix3_사진마다_한_줄_규칙과_내보낼_묶음은_누를_때_�
       R2-05  편집의 답만 기다리면 [재수정 6차] 알림 없음(편집이 예약보다 먼저 서버에서 처리됨), 분석이면 export-after-running
       R2-07  되돌리기가 분석을 바꾸면 줄의 빼기를 보내지 않고 알림, 기록만 바꾸면 보냄
       R3-02  작업 끝을 받고 사진 상태를 기다리는 사진에서 [수동 값]만 고르고 다른 사진에서 Ctrl+S: 두 차례 모두 막음
-      R3-03  다른 사진에서 또 누른 Ctrl+S 는 [재수정 6차] 늘 따로 내보냄(두 번 누르면 둘. R4-04). 앞 답이 언제 닿든 같은 내용"""
+      R3-03  다른 사진에서 또 누른 Ctrl+S 는 [재수정 6차] 늘 따로 내보냄(두 번 누르면 둘. R4-04). 앞 답이 언제 닿든 같은 내용
+    [재수정 7차 R6-01~R6-03] 줄은 화면에 두지 않고 서버가 창마다 cseq 차례로 받습니다(누른 명령은 다 누를 때 나감). 그래서
+      R2-01  dpi 는 누를 때 나가고(판 번호는 서버가 아는 화면이라 보지 않음) 세 때 모두 판 충돌 없이 같은 끝
+      R2-02  분석이 도는 동안 누른 빼기는 서버가 409 busy 로 받지 않고 오류 글이 뜸(답이 언제 닿든 같음). 예약이 먼저 정한 묶음에 A 가 듦
+      R2-07  빼기는 누를 때 보던 분석의 보관본 번호(aid)를 싣고, 서버가 처리할 때 분석이 바뀌었으면 409 edit_stale(알림 edit-stale)"""
     got = run_js(tmp_path, DRIVE + REFIX3_JS)
     for kind in ("edit", "undo"):
-        assert got["r201_" + kind] == {"press": [], "line": True, "afterAnswer": [], "last": [2]}, (kind, got["r201_" + kind])
+        assert got["r201_" + kind] == {"press": ["scale:p1"], "line": True, "afterAnswer": [], "last": []}, (kind, got["r201_" + kind])
     for when in ("before", "mid", "after"):
         assert got["r201_order_" + when] == {"conflicts": 0, "scale": "s9", "version": 3, "errors": []}, (when, got["r201_order_" + when])
     for early in ("true", "false"):
-        assert got["r202_" + early] == {"locked": 0, "removed": True, "exports": 1, "exported": ["A"]}, (early, got["r202_" + early])
+        assert got["r202_" + early] == {"locked": 0, "removed": False, "exports": 1, "exported": ["A"], "errors": ["remove:busy"]}, \
+            (early, got["r202_" + early])
         assert got["r202pre_" + early] == {"atPress": 1, "removed": True, "exports": 1, "exported": ["B"]}, got["r202pre_" + early]
     assert got["r203"] == {"same": False, "ruleVersion": 3}
     assert got["r204none"] == {"sent": [], "queue": 0}
     assert got["r204some"] == ["undo:p2"]
     assert got["r205edit"] == []          # [재수정 6차] 편집은 예약보다 먼저 서버에 닿아 처리되므로 기다릴 것이 없음
     assert got["r205analysis"] == ["export-after-running"]
-    assert got["r207_true"] == {"press": [], "sent": [], "toasts": ["edit-stale"], "queue": 0}, got["r207_true"]
-    assert got["r207_false"] == {"press": [], "sent": ["edit:p1"], "toasts": [], "queue": 0}, got["r207_false"]
+    assert got["r207_true"] == {"press": ["edit:p1"], "aid": "a7", "sent": [], "toasts": ["edit-stale"], "queue": 0}, got["r207_true"]
+    assert got["r207_false"] == {"press": ["edit:p1"], "aid": "a7", "sent": [], "toasts": [], "queue": 0}, got["r207_false"]
     assert got["r302_true"] == got["r302_false"] == {"exports": 0, "unsent": [["A"]]}, (got["r302_true"], got["r302_false"])
     assert (got["r303_true"], got["r303_false"]) == (2, 2)
     assert (got["r303again_true"], got["r303again_false"]) == (0, 0)
@@ -2540,3 +2683,111 @@ def test_refix6_누른_때는_서버가_정하고_누른_뒤의_입력은_평소
     for seen in ("false", "true"):
         assert got["z3_" + seen] == {"errors": ["edit:409:other_changed"], "kept": True}, (seen, got["z3_" + seen])
         assert got["z22_" + seen] == {"errors": ["folder:409:other_changed"], "Bscale": "s0", "served": 1}, (seen, got["z22_" + seen])
+
+
+# ---- [재수정 7차] 누를 때 바로 보냄: 서버의 창마다 cseq 차례가 전역 한 줄(R6-01~R6-04) ----
+# 앞 요청의 답을 기다리는 동안 누른 명령·목록에서 빼기·분석 요청도 누를 때 보내고(줄·hold·cap 없음), 서버가 창마다 보낸 차례로 처리합니다.
+# 고치기 전(재수정 6차) 규칙에서는 아래가 모두 줄에 서거나 hold·cap 을 만들어 실패합니다.
+
+R7 = r"""
+function goto(st, id, o) {
+  const load = only(step(st, { t: 'select', id: id }), 'http', 'load');
+  const ask = only(reply(st, load, { http: 200, state: 'done' }), 'http', 'info');
+  return reply(st, ask, info(Object.assign({ id: id }, o || {})));
+}
+const EDIT = (n) => ({ t: 'edit', body: { action: 'exclude', labels: [n] } });
+const EXPORT = { t: 'export', draft: null, payload: {} };
+"""
+
+
+def test_R7_W8_다른_사진의_편집_답을_기다려도_목록에서_빼기와_내보내기는_누를_때_보내고_hold_cap_이_없다(tmp_path):
+    """R6-01(W8 꼴): p1 의 편집 답을 붙잡은 채 p2 로 옮겨 목록에서 p1 을 빼고 Ctrl+S. 빼기는 누를 때 나가고 내보내기는 hold 없이
+    나갑니다(서버가 빼기 뒤에 내보내기를 받으므로 p1 은 내보내지 않음). 고치기 전: 빼기가 p1 의 줄에 서고 예약이 p1 을 hold 해, 빼기가
+    서버에 닿을 때 빼기 직전 내용으로 p1 을 내보냄."""
+    got = run_js(tmp_path, R7 + r"""
+const st = open({ version: 3, rev: 3, aid: 'a1' }).st;
+only(step(st, EDIT(2)), 'http', 'edit');                         // 답을 붙잡음
+goto(st, 'p2', { version: 2, rev: 2, aid: 'a1' });
+out.remove = kinds(step(st, { t: 'remove', id: 'p1' }));
+const ex = step(st, EXPORT);
+out.exp = pick(ex, 'export').map((c) => ({ hold: c.hold, seqs: c.seqs }));
+out.caps = S.capsOf(st);
+out.queued = S.queuedOf(st, 'p1');
+""")
+    assert "http:remove" in got["remove"], got
+    assert got["exp"] == [{"hold": [], "seqs": {}}], got
+    assert got["caps"] == [] and got["queued"] == [], got
+
+
+def test_R7_W1_답을_기다리는_편집_뒤의_편집과_폴더_적용은_누를_때_보내고_편집은_보던_분석_번호를_싣는다(tmp_path):
+    """R6-02·R6-03(W1·W1b 꼴): p1 에 편집 둘(첫 답 붙잡음) → p2 로 → Ctrl+S → p2 의 [같은 폴더에 적용]. 둘째 편집은 누를 때 보던 분석의
+    보관본 번호(aid)를 싣고 바로 나가며, 폴더 적용도 바로 나갑니다(서버가 누른 차례로 처리하므로 폴더 적용이 둘째 편집을 앞지르지 않음).
+    고치기 전: 둘째 편집이 줄에 서서 폴더 적용 뒤에 나가 edit-stale 로 버려지고, 내보내기가 p1 을 hold."""
+    got = run_js(tmp_path, R7 + r"""
+const st = open({ version: 3, rev: 3, aid: 'a7' }).st;
+only(step(st, EDIT(2)), 'http', 'edit');
+out.e2 = pick(step(st, EDIT(3)), 'http', 'edit').map((c) => ({ labels: c.body.labels, aid: c.body.aid }));
+goto(st, 'p2', { version: 2, rev: 2, aid: 'b1' });
+const ex = step(st, EXPORT);
+out.hold = pick(ex, 'export').map((c) => c.hold);
+out.folder = pick(step(st, { t: 'folder' }), 'http', 'folder').length;
+out.caps = S.capsOf(st);
+""")
+    assert got["e2"] == [{"labels": [3], "aid": "a7"}], got
+    assert got["hold"] == [[]] and got["folder"] == 1 and got["caps"] == [], got
+
+
+def test_R7_W12_답을_기다리는_편집_뒤의_축척과_분석_요청도_누를_때_보낸다(tmp_path):
+    """R6-03(W12 꼴): 편집 답을 붙잡은 채 dpi 를 바꾸면 축척 요청이 바로 나갑니다(다른 창이 뒤에 누른 바꿈보다 먼저 서버에 닿음). 설정을
+    바꾼 분석 요청도 바로 나갑니다(서버는 아는 화면의 분석 요청에 판 번호를 보지 않음). 고치기 전: 둘 다 줄에 섬."""
+    got = run_js(tmp_path, R7 + r"""
+const st = open({ version: 3, rev: 3 }).st;
+only(step(st, EDIT(2)), 'http', 'edit');
+out.scale = pick(step(st, { t: 'scale', scale: { method: 'dpi', dpi: 300 } }), 'http', 'scale').length;
+out.ana = pick(change(st, { k: 'k9' }), 'http', 'analyze').length;
+out.queued = S.queuedOf(st, 'p1');
+""")
+    assert got == {"scale": 1, "ana": 1, "queued": []}, got
+
+
+def test_R7_작업이_도는_동안의_되돌리기는_바로_보내고_서버의_거절은_보이며_되돌릴_것_없음은_조용하다(tmp_path):
+    """작업이 도는 동안(그 사진의 기다리는 분석) 누른 되돌리기도 바로 나갑니다. 서버가 409 busy 로 받지 않으면 오류 글('edit')이 뜨고,
+    409 nothing_to_undo(앞 요청이 아직 가는 동안 눌러 화면이 몰랐음)는 글 없이 지나갑니다(그 답이 먼저 닿았으면 보내지 않았을 것과 같게).
+    편집의 409 edit_stale(누를 때 보던 분석이 서버에서 바뀜)은 예전 줄의 edit-stale 과 같은 알림입니다. 고치기 전: 되돌리기가 줄에 섬."""
+    got = run_js(tmp_path, R7 + r"""
+const st = open({ version: 3, rev: 3, pending: pending({ by: ['w1'] }) }).st;
+const u = pick(step(st, { t: 'undo' }), 'http', 'undo');
+out.undo = u.length;
+out.busy = u.length ? pick(reply(st, u[0], { http: 409, error: { code: 'busy' } }), 'note').map((c) => c.what + ':' + c.source) : null;
+const st2 = open({ version: 3, rev: 3 }).st;
+only(step(st2, EDIT(2)), 'http', 'edit');
+const u2 = pick(step(st2, { t: 'undo' }), 'http', 'undo');
+out.undo2 = u2.length;
+out.nothing = u2.length ? pick(reply(st2, u2[0], { http: 409, error: { code: 'nothing_to_undo' } }), 'note').map((c) => c.what + ':' + c.source) : null;
+const st3 = open({ version: 3, rev: 3, aid: 'a1' }).st;
+const e3 = only(step(st3, EDIT(4)), 'http', 'edit');
+out.stale = pick(reply(st3, e3, { http: 409, error: { code: 'edit_stale' } }), 'note').map((c) => c.what + ':' + c.source);
+""")
+    assert got["undo"] == 1 and got["busy"] == ["error:edit"], got
+    assert got["undo2"] == 1 and got["nothing"] == [], got
+    assert got["stale"] == ["toast:edit-stale"], got
+
+
+def test_R7_분석_요청_거절은_서버가_내보내기를_한_번_막고_화면은_그_끝을_받아_다음_누름에_ok_를_싣는다(tmp_path):
+    """요청 거절 글이 보이는 채로 누른 Ctrl+S 도 화면이 스스로 막지 않고 보냅니다(서버가 그 거절을 알고 한 번 막음: export_chain 의 job
+    'rej:번호'). 그 끝을 받으면 그 글은 한 번 막은 것으로 치고, 다음 누름은 ok 'rej:번호' 를 실어 서버가 다시 막지 않게 합니다. 거절 답이
+    누름 앞에 닿았든 뒤에 닿았든 서버가 같은 차례로 정합니다. 고치기 전: 화면이 막아 내보내기 요청이 나가지 않음."""
+    got = run_js(tmp_path, R7 + r"""
+const st = open({ version: 3, rev: 3 }).st;
+const a1 = only(change(st, { k: 'X1' }), 'http', 'analyze');
+out.err = pick(reply(st, a1, { http: 400, error: { code: 'bad_settings' } }), 'note', 'error').map((c) => c.source);
+const ex = step(st, EXPORT);
+out.exp1 = pick(ex, 'export').length;
+out.note1 = pick(ex, 'note', 'error').map((c) => c.source);
+out.seq = a1.body.seq;
+if (out.exp1) { step(st, { t: 'chain', id: 'p1', job: 'rej:' + a1.body.seq, key: pick(ex, 'export')[0].key }); }
+out.ok2 = pick(step(st, EXPORT), 'export').map((c) => c.ok);
+""")
+    assert got["err"] == ["analyze-request"], got
+    assert got["exp1"] == 1 and got["note1"] == [], got
+    assert got["ok2"] == ["rej:%d" % got["seq"]], got
