@@ -103,6 +103,39 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
 사용자 동작의 이름에는 그때 보이던 것이 붙습니다(`[오류 글 보임: …]`, `[이어 내보내기 기다림]`, `[축척 오류 글 보임]`). 다른 것을
 보고 한 동작은 합류 검사에서 다른 동작으로 칩니다.
 
+### 재수정 6차(2026-12-13)에 바뀐 검사와 모형
+
+내보내기 잠금·울타리·이어 내보내기를 없애고 누를 때마다 서버에 예약을 보내게 되어(PLAN 24.8 의 51~58), 위 검사 가운데 잠금에 걸린 것을
+바꿨습니다.
+
+- I-lock·I6r·잠김 꼬리표(' (잠김)')는 없앴습니다(잠금이 없음). 고치기 전 규칙(잠금 글 'export-locked'·'export-again' 이 있는 sync.js)을
+  돌릴 때는 아래 I6k 가 그 갈래를 봅니다.
+- I6k(새): 규칙이 입력을 받지 않았는데(잠금 거절, 또는 화면이 [내보내기]를 스스로 막은 'export-chain' 거절·'export-unsent'), 가던 답과
+  서버 쪽 사건만 먼저 다 닿게 한 상태(`settleAnswers`: 사용자·다른 창이 아닌 사건을 몫을 쓰지 않는 것부터 밟음)에서는 같은 이름의
+  사용자 동작을 받으면 어김. 받음·거절로 서버 사건이 달라져 합류(CF)가 한 묶음으로 보지 못하는 갈래를 잡습니다(R5-01·R5-04).
+- I6d(새): 한 작업 오류가 내보내기를 두 번 막으면 어김(서버의 `export_chain` 과 화면이 막은 'export-chain' 거절을 `noteBlock` 으로 셈).
+- I6e(바꿈): 내 작업의 오류 글이 보이는 채로 누른 [내보내기]는 쉬는 끝 상태까지 그 오류가 어느 예약이든 한 번은 막았어야 합니다
+  (`needBlock`). 누르기 전에 보낸 내 더 새 분석이 돌고 있었거나(seqs) 그 오류 뒤에 그 사진의 분석이 끝났으면 바라지 않습니다(서버가
+  그 결과를 내보냄). 요청 거절 글·남의 작업 오류 글은 예전처럼 누를 때 바로 봅니다.
+- 모형: 내보내기는 예약(서버에 닿은 때가 누른 때) → 답 → 화면이 작업의 끝을 받음(`expoll`, 'export_chain' 이면 규칙에 chain 사건)의
+  걸음이고, 줄을 기다리는 사진은 `cap` 요청으로 정합니다. 서버 모형은 창마다 보낸 차례(`cseq`, `inOrder`)로 처리하므로 새 화면의 바꾸는
+  요청은 보낸 차례로 닿습니다(옛 화면은 cseq 를 싣지 않음). 사진 정보 물음은 서버에 창을 알립니다(`register`, R5-02).
+- 시나리오 꼴 `resume`: 서버가 A 를 이미 읽어 둔 채 시작하고 화면은 사진 정보 물음만 합니다(아무것도 누르지 않은 새 창. z3).
+- `explore2.js`(화면 둘)도 같은 예약·cap·작업 끝·창마다 차례로 봅니다(예전 I6 '기다리는 중인데 내보냄'은 예약 모형에서 어김이 아님).
+- `replay.js`: 창마다 차례 때문에 밟을 수 없는 걸음에서는 `창마다 차례(cseq)라 생기지 않는 걸음: …` 으로 멈춥니다(HELD. 시험은 이 멈춤을
+  받아들임). 짝 순서는 적은 걸음 뒤에 서버 쪽 사건만 남으면 끝까지 밟습니다.
+- `mutants.js`: 변종이 서버 모형도 함께 바꿀 수 있습니다(`serverEdits`). 같은 뜻이 된 변종은 `ok: true`(어김 0 이어야 함).
+- `pairs.js`(R5-05): 시나리오마다 `capped`(상태 수 한도)와 `timeCapped`(시간 한도)를 나눠 셉니다. 짝 시험은 `--secs 90` 으로 돌려
+  시간 한도에 걸린 시나리오가 0 이어야 하고, 상태 수 한도에 걸린 수만 상한과 견줍니다.
+- 합류 검사(CF)의 거름을 뺐습니다(`visKey`). 재수정 4·5차는 다른 창이 바꾼 사진의 내보낸 내용과 다른 창이 뺀 사진이 내보낸 묶음에
+  들었는지를 견주지 않았습니다('두 창의 요청이 서버에 닿는 차례'라서). 그러나 합류 검사는 정해진 걸음(사용자 동작·서버가 받음·작업
+  끝·다른 창 사건)의 차례가 같은 길끼리만 견주므로 그 까닭으로 갈리는 길은 애초에 한 묶음이 아니고, 거름은 같은 서버 차례 안에서
+  답의 차례로만 갈린 차이를 숨기고 있었습니다. 빼자 짝 t3-scale-export+other1 에서 CF 7 이 드러났고 아래 `settleCaps` 로 고쳤습니다.
+- 서버 모형 `settleCaps(S, img, client)`(PLAN 24.8 의 59, `session._settle_caps`): 남(이름이 다르거나 없는 요청, 빼기는 모두)의 바꿈이
+  서버에 닿으면 그 사진의 cap 을 기다리던 예약을 바꿈 직전 내용으로 먼저 정합니다(`settleCap`. `exportCapture` 도 같은 함수). 부르는
+  곳: 분석 요청·축척(바로 바꿈)·폴더 적용 대상·편집·되돌리기·다시 하기·목록에서 빼기. 자기 명령은 사진마다 한 줄이라 cap 앞에 닿는
+  것이 누르기 전 명령이므로 정하지 않습니다.
+
 ## 상설 시험(`tests/unit/test_app_sync_orders.py`)
 
 | 묶음 | 내용 | 한도 |
@@ -157,6 +190,7 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
 | `t` | 재수정 3차: 짝 시험이 고치기 전 규칙(163a0ad)에서 찾은 순서(R2-01~R2-05, R3-01~R3-03)를 짝 시험과 같은 한도로. 빠른 묶음 | `t1-edit-scale`(R2-01), `t2d-switch-analyze-export-remove`(R2-02), `t3-edit-undo`(R2-03), `t4-scale-switch-undo`(R2-04), `t5-scale-export`(R2-05), `t6-toggle-edit`(R3-01), `t7-toggle-pick-switch-export`(R3-02), `t8-toggle-export-switch-export`(R3-03) 등 13개 |
 | `u` | 재수정 4차: 지적 R3-01~R3-06 의 꼴(u1~u8)과 넓힌 짝 시험이 고친 규칙에서 찾은 꼴(u9·u10), R3-unsentNoFresh 변종 자리(u11). 빠른 묶음 | `u1-edit-export-edit`(R3-01), `u2-toggle-export-toggle`(R3-02), `u3-toggle-number-remove`(R3-04), `u5-edit-undo-toggle`(R3-03), `u6-edit-undo-other`(R3-06), `u7-toggle-export-remove-b`(R3-05·R2-02), `u9-scale-switch-export`, `u11-other-pick-switch-export` 등 12개 |
 | `n` | 재수정 5차: 재확인 4차가 찾은 꼴(Y2·Y3b·Y4·Y9·Y10·Y14·X9a·X9b). 빠른 묶음. 고치기 전 규칙(2f0dad0)에서는 n1b 밖의 열 개가 어김 | `n1-toggle-export-export`(R4-04), `n2b-edit-bad-switch-switch`(R4-02), `n3-edit-export-edit-lose`(R4-01), `n4-edit-export-undo-other`(R4-03), `n5-toggle-undo-other`·`n7-edit-scale-other`(R4-05), `n6b-toggle-analyze-otherremove`(R4-06), `n8-edit-undo-other-lose`(R3-06) 등 11개 |
+| `z` | 재수정 6차: 재확인 5차가 찾은 꼴(Z1·Z2·Z3·Z4, 잠금 동안 누름)과 짝 시험이 고친 규칙에서 찾은 꼴(z6·z6b). 빠른 묶음. 고치기 전 규칙(8323582)에서는 z1·z1b·z1c 가 I6k, z3 이 I3u, z22·z4 가 CF. z6·z6b 는 `settleCaps` 를 넣기 전 6차 판에서 CF 7·2 | `z1-export-edit`·`z1b-export-toggle`·`z1c-toggle-export-undo`(R5-01·R4-03·R4-04), `z3-other-edit`(R5-02, `resume`), `z22-other-folder`·`z4-edit-folder`(R5-03), `z5-edit-edit-export-lose`(끊긴 cap 을 다시 보냄), `z6-scale-export-other`·`z6b-scale-export-otherremove`(24.8 의 59) |
 | `d4x`·`d4y`·`d4z`·`r1x` | 재수정 3차: 빼기·편집의 409(busy) 갈래(D4·func-1·SUITE-01)는 이제 이 화면이 모르는 다른 창의 작업이 있을 때만 닿아, 다른 창의 축척 바꿈과 5초 물음을 넣은 한도. 깊은 묶음과 변종 D4-noRewait·D4-noAwaySend·R-d4BackNoSend·R-editNoSettle 의 시나리오 | `d4x-number-remove-other`, `r1x-edit-export-other` |
 
 `k2-toggle-other`(화면 하나)와 `x7-two-windows-notick`(화면 둘)은 5초 물음이 없는 한도라 다른 창의 변경을 모르는 것이 정상이고,
@@ -281,6 +315,27 @@ R-queueDrop·noCover 는 바뀐 줄에 같은 뜻으로 글자를 맞춤. R3-uns
 | `R5-chainHidden` | R4-04 | `n1-toggle-export-export` | CF | 이어 내보내기를 기다리는 동안 잠김을 보이지 않음(`fencedOf` 가 내보내기 요청이 가는 동안만 참. 탐색기는 `fencedOf` 로 둘째 [내보내기]의 이름을 가름) |
 
 `im.ended` 만 보지 않게 한 변종은 넣지 않았습니다: 짝 540 시나리오에서 상태·차례 수까지 같고 어김 0 인 같은 뜻의 변종입니다(받아들인 장에 그 작업이 기다리는 중으로 남아 `running` 이 같은 때를 막음).
+
+재수정 6차(2026-12-13): 잠금·울타리·이어 내보내기를 없애 바꿀 글자가 없어진 변종은 은퇴했습니다(`D7-chainDrop`, `R-otherDropsOnError`,
+`R4-otherMine`, `R3-removeNoDefer`, `R3-exportNoReplace`, `R4-noFence`, `R4-noFenceChange`, `R4-exportReplace`, `R5-lockSilent`,
+`R5-cmdNoLock`, `R5-cmdNoLockU`, `R5-chainHidden`. 까닭은 `mutants.js` 주석). `D7-chainDrop`·`R-otherDropsOnError` 의 이름 붙은 순서는
+새 규칙에서 어김 0 인지 그대로 봅니다(`D_ORDER_ONLY`·`R_ORDER_ONLY`). 바꿀 글자를 옮긴 것: `R-errorExportFirst`(r7b, I6e),
+`R-exportIgnoresQueue`(I6u), `R3-lineIgnored`(서버 차례도 끔, I9s), `R3-noPre`(I6u), `R3-toastRunning`(I6t), `R-lostScaleDrops`(z5, I6),
+`R-lostAnalyzeDrops`(답 잃은 분석을 모름으로 두지 않음, CF). 같은 뜻(`ok`)이 된 것: `noStale`·`D5-noOpened`·`R-editNoQueue`(창마다
+차례가 같은 때를 막음), `R-editNoSettle`(화면의 이어 내보내기가 없어짐), `R-scaleNoResend`·`R3-unsentNoFresh`(예전부터).
+
+재수정 6차의 R6 변종 8개(`test_재수정_6차에서_고친_줄을_되돌린_변종이_그_지적의_시나리오에서_잡힌다`):
+
+| 변종 | 지적 | 시나리오 | 걸린 검사 | 되돌린 것 |
+|---|---|---|---|---|
+| `R6-noInOrder` | R5-01 | `u1-edit-export-edit` | I9e | 서버 모형이 창마다 보낸 차례로 처리하지 않음(`inOrder = false`) |
+| `R6-noLatestKey` | R4-04 | `r7-error-export-twice` | CF | 앞 예약의 그만둠 글을 뒤에 다시 눌렀어도 띄움 |
+| `R6-clientBlocksMine` | R5-01·func-7 | `r7-error-export-twice` | I6d·I6k | 내 작업 오류 글로도 화면이 [내보내기]를 막음(예전 `blocksHere`) |
+| `R6-pinTwice` | func-7 | `r7-error-export-twice` | I6d | 같은 작업에 핀한 예약이 모두 그 오류로 그만둠 |
+| `R6-noChained` | func-7 | `r7-error-export-twice` | CF·I6d | 서버가 앞 예약을 그만둔 오류를 기억하지 않음 |
+| `R6-srvUnknown` | R5-02 | `z3-other-edit` | I3u | 서버가 사진 정보 물음으로 창을 알지 않고 모르는 이름의 첫 줄 명령을 판정하지 않음 |
+| `R6-srvFolderVersion` | R5-03 | `z22-other-folder` | CF | [같은 폴더에 적용]을 판 번호로 판정 |
+| `R6-noSettleCaps` | 짝 시험(24.8 의 59) | `z6b-scale-export-otherremove` | CF | 서버 모형이 남의 바꿈 앞에 cap 을 기다리던 예약을 정하지 않음(`settleCaps` 를 비움) |
 
 ## 배선 경우(`wiring.js`, 64)
 
