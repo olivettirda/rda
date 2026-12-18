@@ -48,7 +48,10 @@ const ONE = [
       replace: '      dropUpTo(im, sy.applied[me] || 0);\n      if (snap.analyzed && sy.pending) { dropUpTo(im, (sy.pending.acks || {})[me] || 0); }\n' }] },
   { name: 'doneClearsAll', expect: ['I2'], scenario: 'k3-toggle-scale-error', why: '끝남이 오류 글을 늘 지움',
     edits: [{ find: '          const clear = Boolean(im.err) && gone(im.err);', replace: '          const clear = Boolean(im.err);' }] },
-  { name: 'noCover', expect: ['ACC', 'I2n'], slow: true, scenario: 'c12-toggle2-number-error', why: '더 새 요청이 실어 갔는지 보지 않고 되돌림',
+  // [재수정 7차] 서버가 다시 실린 옛 값을 얹지 않게 된 뒤로(24.8 의 67) 받아들인 설정(ACC)·거절 때 되돌림(I2n)으로는 걸리지 않고, 작업 오류를
+  // 받기 전에 다시 고른 길과 받은 뒤에 다시 고른 길의 끝에 남는 오류 글이 다른 것(CF)으로 걸립니다. 예전 시나리오 c12-toggle2-number-error
+  // 에서도 CF 로 잡히지만 끝까지 도는 데 약 71초(상태 285,026)가 걸려, 누른 차례를 정한 r7-c6(상태 32,422, 약 9초)으로 옮겼습니다
+  { name: 'noCover', expect: ['CF'], scenario: 'r7-c6-toggle2-number-err', why: '더 새 요청이 실어 갔는지 보지 않고 되돌림',
     edits: [{ find: '    return im.ok > L || im.flying.some((s) => s > L) || im.maybe.some((s) => s > L) || Boolean(im.qana);', replace: '    return false;' }] },
   { name: 'timerClears', expect: ['I5k'], scenario: 'c1-toggle-number-error', why: '0.5초 타이머의 보내기도 오류 글을 지움',
     edits: [{ find: '    if (im.err && (byUser || im.err.user)) {', replace: '    if (im.err) {' }] },
@@ -96,7 +99,12 @@ const ONE = [
       replace: '      im.vask = ask || 0;' }] },
   { name: 'D7-noViewing', expect: ['CF'], expectOrder: ['CF'], scenario: 'c7a-number-other-error-tick', d: 'D7', why: '줄곧 보고 있던 사진의 남의 작업 오류를 기다림을 본 때만 알림',
     edits: [{ find: '          const watched = prev > 0 && (prev >= f.since || viewing);', replace: '          const watched = prev > 0 && prev >= f.since;' }] },
-  { name: 'D7-noAgain', expect: ['I2'], slow: true, expectOrder: ['I2'], scenario: 'c4-lost-error', d: 'D7', why: '덮였던 오류의 칸을 되돌릴 때 그 글을 다시 띄우지 않음',
+  // [재수정 7차] 같은 뜻(ok)이 됨. 예전에는 옛 값을 다시 실은 더 새 요청이 작업 오류를 덮었다가(글이 뜸) 그 요청의 답을 잃으면 끊김 글이
+  // 그 위에 뜨고, 덮개를 거둘 때 오류 글을 다시 띄워야 했습니다. 이제 분석한 사진의 작업 오류는 다시 고른 칸만 덮으므로(covers 의 byJob),
+  // 덮개를 거둘 때 되돌릴 칸이 남는 길은 '답을 잃음(옛 값으로 되돌림) → 오류 글 → 덮개 거둠' 하나이고 그때 오류 글은 이미 맨 위에 떠
+  // 있습니다. 이 변종으로 c4-lost-error 를 끝까지(상태 241,078) 돌려도, 다시 고르는 꼴 r7-c7(상태 25,768)과 끊김 둘(상태 91,288)을 돌려도
+  // 어김 0 입니다(PLAN 24.18). 그 줄은 지우지 않고 두며, 이름 붙은 순서는 새 규칙과 이 변종 모두에서 어김 0 인지 봅니다
+  { name: 'D7-noAgain', expect: [], ok: true, expectOrder: [], scenario: 'r7-c7-toggle2-lose-err', d: 'D7', why: '덮였던 오류의 칸을 되돌릴 때 그 글을 다시 띄우지 않음',
     edits: [{ find: '    if (out && lost.length && top && top === im.err', replace: '    if (false && out && lost.length && top && top === im.err' }] },
   { name: 'D7-relNoRevert', expect: ['CF'], expectOrder: ['CF'], scenario: 'd7a-bad-toggle-number-pick', d: 'D7', why: '미뤄 둔 거절을 기다리던 숫자를 그만둘 때 띄우면서 그 칸을 되돌리지 않음',
     edits: [{ find: '    if (im.snap && im.snap.analyzed && !covers(im, r.seq)) {', replace: '    if (false) {' }] },
@@ -329,7 +337,7 @@ const ONE = [
   { name: 'R7-srvResend', expect: ['CF'], scenario: 'r7-c1-toggle-undo-number', r: '+prompt(되돌리기·다른 창·작업 오류)', file: 'server',
     why: '서버가 화면이 다시 실은 옛 값(이미 받아들인 요청이 실어 간 변경)을 다시 얹음(되돌리기가 되돌린 값이 답 차례에 따라 되살아남)',
     edits: [{ find: '  if (sync) { body = dropResent(img, body); }', replace: '' }] },
-  { name: 'R7-srvNoRetry', expect: ['I2'], scenario: 'r7-c4-unanalyzed-toggle-analyze-err', r: '+prompt(분석 전 사진의 작업 오류)', file: 'server',
+  { name: 'R7-srvNoRetry', expect: ['ACC', 'I2'], scenario: 'r7-c4-unanalyzed-toggle-analyze-err', r: '+prompt(분석 전 사진의 작업 오류)', file: 'server',
     why: '분석 전 사진의 작업 오류로 버려진 변경을 다음 요청이 다시 실어도 서버가 얹지 않음(화면에는 남아 있는데 분석은 옛 설정으로 돎)',
     edits: [{ find: '      if (!img.analyzed) {                                         // [재수정 7차]', replace: '      if (false) {                                         // [재수정 7차]' }] },
   { name: 'R7-coversResent', expect: ['CF', 'I2'], scenario: 'r7-c2-toggle-number-err', r: '+prompt(작업 오류)',

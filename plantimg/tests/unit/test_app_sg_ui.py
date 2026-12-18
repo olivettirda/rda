@@ -214,7 +214,9 @@ def test_old_tracking_machinery_does_not_come_back(js, js_text):
     assert "runSync({t: 'jobEnd', id: cmd.id, job: cmd.job})" in follow
     # 분석 요청과 축척 요청의 본문은 규칙이 만들고(cmd.body) 실행기는 그대로 싣습니다
     assert "'/analyze', cmd.body)" in re.sub(r"\s+", " ", js_any_function(js_text, "sendAnalysis"))
-    assert "'/scale', cmd.body)" in re.sub(r"\s+", " ", js_any_function(js_text, "sendScale"))
+    # [재수정 7차, 2026-12-18] 축척 요청은 본문 뒤에 보낸 차례를 받아 올 그릇(stamp)을 함께 넘깁니다(오류 글 자리의 주인: PHASE4_PLAN 24.8 의 68).
+    # 본문은 예전처럼 규칙이 만든 cmd.body 그대로입니다(예전 글 "'/scale', cmd.body)")
+    assert "'/scale', cmd.body, stamp)" in re.sub(r"\s+", " ", js_any_function(js_text, "sendScale"))
 
 
 # ---------------------------------------------------------------------------

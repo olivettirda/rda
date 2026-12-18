@@ -110,18 +110,17 @@ def _export_end(s):
 
 
 def test_R1_02_줄에_둔_되돌리기가_내보내기에_실림(run):
-    """[재수정 6차] 예약은 누를 때 서버로 갑니다(PHASE4_PLAN 24.8 의 51). A 는 줄에 보내지 않은 되돌리기가 있어 hold 로 가고, 서버는
-    화면이 A 의 줄을 다 보낸 뒤(cap) A 를 정합니다. 그래서 예전 단언('A 의 줄이 끝나기 전에 내보내기를 보내지 않음')을 '누른 때의
-    예약이 A 를 기다리고 그 작업이 아직 끝나지 않음'으로 바꿨습니다. 내보낸 A 가 되돌린 값인지는 그대로 봅니다."""
+    """[재수정 6차] 예약은 누를 때 서버로 갑니다(PHASE4_PLAN 24.8 의 51).
+    [재수정 7차, 2026-12-18] 줄과 cap 이 없어져(24.8 의 60·64) 되돌리기는 누를 때 나갑니다. 예전 단언('분석 답을 붙잡은 동안 되돌리기는
+    줄에 둠', '누른 때의 예약이 A 를 기다림')을 '분석 답도 되돌리기 답도 화면에 닿지 않은 채 누른 Ctrl+S 가(서버가 보낸 차례로 되돌리기
+    뒤에 받아) 되돌린 A 를 내보냄'으로 바꿨습니다. 내보낸 A 가 되돌린 값인지, 두 갈래의 끝이 같은지는 그대로 봅니다."""
     held = step(run, "undo_queued_export_held")
-    assert held["undoAtPress"] == 0, "분석 답을 붙잡은 동안 되돌리기는 줄에 둡니다(보려는 순서)"
-    assert held["undoBeforeDeliver"] == 0, "Ctrl+S 를 누른 때 되돌리기가 아직 서버에 가지 않았어야 합니다(보려는 순서)"
+    assert held["undoBeforeAnalyzeAnswer"] is True, "분석 답을 붙잡은 채 누른 되돌리기가 누를 때 나가지 않았습니다(보려는 순서)"
+    assert held["answersHeldAtPress"] is True, "Ctrl+S 를 누른 때 분석 답·되돌리기 답이 화면에 닿지 않았어야 합니다(보려는 순서)"
     assert held["exportedAtPress"] is True, "누를 때 내보내기 예약이 나가지 않았습니다"
-    assert held["waitingAtPress"] == [held["ids"]["A"]], (held["waitingAtPress"], held["ids"])
-    assert held["exportStateAtPress"] == "queued", "A 의 줄이 끝나기 전에 내보내기 작업이 돌았습니다: %s" % held["exportStateAtPress"]
-    assert any("이어서 내보냅니다" in t for t in held["toastsAtPress"]), held["toastsAtPress"]
     for order in ("held", "normal"):
         s = step(run, "undo_queued_export_" + order)
+        assert s["kEnd"] == "done" and s["undoStatus"] == 200 and s["undoAtPress"] == 1, (order, s["kEnd"], s["undoStatus"], s["undoAtPress"])
         end = _export_end(s)
         assert end["exports"] == 1 and end["undoSent"] == 1, (order, end)
         assert end["A"] == s["kernelBefore"] and end["serverA"] == s["kernelBefore"], (order, end, s["kernelBefore"])
@@ -138,14 +137,19 @@ def test_R1_02_두_차례의_끝에_보이는_것이_같음(run):
 # ---------------------------------------------------------------------------
 
 def _late_result_end(s):
-    assert s["j1End"] == "done" and s["secondStatus"] == 200, (s["j1End"], s["secondStatus"])
+    # [재수정 7차] 450 이 누를 때 나가므로 300 의 작업은 서버에서 450 의 작업에 밀리거나 이미 끝났습니다(서버 쪽 시간). 마지막 작업이 done
+    assert s["j1End"] in ("done", "superseded") and s["j2End"] == "done" and s["secondStatus"] == 200, (s["j1End"], s["j2End"], s["secondStatus"])
     return {"focused": s["focused"], "field": s["field"], "server": round(s["server"]["scale"]["dpi"]), "scaleError": s["scaleError"]}
 
 
 def test_R1_03_늦은_300_그리기_뒤에도_dpi_칸이_450(run):
+    """[재수정 7차, 2026-12-18] 450 은 300 의 답을 기다리지 않고 누를 때 나갑니다(재수정 3~6차에는 줄에 섰음: secondAtPress False 를
+    보았음). 늦게 닿는 300 은 이제 300 의 답 자체입니다(걸음 풀이). 450 의 결과가 그려진 뒤에 300 의 답을 줘도 칸과 알약이 450 입니다."""
     held = step(run, "scale_twice_late_result_held")
-    assert held["secondAtPress"] is False, "450 은 첫 답 전이라 줄에 둡니다(보려는 순서)"
-    assert held["secondBeforeResult"] is True, "450 이 받아들여진 뒤에 300 의 결과를 줘야 합니다(보려는 순서)"
+    assert held["secondAtPress"] is True, "450 이 300 의 답 전에 누를 때 나가지 않았습니다(보려는 순서)"
+    assert held["secondDrawnBeforeLate"] is True, "450 의 결과가 그려진 뒤에 300 의 답을 줘야 합니다(보려는 순서)"
+    assert held["fieldBeforeLate"] == "450" and held["fieldAfterLate"] == "450", (held["fieldBeforeLate"], held["fieldAfterLate"])
+    assert "450 dpi" in held["chipAfterLate"], held["chipAfterLate"]
     for order in ("held", "normal"):
         end = _late_result_end(step(run, "scale_twice_late_result_" + order))
         assert end == {"focused": "dpi-input", "field": "450", "server": 450, "scaleError": ""}, (order, end)
@@ -166,11 +170,13 @@ def _info_held_end(s):
 
 
 def test_R1_04_판_충돌한_둘째_축척을_한_번_다시_보냄(run):
-    """재수정 3차(사진마다 한 줄): 둘째 축척은 앞 작업의 끝과 판이 오른 사진 상태를 기다렸다가 새 판으로 나가므로 409 를 받지 않고
-    다시 보낼 일도 없습니다(409 뒤 한 번 다시 보내는 길은 남아 있고, 두 겹을 함께 되돌린 변종 R-scaleNoResend 를 탐색기가 잡음)."""
+    """재수정 3~6차(사진마다 한 줄)에는 둘째 축척이 앞 작업의 끝과 판이 오른 사진 상태를 기다렸다가 새 판으로 나갔습니다.
+    [재수정 7차, 2026-12-18] 줄을 없애 화면이 앞 작업의 끝을 모르는 동안에도 450 은 누를 때 나갑니다(옛 판 번호를 실음). 서버는 아는
+    창의 축척 요청을 '남이 바꿨는가'로만 보므로 409 없이 한 번에 받아들이고 다시 보낼 일이 없습니다(409 뒤 한 번 다시 보내는 길은
+    서버가 모르는 창을 위해 남아 있고, 두 겹을 함께 되돌린 변종 R-scaleNoResend 를 탐색기가 봅니다)."""
     held = step(run, "scale_twice_info_held_held")
     assert held["seenPending"], "300 뒤의 사진 정보에 작업이 기다리는 중으로 오지 않았습니다(보려는 순서가 아님)"
-    assert held["sentWhileHeld"] == 0, "화면이 앞 작업의 끝을 모르는 동안 450 을 보냈습니다"
+    assert held["sentWhileHeld"] == 1, "화면이 앞 작업의 끝을 모르는 동안 누른 450 이 누를 때 나가지 않았습니다"
     assert held["secondStatus"] == 200 and held["resent"] is False, (held["secondStatus"], held["secondCode"], held["resent"])
     normal = step(run, "scale_twice_info_held_normal")
     assert normal["secondStatus"] == 200 and normal["resent"] is False, (normal["secondStatus"], normal["resent"])
@@ -195,7 +201,8 @@ def _delete_end(s):
 
 def test_R1_06_둘째_Delete_를_버리지_않음(run):
     held = step(run, "delete_twice_held")
-    assert held["sentWhileHeld"] == 1, "첫 답을 붙잡은 동안에는 둘째를 줄에 둡니다(보려는 순서)"
+    # [재수정 7차, 2026-12-18] 둘째 Delete 는 첫 답을 기다리지 않고 누를 때 나갑니다(재수정 3~6차에는 줄에 서서 1 이었음)
+    assert held["sentWhileHeld"] == 2, "첫 답을 붙잡은 동안 누른 둘째 Delete 가 누를 때 나가지 않았습니다(보려는 순서)"
     for order in ("held", "normal"):
         s = step(run, "delete_twice_" + order)
         assert s["firstStatus"] == 200, s["firstStatus"]

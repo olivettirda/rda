@@ -198,6 +198,10 @@ QUICK_MIN = {
     "r7-c2-toggle-number-err": 746,                # 829(다시 얹으면 831 CF 1. 8316269 도 739 CF 1)
     "r7-c3-toggle-analyze-other": 30913,           # 34,348(다시 얹으면 34,554 CF 2. 8316269 는 25,978 CF 3)
     "r7-c4-unanalyzed-toggle-analyze-err": 416,    # 463(sync_retry 없으면 463 I2 20)
+    # 재수정 7차 이어 하기(2026-12-18): 변종 R7-noLow·noCover·D7-noAgain 의 자리(고친 규칙으로 잰 수의 90 %. logs/refix7b_c567.log)
+    "r7-c5-number-toggle2-err": 19752,             # 21,947(low 없는 변종 R7-noLow 는 22,585 CF 1)
+    "r7-c6-toggle2-number-err": 28098,             # 31,221(변종 noCover 는 32,422 CF 2)
+    "r7-c7-toggle2-lose-err": 23191,               # 25,768(변종 D7-noAgain 도 25,768 어김 0: 같은 뜻이 됨)
 }
 QUICK2_MIN = {
     "m3-noHint-ok": 16290,                # 48,856 → 재수정 3차 26,680(고치기 전 58,118) → 재수정 4차 18,100(고치기 전 26,680)
@@ -259,7 +263,7 @@ R6_MUTANT_LIMIT_S = 90.0
 # R6-noInOrder(+I9s)는 더 잡고, R5-P1off 는 I3f(줄에 섰다가 더 새 판을 실음)가 생기지 않아 I3u 로만 잡힘. D7-revertApplied 는 서버 모형의
 # 아는 화면 판 번호 생략(knownV)도 함께 끔(겹 막음. 이 줄만 되돌리면 bad 시나리오 12 개 모두 어김 0: logs/refix7_d7_probe.log)
 R7_MUTANTS = ("R7-cmdQueue", "R7-removeQueue", "R7-capsBack", "R7-noAid", "R7-srvNoAid", "R7-srvNoReject",
-              "R7-srvResend", "R7-srvNoRetry", "R7-coversResent")
+              "R7-srvResend", "R7-srvNoRetry", "R7-coversResent", "R7-noLow")
 R7_MUTANT_LIMIT_S = 90.0
 
 # PLAN 16장: 옛 규칙 모형(old_rules.js 의 깃발)으로 이름 붙은 순서를 밟으면 나와야 하는 검사(I8 은 2판 탐색기가 더한 검사라 견주지
@@ -498,6 +502,12 @@ def test_메운_순서_D1_D8_을_되돌린_변종이_시나리오와_이름_붙�
             continue                    # [재수정 6차] 그 뒤바뀜이 서버 차례기로 생기지 않음(시나리오에서 잡히는 것은 위에서 봄)
         if order["stopped"]:
             bad.append("%s: 이름 붙은 순서를 끝까지 밟지 못함: %s" % (name, order["stopped"]))
+        if meta[name].get("ok"):
+            # [재수정 7차] 같은 뜻이 된 변종(D7-noAgain): 이름 붙은 순서도 어김 0 이어야 함(그 순서가 새 규칙에서 어김 0 인 것은
+            # test_이름_붙은_순서는_… 가 봄)
+            if order["total"] != 0:
+                bad.append("%s: 같은 뜻의 변종인데 이름 붙은 순서의 어김 %d, 검사 %s" % (name, order["total"], order["codes"]))
+            continue
         if order["total"] < 1 or order["codes"] != meta[name]["expectOrder"]:
             bad.append("%s: 이름 붙은 순서의 어김 %d, 검사 %s(적어 둔 것 %s)"
                        % (name, order["total"], order["codes"], meta[name]["expectOrder"]))

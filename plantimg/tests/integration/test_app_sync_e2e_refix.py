@@ -171,14 +171,17 @@ def test_func10_축척_요청이_가는_중의_Ctrl_S_는_걸어_두고_축척�
     s = step(run, "scale_held_ctrl_s_conflict")
     assert s["exportsAtPress"] == 1, s["exportsAtPress"]
     # 재수정 3차(R2-05): 축척 요청만 기다리는 이어 내보내기는 '앞서 누른 작업이 끝나면 이어서 내보냅니다.'(분석을 기다릴 때만 '분석이 …')
-    assert s["afterPress"]["exportAfter"] and "앞서 누른 작업이 끝나면 이어서 내보냅니다." in s["afterPress"]["toast"], s["afterPress"]
+    # [재수정 7차, 2026-12-18] 예약에 cap 이 없어져(24.8 의 64) 화면 안쪽의 '기다리는 cap'(exportAfter)은 늘 비어 있습니다. 사용자가
+    # 보는 것으로 봅니다: 누른 뒤 '내보내는 중'(busy 의 export)과 같은 알림 글. 예약은 서버가 축척 요청(앞 번호) 뒤에 처리합니다
+    assert "export" in s["afterPress"]["busy"] and "앞서 누른 작업이 끝나면 이어서 내보냅니다." in s["afterPress"]["toast"], s["afterPress"]
     assert s["other"]["status"] == 202 and s["otherEnd"] == "done" and s["put"]["status"] == 409, (s["other"], s["otherEnd"], s["put"])
     assert s["exportsEnd"] == 1 and len([r for r in s["requests"] if r["kind"] == "export"]) == 1, s["exportsEnd"]
     assert s["export"] is not None and s["export"]["status"] == "error" and s["export"]["folder"] is False, s["export"]
     notices = s["end"]["look"]["notices"]
     assert [n["source"] for n in notices if n["error"] and n["source"] == "export-chain"] == ["export-chain"], notices
     assert "이어서 내보냅니다" not in s["end"]["look"]["toast"], s["end"]["look"]["toast"]
-    assert s["end"]["look"]["exportAfter"] in (None, False)
+    assert s["end"]["look"]["exportAfter"] in (None, False) and "export" not in s["end"]["look"]["busy"], s["end"]["look"]["busy"]
+    assert s["export"]["code"] == "export_chain", s["export"]          # [재수정 7차] 서버가 거절된 축척 요청을 보고 그만둠(24.8 의 65)
 
 
 # ---------------------------------------------------------------------------

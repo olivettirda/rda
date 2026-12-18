@@ -41,7 +41,9 @@ const REAL = ['syncShape', 'runSync', 'renderSync', 'syncTimer', 'waitNumber', '
   'sendRemove', 'putScale', 'takeScaleWaiter', 'settleScaleWaiters',
   // 재수정 6차(2026-12-12): 재수정 4·5차의 내보내기 울타리·잠금(exportFenceOn·exportLocked·syncExportFence·exportLockOn·openLocked)은
   // 없앴습니다. 내보내기 예약(sendExport 가 서버 모형의 exportReserve 로 감), cap(sendCap), [같은 폴더에 적용](sendFolder)을 진짜로 씀
-  'sendExport', 'sendCap', 'sendFolder', 'takeLastExport', 'exportSerial', 'startExport', 'applyScaleToFolder', 'clientQuery'];
+  'sendExport', 'sendCap', 'sendFolder', 'takeLastExport', 'exportSerial', 'startExport', 'applyScaleToFolder', 'clientQuery',
+  // 재수정 7차(2026-12-18): 오류 글 자리의 주인(가장 나중에 보낸 요청이 정함)
+  'slotReply', 'slotWipe'];
 const CONSTS = ['POLL_MS', 'NUMBER_WAIT_MS', 'PING_MS', 'PING_LOST_MS'];
 
 /* 화면 함수의 가짜. 창의 state 를 쓰는 것이 있어 묶음 안에 글로 둡니다 */
@@ -101,7 +103,14 @@ const FAKES = `
     state.result = {image_id: id, version: state.info ? state.info.version : 0, rows: new Array(env.rowsOf(id)).fill(0)};
   }
   function followJob(jobId, key) { return env.followJob(jobId, key); }
-  function request(method, url, body, options) { return env.request(method, url, body, options); }
+  function request(method, url, body, options) {
+    // 진짜 request 처럼 화면 이름을 실은 바꾸는 요청에 보낸 차례를 붙이고, 보낸 쪽이 달라면(stamp) 알려 줍니다(재수정 7차: slotReply)
+    if (body && typeof body === 'object' && !Array.isArray(body) && typeof body.client === 'string' && method !== 'GET') {
+      state.cseq += 1;
+      if (options && options.stamp) { options.stamp.n = state.cseq; }
+    }
+    return env.request(method, url, body, options);
+  }
   function leftOutItems(list) { return (list || []).map((x) => String(x.id || x)); }
   function skippedItems(list) { return (list || []).map((x) => String(x.id || x)); }
   function renderExport() { env.calls.push(['renderExport', state.lastExport ? state.lastExport.export_id : null]); }
@@ -221,8 +230,19 @@ const APP_VARIANTS = {
     replace: "    if (!record) {\n" }],
   // edit404Err(R4-06): 편집·되돌리기의 404 not_found_image 에도 오류 글을 띄움(예전 applyEdit)
   // [재수정 7차] 그 줄에 '되돌릴 것 없음·edit_stale 은 조용히(quiet)'가 붙었습니다. 흉내는 404 만 다시 띄웁니다
-  edit404Err: [{ find: "      if (!quiet && !(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')) {\n",
-    replace: '      if (!quiet) {\n' }],
+  // [재수정 7차, 2026-12-18] 그 조건에 '끊김이 아님'과 오류 글 자리의 주인(slotReply)이 붙어 두 줄이 되었습니다. 흉내는 예전처럼 404 만 다시 띄움
+  edit404Err: [{ find: "      if (!quiet && !(e instanceof NetworkError) && !(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')\n",
+    replace: '      if (!quiet && !(e instanceof NetworkError)\n' }],
+  // editLateClear(재수정 7차): 받아들여진 편집 답이 늘 편집 오류 글을 지움(예전 applyEdit 의 clearError('edit')). 앞서 누른 빼기의 답 200 이
+  // 뒤에 누른 되돌리기의 거절 글보다 늦게 닿으면 그 글이 지워짐
+  editLateClear: [{ find: "    if (slotReply('edit', true, stamp.n) === 'clear') {\n", replace: '    if (true) {\n' }],
+  // scaleLateShow(재수정 7차): 축척 요청의 거절 글을 늘 띄움(예전 syncNote). 그 거절이 뒤에 누른 축척의 누름 뒤에 닿으면 글이 남고,
+  // 누름 앞에 닿으면 그 누름이 지워 끝이 갈림
+  scaleLateShow: [{ find: "        if (cmd.status && slotReply('scale', false, state.replyN) === 'show') {\n", replace: '        if (cmd.status) {\n' }],
+  // removeLateShow(재수정 7차): 목록에서 빼기의 거절 글을 늘 띄움(예전 sendRemove). 그 거절이 뒤에 누른 다른 빼기의 누름 뒤에 닿으면 글이
+  // 남고, 누름 앞에 닿으면 그 누름이 지워 끝이 갈림
+  removeLateShow: [{ find: "      if (!(e instanceof NetworkError) && slotReply('remove', false, stamp.n) === 'show') {\n",
+    replace: '      if (!(e instanceof NetworkError)) {\n' }],
 };
 
 /* 규칙 변종 가운데 mutants.js 에 없는 것(설계 기록 sync_core.js 의 깃발과 같은 뜻으로 글을 바꿈).
@@ -1522,6 +1542,94 @@ async function r406(mode) {
     ok: mode ? flashed > 0 : (obs.errors.length === 0 && flashed === 0 && obs.current === null && obs.gone) };
 }
 
+/* [재수정 7차, 2026-12-18] 오류 글 자리의 주인. w1 이 물체를 빼고(E1, 서버 200) 그 답을 받기 전에, 다른 창이 그 사진을 바꾼 뒤(서버),
+   w1 이 Ctrl+Z 를 누름(누를 때 나감. 서버 409 other_changed). late: 되돌리기의 거절이 먼저 닿고 E1 의 답 200 이 나중에 닿음 /
+   아니면 E1 의 답이 먼저. 두 차례 모두 끝에 그 거절 글이 남아야 맞음(가장 나중에 보낸 요청이 그 자리를 정함).
+   흉내 editLateClear 는 late 에서 늦게 닿은 E1 의 답이 그 글을 지움 */
+async function r7slot(mode, late) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  say(W, 'w1 사용자: 물체 빼기(2)');
+  u.editRequest('/edit', { action: 'exclude', labels: [2] });
+  await flush(W);
+  srv(W, { who: 'w1', kind: 'edit' }, 'E1');
+  say(W, '다른 창이 A 의 물체를 뺌(서버)');
+  Server.edit(W.S, 'A', W.S.images.A.version, 'w2');
+  await undo(W, 'w1');
+  const sentAtPress = W.net.some((m) => m.kind === 'undo');
+  const un = srv(W, { who: 'w1', kind: 'undo' }, 'U1');
+  if (late) { await rcv(W, { tag: 'U1' }); await rcv(W, { tag: 'E1' }); } else { await rcv(W, { tag: 'E1' }); await rcv(W, { tag: 'U1' }); }
+  await drain(W);
+  const s = screen(W, 'w1');
+  const obs = { sentAtPress: sentAtPress, undo: un.res.http, code: un.res.error ? un.res.error.code : null, errors: Object.keys(s.errors) };
+  const want = mode && late ? obs.errors.indexOf('edit') < 0 : obs.errors.indexOf('edit') >= 0;
+  return { W: W, name: 'R7 오류 글 자리: 빼기의 답이 되돌리기의 거절보다 ' + (late ? '나중' : '먼저') + (mode ? '(' + mode + ')' : ''), obs: obs,
+    ok: sentAtPress && obs.undo === 409 && obs.code === 'other_changed' && want };
+}
+
+/* [재수정 7차, 2026-12-18] 축척 오류 글 자리의 주인. 다른 창이 A 를 바꾼 뒤(서버), w1 이 dpi 300(S1. 서버 409 other_changed)을 누르고
+   이어 dpi 450(S2. 서버가 받음)을 누름. late: S1 의 거절이 S2 의 누름 뒤에 닿음 / 아니면 S2 의 누름 앞에 닿음(그 누름이 글을 지움).
+   두 차례 모두 끝에 축척 오류 글이 없어야 맞음(가장 나중에 누른 요청이 그 자리를 정함). 흉내 scaleLateShow 는 late 에서 그 글이 남음 */
+async function r7slotScale(mode, late) {
+  const W = world({ mode: mode });
+  await open(W, 'w1', 'A');
+  const u = W.uis.w1;
+  say(W, '다른 창이 A 의 물체를 뺌(서버)');
+  Server.edit(W.S, 'A', W.S.images.A.version, 'w2');
+  say(W, 'w1 사용자: dpi 300 (putScale)');
+  u.putScale({ method: 'dpi', dpi: 300 });
+  await flush(W);
+  const s1 = srv(W, { who: 'w1', kind: 'scale' }, 'S1');
+  if (!late) { await rcv(W, { tag: 'S1' }); }
+  const shownBefore = u.env.scaleErrors.filter((e) => e).length;
+  say(W, 'w1 사용자: dpi 450 (putScale)');
+  u.putScale({ method: 'dpi', dpi: 450 });
+  await flush(W);
+  const sentAtPress = W.net.filter((m) => m.kind === 'scale' && !m.tag).length === 1;
+  const s2 = srv(W, { who: 'w1', kind: 'scale' }, 'S2');
+  await rcv(W, { tag: 'S2' });
+  if (late) { await rcv(W, { tag: 'S1' }); }
+  await drain(W);
+  await flush(W);
+  const s = screen(W, 'w1');
+  const last = u.env.scaleErrors.length ? u.env.scaleErrors[u.env.scaleErrors.length - 1] : null;
+  const obs = { sentAtPress: sentAtPress, s1: s1.res.http, code: s1.res.error ? s1.res.error.code : null, s2: s2.res.http,
+    shownBefore: shownBefore, last: last, serverScale: s.server.scale };
+  const want = mode && late ? last === 'other_changed' : last === null;
+  return { W: W, name: 'R7 오류 글 자리: 축척의 거절이 다음 축척 누름보다 ' + (late ? '나중' : '먼저') + (mode ? '(' + mode + ')' : ''), obs: obs,
+    ok: sentAtPress && obs.s1 === 409 && obs.code === 'other_changed' && obs.s2 === 200 && obs.serverScale === 'dpi:450'
+      && shownBefore === (late ? 0 : 1) && want };
+}
+
+/* [재수정 7차, 2026-12-18] 목록에서 빼기 오류 글 자리의 주인. 다른 창이 건 A 의 분석이 서버에서 기다리는 동안 w1 이 A 를 빼고(R1. 서버
+   409 busy) 이어 B 를 뺌(R2. 서버가 받음). late: R1 의 거절이 R2 의 누름 뒤에 닿음 / 아니면 R2 의 누름 앞에 닿음(그 누름이 글을 지움).
+   두 차례 모두 끝에 빼기 오류 글이 없어야 맞음. 흉내 removeLateShow 는 late 에서 그 글이 남음 */
+async function r7slotRemove(mode, late) {
+  const W = world({ mode: mode, analyzedB: true });
+  await open(W, 'w1', 'A');
+  await open(W, 'w2', 'A');
+  await act(W, 'w2', { t: 'change', change: { settings: { k: 'K1' } } }, 'w2 모양 단추 K1');
+  await both(W, { who: 'w2', kind: 'analyze' });                      // 서버에 A 의 기다리는 분석(w1 은 아직 모름)
+  const u = W.uis.w1;
+  await removeImage(W, 'w1', 'A');
+  const r1 = srv(W, { who: 'w1', kind: 'remove' }, 'R1');
+  if (!late) { await rcv(W, { tag: 'R1' }); }
+  const shownBefore = u.state.errors.some((x) => x.source === 'remove');
+  await removeImage(W, 'w1', 'B');
+  const sentAtPress = W.net.filter((m) => m.kind === 'remove' && !m.tag).length === 1;
+  const r2 = srv(W, { who: 'w1', kind: 'remove' }, 'R2');
+  await rcv(W, { tag: 'R2' });
+  if (late) { await rcv(W, { tag: 'R1' }); }
+  await flush(W);
+  const shownEnd = u.state.errors.some((x) => x.source === 'remove');
+  const obs = { sentAtPress: sentAtPress, r1: r1.res.http, code: r1.res.error ? r1.res.error.code : null, r2: r2.res.http,
+    shownBefore: shownBefore, shownEnd: shownEnd, removedB: Boolean(W.S.images.B.removed), removedA: Boolean(W.S.images.A.removed) };
+  return { W: W, name: 'R7 오류 글 자리: 빼기의 거절이 다음 빼기 누름보다 ' + (late ? '나중' : '먼저') + (mode ? '(' + mode + ')' : ''), obs: obs,
+    ok: sentAtPress && obs.r1 === 409 && obs.code === 'busy' && obs.r2 === 200 && obs.removedB && !obs.removedA
+      && shownBefore === !late && shownEnd === Boolean(mode && late) };
+}
+
 const CASES = [
   () => f1(''), () => f1('two-gates'), () => f1b(''), () => f1b('two-gates'),
   () => f4(''), () => f4('dedupe'), () => f4b(),
@@ -1546,6 +1654,10 @@ const CASES = [
   // 재수정 6차(2026-12-12): R4-04·R5-01·R5-03 의 화면 쪽
   () => r404('exportOnce'), () => r501err('', 'before'), () => r501err('', 'after'), () => r501err('olderErr', 'after'),
   () => r501last(''), () => r501last('lastAny'), () => r503('', 'before'), () => r503('', 'after'),
+  // 재수정 7차(2026-12-18): 오류 글 자리의 주인(흉내 editLateClear)
+  () => r7slot('', false), () => r7slot('', true), () => r7slot('editLateClear', true),
+  () => r7slotScale('', false), () => r7slotScale('', true), () => r7slotScale('scaleLateShow', true),
+  () => r7slotRemove('', false), () => r7slotRemove('', true), () => r7slotRemove('removeLateShow', true),
 ];
 
 const UNHANDLED = [];

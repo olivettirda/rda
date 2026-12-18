@@ -173,6 +173,9 @@ def test_func3_앞_답을_붙잡은_채_누른_둘째_명령도_서버에_감(ru
     for what, sent in SECOND.items():
         s = step(run, "second_command_%s_held" % what)
         assert s["sent"] == sent, (what, s["sent"])
+    # [재수정 7차, 2026-12-18] toggle_undo 의 'held': 작업이 서버에서 끝난 뒤(화면은 분석 답도 모름) 누른 되돌리기가 누를 때 나감
+    held = step(run, "second_command_toggle_undo_held")
+    assert held["kEnd"] == "done" and held["sentWhileHeld"] == 1, (held["kEnd"], held["sentWhileHeld"])
 
 
 def test_func3_두_차례의_끝에_보이는_것이_같음(run):
@@ -192,7 +195,8 @@ def test_func3_줄에_둔_되돌리기는_다른_사진으로_옮겨도_A_에_�
     ends = {}
     for order in ("held", "normal"):
         s = step(run, "second_command_toggle_undo_switch_%s" % order)
-        assert s["undoWhileHeld"] == 0, "분석 답을 붙잡은 동안에는 보내지 않습니다(도는 중이라 줄에 둠)"
+        # [재수정 7차, 2026-12-18] 되돌리기는 줄에 서지 않고 누를 때 나갑니다(재수정 3~6차에는 0). 작업은 서버에서 끝난 뒤입니다
+        assert s["kEnd"] == "done" and s["undoWhileHeld"] == 1, (order, s["kEnd"], s["undoWhileHeld"])
         assert s["undoSent"] == 1, (order, s["undoSent"])
         assert s["serverA"]["resolved"].get("thin_kernel") == s["serverBefore"]["resolved"].get("thin_kernel"), (order, s["serverA"])
         assert s["serverA"]["pending"] is None, s["serverA"]
@@ -202,5 +206,5 @@ def test_func3_줄에_둔_되돌리기는_다른_사진으로_옮겨도_A_에_�
         keys = ("status", "kernel", "dpi", "chip", "rows", "tableCount", "tableDimmed", "primary")
         ends[order] = {"look": {k: look[k] for k in keys}, "A": {k: s["serverA"][k] for k in ("resolved", "status", "analyzed")}}
     held = step(run, "second_command_toggle_undo_switch_held")
-    assert held["undoBeforeDeliver"] == 0, "B 로 옮겨도 A 의 작업 끝을 받기 전에는 보내지 않습니다"
+    assert held["undoBeforeDeliver"] == 1, "누를 때 나간 되돌리기 하나뿐이어야 합니다(B 로 옮기며 다시 보내지 않음)"
     assert ends["held"] == ends["normal"], ends

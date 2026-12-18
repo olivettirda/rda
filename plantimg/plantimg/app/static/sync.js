@@ -1493,8 +1493,26 @@
   /** [재수정 3차] 빼는 중인지(빼기 요청이 가는 중이거나 그 사진의 줄에 섬). 목록의 '빼는 중' 표시 */
   function removingOf(st, id) { return (st.removing[id] || 0) > 0 || st.queue.some((q) => q.id === id && q.ev.t === 'remove'); }
 
+  /** [재수정 7차, 2026-12-18] 오류 글 자리 하나(편집, 축척, 목록에서 빼기)에 무엇이 남는지를, 답이 화면에 닿은 차례와 무관하게 정합니다.
+      명령을 누를 때 보내므로(줄 없음) 같은 자리의 요청 여럿이 함께 가고 그 답은 어느 차례로든 닿습니다. 예전처럼 '나중에 닿은 답'이 글을
+      띄우거나 지우면 끝에 남는 글이 닿은 차례로 갈립니다(빼기의 답 200 이 뒤에 누른 되돌리기의 거절 409 보다 늦게 닿으면 그 거절 글이 지워짐).
+      규칙: 그 자리의 주인은 가장 나중에 보낸 요청입니다(n 은 화면이 붙인 보낸 차례 cseq).
+        - 'err'(거절 답): 더 나중에 보낸 요청이 이미 글을 띄웠거나 지웠으면 버리고(null), 아니면 띄웁니다('show')
+        - 'ok'(받아들인 답. 그보다 앞서 보낸 요청의 글을 지움): 더 나중 요청의 글이 떠 있으면 그대로 두고(null), 아니면 지웁니다('clear')
+        - 'wipe'(누름이나 사용자 동작이 그 자리를 비움): n 보다 앞서 보낸 요청의 글은 지금도 앞으로도 띄우지 않습니다('clear')
+      끝에 남는 것은 닿은 답들의 묶음만으로 정해집니다: 가장 큰 wipe 번호보다 작지 않은 답 가운데 번호가 가장 큰 것이 거절이면 그 글,
+      아니면 없음. s: {floor, seq}(slotNew). 상태를 바꾸는 것은 이 함수뿐입니다(시험: tests/unit/test_app_sync_rules.py 의 자리 시험) */
+  function slotNew() { return { floor: 0, seq: 0 }; }
+  function slotStep(s, t, n) {
+    if (t === 'wipe') { s.floor = Math.max(s.floor, n); s.seq = 0; return 'clear'; }
+    if (n < s.floor || n < s.seq) { return null; }
+    if (t === 'err') { s.seq = n; return 'show'; }
+    s.floor = n; s.seq = 0;
+    return 'clear';
+  }
+
   const api = { create, step, shown, running, waiting, viewReady, body, version, pendingView, overlayOf, errorOf, unsent,
-    waitOf, revOf, loadedOf, listTag, exportAfterOf, capsOf, stoppedOf, isManual, queuedOf, lineOf, removingOf };
+    waitOf, revOf, loadedOf, listTag, exportAfterOf, capsOf, stoppedOf, isManual, queuedOf, lineOf, removingOf, slotNew, slotStep };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; }
   if (typeof window !== 'undefined') { window.PlantimgSync = api; }
 })();

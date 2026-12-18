@@ -323,6 +323,14 @@ const refix7 = [
   // [재수정 7차] 고치는 중 찾은 것(c12-toggle2-number-error 의 합류 어김): 화면이 앞 작업의 끝남을 못 보고 오류와 그 뒤 끝남을 한 장에서
   // 받으면, 앞 작업이 적용한 칸(T1)까지 그 오류로 버려진 것으로 쳐 오류 글이 남았음(sync.fails 의 low 로 고침. 곧바로 닿음 판이 더 작음)
   { name: 'r7-c5-number-toggle2-err', maxActs: 3, per: { number: 1, toggle: 2 }, order: ['number', 'toggle', 'toggle'], err: 1, prompt: true },
+  // [재수정 7차] 변종 noCover(작업 오류로 버려진 변경을 더 새 요청이 실어 갔는지 보지 않음)가 걸리는 좁은 꼴: K1(작업 오류) → K2 → 숫자.
+  // 서버가 다시 실린 옛 값을 얹지 않게 된 뒤로(24.8 의 67) 이 변종은 받아들인 설정(ACC)·되돌림(I2n)으로는 걸리지 않고, 오류를 받기 전에 다시
+  // 고른 길과 받은 뒤에 다시 고른 길의 끝에 남는 오류 글이 다른 것(CF)으로만 걸립니다. 넓은 c12-toggle2-number-error 는 끝까지 도는 데 약 71초
+  // (상태 285,026)가 걸려 20초 한도의 변종 시험에 쓸 수 없으므로 누른 차례를 정한 이 꼴을 둡니다(c12 는 깊은 묶음에 그대로 있음)
+  { name: 'r7-c6-toggle2-number-err', maxActs: 3, per: { toggle: 2, number: 1 }, order: ['toggle', 'toggle', 'number'], err: 1, prompt: true },
+  // [재수정 7차] K1(분석 중) → K2(그 요청을 끊김으로 잃음), 작업 오류. 답을 잃은 요청이 다시 고른 값을 실었고 되돌림이 옛 값 K1 을 되살린 뒤
+  // 오류가 닿으면 그 요청이 덮은 것으로 두었다가 사진 상태로 받지 않았음을 알 때 거둡니다(covers 의 carried·recheckCover). 변종 D7-noAgain 의 자리
+  { name: 'r7-c7-toggle2-lose-err', maxActs: 2, per: { toggle: 2 }, order: ['toggle', 'toggle'], lose: 1, err: 1, tick: true },
 ];
 for (const sc of refix7) { out.push(Object.assign({ group: 'refix7-new', client: 'new', exportFlight: !sc.prompt }, sc)); }
 
@@ -351,7 +359,7 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   'r7-w8-edit-switch-remove-export', 'r7-w1-edit-edit-switch-export-folder', 'r7-w1b-edit-edit-switch-folder', 'r7-w12-edit-scale-export-other',
   'r7-w12b-edit-scale-other', 'r7-w5-edit-edit-export-lose2', 'r7-w5b-scale-export-lose2',
   'r7-c1-toggle-undo-number', 'r7-c2-toggle-number-err', 'r7-c3-toggle-analyze-other', 'r7-c4-unanalyzed-toggle-analyze-err',
-  'r7-c5-number-toggle2-err'];
+  'r7-c5-number-toggle2-err', 'r7-c6-toggle2-number-err', 'r7-c7-toggle2-lose-err'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 // [재수정 5차] k2 는 CF 도 나옵니다. 사진 정보 물음이 서버에 닿는 걸음을 자유로운 걸음으로 바꾸어(explore.js 의 FREE), 그 물음이 다른 창의

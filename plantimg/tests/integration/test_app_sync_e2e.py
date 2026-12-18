@@ -230,36 +230,46 @@ def _toggle_scale_end(s):
     assert_one_asker(s)
 
 
-def _scale_line_waited(s):
-    """[재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 섭니다(PHASE4_PLAN 24.8 의 40). 축척 답을 화면에 주기 전에는
-    분석 요청이 나가지 않고(postSentWhileHeld == 0), 축척 답을 준 뒤에 나갑니다. 그래서 예전의 '서버에 분석 요청 먼저'(1)와
-    '화면에 분석 답 먼저'(2)는 더 생기지 않습니다(같은 맞춤: test_app_sync_e2e_orders 의 O2). 서버에서 S 는 A 가 닿을 때 아직
-    돌면 밀리고 끝났으면 done 이며(서버 쪽 시간), 화면은 나중 작업 A 를 따라 끝을 받습니다."""
-    assert s["postSentWhileHeld"] == 0, "축척 답을 화면에 주기 전에 분석 요청이 나갔습니다"
-    assert s["postArrivedAt"] > s["putDeliveredAt"], (s["postArrivedAt"], s["putDeliveredAt"])
+def _sent_at_press_in_order(s):
+    """[재수정 7차, 2026-12-18] 사진마다 한 줄을 없애 분석 요청은 축척 답을 기다리지 않고 누를 때 나갑니다(PHASE4_PLAN 24.8 의 60).
+    재수정 4~6차에는 여기서 '축척 답을 화면에 주기 전에는 분석 요청이 나가지 않음'(postSentWhileHeld == 0)을 보았습니다. 이제는
+    거꾸로 누를 때 나가는지(postSentAtPress == 1)와, 서버가 닿은 차례가 아니라 누른 차례(cseq)로 처리했는지(축척의 작업 번호가 분석의
+    작업 번호보다 앞)를 봅니다. 서버에서 S 는 A 가 닿을 때 아직 돌면 밀리고 끝났으면 done 이며(서버 쪽 시간), 화면은 나중 작업 A 를
+    따라 끝을 받습니다."""
+    assert s["postSentAtPress"] == 1, "분석 요청이 누를 때 나가지 않았습니다(축척 답을 화면에 준 뒤에 나감)"
+    assert s["cseq"]["put"] and s["cseq"]["post"] == s["cseq"]["put"] + 1, s["cseq"]
     assert s["order"]["post"] == 202 and s["order"]["put"] == 200
+    job = lambda name: int("".join(ch for ch in name if ch.isdigit()))
+    assert job(s["order"]["S"]) < job(s["order"]["A"]), ("서버가 누른 차례(축척 → 분석)로 처리하지 않았습니다", s["order"])
     assert s["ends"]["A"]["state"] == "done" and s["ends"]["S"]["state"] in ("superseded", "done"), s["ends"]
     assert s["asks"].get(s["order"]["A"], {}).get("asked", 0) >= 1
 
 
 def test_1_축척_뒤_모양_서버에는_분석_요청_먼저(run):
-    """RCK-01 의 순서였던 걸음: 예전에는 서버에 분석 요청 먼저(202 A), 축척 요청 나중(200 S, A 를 밀어냄), 화면에는 축척 답 먼저.
-    재수정 4차부터는 축척 요청이 서버에 닿기 전에 [정사각형]을 누르고, 분석 요청은 축척 답을 화면에 준 뒤에 나갑니다
-    (_scale_line_waited). 끝은 예전 기대값 그대로입니다."""
+    """RCK-01 의 순서: 분석 요청이 축척 요청보다 먼저 서버에 닿고, 화면에는 축척 답 먼저. 재수정 7차부터 분석 요청은 누를 때 나가고
+    서버가 앞 번호(축척)를 기다렸다 누른 차례로 처리합니다(분석 요청만 닿은 0.3초 동안 답이 없음). 끝은 예전 기대값 그대로입니다."""
     s = step(run, "scale_then_toggle_post_first")
-    assert s["order"]["pressWhen"] == "post"
-    _scale_line_waited(s)
+    assert s["order"]["serverFirst"] == "post"
+    assert s["postAnsweredBeforePut"] is False, "서버가 앞 번호(축척 요청)를 기다리지 않고 분석 요청에 답했습니다"
+    _sent_at_press_in_order(s)
     _toggle_scale_end(s)
 
 
 def test_2_축척_뒤_모양_서버에는_축척_요청_먼저(run):
-    """FUNC2-01 가 였던 걸음: 예전에는 서버에 축척 요청 먼저(200 S), 분석 요청 나중(202 A, S 를 밀어냄), 화면에는 분석 답 먼저.
-    재수정 4차부터는 서버가 축척 요청에 답한 뒤(화면에는 주기 전) [정사각형]을 누르고, 분석 요청은 축척 답을 화면에 준 뒤에
-    나갑니다(_scale_line_waited). 끝은 1 과 같습니다."""
+    """FUNC2-01 가 의 순서: 서버에 축척 요청 먼저(200 S), 분석 요청 나중(202 A), 화면에는 분석 답 먼저. 끝은 1 과 같습니다."""
     s = step(run, "scale_then_toggle_put_first")
-    assert s["order"]["pressWhen"] == "put"
-    _scale_line_waited(s)
+    assert s["order"]["serverFirst"] == "put"
+    _sent_at_press_in_order(s)
     _toggle_scale_end(s)
+
+
+def test_1_2_서버에_닿는_차례와_답의_차례가_달라도_끝이_같음(run):
+    """[재수정 7차] 1 과 2 는 누른 것이 같고 서버에 닿는 차례·답이 화면에 닿는 차례만 다릅니다. 끝에 보이는 것이 같아야 합니다."""
+    keys = ("status", "method", "kernel", "thin", "minArea", "tableDimmed", "primary", "fileShown", "dpi", "chip", "scaleSource",
+            "scaleError", "tableCount", "notices")
+    ends = [{k: step(run, n)["end"]["look"][k] for k in keys}
+            for n in ("scale_then_toggle_post_first", "scale_then_toggle_put_first")]
+    assert ends[0] == ends[1], ends
 
 
 def test_3_분석_요청_둘이_서버에_뒤바뀌어_닿음(run):
@@ -275,7 +285,12 @@ def test_3_분석_요청_둘이_서버에_뒤바뀌어_닿음(run):
 
 def test_4_오류_뒤_다음_요청이_모두_실어_감과_다시_읽기(run):
     """C-1 의 순서: 오류로 끝난 요청 1([수동 값] 100) 뒤의 요청 2 는 방법과 값을 모두 싣습니다(120). 오류 글은 한 번이고
-    [다시 읽기] 단추가 있으며, 누르면 다시 읽기 요청이 한 번(reload: true) 나갑니다(F8). 끝은 서버·화면 모두 [수동 값] 120."""
+    [다시 읽기] 단추가 있으며, 누르면 다시 읽기 요청이 한 번(reload: true) 나갑니다(F8).
+    [재수정 7차, 2026-12-18. PHASE4_PLAN 24.8 의 67] 끝이 달라졌습니다. 재수정 6차까지는 서버·화면 모두 [수동 값] 120 이었습니다(요청 2 가
+    다시 실은 방법을 서버가 적용). 그 끝은 오류가 화면에 닿은 때에 달렸습니다: 오류가 먼저 닿았으면 화면이 방법을 되돌린 뒤라 요청 2 가
+    방법을 싣지 않았습니다. 이제 요청 2 는 칸마다 변경 번호(marks)를 싣고, 서버는 요청 1 이 이미 실어 갔다가 작업 오류로 버려진 방법
+    (옛 번호)을 다시 얹지 않습니다. 그래서 끝은 서버·화면 모두 분석해 둔 방법(otsu)이고 [수동 값] 칸은 숨으며, 화면은 오류를 받은 때
+    방법을 되돌린 뒤 다시 뒤집지 않습니다(midLook 과 끝이 같음)."""
     s = step(run, "error_then_next_request_carries_all")
     assert s["first"]["body"]["method"] == "manual" and s["first"]["body"]["value"] == 100
     assert s["firstEnd"] == "error"
@@ -295,8 +310,12 @@ def test_4_오류_뒤_다음_요청이_모두_실어_감과_다시_읽기(run):
     assert isinstance(reloads[0]["body"].get("cseq"), int) and reloads[0]["body"]["cseq"] > 0, reloads[0]
     assert_quiet_end(s)
     info, look = s["end"]["info"], s["end"]["look"]
-    assert (info["method"], info["value"]) == ("manual", 120)
-    assert (look["method"], look["manualValue"]) == ("manual", "120")
+    marks = body.get("marks") or {}
+    assert marks.get("method") == s["first"]["body"]["marks"]["method"], (marks, s["first"]["body"])     # 방법은 요청 1 때의 번호 그대로
+    assert marks.get("value") > s["first"]["body"]["marks"]["value"], (marks, s["first"]["body"])        # 값 120 은 새 번호
+    assert (s["midLook"]["method"], s["midLook"]["manualHidden"]) == ("otsu", True), s["midLook"]         # 오류를 받은 때 되돌림
+    assert (info["method"], info["value"]) == ("otsu", None)
+    assert (look["method"], look["manualHidden"], look["manualValue"]) == ("otsu", True, "")
     assert visible_error(look) == []
     assert_one_asker(s)
 

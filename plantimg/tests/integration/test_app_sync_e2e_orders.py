@@ -79,11 +79,12 @@ def test_O1_묻던_작업이_오류로_끝난_뒤_축척(run):
 
 
 def test_O2_오류로_끝난_분석의_답보다_축척_답이_먼저(run):
-    """hunt3 D:error:rck:put,post:hold-none(01b85bf: 오류 글이 볼 틈 없이 지워짐). 재수정 3차(사진마다 한 줄): 분석 답을 기다리는
-    동안 친 축척은 줄에 서서 그 답 뒤에 나가므로 '축척 답이 먼저'는 더 생기지 않습니다. 붙잡은 동안 나가지 않고, 끝은 O1 과 같습니다."""
+    """hunt3 D:error:rck:put,post:hold-none(01b85bf: 오류 글이 볼 틈 없이 지워짐). 재수정 3~6차(사진마다 한 줄)에는 분석 답을 기다리는
+    동안 친 축척이 줄에 서서 '축척 답이 먼저'가 생기지 않아 '붙잡은 동안 나가지 않음'을 보았습니다. [재수정 7차, 2026-12-18] 줄을 없애
+    축척은 누를 때 나가므로(PHASE4_PLAN 24.8 의 60) 처음 차례(축척 답을 분석 답보다 먼저 화면에 줌)를 다시 만들어 봅니다. 끝은 O1 과 같습니다."""
     s = step(run, "error_then_scale_answer_first")
-    assert s["scaleSentWhileHeld"] == 0, "분석 답을 기다리는 동안 축척 요청이 나갔습니다"
-    assert s["scaleArrivedAt"] > s["postDeliveredAt"], (s["scaleArrivedAt"], s["postDeliveredAt"])
+    assert s["scaleSentWhileHeld"] == 1, "분석 답을 붙잡은 동안 친 축척이 누를 때 나가지 않았습니다"
+    assert s["putDeliveredAt"] < s["postDeliveredAt"], (s["putDeliveredAt"], s["postDeliveredAt"])
     _error_then_scale_end(s)
 
 
@@ -98,26 +99,26 @@ def _away_end(s):
     assert_one_asker(s)
 
 
-def _line_waited(s):
-    """재수정 3차(사진마다 한 줄): 분석 답을 기다리는 동안 친 축척은 나가지 않고, 분석 답을 화면에 준 뒤에 나갑니다."""
-    assert s["scaleSentWhileHeld"] == 0, "분석 답을 기다리는 동안 축척 요청이 나갔습니다"
-    assert s["scaleArrivedAt"] > s["postDeliveredAt"], (s["scaleArrivedAt"], s["postDeliveredAt"])
+def _sent_at_press(s, first):
+    """[재수정 7차, 2026-12-18] 분석 답을 붙잡은 동안 친 축척은 누를 때 나가 답까지 받고(재수정 3~6차에는 줄에 서서 나가지 않았음:
+    scaleSentWhileHeld == 0 을 보았음), 두 답은 B 를 보는 동안 정한 차례(first 먼저)로 화면에 닿습니다."""
+    assert s["scaleSentWhileHeld"] == 1, "분석 답을 붙잡은 동안 친 축척이 누를 때 나가지 않았습니다"
+    assert s["deliveredFirst"] == first, s["deliveredFirst"]
 
 
 def test_O3_떠나_있는_동안_답_축척_먼저(run):
-    """hunt3 F:two:answers-while-away:put,post(01b85bf: 돌아오면 기다리는 표시가 남음). 재수정 3차: 두 답(분석, 줄에 섰다 나간 축척)을
-    모두 B 를 보는 동안 줍니다."""
+    """hunt3 F:two:answers-while-away:put,post(01b85bf: 돌아오면 기다리는 표시가 남음). 두 답을 모두 B 를 보는 동안, 축척 답 먼저 줍니다."""
     s = step(run, "two_answers_while_away_put_post")
     assert s["order"]["post"] == 202 and s["order"]["put"] == 200 and s["lastEnd"] == "done"
-    _line_waited(s)
+    _sent_at_press(s, "put")
     _away_end(s)
 
 
 def test_O4_떠나_있는_동안_답_분석_먼저(run):
-    """hunt3 F:two:answers-while-away:post,put. 재수정 3차: 분석 답은 A 에서, 축척 답만 B 를 보는 동안 줍니다."""
+    """hunt3 F:two:answers-while-away:post,put. 두 답을 모두 B 를 보는 동안, 분석 답 먼저 줍니다."""
     s = step(run, "two_answers_while_away_post_put")
     assert s["order"]["post"] == 202 and s["order"]["put"] == 200 and s["lastEnd"] == "done"
-    _line_waited(s)
+    _sent_at_press(s, "post")
     _away_end(s)
 
 
@@ -132,10 +133,10 @@ def test_O5_따르던_작업이_떠나_있는_동안_끝남(run):
     """hunt3 F:two:followers-finish-while-away. 일꾼을 붙잡아 분석 답 뒤의 사진 정보에 S 가 기다리는 작업으로 온 판만 봅니다
     (보려는 끼어듦. 재수정 1차 review-01: 그 전에는 끼어듦 없이도 '만들었음'으로 통과한 판이 있었습니다)."""
     s = step(run, "two_followers_finish_while_away")
-    # 재수정 3차(사진마다 한 줄): 축척은 K 의 끝을 기다렸다 나가므로 분석 답 뒤의 사진 정보에는 K 가 기다리는 작업으로 있고,
-    # 따르던 작업 S(줄에 섰다 나간 축척)가 떠나 있는 동안 끝납니다
-    assert s["seenAfterPost"]["pending"] == s["order"]["K"], s["seenAfterPost"]
-    _line_waited(s)
+    # [재수정 7차, 2026-12-18] 축척은 누를 때 나가므로(재수정 3~6차에는 K 의 끝을 기다렸음) 처음 차례 그대로입니다: 분석 답 뒤의
+    # 사진 정보에 S 가 기다리는 작업으로 있고, 따르던 작업 S 가 떠나 있는 동안 끝납니다
+    assert s["seenAfterPost"]["pending"] == s["order"]["S"], s["seenAfterPost"]
+    assert s["scaleSentWhileHeld"] == 1, "분석 답을 붙잡은 동안 친 축척이 누를 때 나가지 않았습니다"
     assert s["held"] >= 1, s["held"]
     assert s["sEnd"] == "done" and s["blockerEnd"] == "done", (s["sEnd"], s["blockerEnd"])
     _away_end(s)

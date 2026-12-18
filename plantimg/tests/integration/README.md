@@ -276,7 +276,7 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
   `tests/unit/test_app_sg_ui.py`(20개. 마지막 검증 재수정에서 3개, 재확인 RCK-01 에서 2개 더함), `tests/unit/test_app_sg_lines.py`(15개)입니다. 무엇을 보는지와 화면 규칙 전체는
   `docs/PHASE4_PLAN.md` 23장(시험은 23.7)에 있습니다.
 
-## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`, 재수정 2차의 `_refix3.py`, 재수정 3차의 `_refix4.py`, 재수정 4차의 `_refix5.py`, 재수정 5차의 `_refix6.py`)
+## 순서 흐름 시험(`test_app_sync_e2e.py`·`test_app_sync_e2e_orders.py`, 순서와 무관한 설정 맞추기 단계 6. 재수정 1차의 `_refix.py`·`_refix2.py`, 재수정 2차의 `_refix3.py`, 재수정 3차의 `_refix4.py`, 재수정 4차의 `_refix5.py`, 재수정 5차의 `_refix6.py`, 재수정 7차의 `_refix7.py`)
 
 ```
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e.py tests/integration/test_app_sync_e2e_orders.py -q
@@ -285,10 +285,11 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix4.py -q
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix5.py -q
 PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix6.py -q
+PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_refix7.py -q
 ```
 
 - 화면이 요청을 보낸 차례·서버가 받은 차례·답이 화면에 닿는 차례가 어떻게 섞여도 끝에 보이는 것이 같은지를 실제 서버와 실제
-  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2·refix3·refix4·refix5·refix6)으로 여덟 파일이 나눠 씁니다(걸음이 많아
+  브라우저에서 봅니다. 도구는 `tools/phase4_sync_e2e.js` 하나이고, 걸음 묶음(`--group` plan·orders·refix·refix2·refix3·refix4·refix5·refix6·refix7)으로 아홉 파일이 나눠 씁니다(걸음이 많아
   한 파일의 180초 한도에 들지 않음). SG 흐름 시험과 따로 둡니다(그 흐름의 90초 상한에 걸음을 보태지 않게).
 - 원칙: 답을 지어내지 않습니다. Playwright 의 `page.route` 로 요청이 서버에 닿는 때(`route.fetch` 를 늦춤)와 진짜 답이 화면에
   닿는 때(`route.fulfill` 을 늦춤)만 바꿉니다. 답을 잃게 할 때는 서버에 닿게 한 뒤 끊습니다(`route.abort`). 다른 창이 하는 일은
@@ -299,7 +300,7 @@ PLANTIMG_REQUIRE_BROWSER=1 python -m pytest tests/integration/test_app_sync_e2e_
   (5400 × 3600, 600 dpi, 분석 1초 넘음. 서버 작업이 기다리는 중이어야 하는 걸음이 씀). 실제 사진이 아닙니다.
 - 한도: 걸음 하나 30초(도구 안), 파일 하나 180초(도구 `--deadline 170` + subprocess timeout 180초). 넘으면 보고의 `stopped` 에
   멈춘 걸음이 적힙니다. `PLANTIMG_SYNC_E2E_ONLY=이름,이름` 이면 그 걸음만 돌고 나머지 걸음의 시험은 건너뜁니다.
-  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2·refix3·refix4·refix5·refix6)에 설정과 보고 JSON 을 남깁니다.
+  `PLANTIMG_E2E_KEEP=<폴더>` 면 `<폴더>/<묶음 이름>`(plan·orders·refix·refix2·refix3·refix4·refix5·refix6·refix7)에 설정과 보고 JSON 을 남깁니다.
 - 판단은 화면에 보이는 것(DOM: 흐림, 주 버튼, 목록 ↻, 설정 칸, 축척 칸과 '다시 분석이 끝나면 쓰입니다' 글, 오류·알림 글이 나타난
   차례)과 서버의 사진 상태로 합니다. 작업마다 화면이 동시에 묻는 것은 하나여야 합니다(`asks[작업].most` ≤ 1).
   `getState().sync`(규칙의 상태)는 따로 `test_규칙_상태가_끝에_조용하다` 하나에서만 봅니다(같은 도구를 고치기 전 판에서도 돌리게).
@@ -541,6 +542,42 @@ R2-07 의 'normal' 갈래(결과 표를 붙잡음)는 고치기 전 판에서 2 
   A 를 기다리고(`waiting` [A]) 그 작업이 아직 `queued`. 보이는 글과 끝(첫 누름 뒤 [analyze, export-chain], export-chain 글·알림, 내보낸
   A 의 모양)은 그대로 봅니다. 도구 `exportedOf` 는 이제 오류 까닭(`code`)과 결과 폴더의 분석조건.json 에서 사진마다 축척·모양(`images`)을
   돌려주고, 기록기는 내보내기 답의 `waiting` 을 적습니다.
+
+## 재수정 7차의 흐름 시험(`test_app_sync_e2e_refix7.py`, 2026-12-18)
+
+같은 도구의 `--group refix7`(걸음 11, 시험 13)입니다. 재확인 6차가 찾은 R6-01~R6-04 를 두 갈래('held': 앞 요청의 답을 화면 앞에서 붙잡은 채
+누름 / 'normal': 답을 다 받은 뒤 누름)로 돌려, 누른 것과 서버 쪽 차례가 같으면 끝(화면·서버·내보낸 파일)이 같은지 봅니다(PLAN 24.8 의
+60~67, 24.18).
+
+- `remove_then_export_held`·`_normal`(R6-01, W8): A·B 를 분석해 두고 A 의 물체 빼기 답을 붙잡은 채(held) B 로 옮겨 [목록에서 빼기] →
+  Ctrl+S. 빼기 요청이 누를 때 나가고(`removeAtPress` 1), 내보낸 사진은 두 갈래 모두 A 뿐입니다.
+- `export_then_folder_held`·`_normal`(R6-02, W1): B 의 물체 2·3 을 잇달아 빼고(held: 첫 답을 붙잡음) A 로 옮겨 Ctrl+S → [같은 폴더에 적용].
+  두 빼기가 누를 때 나가고(`editsAtPress` 2), 내보낸 사진은 두 갈래 모두 A·B, 서버의 B 는 뺀 물체 [2, 3] 입니다. 폴더 적용 요청은
+  기록기가 세지 않아 걸음 안에서 `page.on('request')` 로 셉니다(`folderAtPress` 1).
+- `line_then_folder_held`·`_normal`(R6-03, W1b): 위에서 Ctrl+S 를 뺀 것. 둘째 Delete 가 버려지지 않고 두 갈래 모두 [2, 3], 알림
+  '앞 요청이 끝나며 분석 결과가 바뀌어…' 없음.
+- `export_cap_cut`(R6-04, W5): `**/api/export/capture` 를 모두 끊어 둔 채 편집 둘 → Ctrl+S. 화면은 cap 을 보내지 않고(`capRequests` 0)
+  내보내기가 끝납니다(`exportEnded`). 고치기 전에는 cap 을 두 번 보내 둘 다 잃고 '내보내는 중'이 남았습니다.
+- `busy_undo_held`·`_normal`, `busy_remove_held`·`_normal`(PLAN 24.8 의 61): 큰 사진 C 의 분석으로 일꾼을 붙잡아 A 의 분석 K 가 서버에서
+  기다리는 동안 A 에서 Ctrl+Z(또는 [목록에서 빼기]). 요청은 누를 때 나가 409 `busy` 를 받고('분석이 끝나지 않아 받지 않았습니다…' 글),
+  서버의 A 는 그대로이며 두 갈래의 끝이 같습니다. 'held' 는 K 의 분석 요청 답을 화면 앞에서 붙잡은 채 누릅니다.
+- 다른 걸음의 사진이 같은 서버에 쌓이므로 내보낸 사진은 그 걸음의 이름만 추려 견줍니다.
+
+고치기 전(8316269 의 앱 코드에 이 도구·시험을 넣음): 9 failed, 4 passed(R6-01~R6-04 의 일곱 걸음이 위의 고치기 전 끝을 냄. `busy_*` 는
+그때 줄에 두던 동작이라 걸음이 만들어지지 않음). 고친 뒤 13 passed, 95초(3.13, 이 PC).
+
+[재수정 7차에 바꾼 기존 걸음(2026-12-18). PLAN 24.18 의 '시험 쪽을 바꾼 것'] 화면이 바꾸는 요청을 누를 때 보내게 되어, '붙잡은 동안
+나가지 않음(줄에 섬)'을 보던 걸음과 단언을 바꿨습니다.
+- plan 1·2, orders O2~O5: 재수정 3차 앞의 처음 차례(두 요청과 두 답을 실제로 뒤바꿈)로 되돌리고 '누를 때 나감'과 같은 끝을 봅니다.
+  plan 4 는 끝이 otsu 로 달라졌습니다(PLAN 24.8 의 67: 오류로 끝난 작업이 실은 방법과 그때 친 [수동 값] 이 함께 되돌아감).
+- refix2 `second_command_toggle_undo_*`·`_switch_*`: 분석이 도는 동안의 되돌리기는 이제 서버가 받지 않으므로, 작업이 서버에서 끝난 뒤
+  (`kEnd` done. 'held' 는 화면이 아직 그 답을 모름) 누르고 되돌리기가 누를 때 나가는지(`sentWhileHeld` 1)를 봅니다.
+- refix3·refix4·refix5·refix6: 둘째 Delete·축척·분석 요청·되돌리기가 누를 때 나가는 수(`sentAtPress`·`editsAtPress`·`undoAtPress`·
+  `analyzeAtType`)를 보고, 두 갈래의 끝은 그대로 견줍니다. refix5 `undo_queued_other_*` 는 두 갈래 모두 다른 창의 빼기를 Ctrl+Z 앞에
+  넣어 서버 쪽 차례를 같게 했습니다(이 걸음이 PLAN 24.8 의 68 을 찾음). refix6 `bad_line_away_held` 는 Delete 의 답과 분석 요청의 거절(400)을
+  함께 붙잡은 채 B 로 떠났다 돌아옵니다. refix4 `export_toast_edit` 는 '앞서 누른 작업이 끝나면…' 알림이 뜨지 않음과 내보낸 행 수를 봅니다.
+- `test_app_sg_e2e.py` 의 `scale_put_late`·`scale_answer_first`: 두 요청이 함께 가고 답이 뒤바뀌어 닿는 처음 뜻으로 되돌렸습니다.
+  `test_app_e2e.py` 의 `export_typed`·`export_running`: 화면 속 상태 `exportAfter` 대신 누른 뒤 '내보내는 중'과 글의 차례를 봅니다.
 
 ## 레시피 설정 흐름 시험(`test_app_recipe_reset_e2e.py`, 합치기 검증 재수정 SEAM-U1)
 

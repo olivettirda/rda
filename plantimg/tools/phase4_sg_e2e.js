@@ -774,7 +774,9 @@ async function scaleAfterSentStep(page, watch, config, value, dpi) {
     쓰기만 합니다).
     [재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 서므로(PHASE4_PLAN 24.8 의 40) 축척 답을 붙잡은 동안 누른
     모양 단추의 분석 요청은 서버에 가지 않고, 축척 답과 그 뒤 사진 상태를 받은 뒤에 나갑니다. 그래서 '분석 요청의 답보다 축척
-    답을 늦게 받는' 차례는 이제 생기지 않습니다(같은 맞춤: scale_answer_first 의 재수정 3차). 이 걸음은 축척 답을 붙잡은 채
+    답을 늦게 받는' 차례는 이제 생기지 않습니다(같은 맞춤: scale_answer_first 의 재수정 3차).
+    [재수정 7차, 2026-12-18] 줄을 없애 분석 요청은 누를 때 나갑니다. 이 걸음은 다시 '분석 요청의 답을 먼저 받고 축척 답을 늦게 받는'
+    차례를 만듭니다(postSentWhileHeld 1, postSentAt < putDeliveredAt). 아래 재수정 4차의 풀이는 그때의 기록입니다. 이 걸음은 축척 답을 붙잡은 채
     0.4초 동안 분석 요청이 나가지 않는지(postSentWhileHeld), 축척 답을 준 뒤에 분석 요청이 나가는지를 적고, 그 뒤는 예전처럼
     서버에서 분석 작업이 끝난 뒤에 작업을 묻는 응답을 풉니다. 축척 답을 먼저 받으므로 화면이 축척 작업을 묻는 것은 맞는 일이라
     scaleJobAsked·sentJobAsked 는 적기만 합니다. 끝(모양·축척·보내지 않은 설정 없음·'분석이 끝났습니다' 알림)의 기대값은 그대로입니다.
@@ -827,11 +829,13 @@ async function scalePutLateStep(page, watch, config, dpi, kernel) {
     }
     const post = page.waitForResponse((r) => isAnalyzePost(r.request()), { timeout: lib.WAIT_MS });
     await page.click(seg('thin-kernel-control', kernel));
-    // [재수정 4차 (나)] 축척 답을 붙잡은 동안 분석 요청은 그 사진의 줄에 섭니다(서버에 가지 않음)
-    await page.waitForTimeout(400);
-    out.postSentWhileHeld = seen.bodies.length;
-    releasePut();
+    // [재수정 7차, 2026-12-18] 분석 요청은 줄에 서지 않고 누를 때 나갑니다(PHASE4_PLAN 24.8 의 60). 그래서 이 걸음은 처음 만든 뜻
+    // (마지막 검증 FUNC2-01: 분석 요청의 답보다 축척 답을 늦게 받는 차례)으로 돌아갑니다: 축척 답을 붙잡은 채 분석 요청의 답을 먼저
+    // 받고, 그 뒤에 축척 답을 줍니다. 재수정 4~6차에는 그 요청이 줄에 서서 이 차례가 생기지 않았습니다(postSentWhileHeld 0)
     const sent = await (await post).json();
+    out.postSentWhileHeld = seen.bodies.length;
+    await page.waitForTimeout(200);
+    releasePut();
     out.sent = { version: sent.version, job: Boolean(sent.job_id) };
     // 화면이 축척 답을 다 받아들일 때까지(busy 의 'scale' 이 풀리는 때와 그 답의 작업을 따라갈지 정하는 때가 같은 차례입니다)
     await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('scale') < 0, null,
@@ -1017,25 +1021,26 @@ async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
     }
     await fillField(page, 'dpi-input', dpi);
     await page.keyboard.press('Enter');
-    // [재수정 3차] 분석 답을 붙잡은 동안 축척은 그 사진의 줄에 섭니다(서버에 가지 않음)
-    await page.waitForTimeout(400);
-    out.scaleSentWhileHeld = put.answer ? 1 : 0;
-    // 분석 답을 줍니다(화면에 닿을 때까지 기다림). 화면은 그 작업 A 를 묻고, A 가 끝나 판이 오른 사진 상태를 받은 뒤 축척을 보냅니다
-    const delivered = page.waitForEvent('requestfinished', { predicate: (r) => isAnalyzePost(r), timeout: lib.WAIT_MS });
-    post.open();
-    await delivered;
-    out.postDeliveredAt = Date.now();
+    // [재수정 7차, 2026-12-18] 축척은 줄에 서지 않고 누를 때 나갑니다(PHASE4_PLAN 24.8 의 60). 그래서 이 걸음은 처음 뜻(재확인 RCK-01:
+    // 서버는 분석 요청을 먼저 받고 화면은 축척 답을 먼저 받음)으로 돌아갑니다: 분석 답을 붙잡은 채 축척 요청이 서버에 닿고(작업 S 가 A 를
+    // 밀어내고 그 설정을 이어받음), 축척 답을 먼저 준 뒤 화면이 S 를 묻는 것을 붙잡고, 그다음에 분석 답을 줍니다.
+    // 재수정 3~6차에는 축척이 줄에 서서 분석 답 뒤에 나갔습니다(scaleSentWhileHeld 0)
     let timer = null;
     await Promise.race([put.reached, new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('분석 답을 준 뒤에도 축척 요청이 서버에 가지 않았습니다')), lib.WAIT_MS);
+      timer = setTimeout(() => reject(new Error('분석 답을 붙잡은 동안 축척 요청이 서버에 가지 않았습니다(누를 때 보내야 함)')), lib.WAIT_MS);
     })]);
     clearTimeout(timer);
+    out.scaleSentWhileHeld = put.answer ? 1 : 0;
     out.put = { status: put.answer.status, version: put.answer.body.version, job: Boolean(scaleJob) };
     if (!scaleJob) {
       throw new Error('축척을 바꿨는데 다시 분석 작업이 없습니다: ' + JSON.stringify(put.answer).slice(0, 200));
     }
     put.open();
     await waitAsks(1, '화면이 축척 작업을 묻지 않았습니다');
+    const delivered = page.waitForEvent('requestfinished', { predicate: (r) => isAnalyzePost(r), timeout: lib.WAIT_MS });
+    post.open();
+    await delivered;
+    out.postDeliveredAt = Date.now();
     await waitServerJob(page, config, scaleJob);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const sentUrl = new URL('/api/jobs/' + encodeURIComponent(sentJob), config.url).toString();

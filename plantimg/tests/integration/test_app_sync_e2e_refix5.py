@@ -99,7 +99,9 @@ def test_R3_01_Ctrl_S_뒤의_Delete_는_내보낸_파일에_들지_않고_평소
     # 끝나면…' 알림 없이 예약이 바로 나가 곧 내보냅니다
     assert held["exportSentAtPress"] is True, "예약은 누를 때 바로 나갑니다"
     assert not any(LINE_TOAST in t for t in held["toastsAtPress"]), held["toastsAtPress"]
-    assert held["editsAtPress"] == 1, ("둘째 Delete 는 cap 뒤에 섭니다", held["editsAtPress"])
+    # [재수정 7차, 2026-12-18] cap 이 없어져 'held' 의 둘째 Delete 도 누를 때 나갑니다(재수정 6차에는 cap 뒤에 서서 1). 서버가 창의
+    # 보낸 차례(빼기 2 → 예약 → 빼기 4)로 받아 내보낸 파일에 4 가 들지 않는 것은 아래 단언(exportedRows)이 그대로 봅니다
+    assert held["editsAtPress"] == 2, ("첫 답을 붙잡은 동안 누른 둘째 Delete 가 누를 때 나가지 않았습니다", held["editsAtPress"])
     assert step(run, "ctrl_s_then_delete_normal")["editsAtPress"] == 2, "조용한 사진에서는 둘째 Delete 가 바로 나갑니다"
     for order in ("held", "normal"):
         s = step(run, "ctrl_s_then_delete_" + order)
@@ -131,7 +133,9 @@ def test_R3_06_줄에_선_되돌리기는_다른_창의_변경_위에서_받아�
     """[재수정 5차 P1] 두 갈래 모두 서버가 '이 창이 맞닿지 않은 다른 창의 바꿈'으로 409 other_changed 를 냅니다(재수정 4차까지는 판 번호
     충돌). 같은 글 하나."""
     held = step(run, "undo_queued_other_held")
-    assert held["undoAtPress"] == 0, "빼기 답을 붙잡은 동안 Ctrl+Z 는 그 사진의 줄에 섭니다(보려는 순서)"
+    # [재수정 7차, 2026-12-18] Ctrl+Z 는 줄에 서지 않고 누를 때 나갑니다(재수정 5·6차에는 0). 'held' 는 빼기 답을 붙잡은 채, 다른 창의
+    # 빼기 뒤에 누릅니다(서버 쪽 차례를 'normal' 과 같게: 걸음 풀이)
+    assert held["undoAtPress"] == 1 and held["editHeldAtPress"] is True, (held["undoAtPress"], held["editHeldAtPress"])
     for order in ("held", "normal"):
         s = step(run, "undo_queued_other_" + order)
         assert s["editStatus"] == 200 and s["otherStatus"] == 200, (order, s["editStatus"], s["otherStatus"])

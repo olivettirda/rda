@@ -84,7 +84,9 @@ def _dpi_end(s):
 
 def test_R2_01_빼기_답_전에_친_dpi_가_판_충돌_없이_받아들여짐(run):
     held = step(run, "delete_then_dpi_held")
-    assert held["scaleWhileHeld"] == 0, "빼기 답을 붙잡은 동안 축척은 그 사진의 줄에 섭니다(보려는 순서)"
+    # [재수정 7차, 2026-12-18] 줄을 없애 축척은 빼기 답을 기다리지 않고 누를 때 나갑니다(24.8 의 60. 재수정 3~6차에는 줄에 서서 0).
+    # 옛 판 번호를 실어도 409 없이 한 번에 받아들여지는 것은 아래 단언이 그대로 봅니다
+    assert held["scaleWhileHeld"] == 1, "빼기 답을 붙잡은 동안 친 축척이 누를 때 나가지 않았습니다(보려는 순서)"
     for order in ("held", "normal"):
         s = step(run, "delete_then_dpi_" + order)
         assert s["editStatus"] == 200, (order, s["editStatus"])
@@ -117,13 +119,16 @@ def _remove_end(s):
 
 
 def test_R2_02_누른_뒤_뺀_사진도_내보내고_그다음_뺌(run):
-    """[재수정 6차 R5-01·R4-03] 재수정 5차의 잠금(누른 뒤의 빼기를 받지 않음)을 없앴습니다. 누른 뒤의 빼기는 받아 그 사진의 줄(분석의
-    끝·cap 뒤)에 섰다가 나갑니다(다시 누르지 않아도 됨). 내보낸 사진은 누른 때 정한 A·B 이고 끝에 A 가 빠집니다(끝의 기대는 재수정
-    4·5차와 같음)."""
+    """[재수정 6차 R5-01·R4-03] 재수정 5차의 잠금(누른 뒤의 빼기를 받지 않음)을 없앴습니다. 누른 뒤의 빼기는 받습니다(다시 누르지
+    않아도 됨). 내보낸 사진은 누른 때 정한 A·B 이고 끝에 A 가 빠집니다(끝의 기대는 재수정 4·5차와 같음).
+    [재수정 7차, 2026-12-18] 빼기는 줄에 서지 않고 누를 때 나가고(24.8 의 60), 서버가 창의 보낸 차례로 예약 뒤에 받습니다. 두 갈래 모두
+    작업이 서버에서 끝난 뒤(화면은 그 끝을 모르는 채) 누릅니다: 도는 동안 누른 빼기는 서버가 받지 않습니다(24.8 의 61,
+    test_app_sync_e2e_refix7 의 busy 걸음)."""
     for order in ("held", "normal"):
         s = step(run, "ctrl_s_then_remove_" + order)
         assert s["kEnd"] == "done", (order, s["kEnd"])
-        assert s["removeWhileWaiting"] == 0, (order, "분석의 끝을 기다리는 동안 빼기는 그 사진의 줄에 섭니다")
+        assert s["unknownAtPress"] is True, (order, "누를 때 화면이 작업의 끝을 몰라야 합니다(보려는 순서)")
+        assert s["removeWhileWaiting"] == 1, (order, "누른 빼기가 누를 때 나가지 않았습니다")
         assert not any(EXPORT_LOCKED in t for t in s["toasts"]), (order, s["toasts"])
         assert any(RUNNING_TOAST in t for t in s["toasts"]), (order, s["toasts"])
         end = _remove_end(s)
@@ -151,13 +156,16 @@ def _undo_end(s):
 def test_R2_03_늦은_빼기_답_뒤의_Ctrl_Z_가_409_없이_받아들여짐(run):
     """지적의 최소 재현(R2s): 빼기 답을 붙잡은 채 모양 단추로 다시 분석해 더 새 판을 받아들인 뒤 옛 판의 빼기 답이 닿음 → Ctrl+Z 가
     다시 분석을 되돌립니다(서버 판 +3: 빼기·분석·되돌리기). 다시 분석의 요청이 옛 판이라 409 뒤 다시 가는 것은 지금과 같습니다.
-    [재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 서므로 'held' 에서 빼기 답을 붙잡은 동안 분석 요청이 나가지 않고
-    (analyzeSentWhileHeld == 0), 빼기 답 뒤에 409 없이 한 번 나갑니다. 끝의 기대값은 그대로입니다."""
+    [재수정 4차 (나), 2026-12-12] 재수정 4~6차에는 분석 요청도 그 사진의 줄 뒤에 서서 'held' 에서 빼기 답을 붙잡은 동안 나가지
+    않았습니다(analyzeSentWhileHeld == 0 을 보았음).
+    [재수정 7차, 2026-12-18] 줄을 없애 분석 요청은 누를 때 나가고(1), 처음의 차례(더 새 판을 받아들인 뒤에 옛 판의 빼기 답이 닿음)를
+    다시 만듭니다. 서버는 아는 창의 분석 요청에서 판 번호를 보지 않아 409 없이 한 번에 202 입니다. 끝의 기대값은 그대로입니다."""
     for order in ("held", "normal"):
         s = step(run, "late_edit_then_undo_" + order)
         assert s["editStatus"] == 200, (order, s["editStatus"])
         if order == "held":
-            assert s["analyzeSentWhileHeld"] == 0, "빼기 답을 붙잡은 동안 분석 요청이 나갔습니다(분석 요청의 줄)"
+            assert s["analyzeSentWhileHeld"] == 1, "빼기 답을 붙잡은 동안 누른 모양 단추의 분석 요청이 누를 때 나가지 않았습니다"
+            assert s["editHeldUntilNewer"] is True, "더 새 판을 받아들인 뒤에 옛 판의 빼기 답을 줘야 합니다(보려는 순서)"
         assert s["analyzeStatuses"] and s["analyzeStatuses"][-1] == 202, (order, s["analyzeStatuses"])
         end = _undo_end(s)
         assert end["undoSent"] == 1 and end["undoStatuses"] == [200], (order, end)
@@ -197,14 +205,19 @@ def test_R2_04_두_차례의_끝에_보이는_것이_같음(run):
 # ---------------------------------------------------------------------------
 
 def test_R2_05_편집만_기다리면_앞서_누른_작업_알림(run):
+    """[재수정 7차, 2026-12-18] 이름은 그대로 두었습니다(R2-05: 편집만 기다릴 때 '분석이 끝나면…' 이라고 하지 않음). 줄과 cap 이 없어져
+    (PHASE4_PLAN 24.8 의 60·64) 편집의 답만 기다릴 때는 기다릴 것이 없습니다: 두 빼기는 누를 때 나갔고 서버가 그 뒤에 예약을 받아 바로
+    내보냅니다. 그래서 'edit' 에는 '…이어서 내보냅니다' 알림이 어느 것도 뜨지 않고(재수정 6차에는 cap 을 기다려 '앞서 누른 작업이
+    끝나면…'이 떴음), 대신 답을 받기 전의 두 빼기가 내보낸 파일에 모두 들었는지를 봅니다. 'analysis' 는 예전과 같습니다."""
     edit = step(run, "export_toast_edit")
     analysis = step(run, "export_toast_analysis")
-    # [재수정 6차] 예약은 누를 때 바로 나가 그 답(202)이 곧 옵니다. 'edit' 은 줄에 선 둘째 빼기가 있어 예약이 cap 을 기다리므로
-    # 누른 뒤에도 '내보내는 중'입니다(가는 중인 빼기 하나만으로는 기다리지 않음: 서버가 cseq 차례로 그 빼기를 예약 앞에 받음)
-    assert edit["editsBeforePress"] == 1, "둘째 빼기는 첫 빼기의 답을 기다려 줄에 섭니다(보려는 순서)"
-    assert edit["exportingAtPress"] is True, edit
-    assert any(LINE_TOAST in t for t in edit["toastsAtPress"]), edit["toastsAtPress"]
+    # [재수정 7차] 둘째 빼기도 누를 때 나갑니다(재수정 6차에는 줄에 서서 1)
+    assert edit["editsBeforePress"] == 2, "첫 답을 붙잡은 동안 누른 둘째 빼기가 누를 때 나가지 않았습니다(보려는 순서)"
+    assert edit["exportingAtPress"] is True or edit["exportedAtPress"] is True, edit
     assert not any(RUNNING_TOAST in t for t in edit["toastsAtPress"]), edit["toastsAtPress"]
+    assert not any(LINE_TOAST in t for t in edit["toastsAtPress"]), edit["toastsAtPress"]
+    assert edit["export"] == {"status": "done", "rows": edit["rowsAll"] - 2}, (edit["export"], edit["rowsAll"])
+    assert edit["serverExcluded"] == [2, 4], edit["serverExcluded"]
     assert any(RUNNING_TOAST in t for t in analysis["toastsAtPress"]), analysis["toastsAtPress"]
     assert not any(LINE_TOAST in t for t in analysis["toastsAtPress"]), analysis["toastsAtPress"]
     for s in (edit, analysis):
@@ -223,7 +236,8 @@ def _button_end(s):
 
 def test_R2_06_앞_빼기를_기다리는_동안_빼기_단추가_잠기지_않고_줄에_섬(run):
     held = step(run, "exclude_button_while_edit_held")
-    assert held["sentAtPress"] == 1, "첫 답을 붙잡은 동안 둘째 빼기는 줄에 섭니다(보려는 순서)"
+    # [재수정 7차, 2026-12-18] 둘째 빼기는 첫 답을 기다리지 않고 누를 때 나갑니다(재수정 3~6차에는 줄에 서서 1 이었음)
+    assert held["sentAtPress"] == 2, "첫 답을 붙잡은 동안 누른 [빼기] 가 누를 때 나가지 않았습니다(보려는 순서)"
     for order in ("held", "normal"):
         s = step(run, "exclude_button_while_edit_" + order)
         assert s["firstStatus"] == 200 and s["buttonDisabled"] is False, (order, s["firstStatus"], s["buttonDisabled"])
@@ -240,14 +254,21 @@ def test_R2_06_두_차례의_끝에_보이는_것이_같음(run):
 # ---------------------------------------------------------------------------
 
 def _select_end(s):
+    """[재수정 7차, 2026-12-18] 'held' 의 Delete 는 누를 때 나가 서버가 409 edit_stale 로 받지 않고, 'normal' 은 고른 물체가 비어
+    나가지 않습니다. 보낸 수(1·0)는 길이 다를 뿐이라 견주지 않고, 서버가 받아들인 빼기 수(0)와 서버·화면의 빠진 물체를 견줍니다."""
     look = s["end"]["look"]
-    return {"sent": s["sent"], "excluded": s["excluded"], "kernel": s["server"]["resolved"].get("thin_kernel"),
-            "errors": _errors(look), "look": _seen(look)}
+    accepted = len([a for a in s["editAnswers"] if a["status"] == 200])
+    return {"accepted": accepted, "excluded": s["excluded"], "serverExcluded": s["serverExcluded"],
+            "kernel": s["server"]["resolved"].get("thin_kernel"), "errors": _errors(look), "look": _seen(look)}
 
 
 def test_R2_07_고르고_되돌린_뒤의_Delete_는_빼지_않음(run):
     held = step(run, "select_undo_delete_held")
-    assert held["sentAtPress"] == 0, "되돌리기 답을 붙잡은 동안 Delete 는 줄에 섭니다(보려는 순서)"
+    # [재수정 7차, 2026-12-18] 되돌리기 답을 붙잡은 동안 누른 Delete 는 누를 때 나가고(재수정 3~6차에는 줄에 서서 0), 서버가 되돌리기
+    # 뒤에 받아 누를 때 보던 분석과 달라 받지 않습니다(24.8 의 63). 화면은 예전 알림 글(3초)을 띄웁니다
+    assert held["sentAtPress"] == 1, "되돌리기 답을 붙잡은 동안 누른 Delete 가 누를 때 나가지 않았습니다(보려는 순서)"
+    assert held["editAnswers"] == [{"status": 409, "code": "edit_stale"}], held["editAnswers"]
+    assert any("분석 결과가 바뀌어" in t for t in held["toasts"]), held["toasts"]
     normal = step(run, "select_undo_delete_normal")
     # 되돌리기의 사진 상태를 받아 분석이 바뀐 때(결과 표를 받기 전) 고른 물체가 이미 비어 Delete 가 아무것도 하지 않음
     assert normal["selectedBeforeResult"] == 0 and normal["sentAtPress"] == 0, (normal["selectedBeforeResult"], normal["sentAtPress"])
@@ -255,7 +276,7 @@ def test_R2_07_고르고_되돌린_뒤의_Delete_는_빼지_않음(run):
         s = step(run, "select_undo_delete_" + order)
         assert s["undoStatus"] == 200, (order, s["undoStatus"])
         end = _select_end(s)
-        assert end["sent"] == 0 and end["excluded"] == [] and end["errors"] == [], (order, end)
+        assert end["accepted"] == 0 and end["excluded"] == [] and end["serverExcluded"] == [] and end["errors"] == [], (order, end)
         assert end["look"]["kernel"] == s["kernelBefore"], (order, end, s["kernelBefore"])
 
 

@@ -2791,3 +2791,80 @@ out.ok2 = pick(step(st, EXPORT), 'export').map((c) => c.ok);
     assert got["err"] == ["analyze-request"], got
     assert got["exp1"] == 1 and got["note1"] == [], got
     assert got["ok2"] == ["rej:%d" % got["seq"]], got
+
+
+def test_R7_오류_글_자리는_답이_닿은_차례와_무관하게_가장_나중에_보낸_요청이_정한다(tmp_path):
+    """[재수정 7차, 2026-12-18] 오류 글 자리(편집·축척·목록에서 빼기)의 규칙 slotStep 을 모든 차례로 돌려 봅니다.
+    요청 셋(번호 1·2·3)에 결과(받아들여짐 ok, 거절 err, 조용한 거절·끊김 none)를 모든 조합으로 주고, 누르는 차례는 그대로 둔 채 답이
+    닿는 때를 모든 끼움으로 바꿉니다(답은 그 요청을 누른 뒤 어느 때든 닿음). 두 가지 자리를 봅니다.
+      - 'ok' 자리(편집): 받아들여진 답이 앞 요청의 글을 지움
+      - 'press' 자리(축척·빼기): 누를 때 그 자리를 비우고(wipe), 받아들여진 답은 아무것도 하지 않음
+    단언: 끝에 남는 글(어느 요청의 것인지)이 끼움과 무관하게 하나이고, 답이 누른 차례대로 닿은 끼움(예전 줄의 차례)의 끝과 같음.
+    또 사용자 동작으로 비우는 wipe 를 둘째 누름 뒤에 한 번 넣은 경우도 같음.
+    고치기 전(슬롯 규칙 없음: 나중에 닿은 답이 정함)에는 같은 묶음에서 끝이 갈립니다(naive 로 같은 시험을 돌려 갈리는 수를 셈)."""
+    got = run_js(tmp_path, r"""
+const N = 3;
+const OUT = ['ok', 'err', 'none'];
+function interleavings(userEv) {
+  // userEv: 사용자 사건의 차례([{t:'press', n}|{t:'wipe'}]). 답 r_n 은 press n 뒤 어느 자리에든 끼움
+  const res = [];
+  function go(seq, ui, pendingReplies) {
+    if (ui === userEv.length && !pendingReplies.length) { res.push(seq); return; }
+    if (ui < userEv.length) {
+      const ev = userEv[ui];
+      go(seq.concat([ev]), ui + 1, ev.t === 'press' ? pendingReplies.concat([ev.n]) : pendingReplies);
+    }
+    for (const n of pendingReplies) {
+      go(seq.concat([{ t: 'reply', n: n }]), ui, pendingReplies.filter((x) => x !== n));
+    }
+  }
+  go([], 0, []);
+  return res;
+}
+function run(seq, outcome, kind, naive) {
+  const s = S.slotNew();
+  let shown = 0;       // 떠 있는 글의 요청 번호(없으면 0)
+  let sent = 0;
+  for (const ev of seq) {
+    if (ev.t === 'press') {
+      sent = ev.n;
+      if (kind === 'press') { if (naive) { shown = 0; } else if (S.slotStep(s, 'wipe', ev.n) === 'clear') { shown = 0; } }
+    } else if (ev.t === 'wipe') {
+      if (naive) { shown = 0; } else if (S.slotStep(s, 'wipe', sent + 1) === 'clear') { shown = 0; }
+    } else {
+      const o = outcome[ev.n - 1];
+      if (o === 'none') { continue; }
+      if (o === 'ok' && kind === 'press') { continue; }
+      if (naive) { shown = o === 'err' ? ev.n : 0; continue; }
+      const act = S.slotStep(s, o, ev.n);
+      if (act === 'show') { shown = ev.n; } else if (act === 'clear') { shown = 0; }
+    }
+  }
+  return shown;
+}
+out.cases = 0; out.orders = 0; out.split = 0; out.naiveSplit = 0; out.notInOrder = 0;
+const presses = [1, 2, 3].map((n) => ({ t: 'press', n: n }));
+const users = [presses, [presses[0], presses[1], { t: 'wipe' }, presses[2]], [presses[0], { t: 'wipe' }, presses[1], presses[2]],
+  presses.concat([{ t: 'wipe' }])];
+for (const kind of ['ok', 'press']) {
+  for (const userEv of users) {
+    const seqs = interleavings(userEv);
+    // 누른 차례대로 닿은 끼움: 답이 그 누름 바로 뒤에 닿음
+    const inOrder = [];
+    for (const ev of userEv) { inOrder.push(ev); if (ev.t === 'press') { inOrder.push({ t: 'reply', n: ev.n }); } }
+    for (let c = 0; c < Math.pow(OUT.length, N); c++) {
+      const outcome = [0, 1, 2].map((i) => OUT[Math.floor(c / Math.pow(OUT.length, i)) % OUT.length]);
+      out.cases += 1;
+      const ends = new Set(); const naive = new Set();
+      for (const seq of seqs) { ends.add(run(seq, outcome, kind, false)); naive.add(run(seq, outcome, kind, true)); out.orders += 1; }
+      if (ends.size !== 1) { out.split += 1; }
+      if (naive.size !== 1) { out.naiveSplit += 1; }
+      if (!ends.has(run(inOrder, outcome, kind, false)) || run(inOrder, outcome, kind, false) !== run(inOrder, outcome, kind, true)) { out.notInOrder += 1; }
+    }
+  }
+}
+""")
+    assert got["cases"] == 2 * 4 * 27 and got["orders"] == 5670, got        # 끼움 수(잰 값): 자리 둘 x (15+30+30+30) x 27
+    assert got["split"] == 0, ("답이 닿은 차례에 따라 끝에 남는 글이 갈립니다", got)
+    assert got["notInOrder"] == 0, ("답이 누른 차례대로 닿을 때의 끝(예전 동작)과 다릅니다", got)
+    assert got["naiveSplit"] > 0, ("'나중에 닿은 답이 정함'으로는 갈려야 이 시험이 그 문제를 봅니다", got)
