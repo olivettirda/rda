@@ -136,6 +136,52 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
   곳: 분석 요청·축척(바로 바꿈)·폴더 적용 대상·편집·되돌리기·다시 하기·목록에서 빼기. 자기 명령은 사진마다 한 줄이라 cap 앞에 닿는
   것이 누르기 전 명령이므로 정하지 않습니다.
 
+### 재수정 7차(2026-12-13~18)에 바뀐 검사와 모형
+
+화면이 바꾸는 요청을 누를 때 보내고 서버가 창마다 차례로 판정하게 되어(PLAN 24.8 의 60~68, 24.18) 모형과 검사를 바꿨습니다.
+
+- 규칙의 줄(`st.queue`)은 늘 비어 있습니다(I3q 가 쉬는 상태마다 봄). 줄을 전제로 한 변종은 같은 뜻(`ok`)이 되거나 은퇴했습니다(아래 변종 절).
+- 서버 모형(`server_rules.js`): 아는 창의 분석 요청은 판 번호를 보지 않음(`knownV`), 편집의 `aid` 와 409 `edit_stale`, 분석이 도는
+  동안의 편집·되돌리기·빼기·폴더 적용은 409 `busy`, 예약의 `seqs` 가운데 받아들여지지 않은 요청은 cap 없이 바로 정함, 내 요청 거절이
+  내보내기를 한 번 막음(`unseenReject`), 분석 요청의 `marks` 와 다시 얹지 않음(`dropResent`·`sync_retry`).
+- 검사: I6w(새. 쉬는 상태에 내 예약이 끝나지 않은 채 남음), I9a(새. 누를 때 보던 표와 다른 분석 위에서 물체 빼기를 받음), I3h 는
+  '기다리는 답이 없을 때 보낸 것'만(기다리는 동안 누른 되돌리기는 보내고 서버가 정함), I6e 에 서버가 적는 요청 거절을 넣음, 물체 빼기
+  동작의 이름에 보던 표를 넣음.
+- 짝 생성기(`pairs.js`, R6-05): 동작에 [같은 폴더에 적용](`folder`. 그 시나리오는 B 도 분석했고 축척이 A 와 다름. 348 개), 곧바로 닿음
+  판 `+prompt`(1,314 개: 보낸 요청이 그 걸음에 서버에 닿아, 합류 검사가 사용자 동작·다른 창·작업 끝·끊김의 차례가 같은 길을 견줌.
+  예전 합류 검사는 서버 쪽 사건 차례가 같은 길만 견줘 화면이 요청을 답까지 미뤄 서버 차례가 바뀐 길을 견주지 않았음), 끊김 둘의
+  세 동작 꼴(`+lose2`). 짝 1,896·시나리오 2,835.
+- 잰 값(2026-12-18, 일꾼 4, `--secs 90`): 어김 0, 합류에서 끝이 다른 차례 0, 상태 14,204,199, 상태 수 한도에 걸린 것 85, 시간 한도 0,
+  734초. 시험의 상한은 87, 하한은 상태 합의 90 %, 시간 한도 1,100초입니다(`tests/unit/test_app_sync_pairs.py`).
+- 보지 못하는 것(PLAN 24.9 의 41): 합류 검사의 '보이는 끝'(`visKey`)에는 사진 분석 오류 글·내보내기 오류 글·내보내기 알림만 있습니다.
+  편집·축척·목록에서 빼기의 오류 글 자리는 해석기(`app.js`)가 답을 받을 때 띄우고 지우므로 모형에 없고, 탐색기·짝 시험은 그 글이
+  답 차례에 따라 남거나 지워지는 꼴을 보지 못합니다. 그 세 자리는 규칙 시험(`slotStep` 의 모든 끼움)과 배선 시험 아홉 경우가 봅니다.
+- `lost_by_job.js`: 작업 오류로 버려진 변경의 범위(`low` 보다 크고 `lost` 이하)를 손으로 밟아 보는 도구(24.8 의 67 을 고칠 때 씀).
+
+재수정 7차의 변종(`test_재수정_7차에서_고친_줄을_되돌린_변종이_그_지적의_시나리오에서_잡힌다`, R7 열 개):
+
+| 변종 | 지적 | 시나리오 | 걸린 검사 | 되돌린 것 |
+|---|---|---|---|---|
+| `R7-cmdQueue` | R6-03(W12)·R6-01 | `r7-w12-edit-scale-export-other` | CF·I6u | 앞 답을 기다리는 동안의 명령을 다시 줄에 둠 |
+| `R7-removeQueue` | R6-01(W8) | `r7-w8-edit-switch-remove-export` | CF·I6u | 목록에서 빼기를 다시 줄에 둠 |
+| `R7-capsBack` | R6-04(W5) | `r7-w5b-scale-export-lose2` | I6·I6w | 예약이 다시 cap 을 기다림 |
+| `R7-noAid` | R6-02·R6-03 의 빼기 갈래 | `t6-toggle-edit` | I9a | 화면이 편집에 보던 분석 번호를 싣지 않음 |
+| `R7-srvNoAid` | 같음 | `t6-toggle-edit` | I9a | 서버가 `aid` 를 견주지 않음 |
+| `R7-srvNoReject` | func-7(서버로 옮김) | `r7b-bad-export-twice` | I6e | 서버가 요청 거절로 내보내기를 막지 않음 |
+| `R7-srvResend` | +prompt | `r7-c1-toggle-undo-number` | CF | 서버가 이미 실어 간 변경을 다시 얹음 |
+| `R7-srvNoRetry` | +prompt(분석 전 사진) | `r7-c4-unanalyzed-toggle-analyze-err` | ACC·I2 | 분석 전 사진의 작업 오류로 버려진 변경을 다시 얹지 않음 |
+| `R7-coversResent` | +prompt(작업 오류) | `r7-c2-toggle-number-err` | CF·I2 | 화면이 옛 번호를 다시 실은 것으로도 오류를 덮음 |
+| `R7-noLow` | 작업 오류의 버려진 범위 | `r7-c5-number-toggle2-err` | CF | 버려진 범위의 아래 끝(`low`)을 보지 않음 |
+
+은퇴(바꿀 글자가 없어짐): `R-exportIgnoresQueue`·`R3-noPre`(예약의 `hold` 가 없어짐. 앞 것의 이름 붙은 순서는 그대로 돎). 같은 뜻(`ok`)이
+된 것: `D7-noAgain`, `R-lostScaleDrops`, `R-queueNoDrain`, `R-queueSwitchDrop`, `R4-anaNoLine`, `R5-leaveNotAway`, `R6-noSettleCaps`.
+걸린 검사가 바뀐 것: `noCover`(r7-c6, CF), `D1-noReopenInfo`(CF·I5r), `D3-rejectNow`(CF·I6e), `R6-noInOrder`(I9e·I9s),
+`R-errorExportFirst`(f3b, I6e), `R5-P1off`(I3u), `D7-revertApplied`(아는 창 판정도 함께 끔). 변종은 화면 하나 71, 화면 둘 5 입니다.
+
+배선(`wiring.js`)은 76 경우입니다(재수정 6차 67). 재수정 7차에 더한 아홉은 오류 글 자리(PLAN 24.8 의 68)의 편집·축척·빼기 자리마다 두
+차례와 흉내(`editLateClear`·`scaleLateShow`·`removeLateShow`: 고친 줄을 되돌리면 늦게 닿는 차례에서 다른 끝)입니다. 가짜 `request` 가
+보낸 차례(`cseq`)를 매기고, `slotReply`·`slotWipe` 를 진짜로 떼어 씁니다.
+
 ## 상설 시험(`tests/unit/test_app_sync_orders.py`)
 
 | 묶음 | 내용 | 한도 |
@@ -191,6 +237,7 @@ node wiring.js [-v 경우 이름 앞부분] [--json]      # 배선 시험(app.js
 | `u` | 재수정 4차: 지적 R3-01~R3-06 의 꼴(u1~u8)과 넓힌 짝 시험이 고친 규칙에서 찾은 꼴(u9·u10), R3-unsentNoFresh 변종 자리(u11). 빠른 묶음 | `u1-edit-export-edit`(R3-01), `u2-toggle-export-toggle`(R3-02), `u3-toggle-number-remove`(R3-04), `u5-edit-undo-toggle`(R3-03), `u6-edit-undo-other`(R3-06), `u7-toggle-export-remove-b`(R3-05·R2-02), `u9-scale-switch-export`, `u11-other-pick-switch-export` 등 12개 |
 | `n` | 재수정 5차: 재확인 4차가 찾은 꼴(Y2·Y3b·Y4·Y9·Y10·Y14·X9a·X9b). 빠른 묶음. 고치기 전 규칙(2f0dad0)에서는 n1b 밖의 열 개가 어김 | `n1-toggle-export-export`(R4-04), `n2b-edit-bad-switch-switch`(R4-02), `n3-edit-export-edit-lose`(R4-01), `n4-edit-export-undo-other`(R4-03), `n5-toggle-undo-other`·`n7-edit-scale-other`(R4-05), `n6b-toggle-analyze-otherremove`(R4-06), `n8-edit-undo-other-lose`(R3-06) 등 11개 |
 | `z` | 재수정 6차: 재확인 5차가 찾은 꼴(Z1·Z2·Z3·Z4, 잠금 동안 누름)과 짝 시험이 고친 규칙에서 찾은 꼴(z6·z6b). 빠른 묶음. 고치기 전 규칙(8323582)에서는 z1·z1b·z1c 가 I6k, z3 이 I3u, z22·z4 가 CF. z6·z6b 는 `settleCaps` 를 넣기 전 6차 판에서 CF 7·2 | `z1-export-edit`·`z1b-export-toggle`·`z1c-toggle-export-undo`(R5-01·R4-03·R4-04), `z3-other-edit`(R5-02, `resume`), `z22-other-folder`·`z4-edit-folder`(R5-03), `z5-edit-edit-export-lose`(끊긴 cap 을 다시 보냄), `z6-scale-export-other`·`z6b-scale-export-otherremove`(24.8 의 59) |
+| `r7-w`·`r7-c`·`r7b` | 재수정 7차: 재확인 6차가 찾은 꼴(W8·W1·W1b·W12·W5·W5b)과 넓힌 짝 시험('+prompt')이 찾은 꼴(c1~c7). 빠른 묶음. 고치기 전 규칙(8316269)에서는 r7-w8·w1·w1b·w12·w12b 가 CF, r7-w5·w5b 가 I6·I6w | `r7-w8-edit-switch-remove-export`(R6-01), `r7-w1-edit-edit-switch-export-folder`(R6-02), `r7-w1b-edit-edit-switch-folder`·`r7-w12-edit-scale-export-other`·`r7-w12b-edit-scale-other`(R6-03), `r7-w5-edit-edit-export-lose2`·`r7-w5b-scale-export-lose2`(R6-04), `r7-c1-toggle-undo-number`·`r7-c2-toggle-number-err`·`r7-c3-toggle-analyze-other`·`r7-c4-unanalyzed-toggle-analyze-err`·`r7-c5-number-toggle2-err`·`r7-c6-toggle2-number-err`·`r7-c7-toggle2-lose-err`(24.8 의 67) |
 | `d4x`·`d4y`·`d4z`·`r1x` | 재수정 3차: 빼기·편집의 409(busy) 갈래(D4·func-1·SUITE-01)는 이제 이 화면이 모르는 다른 창의 작업이 있을 때만 닿아, 다른 창의 축척 바꿈과 5초 물음을 넣은 한도. 깊은 묶음과 변종 D4-noRewait·D4-noAwaySend·R-d4BackNoSend·R-editNoSettle 의 시나리오 | `d4x-number-remove-other`, `r1x-edit-export-other` |
 
 `k2-toggle-other`(화면 하나)와 `x7-two-windows-notick`(화면 둘)은 5초 물음이 없는 한도라 다른 창의 변경을 모르는 것이 정상이고,
@@ -210,7 +257,7 @@ I3o 어김이 나와야 합니다(`MUST_VIOLATE`·`MUST_VIOLATE2`. 검사가 실
 | `noStale` | 18.3 | `k5-toggle-toggle` | I2 |  | 서버가 옛 번호의 요청을 409 stale_request 로 거절하지 않음 |
 | `dropOnHeld` | 18.3 | `c1-toggle-number-error` | ACC·I2·I2n |  | 서버가 쥐면 바로 지움(C-1 이 다시 생김) |
 | `doneClearsAll` | 18.3 | `k3-toggle-scale-error` | I2 |  | 끝남이 오류 글을 늘 지움 |
-| `noCover` | 18.3 | `c12-toggle2-number-error` | ACC·I2n | 예 | 더 새 요청이 실어 갔는지 보지 않고 되돌림 |
+| `noCover` | 18.3 | `r7-c6-toggle2-number-err` | CF |  | 더 새 요청이 실어 갔는지 보지 않고 되돌림(재수정 7차: 24.8 의 67 뒤로 c12 에서는 다른 끝이 나지 않아 곧바로 닿음 판 r7-c6 으로 옮김. 예전 c12 의 ACC·I2n) |
 | `timerClears` | 18.3 | `c1-toggle-number-error` | I5k |  | 0.5초 타이머의 보내기도 오류 글을 지움 |
 | `rejectDropsAll` | 18.3 | `c10-bad-value-error` | ACC·CF | 예 | 거절 때 그 번호까지의 칸을 모두 지움 |
 | `analyzedGate` | 18.3 | `f2-unanalyzed-other-undo` | CF·I1s |  | 분석한 사진일 때만 적용된 변경을 지움(F2 를 되돌림) |
@@ -229,7 +276,7 @@ I3o 어김이 나와야 합니다(`MUST_VIOLATE`·`MUST_VIOLATE2`. 검사가 실
 | `D6-anyAsk` | D6 | `f5c-steal` | I3d / I3d | 예 | 같은 rev 의 먼저 물은 답도 화면에 보임 |
 | `D7-noViewing` | D7 | `c7a-number-other-error-tick` | CF / CF |  | 줄곧 보고 있던 사진의 남의 작업 오류를 기다림을 본 때만 알림 |
 | `D7-chainDrop` | D7 | `c5-export-error` | CF / CF |  | 누르기 전에 보낸 더 새 요청이 다시 실어 가도 이어 내보내기를 그만둠 |
-| `D7-noAgain` | D7 | `c4-lost-error` | I2 / I2 | 예 | 덮였던 오류의 칸을 되돌릴 때 그 글을 다시 띄우지 않음 |
+| `D7-noAgain` | D7 | `r7-c7-toggle2-lose-err` | 어김 0(`ok`) / 0 |  | 덮였던 오류의 칸을 되돌릴 때 그 글을 다시 띄우지 않음(재수정 7차: 24.8 의 67 뒤로 같은 뜻의 변종. 분석한 사진의 작업 오류는 옛 번호를 다시 실어도 덮이지 않아 그 줄에 닿지 않음. 예전 c4 의 I2) |
 | `D7-relNoRevert` | D7 | `d7a-bad-toggle-number-pick` | CF / CF |  | 미뤄 둔 거절을 기다리던 숫자를 그만둘 때 띄우면서 그 칸을 되돌리지 않음 |
 | `D7-revertApplied` | D7 | `d7b-number-toggle-bad-pick` | I1·I1s / I1·I1s |  | 되돌린 값이 서버가 이미 적용한 번호의 것이어도 보낼 설정으로 둠 |
 | `D8-poll404` | D8 | `d8a-pick-value-poll404` | I1·I1s·I3b·I4 / I1·I1s·I3b·I4 |  | 작업 보기가 404 이면 사진 상태를 다시 받지 않음 |
