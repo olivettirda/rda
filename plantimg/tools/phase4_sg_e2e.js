@@ -17,8 +17,8 @@
      → 앞 분석이 끝나는 때와 겹친 입력(세기, 최소 면적) → SG 로 내보내기 → Feret 으로 내보내기
      → 세기를 고치자마자 Ctrl+S(이어 내보내기)
      → 축척(dpi)을 바꿔 다시 분석하는 때와 겹친 설정 변경(세기, 최소 면적, 바로 앞에 친 세기, 수동 값)
-     → [수동 값]만 골라 둔 채 축척을 바꿈(고름이 남고 기다리는 표시가 그대로) → 다른 창이 축척을 바꿔 넣은 작업을 화면이
-       찾아 따라감(고름이 남음) → 설정을 보낸 바로 뒤 축척을 바꿈(보낸 변경은 작업이 끝나면 지워짐)
+     → [수동 값]만 골라 둔 채 축척을 바꿈(고름이 남고 기다리는 표시가 그대로) → 그 채로 다른 창이 축척을 바꿔 넣음
+       (고름이 남음) → 설정을 보낸 바로 뒤 축척을 바꿈(보낸 변경은 작업이 끝나면 지워짐)
      → 축척 요청의 답이 늦게 오는 동안 모양 단추를 누름(서버가 받은 변경이 '보내지 않은 설정'으로 남지 않음)
      → 모양 단추를 누른 바로 뒤 다른 창이 축척을 바꿔 넣은 작업이 화면이 알기 전에 끝남(같음. 끝나면 축척을 되돌림)
      → 모양 단추의 분석 요청과 dpi 의 축척 요청이 함께 가는 중에 화면이 축척 답을 먼저 받음(같음. 재확인 RCK-01. 축척을
@@ -619,19 +619,19 @@ async function putScaleOutside(page, dpi) {
   }, dpi);
 }
 
-/** [수동 값]만 골라 둔 채, 화면이 보내지 않은 작업을 사진 정보에서 찾아 따라가도(refreshCurrent 의 pending_job) 그 고름이
-    남는지 봅니다(RC2-01 의 둘째 길. 재수정 2차에서는 부르는 꼴만 봤습니다).
+/** [수동 값]만 골라 둔 채, 다른 창이 넣은 작업이 도는 동안 화면이 사진 정보를 받아도 그 고름이 남는지 봅니다(RC2-01 의
+    둘째 길).
     하는 일: 작업을 묻는 응답을 잡아 둔 채 화면에서 dpi 를 바꿉니다(작업 1). 서버에서 그 작업이 끝나면 다른 창이 하듯 서버에
     바로 다른 dpi 를 넣고(작업 2. 화면은 모름) 곧바로 잡아 둔 응답을 풉니다. 화면은 작업 1 이 끝났음을 알고 사진 정보를
-    다시 받다가, 서버가 돌리고 있는 작업 2 를 찾아 따라갑니다. 작업 2 가 그사이에 벌써 끝났으면 사진 정보에 그 번호가
-    없으므로, 화면이 다시 받는 첫 사진 정보에 작업 2 의 번호가 없을 때만 넣어 줍니다(넣었는지는 injected 에 적음).
-    어느 쪽이든 화면이 가는 길은 같아(refreshCurrent 가 pending_job 을 보고 trackAnalysis 를 부름) 시간에 기대지 않습니다.
-    화면이 작업 2 를 실제로 물었는지는 followed 로 봅니다.
-    돌려주는 값: {put: 화면의 PUT 답, other: 다른 창의 PUT 답, injected, followed: 화면이 작업 2 를 물은 횟수,
-    before·after: waitingLook, bodies: 분석 요청의 본문들} */
+    다시 받습니다. 그 사진 정보에 작업 2 가 기다리는 중이면(sync.pending) 화면은 그 작업을 따라갑니다. 작업 2 가 그사이에
+    벌써 끝났으면 따라갈 작업이 없습니다. 답을 고치지 않으므로(순서와 무관한 설정 맞추기, PHASE4_PLAN 24장) 어느 쪽인지는
+    화면이 실제로 받은 사진 정보로 적습니다(pendingSeen). 화면이 작업 2 를 물은 횟수는 followed 로 봅니다.
+    '찾아서 따라가는 길'을 반드시 밟는 것은 tools/phase4_sync_e2e.js 의 other_window_follow 걸음이 맡습니다.
+    돌려주는 값: {put: 화면의 PUT 답, other: 다른 창의 PUT 답, pendingSeen: 화면이 받은 사진 정보에 작업 2 가 기다리는 중이었는지,
+    followed: 화면이 작업 2 를 물은 횟수, before·after: waitingLook, bodies: 분석 요청의 본문들} */
 async function otherWindowScaleStep(page, watch, config, dpi, otherDpi) {
   const seen = watchRequests(page);
-  const out = { bodies: seen.bodies, injected: false };
+  const out = { bodies: seen.bodies, pendingSeen: false };
   let release = null;
   const gate = new Promise((resolve) => { release = resolve; });
   const hold = async (route) => {
@@ -639,24 +639,23 @@ async function otherWindowScaleStep(page, watch, config, dpi, otherDpi) {
     await route.continue();
   };
   let otherJob = null;
-  let armed = false;
   const infoUrl = /\/api\/images\/[^/]+$/;
-  const inject = async (route) => {
-    if (!armed || route.request().method() !== 'GET') {
-      await route.continue();
+  const reads = [];
+  // 화면이 받은 사진 정보를 고치지 않고 읽기만 합니다(작업 2 가 기다리는 중이었는지)
+  const onInfo = (response) => {
+    const request = response.request();
+    if (!otherJob || request.method() !== 'GET' || !infoUrl.test(new URL(response.url()).pathname)) {
       return;
     }
-    armed = false;
-    const response = await route.fetch();
-    const json = await response.json();
-    if (!json.pending_job) {
-      json.pending_job = otherJob;
-      out.injected = true;
-    }
-    await route.fulfill({ response: response, json: json });
+    reads.push(response.json().then((json) => {
+      const pend = json && json.sync ? json.sync.pending : null;
+      if (pend && pend.job_id === otherJob) {
+        out.pendingSeen = true;
+      }
+    }, () => null));
   };
   await page.route('**/api/jobs/**', hold);
-  await page.route(infoUrl, inject);
+  page.on('response', onInfo);
   try {
     await page.click(seg('method-control', 'manual'));
     await page.waitForFunction(() => document.getElementById('table-scroll').classList.contains('is-dimmed'), null,
@@ -677,16 +676,16 @@ async function otherWindowScaleStep(page, watch, config, dpi, otherDpi) {
     if (!otherJob) {
       throw new Error('다른 창의 축척 바꾸기에 다시 분석 작업이 없습니다: ' + JSON.stringify(other).slice(0, 200));
     }
-    armed = true;
     release();
     await waitServerJob(page, config, otherJob);
     await waitVersion(page, watch, await serverVersion(page, config));
+    await Promise.all(reads);
     out.followed = seen.counts.jobs.filter((id) => id === otherJob).length;
     out.after = await waitingLook(page);
   } finally {
     release();
     await page.unroute('**/api/jobs/**', hold);
-    await page.unroute(infoUrl, inject);
+    page.off('response', onInfo);
     seen.stop();
   }
   return out;
@@ -773,8 +772,17 @@ async function scaleAfterSentStep(page, watch, config, value, dpi) {
     설정을 지우지 않았습니다(표가 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막힘). 응답을 주는 순서를 이 도구가
     정하므로 시간에 기대지 않습니다. 화면 읽기용 알림 칸은 이 단계의 알림만 보려고 시작할 때 비웁니다(화면은 이 칸에
     쓰기만 합니다).
-    돌려주는 값: {put: 축척 답, sent: 분석 요청의 답, bodies: 분석 요청의 본문들, scaleJobAsked: 화면이 작업 1 을 물은 횟수,
-    sentJobAsked: 작업 2 를 물은 횟수, after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
+    [재수정 4차 (나), 2026-12-12] 분석 요청도 그 사진의 줄 뒤에 서므로(PHASE4_PLAN 24.8 의 40) 축척 답을 붙잡은 동안 누른
+    모양 단추의 분석 요청은 서버에 가지 않고, 축척 답과 그 뒤 사진 상태를 받은 뒤에 나갑니다. 그래서 '분석 요청의 답보다 축척
+    답을 늦게 받는' 차례는 이제 생기지 않습니다(같은 맞춤: scale_answer_first 의 재수정 3차).
+    [재수정 7차, 2026-12-18] 줄을 없애 분석 요청은 누를 때 나갑니다. 이 걸음은 다시 '분석 요청의 답을 먼저 받고 축척 답을 늦게 받는'
+    차례를 만듭니다(postSentWhileHeld 1, postSentAt < putDeliveredAt). 아래 재수정 4차의 풀이는 그때의 기록입니다. 이 걸음은 축척 답을 붙잡은 채
+    0.4초 동안 분석 요청이 나가지 않는지(postSentWhileHeld), 축척 답을 준 뒤에 분석 요청이 나가는지를 적고, 그 뒤는 예전처럼
+    서버에서 분석 작업이 끝난 뒤에 작업을 묻는 응답을 풉니다. 축척 답을 먼저 받으므로 화면이 축척 작업을 묻는 것은 맞는 일이라
+    scaleJobAsked·sentJobAsked 는 적기만 합니다. 끝(모양·축척·보내지 않은 설정 없음·'분석이 끝났습니다' 알림)의 기대값은 그대로입니다.
+    돌려주는 값: {put: 축척 답, sent: 분석 요청의 답, bodies: 분석 요청의 본문들, postSentWhileHeld: 축척 답을 붙잡은 동안 나간
+    분석 요청 수, putDeliveredAt·postSentAt(ms), scaleJobAsked: 화면이 작업 1 을 물은 횟수, sentJobAsked: 작업 2 를 물은 횟수,
+    after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
 async function scalePutLateStep(page, watch, config, dpi, kernel) {
   const seen = watchRequests(page);
   const out = { bodies: seen.bodies };
@@ -799,10 +807,17 @@ async function scalePutLateStep(page, watch, config, dpi, kernel) {
     putAnswer = { status: response.status(), body: await response.json() };
     putReached();
     await putGate;
+    out.putDeliveredAt = Date.now();
     await route.fulfill({ response: response });
+  };
+  const onPost = (request) => {
+    if (isAnalyzePost(request) && out.postSentAt === undefined) {
+      out.postSentAt = Date.now();
+    }
   };
   await page.route('**/api/jobs/**', holdJobs);
   await page.route(scaleUrl, holdPut);
+  page.on('request', onPost);
   try {
     await page.evaluate(() => { document.getElementById('live-status').textContent = ''; });
     await fillField(page, 'dpi-input', dpi);
@@ -814,16 +829,14 @@ async function scalePutLateStep(page, watch, config, dpi, kernel) {
     }
     const post = page.waitForResponse((r) => isAnalyzePost(r.request()), { timeout: lib.WAIT_MS });
     await page.click(seg('thin-kernel-control', kernel));
+    // [재수정 7차, 2026-12-18] 분석 요청은 줄에 서지 않고 누를 때 나갑니다(PHASE4_PLAN 24.8 의 60). 그래서 이 걸음은 처음 만든 뜻
+    // (마지막 검증 FUNC2-01: 분석 요청의 답보다 축척 답을 늦게 받는 차례)으로 돌아갑니다: 축척 답을 붙잡은 채 분석 요청의 답을 먼저
+    // 받고, 그 뒤에 축척 답을 줍니다. 재수정 4~6차에는 그 요청이 줄에 서서 이 차례가 생기지 않았습니다(postSentWhileHeld 0)
     const sent = await (await post).json();
-    out.sent = { version: sent.version, job: Boolean(sent.job_id) };
-    // 화면이 분석 요청의 답을 받아 작업 2 를 묻기 시작한 뒤에 축척 답을 줍니다(늦게 온 답이 되게)
-    for (let i = 0; seen.counts.jobs.indexOf(sent.job_id) < 0; i += 1) {
-      if (i > 400) {
-        throw new Error('화면이 보낸 분석 작업을 묻지 않았습니다');
-      }
-      await page.waitForTimeout(25);
-    }
+    out.postSentWhileHeld = seen.bodies.length;
+    await page.waitForTimeout(200);
     releasePut();
+    out.sent = { version: sent.version, job: Boolean(sent.job_id) };
     // 화면이 축척 답을 다 받아들일 때까지(busy 의 'scale' 이 풀리는 때와 그 답의 작업을 따라갈지 정하는 때가 같은 차례입니다)
     await page.waitForFunction(() => window.PlantimgApp.getState().busy.indexOf('scale') < 0, null,
       { timeout: lib.WAIT_MS });
@@ -843,6 +856,7 @@ async function scalePutLateStep(page, watch, config, dpi, kernel) {
   } finally {
     releasePut();
     releaseJobs();
+    page.off('request', onPost);
     await page.unroute('**/api/jobs/**', holdJobs);
     await page.unroute(scaleUrl, holdPut);
     seen.stop();
@@ -856,32 +870,21 @@ async function scalePutLateStep(page, watch, config, dpi, kernel) {
     창이 하듯 서버에 바로 dpi 를 넣습니다(작업 2. 작업 1 을 밀어내고 그 설정을 이어받음. 화면은 모름). 서버에서 작업 2 가
     끝난 뒤에 잡아 둔 응답을 풉니다. 화면은 작업 1 이 밀렸음을 알고 사진 정보를 다시 받지만, 따라갈(기다리는) 작업이 없습니다.
     고치기 전에는 이때 아무것도 하지 않아, 서버가 이미 받아 분석까지 끝낸 변경이 '보내지 않은 설정'으로 남았습니다.
-    작업 1 이 다른 창의 요청보다 먼저 끝나 버리면(밀리지 않음) 화면이 가는 길이 달라지므로, 그때만 화면이 받는 작업 1 의
-    상태를 'superseded' 로 바꿔 줍니다(바꿨는지는 injected 에 적음). 서버의 끝 상태는 두 순서에서 같고(모양도 축척도 씀)
-    화면이 가는 길도 같아(밀려남 → 사진 정보에 기다리는 작업 없음) 시간에 기대지 않습니다.
-    돌려주는 값: {sent: 분석 요청의 답, other: 다른 창의 PUT 답, sentEnd: 서버에서 작업 1 의 끝 상태, injected,
+    작업 1 이 다른 창의 요청보다 먼저 끝나 버리면(밀리지 않음) 서버에서 작업 1 의 끝 상태가 'done' 입니다. 화면은 작업의
+    끝 상태가 아니라 사진 상태(sync)로 정리하므로(PHASE4_PLAN 24장) 답을 고치지 않습니다. 서버의 끝 상태는 두 순서에서
+    같습니다(모양도 축척도 씀). 화면이 작업 2 를 물었는지(otherJobAsked)는 적기만 합니다(사진 정보에 그 작업이 기다리는
+    중이면 화면은 그 작업을 묻습니다).
+    돌려주는 값: {sent: 분석 요청의 답, other: 다른 창의 PUT 답, sentEnd: 서버에서 작업 1 의 끝 상태,
     otherJobAsked: 화면이 작업 2 를 물은 횟수, bodies: 분석 요청의 본문들, after: waitingLook, kernel: 골라진 모양} */
 async function otherWindowDoneStep(page, watch, config, kernel, otherDpi) {
   const seen = watchRequests(page);
-  const out = { bodies: seen.bodies, injected: false };
+  const out = { bodies: seen.bodies };
   let release = null;
   const gate = new Promise((resolve) => { release = resolve; });
   let sentJob = null;
   const hold = async (route) => {
     await gate;
-    const name = decodeURIComponent(new URL(route.request().url()).pathname.replace(/^.*\//, ''));
-    if (name !== sentJob) {
-      await route.continue();
-      return;
-    }
-    const response = await route.fetch();
-    const json = await response.json();
-    if (json.status === 'done') {
-      json.status = 'superseded';
-      delete json.result;
-      out.injected = true;
-    }
-    await route.fulfill({ response: response, json: json });
+    await route.continue();
   };
   await page.route('**/api/jobs/**', hold);
   try {
@@ -921,28 +924,29 @@ async function otherWindowDoneStep(page, watch, config, kernel, otherDpi) {
     하는 일
       1) 모양 단추를 누릅니다. 분석 요청이 서버에 닿은 것(작업 A)을 본 뒤에도 그 답은 화면에 주지 않고 붙잡아 둡니다.
       2) dpi 를 바꿉니다. 축척 요청이 서버에 닿으면(작업 S. A 를 밀어내고 그 설정을 이어받음) 그 답도 붙잡습니다.
-      3) 축척 답을 먼저 줍니다. 화면은 작업 S 를 따라가기 시작합니다(분석 요청의 답을 아직 못 받아, 따라가기 시작할 때의
-         '마지막으로 보낸 번호'는 옛 값). 화면이 S 를 묻는 요청은 줄을 세워 붙잡아 둡니다.
-      4) 분석 답을 줍니다. 화면은 작업 A 를 따라가다 밀려난 것을 알고 사진 정보를 다시 받아, 기다리는 작업 S 를 새 번호로 한
-         번 더 따라갑니다(같은 작업을 묻는 쪽이 둘). 둘째 물음도 줄에 섭니다.
-      5) 서버에서 S 가 끝난 뒤, 먼저 온 물음(먼저 따라가던 쪽)부터 풉니다. 그쪽이 정리를 시작한 것(목록을 새로 받음)을 본
-         뒤에 나머지를 풉니다.
-    고치기 전에는 먼저 따라가던 쪽이 '끝남'을 받고도 보낼 설정을 남겼고(따라가기 시작할 때 받은 번호와 다름), 늦은 쪽은
-    자리를 잃어 말없이 돌아가, 표가 '다시 분석 필요'로 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막혔습니다.
-    답을 주는 순서를 이 도구가 정하므로 시간에 기대지 않습니다. 시간에 따라 달라질 수 있는 세 가지는 화면이 가는 길이
-    같아지게 맞추고, 맞췄는지를 적습니다.
-      - 사진 정보를 다시 받을 때 S 가 벌써 끝났으면 기다리는 작업이 없으므로, 그때만 S 의 번호를 넣어 줍니다(pendingInjected).
-      - 축척 요청이 닿기 전에 A 가 끝나 버렸으면(밀리지 않음) 서버의 판 번호가 올라 축척 요청이 409 로 돌아옵니다. 그때만 판
-        번호를 서버 값으로 바꿔 한 번 더 보내고(rebased), 화면이 받는 A 의 상태를 'superseded' 로 바꿉니다(sentEndInjected).
-        서버의 끝 상태는 두 경우에 같습니다(모양도 축척도 씀).
+      3) 축척 답을 먼저 줍니다. 화면은 작업 S 를 묻기 시작합니다. 화면이 S 를 묻는 요청은 줄을 세워 붙잡아 둡니다.
+      4) 분석 답을 줍니다(화면에 닿을 때까지 기다림). 화면은 사진마다 한 작업만 묻습니다(순서와 무관한 설정 맞추기,
+         PHASE4_PLAN 24장). 그래서 같은 작업을 묻는 쪽이 둘이 되지 않아야 합니다(heldAsks).
+      5) 서버에서 S 가 끝난 뒤 붙잡아 둔 물음을 풉니다.
+    고치기 전(01b85bf 앞)에는 먼저 따라가던 쪽이 '끝남'을 받고도 보낼 설정을 남겼고, 늦은 쪽은 자리를 잃어 말없이 돌아가,
+    표가 '다시 분석 필요'로 흐리고 주 버튼이 [분석], 목록에 ↻, 내보내기가 막혔습니다.
+    답을 주는 순서를 이 도구가 정하므로 시간에 기대지 않습니다. 답은 고치지 않습니다. 축척 요청이 닿기 전에 A 가 끝나
+    버렸으면(밀리지 않음) 서버의 판 번호가 올라 축척 요청이 409 로 돌아옵니다. 그때만 판 번호를 서버 값으로 바꿔 한 번 더
+    보냅니다(rebased. 서버의 끝 상태는 두 경우에 같습니다: 모양도 축척도 씀).
     순서가 실제로 만들어졌는지는 order 에 적습니다: 작업 번호(서버가 만든 차례. 축척 작업이 분석 작업보다 뒤여야 함),
-    S 의 끝을 풀 때 줄에 서 있던 물음 수(둘이어야 함). 화면 읽기용 알림 칸은 이 단계의 알림만 보려고 시작할 때 비웁니다.
+    S 의 끝을 풀 때 줄에 서 있던 물음 수. 화면 읽기용 알림 칸은 이 단계의 알림만 보려고 시작할 때 비웁니다.
+    [재수정 3차 (ㄱ), 2026-12-12] 축척은 그 사진의 분석 요청의 답과 그 작업의 끝(판이 오른 사진 상태)을 기다린 뒤 나가므로
+    (사진마다 한 줄, PHASE4_PLAN 24.8 의 29) 2)~3)의 차례('분석 답보다 축척 답을 먼저 받음')는 이제 생기지 않습니다. 그래서
+    2) 에서 dpi 를 친 뒤 0.4초 동안 축척 요청이 서버에 가지 않는지(scaleSentWhileHeld), 분석 답을 준 뒤에 축척 요청이 서버에
+    닿는지(scaleArrivedAt > postDeliveredAt)를 적고, 그 뒤는 3)·5) 그대로 축척 답을 주고 S 를 묻는 물음을 붙잡았다 풉니다.
+    A 는 밀리지 않고 끝납니다(sentEnd 'done'. 축척 요청은 새 판 번호로 나가 409 가 없으므로 rebased false).
+    끝(모양·축척·보내지 않은 설정 없음)의 기대값은 그대로입니다(같은 뜻. orders 묶음의 error_then_scale_answer_first 와 같은 맞춤).
     돌려주는 값: {sent: 분석 요청의 답, put: 축척 답, order: {sentJob, scaleJob, heldAsks}, sentEnd: 서버에서 A 의 끝 상태,
-    pendingInjected, rebased, sentEndInjected, bodies: 분석 요청의 본문들, scaleJobAsked·sentJobAsked: 화면이 물은 횟수,
-    after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
+    rebased, scaleSentWhileHeld, postDeliveredAt·scaleArrivedAt(ms), bodies: 분석 요청의 본문들, scaleJobAsked·sentJobAsked:
+    화면이 물은 횟수(적기만 함), after: waitingLook, kernel: 골라진 모양, live: 화면 읽기용 알림 글, rows: 표의 줄 수} */
 async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
   const seen = watchRequests(page);
-  const out = { bodies: seen.bodies, pendingInjected: false, rebased: false, sentEndInjected: false };
+  const out = { bodies: seen.bodies, rebased: false };
   const gate = () => {
     const g = {};
     g.wait = new Promise((resolve) => { g.open = resolve; });
@@ -971,6 +975,7 @@ async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
       await route.continue();
       return;
     }
+    out.scaleArrivedAt = Date.now();
     let response = await route.fetch();
     if (response.status() === 409) {
       const body = Object.assign({}, request.postDataJSON(), { base_version: await serverVersion(page, config) });
@@ -989,36 +994,8 @@ async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
     const name = decodeURIComponent(new URL(route.request().url()).pathname.replace(/^.*\//, ''));
     if (name === scaleJob && holding) {
       await new Promise((resolve) => asks.push(resolve));
-      await route.continue();
-      return;
     }
-    if (name !== sentJob) {
-      await route.continue();
-      return;
-    }
-    const response = await route.fetch();
-    const json = await response.json();
-    if (json.status === 'done') {
-      json.status = 'superseded';
-      delete json.result;
-      out.sentEndInjected = true;
-    }
-    await route.fulfill({ response: response, json: json });
-  };
-  let armed = false;
-  const inject = async (route) => {
-    if (!armed || route.request().method() !== 'GET') {
-      await route.continue();
-      return;
-    }
-    armed = false;
-    const response = await route.fetch();
-    const json = await response.json();
-    if (!json.pending_job) {
-      json.pending_job = scaleJob;
-      out.pendingInjected = true;
-    }
-    await route.fulfill({ response: response, json: json });
+    await route.continue();
   };
   const waitAsks = async (count, what) => {
     for (let i = 0; asks.length < count; i += 1) {
@@ -1031,11 +1008,9 @@ async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
   const number = (job) => Number(String(job).replace(/^\D+/, ''));
   const analyzeUrl = /\/api\/images\/[^/]+\/analyze$/;
   const scaleUrl = /\/api\/images\/[^/]+\/scale$/;
-  const infoUrl = /\/api\/images\/[^/]+$/;
   await page.route('**/api/jobs/**', holdJobs);
   await page.route(analyzeUrl, holdPost);
   await page.route(scaleUrl, holdPut);
-  await page.route(infoUrl, inject);
   try {
     await page.evaluate(() => { document.getElementById('live-status').textContent = ''; });
     await page.click(seg('thin-kernel-control', kernel));
@@ -1046,25 +1021,32 @@ async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
     }
     await fillField(page, 'dpi-input', dpi);
     await page.keyboard.press('Enter');
-    await put.reached;
+    // [재수정 7차, 2026-12-18] 축척은 줄에 서지 않고 누를 때 나갑니다(PHASE4_PLAN 24.8 의 60). 그래서 이 걸음은 처음 뜻(재확인 RCK-01:
+    // 서버는 분석 요청을 먼저 받고 화면은 축척 답을 먼저 받음)으로 돌아갑니다: 분석 답을 붙잡은 채 축척 요청이 서버에 닿고(작업 S 가 A 를
+    // 밀어내고 그 설정을 이어받음), 축척 답을 먼저 준 뒤 화면이 S 를 묻는 것을 붙잡고, 그다음에 분석 답을 줍니다.
+    // 재수정 3~6차에는 축척이 줄에 서서 분석 답 뒤에 나갔습니다(scaleSentWhileHeld 0)
+    let timer = null;
+    await Promise.race([put.reached, new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('분석 답을 붙잡은 동안 축척 요청이 서버에 가지 않았습니다(누를 때 보내야 함)')), lib.WAIT_MS);
+    })]);
+    clearTimeout(timer);
+    out.scaleSentWhileHeld = put.answer ? 1 : 0;
     out.put = { status: put.answer.status, version: put.answer.body.version, job: Boolean(scaleJob) };
     if (!scaleJob) {
       throw new Error('축척을 바꿨는데 다시 분석 작업이 없습니다: ' + JSON.stringify(put.answer).slice(0, 200));
     }
     put.open();
     await waitAsks(1, '화면이 축척 작업을 묻지 않았습니다');
-    armed = true;
+    const delivered = page.waitForEvent('requestfinished', { predicate: (r) => isAnalyzePost(r), timeout: lib.WAIT_MS });
     post.open();
-    await waitAsks(2, '화면이 축척 작업을 한 번 더 따라가지 않았습니다(같은 작업을 둘이 따라가는 순서가 만들어지지 않음)');
+    await delivered;
+    out.postDeliveredAt = Date.now();
     await waitServerJob(page, config, scaleJob);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const sentUrl = new URL('/api/jobs/' + encodeURIComponent(sentJob), config.url).toString();
     out.sentEnd = (await (await page.request.get(sentUrl)).json()).status;
     const target = await serverVersion(page, config);
     out.order = { sentJob: number(sentJob), scaleJob: number(scaleJob), heldAsks: asks.length };
-    const listed = page.waitForResponse((r) => r.request().method() === 'GET'
-      && /\/api\/state$/.test(new URL(r.url()).pathname), { timeout: lib.WAIT_MS });
-    asks.shift()();             // 먼저 따라가던 쪽(옛 번호)이 '끝남'을 받습니다
-    await listed;               // 그쪽이 정리를 시작했습니다(목록을 새로 받음)
     holding = false;
     asks.splice(0).forEach((open) => open());
     await waitVersion(page, watch, target);
@@ -1085,7 +1067,6 @@ async function scaleAnswerFirstStep(page, watch, config, dpi, kernel) {
     await page.unroute('**/api/jobs/**', holdJobs);
     await page.unroute(analyzeUrl, holdPost);
     await page.unroute(scaleUrl, holdPut);
-    await page.unroute(infoUrl, inject);
     seen.stop();
   }
   return out;
@@ -1316,8 +1297,9 @@ async function flowSg(page, watch, report, config) {
   }
 
   // 12d) 보내지 않은 변경은 축척을 바꾸기 앞에 생겼어도 남고, 이미 보낸 변경은 축척 작업이 끝나면 지워집니다(RC2-01).
-  //      [수동 값]만 골라 둔 채 dpi 300 → 그 채로 dpi 600 으로 바꾸는 동안 다른 창이 dpi 450 을 넣음(화면이 그 작업을
-  //      찾아 따라감) → 세기 2 + Enter 로 보낸 바로 뒤 dpi 300(골라 둔 [수동 값]도 칸의 값과 함께 보내짐).
+  //      [수동 값]만 골라 둔 채 dpi 300 → 그 채로 dpi 600 으로 바꾸는 동안 다른 창이 dpi 450 을 넣음(사진 정보에서 그
+  //      작업이 기다리는 중이면 화면이 따라감) → 세기 2 + Enter 로 보낸 바로 뒤 dpi 300(골라 둔 [수동 값]도 칸의 값과
+  //      함께 보내짐).
   //      끝나면 [기본값 쓰기]로 설정을, [파일의 해상도]로 축척을 처음(파일의 600 dpi)으로 되돌립니다
   await flow.record('scale_pick_before', { race: await scaleAfterPickStep(page, watch, config, '300') }, { api: true });
   await flow.record('scale_pick_other_window', { race: await otherWindowScaleStep(page, watch, config, '600', 450) },
@@ -1325,14 +1307,15 @@ async function flowSg(page, watch, report, config) {
   await flow.record('scale_sent_before', { race: await scaleAfterSentStep(page, watch, config, '2', '300') }, { api: true });
   // 12e) 축척 요청(dpi 600)의 답이 늦게 오는 동안 모양 단추 [정사각형]을 누릅니다(마지막 검증 FUNC2-01). 서버가 받아
   //      분석까지 끝낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다. 앞 단계의 설정(수동 값, 세기 2)은 그대로 둡니다
+  //      (재수정 4차: 분석 요청은 축척 답 뒤에 나갑니다. scalePutLateStep 의 풀이)
   await flow.record('scale_put_late', { race: await scalePutLateStep(page, watch, config, '600', 'rect') }, { api: true });
   // 12f) 모양 단추 [원형]을 누른 바로 뒤, 다른 창이 dpi 450 을 넣은 작업이 이 화면이 알기 전에 끝납니다(FUNC2-01 의
   //      둘째 길). 밀려난 작업을 따라가던 쪽이 정리해, 보낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다
   await flow.record('sent_other_window_done', { race: await otherWindowDoneStep(page, watch, config, 'disk', 450) },
                     { api: true });
   // 12g) 모양 단추 [정사각형]을 누르고 곧 dpi 300 을 넣습니다. 서버는 분석 요청을 먼저 받았는데 화면은 축척 답을 먼저
-  //      받고, 같은 축척 작업을 따라가는 둘 가운데 먼저 따라가던 쪽이 먼저 '끝남'을 받습니다(재확인 RCK-01). 서버가 받아
-  //      분석까지 끝낸 변경이 '보내지 않은 설정'으로 남지 않아야 합니다
+  //      받습니다(재확인 RCK-01). 화면은 같은 작업을 둘이 묻지 않고, 서버가 받아 분석까지 끝낸 변경이 '보내지 않은
+  //      설정'으로 남지 않아야 합니다
   await flow.record('scale_answer_first', { race: await scaleAnswerFirstStep(page, watch, config, '300', 'rect') },
                     { api: true });
   before = await version(page);

@@ -8,6 +8,7 @@ ImageJ 대신 쓰는 식물 영상 계측 도구다. 종자·잎·줄기 사진�
 - 기준(골든) 테스트만: `python -m pytest tests/golden -q`
 - 한 파일만: `python -m pytest tests/golden/test_02_measure_imagej.py -q`
 - 화면까지 확인: `PLANTIMG_REQUIRE_BROWSER=1 python -m pytest -q` (node·Playwright가 없으면 화면 시험이 건너뛰어지는데, 이 변수를 주면 건너뛰지 않고 실패한다. 보고에는 skipped 수도 적는다)
+- 순서 탐색기 깊은 묶음: `PLANTIMG_SYNC_DEEP=1 python -m pytest tests/unit/test_app_sync_orders.py -q` (한 시간 넘게 걸린다. 빠른 묶음은 전체 테스트 안에서 늘 돈다)
 - 앱 실행: `실행.bat`을 두 번 누른다(같은 명령: `python -m plantimg.app`. 127.0.0.1에서만 뜨고 브라우저가 열린다. 시험용: `python -m plantimg.app --no-browser --port 0`)
 
 ## 코드만 봐서는 알 수 없는 결정
@@ -19,6 +20,7 @@ ImageJ 대신 쓰는 식물 영상 계측 도구다. 종자·잎·줄기 사진�
 - 결과 수치는 잰 값 그대로 낸다. 보정·평활·추정으로 값을 바꾸지 않는다. 영상 전처리(밝기 보정 등)를 켰으면 분석 조건 기록에 남긴다.
 - 주의·경고는 화면과 QA 그림에 보여 주고, 결과표에는 기본으로 넣지 않는다.
 - 화면·문서·그림은 docs/DESIGN.md를 따른다. 색은 토큰만 쓰고 강조색은 틸블루 #017F97 하나다.
+- 받지 않은 설정의 판정은 `plantimg/app/static/sync.js` 한 곳이다. app.js 에 판정을 넣지 않는다. 보이는 사진 정보는 명령 `view` 로만 바꾼다(`adoptInfo` 를 다른 곳에서 부르지 않는다). 규칙을 바꾸면 `tools/sync_model` 의 탐색기를, 해석기를 바꾸면 배선 시험(`tests/unit/test_app_sync_wiring.py`)을 돌린다. 설명은 `docs/PHASE4_PLAN.md` 24장.
 
 ## 함정
 - Windows에서 `cv2.imread`/`cv2.imwrite`는 한글 경로에서 실패할 수 있다. 영상은 `plantimg.api.read_image`/`write_image`로만 읽고 쓴다.
