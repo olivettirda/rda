@@ -40,7 +40,9 @@ PATHS = ("stale_seq",                 # 같은 화면의 옛 seq → 409 stale_r
          "load_error",                # 사진 읽기 실패(D8)
          "folder_applied", "folder_stale", "folder_busy",   # 같은 폴더에 축척 적용(D8)
          "reopen", "scale_changed", "fails_lost", "fails_full", "names_full",
-         "other_changed")             # 재수정 5차 P1: 이름을 실은 줄 명령이 남의 바꿈 뒤라 409 other_changed
+         "other_changed",             # 재수정 5차 P1: 이름을 실은 줄 명령이 남의 바꿈 뒤라 409 other_changed
+         "edit_stale",                # 재수정 7차: 편집이 실은 분석 보관본 번호가 지금과 다름 → 409 edit_stale
+         "known_old_version")         # 재수정 7차: 아는 화면의 분석 요청은 옛 판 번호여도 받음
 
 
 def _need_node():

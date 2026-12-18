@@ -1305,11 +1305,15 @@ def test_숫자를_고치자마자_CtrlS_를_누르면_다시_분석한_뒤_이�
     assert toast["n"] == live["n"], "잠깐 알림과 화면 낭독기에 함께 알립니다"
     # [재수정 5차] 이어 내보내기를 기다리는 동안에도 '내보내는 중'이 보입니다(PLAN 24.8 의 47. 예전 단언은 'export' 없음)
     # [재수정 6차] 누를 때 고친 값이 줄에 서 있으므로 예약의 cap 이 그 뒤에 섭니다(exportAfter. PLAN 24.8 의 53)
-    assert first["exportAfter"] is True and "export" in first["busy"], \
-        "먼저 다시 분석합니다(예약의 cap 이 고친 값 뒤에서 기다리며, '내보내는 중'이 보입니다)"
-    # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
-    ok, exporting = notice_before_export(after, live, first_with_live(after, s["toast"])[0])
-    assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
+    # [재수정 7차, 2026-12-18] 예약은 누를 때 서버로 가고 cap 이 없습니다(PLAN 24.8 의 64). 속 상태 exportAfter 는 늘 False 라 보지 않고
+    # (재수정 6차에는 True), '내보내는 중'이 누른 때부터 보이는지를 봅니다. 먼저 다시 분석하는지는 아래 단언(내보내기는 한 번, 내보낸 표와
+    # 분석 조건이 고친 값의 것)이 그대로 봅니다
+    assert "export" in first["busy"], "누른 때부터 '내보내는 중'이 보입니다(먼저 다시 분석한 뒤 내보냄)"
+    # 그 알림이 내보내기의 글보다 먼저입니다(검증 R-03): 누른 뒤의 첫 글이 그 알림이고(위 first_change), '내보냈습니다'는 그 뒤의 항목입니다.
+    # 재수정 6차까지는 '내보내기를 시작한 첫 글 항목'(busy 에 export 가 있고 exportAfter 가 아님)과 견주었는데, 이제 busy 의 export 는
+    # 누른 때부터라 그 항목이 알림 자신입니다. 그래서 '내보냈습니다' 항목과 견줍니다(같은 뜻: 알림이 내보내기의 어떤 글보다도 먼저)
+    exporting = first_with_live(after, s["toast"])[0]
+    assert exporting["n"] > live["n"], "내보내기의 글보다 먼저 알립니다: %s" % exporting
     assert s["given"] == {"min_area_mm2": 0.5} and s["minAreaValue"] == "0.5"
     again = analyze_image(engine["rgb"], auto=True, mm_per_px=engine["mm"], recipe="종자",
                           settings={"min_area_mm2": 0.5})
@@ -1583,9 +1587,11 @@ def test_분석이_도는_동안_CtrlS_를_누르면_끝난_뒤_누른_만큼_�
     # 답을 이미 받았는지에 따라 갈리는 속 상태라 보지 않습니다(서버가 그 분석에 핀하든 cap 으로 정하든 끝이 같음. 이 흐름에서도
     # 돌릴 때마다 True·False 가 갈렸음)
     assert "export" in during["busy"], "누른 때부터 그 분석이 끝나 내보낼 때까지 '내보내는 중'이 보입니다"
-    # 내보내기 진행 글(없으면 '내보냈습니다')보다 먼저 알립니다. 상태가 아니라 항목의 차례로 봅니다(검증 R-03)
-    ok, exporting = notice_before_export(after, during, first_with_live(after, s["toast"])[0])
-    assert ok, "내보내기 진행 글보다 먼저 알립니다: %s" % exporting
+    # 그 알림이 내보내기의 글보다 먼저입니다(검증 R-03). [재수정 7차, 2026-12-18] 누른 뒤의 첫 글이 그 알림이고(위 first_change),
+    # '내보냈습니다'는 그 뒤의 항목입니다. 재수정 6차까지의 '내보내기를 시작한 첫 글 항목'(busy 에 export 가 있고 exportAfter 가 아님)은
+    # 이제 알림 자신입니다(busy 의 export 는 누른 때부터이고 cap 이 없음: PLAN 24.8 의 64). 그래서 '내보냈습니다' 항목과 견줍니다
+    exporting = first_with_live(after, s["toast"])[0]
+    assert exporting["n"] > during["n"], "내보내기의 글보다 먼저 알립니다: %s" % exporting
     n = len(engine["otsu"]["rows"])
     assert s["exportPosts"] == 2, "[재수정 6차] 두 번 누르면 두 번 내보냅니다(PLAN 24.8 의 52)"
     assert s["toast"] == "사진 1장, 물체 %d개를 내보냈습니다." % n and s["rowCount"] == n

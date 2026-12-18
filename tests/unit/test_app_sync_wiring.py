@@ -88,6 +88,15 @@ CASES = [
     "R5-01 앞 내보내기의 오류가 둘째 누름 뒤에 닿음(olderErr)",
     "R5-01 두 내보내기의 끝이 거꾸로 닿음", "R5-01 두 내보내기의 끝이 거꾸로 닿음(lastAny)",
     "R5-03 같은 폴더에 적용(편집 답 먼저)", "R5-03 같은 폴더에 적용(편집 답 나중)",
+    # 재수정 7차(2026-12-18): 오류 글 자리의 주인(가장 나중에 보낸 요청이 정함. 흉내 editLateClear: 늦게 닿은 앞 요청의 답 200 이 지움)
+    "R7 오류 글 자리: 빼기의 답이 되돌리기의 거절보다 먼저", "R7 오류 글 자리: 빼기의 답이 되돌리기의 거절보다 나중",
+    "R7 오류 글 자리: 빼기의 답이 되돌리기의 거절보다 나중(editLateClear)",
+    # 축척 자리(흉내 scaleLateShow: 다음 축척을 누른 뒤에 닿은 앞 축척의 거절 글이 남음)
+    "R7 오류 글 자리: 축척의 거절이 다음 축척 누름보다 먼저", "R7 오류 글 자리: 축척의 거절이 다음 축척 누름보다 나중",
+    "R7 오류 글 자리: 축척의 거절이 다음 축척 누름보다 나중(scaleLateShow)",
+    # 목록에서 빼기 자리(흉내 removeLateShow: 다른 사진의 빼기를 누른 뒤에 닿은 앞 빼기의 거절 글이 남음)
+    "R7 오류 글 자리: 빼기의 거절이 다음 빼기 누름보다 먼저", "R7 오류 글 자리: 빼기의 거절이 다음 빼기 누름보다 나중",
+    "R7 오류 글 자리: 빼기의 거절이 다음 빼기 누름보다 나중(removeLateShow)",
 ]
 
 # 순서와 무관한 구조(PHASE4_PLAN 24장)로 없앤 판정 장치(01b85bf 의 app.js 에 있던 함수와 보기용 사본). 다시 생기면 판정이 둘이 됩니다
@@ -134,7 +143,7 @@ def test_해석기_함수가_app_js_에_있다(js_text):
     assert "PlantimgSync.create(" in js_text
 
 
-def test_배선_시험_예순일곱_경우가_app_js_에서_뗀_함수로_모두_맞다():
+def test_배선_시험_일흔여섯_경우가_app_js_에서_뗀_함수로_모두_맞다():
     """설계 기록의 21경우와 D4·D5·D6(바꾸지 않은 규칙 + 변종), F9라(흐름 scale_pick_other_window 가 찾은 것: [수동 값]만 골라
     막힌 내보내기의 글이 축척 작업이 도는 동안 지워지면 안 됨. 흉내 unsentOnly 포함), F12(재수정 1차 func-8: 이어 내보내기를 그만두면
     '끝나면 이어서 내보냅니다' 알림을 거둠. 흉내 dropNoHide 포함), 재수정 2차의 R1-01·R1-06·R1-03·R1-04(각각 고친 줄을 되돌린
@@ -144,7 +153,8 @@ def test_배선_시험_예순일곱_경우가_app_js_에서_뗀_함수로_모두
     R4-04·R4-06(흉내 fenceHidden·edit404Err 포함. 경우 60 → 64. R2-02·R3-05 의 기대는 울타리 동안의 빼기를 받지 않는 것으로 바꿈),
     재수정 6차의 R4-04·R5-01·R5-03(내보내기 잠금을 없애고 서버가 누른 때의 내용을 정함. 흉내 exportOnce·olderErr·lastAny 포함. 지운 것:
     흉내 noExported·removeLocked(둘)·fenceHidden, 변종 toastRunning — 잠금이 없거나 다른 끝을 내지 않음. 경우 64 → 67. R2-02·R3-05·R2-05·
-    F12 의 기대는 잠금 없이 받는 것으로 바꿈)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
+    F12 의 기대는 잠금 없이 받는 것으로 바꿈), 재수정 7차의 오류 글 자리(누를 때 보내 함께 가는 편집 요청의 답이 닿은 차례와 무관하게
+    가장 나중에 보낸 요청이 편집·축척·목록 빼기 오류 글을 정함. 흉내 editLateClear·scaleLateShow·removeLateShow 포함. 경우 67 → 76)가 app.js 에서 글 그대로 뗀 해석기로 모두 맞고,
     흉내·변종은 같은 걸음에서 어긋납니다. 경우마다 0.5초 타이머와 규칙의 기다림이 늘 같고, console.error 와 처리되지 않은 거절이 없어야 맞음입니다."""
     _need_node()
     began = time.monotonic()
@@ -158,7 +168,7 @@ def test_배선_시험_예순일곱_경우가_app_js_에서_뗀_함수로_모두
     bad = [x for x in rows if not x["ok"]]
     assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)[:4000]
     assert [x["case"] for x in rows] == CASES
-    assert summary[0]["total"] == len(CASES) == 67 and summary[0]["ok"] == 67
+    assert summary[0]["total"] == len(CASES) == 76 and summary[0]["ok"] == 76
     assert done.returncode == 0, done.stderr[-2000:]
     assert took < TIME_LIMIT
 
@@ -185,7 +195,8 @@ def test_흉내와_변종을_만드는_글이_꼭_한_번씩_있다():
                    "app:scaleFirstAnswer": [1], "app:queuedScaleDrop": [1], "app:infoWrite": [1],
                    "app:keepSelection": [1], "sync:noClone": [1], "sync:noNothingCheck": [1],
                    "result:resultErr": [1], "app:edit404Err": [1],
-                   "app:exportOnce": [1], "app:olderErr": [1], "app:lastAny": [1]}
+                   "app:exportOnce": [1], "app:olderErr": [1], "app:lastAny": [1], "app:editLateClear": [1],
+                   "app:scaleLateShow": [1], "app:removeLateShow": [1]}
 
 
 def test_보이는_사진_정보는_view_실행기만_바꾼다(js_text):

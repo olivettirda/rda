@@ -541,7 +541,8 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
         # [재수정 6차] client·key 가 있으면 내보내기 예약(hold·seqs·cur). 없으면 예전과 같음(Session.request_export)
         return ok(session.request_export(data.get("image_ids"), data.get("definition"), client=data.get("client"),
                                          key=data.get("key"), hold=data.get("hold"), seqs=data.get("seqs"),
-                                         cur=data.get("cur"), ok_job=data.get("ok_job")), 202)
+                                         cur=data.get("cur"), ok_job=data.get("ok_job"),
+                                         away=data.get("away")), 202)
 
     @app.route("/api/export/capture", methods=["POST"])
     @in_order

@@ -283,6 +283,57 @@ const refix6 = [
 ];
 for (const sc of refix6) { out.push(Object.assign({ group: 'refix6-new', client: 'new', exportFlight: true }, sc)); }
 
+/* [재수정 7차] 재확인 6차가 찾은 꼴(W8·W1·W1b·W12·W5). 사진 A·B 를 바꿔 둔 꼴입니다(탐색기의 '목록에서 빼기'는 A 만 빼고, 다른 창은 A 를
+   바꿈). prompt: 곧바로 닿음 판(보낸 요청은 그 걸음에 서버에 닿음. 합류 검사가 서버 차례가 아니라 사용자 동작·다른 창·작업 끝의 차례로 견줌)
+   - r7-w8: A 의 편집(답 붙잡음) → B 로 → 목록에서 A 빼기 → Ctrl+S. 고치기 전: 빼기가 A 의 줄에 서고 예약이 A 를 hold, 빼기가 서버에 닿을 때
+     _settle_caps 가 빼기 직전 내용으로 A 를 넣어 내보냄(답이 먼저 닿은 차례에서는 A 를 내보내지 않음. R6-01)
+   - r7-w1 / r7-w1b: A 에 편집 둘(둘째는 줄) → B 로 → (Ctrl+S) → B 의 [같은 폴더에 적용]. 고치기 전: 폴더 적용이 A 의 줄보다 먼저 서버에 닿아
+     A 의 둘째 편집이 낡음(edit-stale)·A 가 낡아 내보내지 않음(R6-02·R6-03 W1b)
+   - r7-w12: A 의 편집(답 붙잡음) → A 축척(줄) → Ctrl+S, 다른 창이 A 를 바꿈(w12b 는 Ctrl+S 없이. 보이는 끝 상태에 서버 축척을 넣어 봄). 고치기 전: 줄에 선 축척이 뒤에 누른 다른 창의 바꿈 뒤에
+     닿아 409 other_changed(R6-03 W12)
+   - r7-w5: 편집 둘 → Ctrl+S, 끊김 둘(cap 과 그 다시 보냄을 둘 다 잃음). 고치기 전: 예약이 끝나지 않음(I6w. R6-04) */
+const refix7 = [
+  { name: 'r7-w8-edit-switch-remove-export', maxActs: 4, per: { edit: 1, switch: 1, remove: 1, export: 1 },
+    order: ['edit', 'switch', 'remove', 'export'], removeAny: true, prompt: true },
+  { name: 'r7-w1-edit-edit-switch-export-folder', maxActs: 5, per: { edit: 2, switch: 1, export: 1, folder: 1 },
+    order: ['edit', 'edit', 'switch', 'export', 'folder'], bAnalyzed: true, bScale: 'sB', prompt: true },
+  { name: 'r7-w1b-edit-edit-switch-folder', maxActs: 4, per: { edit: 2, switch: 1, folder: 1 },
+    order: ['edit', 'edit', 'switch', 'folder'], bAnalyzed: true, bScale: 'sB', prompt: true },
+  { name: 'r7-w12-edit-scale-export-other', maxActs: 3, per: { edit: 1, scale: 1, export: 1 },
+    order: ['edit', 'scale', 'export'], other: 1, tick: true, prompt: true },
+  { name: 'r7-w12b-edit-scale-other', maxActs: 2, per: { edit: 1, scale: 1 }, order: ['edit', 'scale'], other: 1, tick: true, prompt: true },
+  { name: 'r7-w5-edit-edit-export-lose2', maxActs: 3, per: { edit: 2, export: 1 }, order: ['edit', 'edit', 'export'], lose: 2, loseAll: true },
+  // r7-w5b: 축척(답 붙잡음) → Ctrl+S, 끊김 둘. 고치기 전: 답을 기다리는 축척이 있는 사진도 예약이 cap 을 기다려(hold) 그 cap 과 다시 보냄을
+  // 잃으면 예약이 끝나지 않음(I6w. R6-04 의 축척 갈래)
+  { name: 'r7-w5b-scale-export-lose2', maxActs: 2, per: { scale: 1, export: 1 }, order: ['scale', 'export'], lose: 2, loseAll: true },
+  // [재수정 7차] 넓힌 짝 시험(+prompt)이 찾은 꼴(PLAN 24.8 의 67). 화면은 받지 않은 변경(ov)을 요청마다 다시 싣는데, 앞 요청의 적용을 받기
+  // 전에 보낸 요청이 옛 값(K1)을 다시 실어 서버가 그 사이의 되돌리기·작업 오류·다른 창의 바꿈을 덮었습니다(답이 닿은 차례에 따라 끝이 다름)
+  // - r7-c1: K1(분석 중) → 되돌리기 → 숫자(T). 고치기 전: T 의 요청이 옛 K1 을 실어 되돌린 K1 을 다시 얹음(CF)
+  // - r7-c2: K1(분석 중) → 숫자, 작업 오류. 고치기 전: 오류를 받기 전에 보낸 요청이 K1 을 다시 얹어 오류 글이 덮임(받은 뒤면 K1 을 되돌리고 글)
+  // - r7-c3: K1(분석 중) → [분석], 다른 창이 A 를 바꿈. 고치기 전: [분석]의 요청이 옛 K1 을 실어 다른 창의 뒤 바꿈을 덮음
+  // - r7-c4: 분석 전 사진에서 K1 → [분석] 두 번, 작업 오류: 버려진 K1 을 다음 [분석]이 다시 실어 얹음(sync_retry. 오류를 받기 전이든 뒤든)
+  { name: 'r7-c1-toggle-undo-number', maxActs: 3, per: { toggle: 1, undo: 1, number: 1 }, order: ['toggle', 'undo', 'number'],
+    removeAny: true, prompt: true },
+  { name: 'r7-c2-toggle-number-err', maxActs: 2, per: { toggle: 1, number: 1 }, order: ['toggle', 'number'], removeAny: true, err: 1,
+    prompt: true },
+  { name: 'r7-c3-toggle-analyze-other', maxActs: 2, per: { toggle: 1, analyze: 1 }, order: ['toggle', 'analyze'], other: 1, tick: true,
+    prompt: true },
+  { name: 'r7-c4-unanalyzed-toggle-analyze-err', startAnalyzed: false, maxActs: 3, per: { toggle: 1, analyze: 2 },
+    order: ['toggle', 'analyze', 'analyze'], err: 1, prompt: true },
+  // [재수정 7차] 고치는 중 찾은 것(c12-toggle2-number-error 의 합류 어김): 화면이 앞 작업의 끝남을 못 보고 오류와 그 뒤 끝남을 한 장에서
+  // 받으면, 앞 작업이 적용한 칸(T1)까지 그 오류로 버려진 것으로 쳐 오류 글이 남았음(sync.fails 의 low 로 고침. 곧바로 닿음 판이 더 작음)
+  { name: 'r7-c5-number-toggle2-err', maxActs: 3, per: { number: 1, toggle: 2 }, order: ['number', 'toggle', 'toggle'], err: 1, prompt: true },
+  // [재수정 7차] 변종 noCover(작업 오류로 버려진 변경을 더 새 요청이 실어 갔는지 보지 않음)가 걸리는 좁은 꼴: K1(작업 오류) → K2 → 숫자.
+  // 서버가 다시 실린 옛 값을 얹지 않게 된 뒤로(24.8 의 67) 이 변종은 받아들인 설정(ACC)·되돌림(I2n)으로는 걸리지 않고, 오류를 받기 전에 다시
+  // 고른 길과 받은 뒤에 다시 고른 길의 끝에 남는 오류 글이 다른 것(CF)으로만 걸립니다. 넓은 c12-toggle2-number-error 는 끝까지 도는 데 약 71초
+  // (상태 285,026)가 걸려 20초 한도의 변종 시험에 쓸 수 없으므로 누른 차례를 정한 이 꼴을 둡니다(c12 는 깊은 묶음에 그대로 있음)
+  { name: 'r7-c6-toggle2-number-err', maxActs: 3, per: { toggle: 2, number: 1 }, order: ['toggle', 'toggle', 'number'], err: 1, prompt: true },
+  // [재수정 7차] K1(분석 중) → K2(그 요청을 끊김으로 잃음), 작업 오류. 답을 잃은 요청이 다시 고른 값을 실었고 되돌림이 옛 값 K1 을 되살린 뒤
+  // 오류가 닿으면 그 요청이 덮은 것으로 두었다가 사진 상태로 받지 않았음을 알 때 거둡니다(covers 의 carried·recheckCover). 변종 D7-noAgain 의 자리
+  { name: 'r7-c7-toggle2-lose-err', maxActs: 2, per: { toggle: 2 }, order: ['toggle', 'toggle'], lose: 1, err: 1, tick: true },
+];
+for (const sc of refix7) { out.push(Object.assign({ group: 'refix7-new', client: 'new', exportFlight: !sc.prompt }, sc)); }
+
 /* 상설 시험(tests/unit/test_app_sync_orders.py)이 돌리는 묶음. PLAN 10장 */
 const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-error', 'k5-toggle-toggle', 'k6-number-scale', 'k7-pick-scale',
   'k8-toggle-number', 'c1-toggle-number-error', 'c1b-toggle2-error', 'c2-clear', 'c3-undo-error', 'c5-export-error', 'c7a-number-other-error-tick',
@@ -303,7 +354,12 @@ const QUICK = ['k1-toggle-scale', 'k2t-toggle-other-tick', 'k3-toggle-scale-erro
   'n6b-toggle-analyze-otherremove', 'n7-edit-scale-other', 'n8-edit-undo-other-lose',
   // [재수정 6차] 재확인 5차가 찾은 꼴(Z1·Z3·Z22·Z4)
   'z1-export-edit', 'z1b-export-toggle', 'z1c-toggle-export-undo', 'z3-other-edit', 'z22-other-folder', 'z4-edit-folder',
-  'z5-edit-edit-export-lose', 'z6-scale-export-other', 'z6b-scale-export-otherremove'];
+  'z5-edit-edit-export-lose', 'z6-scale-export-other', 'z6b-scale-export-otherremove',
+  // [재수정 7차] 재확인 6차가 찾은 꼴(W8·W1·W1b·W12·W5)과 W5 의 축척 갈래
+  'r7-w8-edit-switch-remove-export', 'r7-w1-edit-edit-switch-export-folder', 'r7-w1b-edit-edit-switch-folder', 'r7-w12-edit-scale-export-other',
+  'r7-w12b-edit-scale-other', 'r7-w5-edit-edit-export-lose2', 'r7-w5b-scale-export-lose2',
+  'r7-c1-toggle-undo-number', 'r7-c2-toggle-number-err', 'r7-c3-toggle-analyze-other', 'r7-c4-unanalyzed-toggle-analyze-err',
+  'r7-c5-number-toggle2-err', 'r7-c6-toggle2-number-err', 'r7-c7-toggle2-lose-err'];
 const QUICK2 = ['m3-noHint-ok', 'x9-lost-twice', 'y6-clear-error', 'y7-undo-then-change'];
 // 5초 물음이 없으면 다른 창의 변경을 모르는 것이 정상인 한도(어김이 나와야 함. PLAN 18.3 첫 줄)
 // [재수정 5차] k2 는 CF 도 나옵니다. 사진 정보 물음이 서버에 닿는 걸음을 자유로운 걸음으로 바꾸어(explore.js 의 FREE), 그 물음이 다른 창의

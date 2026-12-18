@@ -41,6 +41,9 @@ const ACTIONS = [
   { key: 'error', name: '작업 오류', env: 'err' },
   // [재수정 5차 R3-08·R4-06] 다른 창이 사진을 목록에서 뺌(사건. 5초 물음으로 알거나, 그 사진에 보낸 요청의 404 답으로 앎)
   { key: 'otherRemove', name: '다른 창이 사진 빼기', env: 'otherRemove' },
+  // [재수정 7차 R6-05] 같은 폴더에 축척 적용(줄 명령). 예전 짝 생성기에 없어 폴더 적용이 줄에 선 다른 사진의 명령·예약을 앞지르는 꼴(R6-02 W1,
+  // R6-03 W1b)을 보지 못했습니다. 이 동작이 든 시나리오는 B 도 분석한 사진(bAnalyzed)이고 축척이 A 와 다릅니다(bScale. 같으면 적용할 것이 없음)
+  { key: 'folder', name: '같은 폴더에 적용', per: 'folder' },
 ];
 // [재수정 4차 R3-08] 시작 상태 'line': A 의 물체를 하나 빼 그 편집 요청(줄 명령)이 가는 중인 데서. 지적 R3-01·R3-03·R3-06 의 꼴(편집의 답을
 // 쥔 채 Ctrl+S·숫자·되돌리기·다른 창)이 이 시작에서 생깁니다(예전 두 시작으로는 줄 명령 뒤의 짝이 없었음)
@@ -74,6 +77,7 @@ function scenarioOf(a, b, mode, start) {
   }
   for (const x of [a, b]) { if (x.env) { env[x.env] = (env[x.env] || 0) + 1; } }
   const sc = { client: 'new', maxActs: order.length, per: per, order: order, removeAny: true };
+  if (per.folder) { sc.bAnalyzed = true; sc.bScale = 'sB'; }
   Object.assign(sc, env);
   finishEnv(sc, env, mode);
   sc.name = 'p-' + start + '-' + order.join('-') + (Object.keys(env).length ? '+' + Object.keys(env).sort().map((k) => k + env[k]).join('+') : '');
@@ -125,14 +129,24 @@ function triples() {
   mk(['edit', 'export', 'undo'], { other: 1 });            // Y4
   mk(['export', 'toggle'], { otherRemove: 1 });            // Y14
   mk(['edit', 'export', 'edit'], { lose: 1 });             // Y3b
+  // [재수정 7차 R6-04·R6-05] 끊김 둘(예전에는 하나뿐이라 한 번 다시 보내는 요청이 둘 다 잃는 꼴을 보지 못함. W5 꼴)
+  for (const a of ['edit', 'scale', 'toggle']) { mk([a, a, 'export'], { lose: 2 }); mk([a, 'export'], { lose: 2 }); }
   return out;
 }
 
 /** [재수정 4차 R3-08] Ctrl+S 가 든 시나리오는 내보내기 요청이 가는 동안의 차례도 보는 판(exportFlight)을 하나 더 돌립니다. 예전 판(내보내기가
     나가는 걸음에 서버에 닿음)은 합류(CF)가 '내보냄/그만둠' 길을 견주고, 이 판은 POST 가 가는 동안 누른 것(R3-05)의 차례를 봅니다 */
 function flightOf(sc) {
-  if (!sc.per.export) { return null; }
+  if (!sc.per.export || sc.prompt) { return null; }
   return Object.assign({}, sc, { per: Object.assign({}, sc.per), order: sc.order.slice(), exportFlight: true, name: sc.name + '+flight' });
+}
+
+/** [재수정 7차 R6-05] 곧바로 닿음 판('+prompt'): 보낸 요청이 그 걸음에 서버에 닿게 하고(explore.js 의 promptArrive), 합류 검사가 사용자 동작·
+    다른 창·작업 끝·끊김의 차례가 같은 길을 견줍니다. 예전 합류 검사는 서버 쪽 사건 차례가 같은 길만 견줘, 화면이 요청을 답까지 미뤄 서버
+    차례가 바뀐 길(R6-01·R6-02·R6-03)을 견주지 않았습니다. '+flight' 판에는 두지 않습니다(내보내기 요청이 가는 동안을 보는 판이므로) */
+function promptOf(sc) {
+  if (sc.exportFlight) { return null; }
+  return Object.assign({}, sc, { per: Object.assign({}, sc.per), order: sc.order.slice(), prompt: true, name: sc.name + '+prompt' });
 }
 
 /** 짝 전부와 돌릴 시나리오(같은 것은 하나로) */
@@ -147,7 +161,7 @@ function build() {
           if (!sc) { continue; }
           pairs.push({ a: a.key, b: b.key, mode: mode, start: start, scenario: sc.name });
           const onB = onBOf(sc, mode);
-          for (const one of [sc, flightOf(sc), onB, onB && flightOf(onB)]) {
+          for (const one of [sc, flightOf(sc), onB, onB && flightOf(onB), promptOf(sc), onB && promptOf(onB)]) {
             if (!one) { continue; }
             if (!byName.has(one.name)) { byName.set(one.name, Object.assign(one, { pairs: [] })); }
             byName.get(one.name).pairs.push(a.key + '>' + b.key + '@' + mode);
@@ -159,7 +173,7 @@ function build() {
   // [재수정 5차] 세 동작 꼴(짝이 아니므로 pairs 수에는 넣지 않고 시나리오로만)
   const tri = [];
   for (const sc of triples()) {
-    for (const one of [sc, flightOf(sc)]) {
+    for (const one of [sc, flightOf(sc), promptOf(sc)]) {
       if (!one || byName.has(one.name)) { continue; }
       byName.set(one.name, Object.assign(one, { pairs: ['세 동작'] }));
       tri.push(one.name);
@@ -256,4 +270,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { ACTIONS, STARTS, MODES, scenarioOf, flightOf, build, runOne };
+module.exports = { ACTIONS, STARTS, MODES, scenarioOf, flightOf, promptOf, build, runOne };

@@ -790,8 +790,11 @@ def test_축척_요청의_답이_늦게_와도_그사이_보낸_변경이_보내
     그 밖의 단언(옛 축척 작업을 묻지 않음, 보낸 분석 작업을 따라감, 끝)은 그대로입니다."""
     s = step(run, "scale_put_late")
     race = s["race"]
-    assert race["postSentWhileHeld"] == 0, "축척 답을 붙잡은 동안 분석 요청이 나갔습니다(분석 요청의 줄)"
-    assert race["postSentAt"] > race["putDeliveredAt"], "분석 요청은 축척 답 뒤에 나갑니다"
+    # [재수정 7차, 2026-12-18] 분석 요청은 줄에 서지 않고 누를 때 나갑니다(docs/PHASE4_PLAN.md 24.8 의 60). 이 걸음은 처음 뜻(분석 요청의
+    # 답보다 축척 답을 늦게 받는 차례)으로 돌아갑니다. 재수정 4~6차에는 0 과 postSentAt > putDeliveredAt 였습니다(그 차례가 생기지 않음).
+    # 아래 단언(옛 축척 작업을 묻지 않음, 보낸 분석 작업을 따라감, 끝)은 그대로여서 이 시험은 그 차례를 다시 봅니다
+    assert race["postSentWhileHeld"] == 1, "축척 답을 붙잡은 동안 누른 모양 단추의 분석 요청이 누를 때 나가지 않았습니다"
+    assert race["postSentAt"] < race["putDeliveredAt"], "분석 요청의 답을 받은 뒤에 축척 답을 줘야 합니다(보려는 순서)"
     assert race["put"] == {"status": 200, "version": race["put"]["version"], "job": True}, race["put"]
     assert race["sent"]["job"] is True
     assert len(race["bodies"]) == 1, race["bodies"]
@@ -877,9 +880,13 @@ def test_분석_요청의_답보다_축척_답을_먼저_받아도_보낸_변경
     assert order["heldAsks"] == 1, "같은 축척 작업을 둘이 동시에 물었습니다(사진마다 한 작업만 묻습니다)"
     assert race["scaleJobAsked"] >= 1, race
     assert isinstance(race["sentJobAsked"], int)
-    assert race["scaleSentWhileHeld"] == 0, "분석 답을 붙잡은 동안 축척 요청이 나갔습니다(사진마다 한 줄)"
-    assert race["scaleArrivedAt"] > race["postDeliveredAt"], "축척 요청은 분석 답 뒤에 서버에 닿습니다"
-    assert (race["sentEnd"], race["rebased"]) == ("done", False), race
+    # [재수정 7차, 2026-12-18] 축척은 줄에 서지 않고 누를 때 나갑니다(docs/PHASE4_PLAN.md 24.8 의 60). 이 걸음은 처음 뜻(RCK-01: 서버는
+    # 분석 요청을 먼저 받고 화면은 축척 답을 먼저 받음)으로 돌아갑니다. 재수정 3~6차에는 0, scaleArrivedAt > postDeliveredAt, ("done", False)
+    # 였습니다(그 차례가 생기지 않음). 분석 작업은 축척 작업에 밀리거나(보통) 그 전에 끝납니다. 서버가 화면 이름으로 판정하므로 축척은
+    # 판 번호 충돌 없이 받아들여집니다(rebased False)
+    assert race["scaleSentWhileHeld"] == 1, "분석 답을 붙잡은 동안 넣은 축척이 누를 때 나가지 않았습니다"
+    assert race["scaleArrivedAt"] < race["postDeliveredAt"], "축척 답을 먼저 주고 분석 답을 나중에 줘야 합니다(보려는 순서)"
+    assert race["sentEnd"] in ("superseded", "done") and race["rebased"] is False, race
     assert len(race["bodies"]) == 1, race["bodies"]
     body = race["bodies"][0]
     assert body.get("settings") == {"thin_kernel": "rect"} and "method" not in body and "value" not in body, body

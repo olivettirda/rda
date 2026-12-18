@@ -130,8 +130,12 @@ def test_R4_06_두_차례의_끝에_보이는_것이_같음(run):
 # ---------------------------------------------------------------------------
 
 def test_R4_02_떠나기_전에_줄에_선_값의_거절_글은_돌아온_뒤에도_남지_않음(run):
+    """[재수정 7차, 2026-12-18] 값의 분석 요청은 줄에 서지 않고 누를 때 나갑니다(재수정 6차에는 0). 'held' 는 그 거절(400)을 화면 앞에서
+    붙잡아 떠났다 돌아온 뒤에 줍니다(같은 뜻: 떠나기 전에 넣은 값의 거절이 돌아온 뒤에 닿음)."""
     held = step(run, "bad_line_away_held")
-    assert held["analyzeAtType"] == 0, "빼기 답을 붙잡은 동안 넣은 값의 분석 요청은 그 사진의 줄에 섭니다(보려는 순서)"
+    assert held["analyzeAtType"] == 1, "빼기 답을 붙잡은 동안 넣은 값의 분석 요청이 누를 때 나가지 않았습니다(보려는 순서)"
+    assert held["rejectHeldUntilBack"] is True, "거절 답은 돌아온 뒤에 줘야 합니다(보려는 순서)"
+    assert _errors(held["afterLate"]) == [], ("돌아온 뒤 닿은 거절의 글이 떴습니다", held["afterLate"]["notices"])
     for order in ("held", "normal"):
         s = step(run, "bad_line_away_" + order)
         assert s["editStatus"] == 200 and s["post"] == 400, (order, s["editStatus"], s["post"])

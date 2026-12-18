@@ -23,11 +23,10 @@ const IDS = ['p1', 'p2', 'p3'];
 const MUTANTS = [
   ['opened 를 보지 않음', 'if (S.opts.sync && validCount(body.opened) && body.opened !== img.opened) {', 'if (false) {'],
   ['옛 seq 를 받음', 'if (sync && body.seq < (img.seen[body.client] || 0)) {', 'if (false) {'],
-  ['판 번호보다 seq 를 먼저 봄',
-    '  const bad = checkVersion(S, img, body.base_version);\n  if (bad) { return bad; }\n  // client·seq',
-    '  const sync0 = S.opts.sync && validName(body.client) && validCount(body.seq);\n' +
-    '  if (sync0 && body.seq < (img.seen[body.client] || 0)) { return err(409, \'stale_request\', { state: info(S, img.id) }); }\n' +
-    '  const bad = checkVersion(S, img, body.base_version);\n  if (bad) { return bad; }\n  // client·seq'],
+  // [재수정 7차] 예전 변이 '판 번호보다 seq 를 먼저 봄'은 아는 화면이 판 번호를 보지 않게 되어 모르는 화면(서버가 이름을 잊은 화면,
+  // 이름 64개를 넘겨야 생김)에서만 다르므로 이 순서들에서 같은 결과가 됩니다. 그 규칙의 두 쪽을 따로 봅니다
+  ['아는 화면의 분석 요청도 판 번호를 봄', 'const bad = knownV ? null : checkVersion(S, img, body.base_version);', 'const bad = checkVersion(S, img, body.base_version);'],
+  ['모르는 화면의 분석 요청도 판 번호를 보지 않음', ' && S.clients.indexOf(body.client) >= 0;', ';'],
   ['acks 를 이어받지 않음', 'acks: clone(prev ? prev.acks : img.applied)', 'acks: clone(img.applied)'],
   ['since 를 이어받지 않음', 'since: prev ? prev.since : 0', 'since: 0'],
   ['if (!prev) 없이 since 를 매번 새로', 'if (!prev) { img.pending.since = img.rev; }', 'img.pending.since = img.rev;'],
@@ -46,6 +45,8 @@ const MUTANTS = [
   ['P1: 분석 작업 끝을 바꿈으로 치지 않음', '  changed(S, img, pend.by);', '  // 없음'],
   ['P1: 읽기를 맞닿음으로 치지 않음', '  if (lc) { known(S, lc); img.dirty = img.dirty.filter((c) => c !== lc); }', '  if (lc) { known(S, lc); }'],
   ['scale_changed 를 계측 값으로 견줌', 'scale_changed: pend.scale !== img.scale', 'scale_changed: !sameScale(pend.scale, img.scale)'],
+  // [재수정 7차] 편집이 실은 분석 보관본 번호
+  ['편집이 옛 분석 보관본 번호를 받음', "if (aid !== undefined && aid !== null && aid !== img.aid) {", 'if (false) {'],
 ];
 
 function loadRules(mutant) {
@@ -207,7 +208,9 @@ function replay(R, run) {
     if (op.op === 'analyze') {
       const b = modelBody(op, S, opens);
       const openedStale = otherOpening(b, img);
+      const oldV = img && typeof b.base_version === 'number' && b.base_version !== img.version;
       const res = R.analyze(S, op.id, b);
+      if (res.status === 202 && oldV) { hit('known_old_version'); }   // [재수정 7차] 아는 화면의 옛 판 번호 분석 요청을 받음
       if (res.status === 202) {
         jobs.push(res.job_id);
         obs = { status: 202, job: jobs.length - 1, version: res.version, warnings: 0 };
@@ -237,9 +240,11 @@ function replay(R, run) {
       obs = res.status === 200 ? { status: 200, version: res.version } : failObs(res);
       if (res.status === 409 && res.error.code === 'other_changed') { hit('other_changed'); }
     } else if (op.op === 'edit') {
-      const res = R.edit(S, op.id, op.base_version, op.client);
+      const aid = op.aid === 'cur' ? img.aid : (op.aid === 'stale' ? -1 : undefined);   // [재수정 7차] 보던 분석 보관본 번호
+      const res = R.edit(S, op.id, op.base_version, op.client, aid);
       obs = res.status === 200 ? { status: 200, version: res.version, changed: true } : failObs(res);
       if (res.status === 409 && res.error.code === 'other_changed') { hit('other_changed'); }
+      if (res.status === 409 && res.error.code === 'edit_stale') { hit('edit_stale'); }
     } else if (op.op === 'select' || op.op === 'reload' || op.op === 'broken') {
       if (op.touched) { img.fileChanged = true; }
       const lb = op.reload || op.client !== undefined ? Object.assign(op.reload ? { reload: true } : {}, op.client !== undefined ? { client: op.client } : {}) : null;

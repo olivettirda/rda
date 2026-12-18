@@ -201,6 +201,10 @@
     exportShown: 0,         // [재수정 6차] 화면에 결과를 보인 내보내기의 누른 차례(더 먼저 누른 것이 나중에 끝나도 덮지 않음)
     exportPressed: 0,       // [재수정 6차] 누른 [내보내기]의 차례
     cseq: 0,                // [재수정 6차] 화면 이름을 실은 바꾸는 요청의 보낸 차례 번호(request 가 붙임)
+    // [재수정 7차] 오류 글 자리의 주인(PlantimgSync.slotStep): 편집·되돌리기·다시 하기('edit'), 축척·같은 폴더에 적용('scale'),
+    // 목록에서 빼기('remove')
+    slots: {edit: {floor: 0, seq: 0}, scale: {floor: 0, seq: 0}, remove: {floor: 0, seq: 0}},
+    replyN: null,           // 규칙에 넣는 중인 축척·같은 폴더에 적용 답의 보낸 차례(syncNote 가 그 거절 글의 자리를 정할 때 씀)
     focusTableAfterAnalysis: false,
     tilesFailed: null,      // 타일을 끝내 받지 못한 사진 번호(다른 창이 다른 사진을 골랐을 때 등, 검증 P-04)
     restarted: false,       // 다시 뜬 프로그램에 붙어 새로 연 화면(목록이 비었다고 한 번 알립니다, 검증 U-11)
@@ -435,6 +439,9 @@
       // 먼저 누른 것이 먼저 처리되어, 앞 요청의 답을 기다리지 않고 보내도 서버에서 누른 차례가 지켜집니다
       state.cseq += 1;
       body = Object.assign({}, body, {cseq: state.cseq});
+      if (options && options.stamp) {
+        options.stamp.n = state.cseq;        // [재수정 7차] 보낸 쪽이 이 요청의 보낸 차례를 압니다(오류 글 자리의 주인: slotReply)
+      }
     }
     const init = {method: method, headers: headers, cache: 'no-store', credentials: 'same-origin'};
     if (body !== undefined) {
@@ -845,6 +852,9 @@
                                 onclick: (e) => {
                                   keepFocus(e.currentTarget);
                                   clearError(item.source);
+                                  if (state.slots[item.source]) {
+                                    slotWipe(item.source);      // 닫은 뒤 닿은 앞 요청의 거절은 띄우지 않음(재수정 7차)
+                                  }
                                   // 분석 오류 글을 닫으면 규칙에 알립니다: 오류를 확인했으므로 다음 [내보내기]를 막지 않습니다(func-7)
                                   if (item.source === 'analyze' && item.imageId) {
                                     runSync({t: 'seen', id: item.imageId});
@@ -1119,7 +1129,9 @@
         reportError('analyze', syncError(cmd), {imageId: cmd.id});
       } else if (cmd.source === 'scale' || cmd.source === 'folder') {
         // [재수정 6차 R5-03] [같은 폴더에 적용]의 거절도 축척 칸 아래에 띄웁니다(예전 applyScaleToFolder 의 scaleFailed 와 같은 자리)
-        if (cmd.status) {
+        // [재수정 7차] 더 나중에 누른 축척·[같은 폴더에 적용]이나 그 뒤의 사용자 동작(값을 고쳐 씀, 다른 사진을 고름 등)이 이 자리를
+        // 비웠으면 띄우지 않습니다(이 거절이 그 누름 앞에 닿았으면 그 누름이 지웠을 글. slotReply)
+        if (cmd.status && slotReply('scale', false, state.replyN) === 'show') {
           setScaleError(syncError(cmd));
         }
       } else if (cmd.source === 'export-unsent') {
@@ -1193,6 +1205,7 @@
     state.version = 0;
     state.history = null;
     state.scaleError = null;
+    slotWipe('scale');      // 떠난 사진에 보낸 축척의 거절이 뒤에 닿아도 띄우지 않음(재수정 7차)
     dropResult();
     viewerCall('setImage', null);
     state.notes = state.notes.filter((item) => item.imageId !== id);
@@ -1266,9 +1279,10 @@
   async function sendScale(cmd) {
     const id = cmd.id;
     let res = null;
+    const stamp = {};
     busyBegin('scale');
     try {
-      res = await requestReply('PUT', '/api/images/' + encodeURIComponent(id) + '/scale', cmd.body);
+      res = await requestReply('PUT', '/api/images/' + encodeURIComponent(id) + '/scale', cmd.body, stamp);
     } catch (e) {
       res = replyOf(e);
     } finally {
@@ -1282,7 +1296,9 @@
         state.history = res.history || state.history;   // 늦게 닿은 답이 더 새 기록을 옛 것으로 되돌리지 않게(재수정 3차 (ㄴ))
       }
     }
+    state.replyN = stamp.n;      // 이 답의 거절 글을 띄울지는 보낸 차례로 정합니다(syncNote 의 slotReply. 재수정 7차)
     const cmds = runSync({t: 'reply', req: cmd, res: res});
+    state.replyN = null;
     await settled(cmds);
     // 판 번호 충돌로 규칙이 한 번 다시 보낸 축척(재수정 2차 R1-04): 그 답이 이 요청의 결과입니다(자로 정하기가 받아들여지면 자를 닫음)
     const again = cmds.find((next) => next.c === 'http' && next.kind === 'scale' && next.ctx && next.ctx.attempt);
@@ -1411,9 +1427,22 @@
   }
 
   /** 규칙의 요청을 보냅니다. 돌려주는 값: 규칙의 꼴 {http: 상태 번호, …본문}. 실패하면 던집니다(replyOf 로 바꿈). */
-  async function requestReply(method, url, body) {
-    const got = await request(method, url, body, {status: true});
+  async function requestReply(method, url, body, stamp) {
+    const got = await request(method, url, body, {status: true, stamp: stamp});
     return Object.assign({}, got.data || {}, {http: got.status});
+  }
+
+  /** [재수정 7차, 2026-12-18] 오류 글 자리(편집 'edit', 축척 'scale', 목록에서 빼기 'remove')에 글을 띄우거나 지울지를 답이 닿은 차례와
+      무관하게 정합니다(규칙의 slotStep: 그 자리의 주인은 가장 나중에 보낸 요청). 명령을 누를 때 보내 같은 자리의 요청 여럿이 함께 가므로,
+      '나중에 닿은 답이 정함'으로 두면 끝에 남는 글이 닿은 차례로 갈립니다.
+      slotReply: 답 하나(ok: 받아들여짐, n: 그 요청의 보낸 차례). 돌려주는 값 'show'(그 거절 글을 띄움)·'clear'(그 자리를 지움)·null(둠).
+      slotWipe: 누름이나 사용자 동작이 그 자리를 비움. 지금까지 보낸 요청의 글은 뒤에 닿아도 띄우지 않습니다(지금 보내는 요청의 것은 띄움) */
+  function slotReply(slot, ok, n) {
+    return PlantimgSync.slotStep(state.slots[slot], ok ? 'ok' : 'err', typeof n === 'number' ? n : state.cseq + 1);
+  }
+
+  function slotWipe(slot) {
+    PlantimgSync.slotStep(state.slots[slot], 'wipe', state.cseq + 1);
   }
 
   /** 시험(getState().sync)이 읽는 규칙의 상태입니다. 지금 보는 사진 기준이고, 화면에는 쓰지 않습니다.
@@ -1684,6 +1713,7 @@
       return;
     }
     clearError('remove');
+    slotWipe('remove');      // [재수정 7차] 앞서 누른 빼기의 거절이 이 누름 뒤에 닿아도 띄우지 않습니다(누름 앞에 닿았으면 위에서 지웠을 글)
     // 기다리던 숫자 변경은 보낼 때 그만 기다립니다(다시 분석이 시작되어 빼기와 엇갈리지 않게). 빼기가 거절되면 규칙이 다시
     // 기다립니다(D4)
     runSync({t: 'remove', id: id});
@@ -1702,12 +1732,16 @@
     }
     let answer = null;
     let res = null;
+    const stamp = {};
     try {
-      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/remove', {client: state.sync.me});
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/remove', {client: state.sync.me}, {stamp: stamp});
       res = Object.assign({}, answer, {http: 200});
     } catch (e) {
       res = replyOf(e);
-      reportError('remove', e);
+      // [재수정 7차] 가장 나중에 누른 빼기의 거절만 띄웁니다(slotReply). 끊김은 가운데 알림이 따로 알립니다
+      if (!(e instanceof NetworkError) && slotReply('remove', false, stamp.n) === 'show') {
+        reportError('remove', e);
+      }
     } finally {
       busyEnd('remove');
     }
@@ -1753,6 +1787,7 @@
       state.version = 0;
       state.history = null;
       state.scaleError = null;
+      slotWipe('scale');      // 떠난 사진에 보낸 축척의 거절이 뒤에 닿아도 띄우지 않음(재수정 7차)
       dropResult();
       viewerCall('setImage', null);
       clearError('load', true);
@@ -1996,6 +2031,7 @@
     state.version = 0;
     state.history = null;
     state.scaleError = null;
+    slotWipe('scale');      // 떠난 사진에 보낸 축척의 거절이 뒤에 닿아도 띄우지 않음(재수정 7차)
     dropResult();
     viewerCall('setImage', null);
     clearError('load');
@@ -3213,6 +3249,7 @@
 
   /** 축척 오류 글을 지웁니다(상황이 바뀌었을 때: 자를 다시 잼, 점을 찍음, dpi 를 고쳐 씀. 검증 D-02). */
   function clearScaleError() {
+    slotWipe('scale');       // [재수정 7차] 앞서 보낸 축척의 거절이 이 동작 뒤에 닿아도 띄우지 않습니다(앞에 닿았으면 여기서 지웠을 글)
     if (state.scaleError) {
       setScaleError(null);
     }
@@ -3272,6 +3309,7 @@
     // [재수정 3차 (ㄱ)] 그 사진의 분석·편집·되돌리기의 답과 판이 오른 사진 상태를 기다리는 동안에도 줄에 섭니다. 줄에 섰으면 그 축척이
     // 나가 받아들여졌는지를 기다립니다(자로 정하기의 자가 앞 답이 누름 앞에 닿았든 뒤에 닿았든 같게 닫히도록)
     setScaleError(null);
+    slotWipe('scale');       // [재수정 7차] 누를 때 그 자리를 비움: 앞서 보낸 축척의 거절은 뒤에 닿아도 띄우지 않습니다
     const sent = runSync({t: 'scale', scale: body}).find((cmd) => cmd.c === 'http' && cmd.kind === 'scale');
     let ok = false;
     try {
@@ -3300,10 +3338,12 @@
       따라 받아들여지거나 409 가 되었습니다 */
   function applyScaleToFolder() {
     const id = state.currentId;
+    // 앞 축척 요청의 답을 기다리는 동안(busy 'scale')에는 단추가 잠겨 있어 누를 수 없습니다(renderScale). 아래 막음은 그 잠김과 같은 뜻
     if (!id || !state.info || isBusy('scale')) {
       return;
     }
     setScaleError(null);
+    slotWipe('scale');       // [재수정 7차] 누를 때 그 자리를 비움: 앞서 보낸 축척의 거절은 뒤에 닿아도 띄우지 않습니다
     runSync({t: 'folder'});
   }
 
@@ -3312,15 +3352,18 @@
   async function sendFolder(cmd) {
     const id = cmd.id;
     let res = null;
+    const stamp = {};
     busyBegin('scale');
     try {
-      res = await requestReply('POST', '/api/images/' + encodeURIComponent(id) + '/scale/apply-folder', cmd.body);
+      res = await requestReply('POST', '/api/images/' + encodeURIComponent(id) + '/scale/apply-folder', cmd.body, stamp);
     } catch (e) {
       res = replyOf(e);
     } finally {
       busyEnd('scale');
     }
+    state.replyN = stamp.n;
     const cmds = runSync({t: 'reply', req: cmd, res: res});
+    state.replyN = null;
     if (res.http === 200) {
       let text = res.applied > 0 ? '같은 폴더의 사진 ' + res.applied + '장에 적용했습니다.'
         : '같은 폴더에 축척을 바꿀 사진이 없습니다.';
@@ -3883,11 +3926,10 @@
       return null;
     }
     const kind = path === '/undo' ? 'undo' : (path === '/redo' ? 'redo' : 'edit');
-    // 판 번호는 규칙이 채웁니다. 사진을 다 읽지 않았으면 보내지 않습니다. 되돌리기·다시 하기는 분석·축척·앞 편집이 도는 동안이면
-    // 규칙이 줄에 두었다가 막던 것이 풀리면 보냅니다(그때 실행기 sendEdit 가 보내고 알림을 띄움. 재수정 1차 func-3).
-    // 물체 빼기·되살리기도 앞 편집의 답을 기다리는 동안이면 규칙이 줄에 둡니다(예전에는 여기서 말없이 버려, 앞 답이 둘째 누름 전에
-    // 닿았는지에 따라 빠진 물체 수가 달랐음. 재수정 2차 R1-06). [재수정 3차 (ㄱ)] 분석·축척이 도는 동안의 빼기도 줄에 둡니다(보낼 때
-    // 그 사진의 분석이 누를 때와 다르면 보내지 않고 알림)
+    // 판 번호는 규칙이 채웁니다. 사진을 다 읽지 않았으면 보내지 않습니다. [재수정 7차 R6-01] 앞 요청이 도는 동안에 누른 것도 규칙이
+    // 누를 때 바로 보내고(실행기 sendEdit), 서버가 창마다 누른 차례(cseq)로 처리합니다. 분석이 도는 중이면 서버가 409 busy 로 받지 않아
+    // 글이 뜨고, 빼기·되살리기는 누를 때 보던 분석의 보관본 번호(aid)를 실어 그사이 분석이 바뀌었으면 서버가 받지 않습니다(알림 edit-stale).
+    // 예전(재수정 1~6차)에는 규칙이 줄에 두었다가 보냈습니다(줄을 기다리는 동안 빼기·내보내기가 끼어들어 끝이 갈림: R6-01~R6-03)
     const sent = runSync(kind === 'edit' ? {t: 'edit', body: body || {}} : {t: kind})
       .find((cmd) => cmd.c === 'http' && cmd.kind === kind);
     return sent && sent.done ? sent.done : null;
@@ -3917,15 +3959,28 @@
     updateActions();
     let answer = null;
     let res = null;
+    const stamp = {};
     try {
-      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + path, sent.body);
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + path, sent.body, {stamp: stamp});
       res = Object.assign({}, answer, {http: 200});
     } catch (e) {
       res = replyOf(e);        // 판 번호가 어긋났으면(409) 답에 든 사진 상태를 규칙이 받습니다
       // [재수정 5차 R4-06] 그 사진이 이미 빠졌으면(404 not_found_image) 글을 띄우지 않습니다: 규칙이 빠짐으로 보고 목록을 다시 받습니다
       // (다른 창이 뺀 것을 목록 묻기로 먼저 알았을 때와 같게)
-      if (!(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')) {
-        reportError('edit', e, {imageId: id});
+      // [재수정 7차 R6-01] 누를 때 바로 보낸 명령을 서버가 앞 명령 뒤에 처리하다 받지 않은 것 가운데, 되돌릴(다시 할) 것이 없음은
+      // 예전에 줄에서 말없이 버리던 것과 같게 글을 띄우지 않고, 누른 뒤 분석이 바뀜(edit_stale)은 규칙이 알림(edit-stale)을 띄웁니다
+      const quiet = e instanceof ApiError && e.status === 409
+        && (e.code === 'nothing_to_undo' || e.code === 'nothing_to_redo' || e.code === 'edit_stale');
+      // [재수정 7차, 2026-12-18] 편집 오류 글 자리의 주인은 가장 나중에 보낸 편집 요청입니다(slotReply): 더 나중에 누른 요청의 답이 이미
+      // 글을 띄웠거나 지웠으면 이 거절 글은 띄우지 않습니다(이 답이 먼저 닿았으면 그 답이 바꾸거나 지웠을 글). 그 사진이 그사이 목록에서
+      // 빠졌으면 글을 띄우지 않고 그 자리만 비웁니다(먼저 닿았으면 빠질 때 함께 지워졌을 글)
+      if (!quiet && !(e instanceof NetworkError) && !(e instanceof ApiError && e.status === 404 && e.code === 'not_found_image')
+          && slotReply('edit', false, stamp.n) === 'show') {
+        if (imageBrief(id)) {
+          reportError('edit', e, {imageId: id});
+        } else {
+          clearError('edit');
+        }
       }
     } finally {
       busyEnd('edit');
@@ -3935,7 +3990,11 @@
       await settled(cmds);
       return null;
     }
-    clearError('edit');
+    // [재수정 7차] 받아들여진 답은 그보다 앞서 보낸 요청의 거절 글만 지웁니다. 더 나중에 누른 요청의 거절 글이 이미 떠 있으면 두고
+    // (예전에는 늦게 닿은 앞 요청의 답 200 이 뒤에 누른 요청의 거절 글을 지움: undo_queued_other 의 'held' 갈래에서 찾음)
+    if (slotReply('edit', true, stamp.n) === 'clear') {
+      clearError('edit');
+    }
     if (id !== state.currentId) {
       return answer;
     }
@@ -4162,7 +4221,7 @@
           body.definition = payload.definition;
         }
         Object.assign(body, {client: state.sync.me, key: cmd.key, hold: cmd.hold || [], seqs: cmd.seqs || {},
-                             cur: cmd.cur || null, ok_job: cmd.ok || null});
+                             cur: cmd.cur || null, ok_job: cmd.ok || null, away: cmd.away || 0});
         answer = await request('POST', '/api/export', body);
       } catch (e) {
         if (latest()) {

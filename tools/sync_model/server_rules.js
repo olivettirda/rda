@@ -63,7 +63,7 @@ function addImage(S, id, analyzed, folder) {
     scale0: 's0', analyzed: Boolean(analyzed), aScale: analyzed ? 's0' : null, aid: analyzed ? 1 : null,
     aidSerial: analyzed ? 1 : 0, read: true, error: null,
     pending: null, undo: [], redo: [], removed: false, fileChanged: false, dirty: [],
-    rev: 1, opened: S.openClock, fails: [], done: null, applied: {}, seen: {}, names: [], ex: 0,
+    rev: 1, opened: S.openClock, fails: [], done: null, applied: {}, seen: {}, names: [], ex: 0, last: {}, srej: {}, retry: {},
   };
   S.clock += 1;
 }
@@ -126,6 +126,7 @@ function info(S, id) {
         by: clone(pend.by) } : null,
       fails: clone(img.fails),
       done: img.done ? clone(img.done) : null,
+      aid: img.analyzed ? img.aid : null,                          // [재수정 7차] 지금 분석의 보관본 번호(편집이 실음)
     };
   }
   return out;
@@ -194,6 +195,7 @@ function touch(S, img, client) {
     const old = img.names.shift();
     delete img.seen[old];
     delete img.applied[old];
+    if (img.retry) { delete img.retry[old]; }
     if (img.pending) {
       delete img.pending.acks[old];
       const i = img.pending.by.indexOf(old);
@@ -221,13 +223,39 @@ function submit(S, img, kind, scale, settings, client) {
   return id;
 }
 
+/* [재수정 7차] session._drop_resent: 본문의 marks({칸: 변경 번호})에서 번호가 그 화면의 seen(받아들인 요청 번호 가운데 가장 큰 것) 이하인
+   칸은 앞서 받아들인 요청이 이미 실어 갔으므로 다시 얹지 않습니다. 분석 전 사진의 작업 오류로 버려진 번호(retry: lo < 번호 <= hi)는
+   다시 얹습니다 */
+function dropResent(img, body) {
+  const marks = body.marks;
+  if (!marks || typeof marks !== 'object' || Array.isArray(marks)) { return body; }
+  const seen = img.seen[body.client] || 0;
+  const r = (img.retry || {})[body.client] || [0, 0];
+  const resent = (slot) => {
+    const m = marks[slot];
+    return validCount(m) && m <= seen && !(r[0] < m && m <= r[1]);
+  };
+  const out = Object.assign({}, body);
+  for (const [key, slot] of [['method', 'method'], ['value', 'value'], ['reset_settings', 'reset']]) {
+    if (out[key] !== undefined && resent(slot)) { delete out[key]; }
+  }
+  if (out.settings && typeof out.settings === 'object') {
+    const kept = {};
+    for (const k of Object.keys(out.settings)) { if (!resent('s:' + k)) { kept[k] = out.settings[k]; } }
+    if (Object.keys(kept).length) { out.settings = kept; } else { delete out.settings; }
+  }
+  return out;
+}
+
 /* request_analysis, _parse_threshold, _parse_settings */
 function analyze(S, id, body) {
   const img = S.images[id];
   if (!img || img.removed) { return err(404, 'not_found_image'); }
   const gone = checkOpened(S, img, body);
   if (gone) { return gone; }
-  const bad = checkVersion(S, img, body.base_version);
+  // [재수정 7차] 아는 화면(이름·번호가 맞고 서버가 아는 이름)의 분석 요청은 판 번호를 보지 않습니다(화면이 앞 답을 기다리지 않고 보냄)
+  const knownV = S.opts.sync && validName(body.client) && validCount(body.seq) && S.clients.indexOf(body.client) >= 0;
+  const bad = knownV ? null : checkVersion(S, img, body.base_version);
   if (bad) { return bad; }
   // client·seq 는 둘 다 맞을 때만 씁니다(꼴이 맞지 않으면 없는 것으로 봄)
   const sync = S.opts.sync && validName(body.client) && validCount(body.seq);
@@ -235,18 +263,23 @@ function analyze(S, id, body) {
     return err(409, 'stale_request', { state: info(S, img.id) });
   }
   if (sync) { known(S, body.client); }
+  if (sync) { body = dropResent(img, body); }                            // [재수정 7차] session._drop_resent
   const pend = img.pending;
   const current = pend ? pend.settings : img.settings;
   const method = body.method !== undefined ? body.method : current.method;
   let value = body.value !== undefined ? body.value : (method === current.method ? current.value : null);
   if (isManual(method)) {
-    if (value === null || value === undefined) { return err(400, 'bad_manual_value'); }
+    if (value === null || value === undefined) {
+      if (sync) { img.last[body.client] = { seq: body.seq, rejected: true }; }   // [재수정 7차] 거절(_unseen_reject)
+      return err(400, 'bad_manual_value');
+    }
   } else {
     value = null;
   }
   const given = Object.assign({}, body.reset_settings ? DEFAULT_SETTINGS.given : current.given, body.settings || {});
   // _validate_settings: 모형에서는 열쇠 bad 나 'X' 로 시작하는 설정 값을 서버가 받지 않는 값으로 둡니다(탐색기의 '받지 않는 값')
   if (body.settings && Object.keys(body.settings).some((k) => k === 'bad' || /^X/.test(String(body.settings[k])))) {
+    if (sync) { img.last[body.client] = { seq: body.seq, rejected: true }; }   // [재수정 7차] 마지막 분석 요청이 거절됨(_unseen_reject)
     return err(400, 'bad_settings');
   }
   const scale = pend ? pend.scale : img.scale;
@@ -255,6 +288,8 @@ function analyze(S, id, body) {
   if (sync) {
     img.seen[body.client] = Math.max(img.seen[body.client] || 0, body.seq);
     img.pending.acks[body.client] = Math.max(img.pending.acks[body.client] || 0, body.seq);
+    img.last[body.client] = { seq: body.seq, rejected: false };
+    if (img.retry) { delete img.retry[body.client]; }
   }
   return { status: 202, job_id: jobId, image_id: img.id, version: img.version };
 }
@@ -263,6 +298,20 @@ function analyze(S, id, body) {
 function setScale(S, id, body) {
   const img = S.images[id];
   if (!img || img.removed) { return err(404, 'not_found_image'); }
+  const res = setScaleBody(S, img, body);
+  // [재수정 7차] session.set_scale: 이 화면의 마지막 축척 요청이 거절됐으면(글이 뜨는 거절) 'srej:번호', 받아들이면 지움
+  const sc = S.opts.sync && validName(body.client) ? body.client : null;
+  if (sc && res.status !== 200 && ['stale_request', 'version_conflict', 'no_version'].indexOf(res.error.code) < 0) {
+    S.rejSerial = (S.rejSerial || 0) + 1;
+    if (!img.srej) { img.srej = {}; }
+    img.srej[sc] = 'srej:' + S.rejSerial;
+  } else if (sc && res.status === 200 && img.srej) {
+    delete img.srej[sc];
+  }
+  return res;
+}
+function setScaleBody(S, img, body) {
+  const id = img.id;
   const gone = checkOpened(S, img, body);
   if (gone) { return gone; }
   const bad = checkLine(S, img, body.base_version, body.client);
@@ -347,9 +396,19 @@ function finishJob(S, outcome, how) {
     if (S.opts.sync) {                                             // _sync_failed
       const lost = {};
       for (const c of Object.keys(pend.acks)) { if (pend.acks[c] > (img.applied[c] || 0)) { lost[c] = pend.acks[c]; } }
+      // low: 버려진 범위의 아래(그때의 applied). 화면은 버려진 변경을 (low, lost] 로 봅니다(재수정 7차. 탐색기 검사 lost_by_job.js 도 읽음)
+      const low = {};
+      for (const c of Object.keys(lost)) { low[c] = img.applied[c] || 0; }
       img.fails.push({ job_id: id, rev: img.rev, error: clone(job.error), lost: lost, by: clone(pend.by), since: pend.since,
-        analyzed: img.analyzed });
+        analyzed: img.analyzed, low: low });
       while (img.fails.length > (S.opts.failsKeep || FAILS_KEEP)) { img.fails.shift(); }
+      if (!img.analyzed) {                                         // [재수정 7차] 분석 전 사진: 버려진 변경은 다시 얹음(sync_retry)
+        if (!img.retry) { img.retry = {}; }
+        for (const c of Object.keys(lost)) {
+          const was = img.retry[c];
+          img.retry[c] = was ? [Math.min(low[c], was[0]), Math.max(lost[c], was[1])] : [low[c], lost[c]];
+        }
+      }
     }
     pinnedDone(S, img, id, null, true);
     return job;
@@ -407,7 +466,7 @@ function pinnedDone(S, img, jid, item, failed) {
     const r = S.reserved[ref];
     if (!r || r.waits[img.id] !== 'job:' + jid) { continue; }
     // 한 오류는 내보내기를 한 번만 막음: 같은 작업에 핀한 예약이 여럿이면 먼저 누른 것만 그만둠(session._pinned_done)
-    if (failed && img.id === r.cur && jid !== r.okJob && (S.chained || {})[r.client + '|' + img.id] !== jid) {
+    if (failed && img.id === r.cur && jid !== r.okJob && !chainedHas(S, r.client, img.id, jid)) {
       endExport(S, r, 'export_chain', { id: img.id, aj: jid }); continue;
     }
     delete r.waits[img.id];
@@ -424,12 +483,17 @@ function finishExport(S, r) {
 }
 function endExport(S, r, code, extra) {
   if (S.reserved[r.ref] === r) { delete S.reserved[r.ref]; }
-  if (code === 'export_chain' && extra && extra.id && extra.aj) {        // 한 오류는 내보내기를 한 번만 막음(_chained)
+  if (code === 'export_chain' && extra && extra.id && extra.aj) {        // 한 오류는 내보내기를 한 번만 막음(_chained. 재수정 7차: 모음)
     if (!S.chained) { S.chained = {}; }
-    S.chained[r.client + '|' + extra.id] = extra.aj;
+    const k = r.client + '|' + extra.id;
+    S.chained[k] = (S.chained[k] || []).filter((x) => x !== extra.aj).concat([extra.aj]).sort();
   }
   r.waits = {};
   S.exportsDone.push(Object.assign({ client: r.client, key: r.key, job: r.job, error: code }, extra || {}));
+}
+/* [재수정 7차] Session._chained 의 모음: 그 화면의 예약을 이 오류(작업 번호·'rej:'·'srej:')로 이미 한 번 그만두었는지 */
+function chainedHas(S, client, id, tok) {
+  return ((S.chained || {})[client + '|' + id] || []).indexOf(tok) >= 0;
 }
 /* Session._seq_state: 화면 client 의 분석 요청 번호 n 이 어떻게 되었는지('applied'·'pin'·'lost'·'wait') */
 function seqState(img, client, n) {
@@ -446,10 +510,21 @@ function unseenFail(S, img, r) {
     const f = img.fails[i];
     if (f.rev <= doneRev) { return null; }
     if ((f.by || []).indexOf(r.client) >= 0) {
-      if (f.job_id === r.okJob || (S.chained || {})[r.client + '|' + img.id] === f.job_id) { return null; }
+      if (f.job_id === r.okJob || chainedHas(S, r.client, img.id, f.job_id)) { return null; }
       return f.job_id;
     }
   }
+  return null;
+}
+/* [재수정 7차] Session._unseen_reject: 보던 사진에 이 화면이 보낸 마지막 분석 요청이 거절됐고 그 거절이 아직 내보내기를 막지 않았으면 'rej:번호' */
+function unseenReject(S, img, r) {
+  const last = (img.last || {})[r.client];
+  if (last && last.rejected && last.seq > (r.away || 0)) {          // 떠난 뒤 글이 없는 거절(away)은 막지 않음
+    const tok = 'rej:' + last.seq;
+    if (tok !== r.okJob && !chainedHas(S, r.client, img.id, tok)) { return tok; }
+  }
+  const st = (img.srej || {})[r.client];                            // 이 화면의 마지막 축척 요청이 거절됨
+  if (st && st !== r.okJob && !chainedHas(S, r.client, img.id, st)) { return st; }
   return null;
 }
 /* POST /api/export(이름·key 가 있는 것). body: {client, key, hold, seqs, cur, ok_job} */
@@ -457,11 +532,13 @@ function exportReserve(S, body) {
   const b = body || {};
   const client = validName(b.client) ? b.client : null;
   if (!client || typeof b.key !== 'string') { return err(400, 'bad_request'); }
+  if (b.away !== undefined && b.away !== null && !validCount(b.away)) { return err(400, 'bad_request'); }
   known(S, client);
   const hold = b.hold || [];
   const seqs = b.seqs || {};
   S.exportSerial += 1;
   const r = { ref: client + '|' + b.key, client: client, key: b.key, job: 'e' + S.exportSerial, cur: b.cur || null, okJob: b.ok_job || null,
+    away: validCount(b.away) ? b.away : 0,
     order: Object.keys(S.images).filter((id) => !S.images[id].removed).sort(), items: {}, left: [], waits: {}, seqs: {} };
   let chain = null;
   for (const id of r.order) {
@@ -472,10 +549,10 @@ function exportReserve(S, body) {
     if (n) {
       const how = seqState(img, client, n);
       if (how === 'pin') { pinExport(S, r, img); continue; }
-      if (how === 'wait') { r.waits[id] = 'cap'; continue; }
+      // [재수정 7차 R6-04] 'wait'(받아들여지지 않음: 거절·끊김)는 cap 을 기다리지 않고 아래에서 지금 정함(서버가 창마다 차례로 받음)
     }
-    if (id === r.cur) {                                             // 화면이 모르는 채 끝난 내 작업의 오류(핀한 작업의 오류와 같게)
-      const failed = unseenFail(S, img, r);
+    if (id === r.cur) {                                             // 화면이 모르는 채 끝난 내 작업의 오류·내 요청 거절(핀한 작업의 오류와 같게)
+      const failed = unseenFail(S, img, r) || unseenReject(S, img, r);
       if (failed) { chain = { id: id, aj: failed }; continue; }
     }
     if (img.pending && (id === r.cur || img.pending.by.indexOf(client) >= 0)) { pinExport(S, r, img); continue; }
@@ -543,6 +620,8 @@ function removeImage(S, id) {
   settleCaps(S, img, null);                                        // 이 사진의 cap 을 기다리는 예약은 빼기 직전 내용으로 정함
   img.removed = true;
   bump(S, img);
+  img.last = {};                                                   // [재수정 7차] 뺀 사진의 요청 거절은 다시 열 때 넘기지 않음(R14)
+  img.srej = {};
   S.clock += 1;                                                    // list_rev
   if (S.current === id) { S.current = null; }
   return { status: 200, removed: { id: id } };
@@ -641,13 +720,15 @@ function redo(S, id, base, client) {
 /* edit: 물체 빼기·되살리기. 분석한 사진이고 기다리는 분석이 없을 때만. 모형은 뺀 물체를 따로 들지 않으므로 바뀐 것이 있는
    편집만 넣습니다(진짜 서버는 바뀐 것이 없으면 판 번호를 올리지 않음). 기록에 한 칸 넣고(설정·축척은 그대로라 되돌려도
    같음) 다시 하기 기록을 비우며 판 번호가 오릅니다 */
-function edit(S, id, base, client) {
+function edit(S, id, base, client, aid) {
   const img = S.images[id];
   if (!img || img.removed) { return err(404, 'not_found_image'); }
   const bad = checkLine(S, img, base, client);
   if (bad) { return bad; }
   if (img.pending) { return err(409, 'busy', { state: info(S, id) }); }
   if (!img.analyzed) { return err(409, 'not_analyzed'); }
+  // [재수정 7차] 누를 때 보던 분석(보관본 번호)이 그 뒤 바뀜: 그 물체 번호는 다른 물체일 수 있음
+  if (aid !== undefined && aid !== null && aid !== img.aid) { return err(409, 'edit_stale', { state: info(S, id) }); }
   settleCaps(S, img, validName(client) ? client : null);
   push(img, stateOf(img));
   img.ex = (img.ex || 0) + 1;                                      // [재수정 6차] 뺀 물체가 바뀐 횟수(내보낸 내용을 견줄 때만 씀)
