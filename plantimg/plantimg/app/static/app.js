@@ -155,6 +155,47 @@
     renameNote: (name) => "'" + name + "' 범주의 새 이름을 넣어 주십시오.",
     recipeGroupBase: '기본',
     recipeGroupMine: '내 레시피',
+    // 아래는 Phase 6(부분 영역, 설계 6.8)에서 더한 글입니다. '배 비율' 대신 '배면적비'(2차원 면적비)라고 적습니다.
+    partsGuideColor: "배는 '배' 범주의 표본색으로 찾습니다. 표본을 찍고 분석하면 낟알마다 배면적비가 나옵니다.",
+    partsGuideDraw: '[영역 그리기]를 누른 뒤 낟알의 배 둘레를 차례로 눌러 주십시오. 첫 점을 다시 누르거나, 마지막 점을 두 번'
+      + ' 누르거나, Enter 를 누르면 닫힙니다.',
+    partsGuideDrawNotAnalyzed: '영역은 분석한 뒤에 그릴 수 있습니다. 먼저 [분석]을 눌러 주십시오.',
+    partsGuideLumen: '강(가운데 빈 곳)은 단면 안의 가장 큰 구멍으로 자동으로 찾습니다.',
+    drawStarted: '영역 그리기를 켰습니다. 사진을 눌러 꼭짓점을 찍어 주십시오. Esc 를 누르면 그리던 영역을 버립니다.',
+    drawEnded: '영역 그리기를 껐습니다.',
+    draftPoints: (n) => '꼭짓점 ' + n + '개를 찍었습니다. 첫 점을 다시 누르거나 Enter 로 닫아 주십시오.',
+    regionTooFew: '꼭짓점을 3개 이상 찍은 뒤 닫아 주십시오.',
+    regionDiscarded: '그리던 영역을 버렸습니다.',
+    regionQueued: (n) => '앞 영역을 저장하는 중입니다. 닫은 영역 ' + n + '개가 기다립니다.',
+    regionBusy: '앞 영역을 저장하는 중입니다. 잠시 뒤 다시 닫아 주십시오.',
+    regionAdded: (label, pct) => label + '번 물체에 영역을 더했습니다. 배면적비 ' + pct + ' %입니다.',
+    regionCleared: '영역을 지웠습니다.',
+    sourceColor: '배를 색으로 잽니다.',
+    sourceDraw: '배를 그린 영역으로 잽니다.',
+    brushLater: '붓은 다음 판에 넣습니다. 지금은 다각형으로 그려 주십시오.',
+    areaRatioHelp: '여기의 배면적비와 배/배유 면적비는 사진에서 잰 2차원 면적의 비율입니다. 벼 거대배 연구의 배 비율은'
+      + ' 대부분 배와 배유를 떼어 잰 무게의 비율(배/배유 무게비, 현미 중 쌀눈 무게 비율)이므로 값을 바로 견주지 마십시오.'
+      + ' 면적비는 이와 정의가 다른 대용 지표입니다. 무게비가 필요하면 일부 시료로 면적비와 무게비의 관계를 먼저 확인해'
+      + ' 주십시오.',
+    lumenRatioHelp: '강면적비는 단면 사진에서 잰 2차원 면적비입니다.',
+    partsGuideStale: '지금 고른 레시피가 이 결과를 낸 레시피와 다릅니다. 다시 분석한 뒤 영역을 그려 주십시오.',
+    regionExportLocked: '내보내는 동안에는 영역을 닫을 수 없습니다. 찍은 꼭짓점은 그대로 있으니 내보내기가 끝난 뒤 닫아'
+      + ' 주십시오.',
+    regionClipped: (pct) => '그린 영역 가운데 ' + pct + " %만 낟알 안이라 넣었습니다. 낟알 윤곽이 배를 빠뜨렸으면 '배'"
+      + ' 범주에도 표본을 찍고 다시 분석해 주십시오.',
+    regionClippedOthers: (pct) => '그린 영역이 다른 낟알에도 걸쳐 ' + pct + ' %만 이 낟알에 넣었습니다. 다른 낟알에 든'
+      + ' 부분은 넣지 않았습니다. 낟알 하나 안에만 그려 주십시오.',
+    drawSamplesHint: "배 색이 배유와 많이 다르면 '배' 범주에도 표본을 찍어 두십시오. 찍지 않으면 배 자리가 배경으로"
+      + ' 분류되어 낟알 윤곽에서 빠질 수 있습니다.',
+    regionsNotDrawn: (n) => '영역 꼭짓점이 많아 영역 ' + n + '개는 사진 위에 그리지 않았습니다. 값에는 모두 들어 있습니다.',
+    orphansCleared: (n) => '주인 없는 영역 ' + n + '개를 지웠습니다.',
+    // 아래 넷은 설계 6.5 의 '고른 물체' 칸 줄과, 화면 구현에서 더한 글입니다.
+    partsHead: '부분 영역',
+    embryoPieces: (n, pct) => '배 조각 ' + n + '개(길이·폭은 가장 큰 조각으로 잼, 가장 큰 조각 밖 배 픽셀 ' + pct + ' %)',
+    noRegionOnObject: '이 낟알에는 영역을 그리지 않았습니다.',
+    lumenNotFound: '강을 찾지 못했습니다. 강면적·강면적비·등가벽두께는 빈칸입니다.',
+    regionCount: (n) => '이 사진에 그린 영역은 ' + n + '개입니다.',
+    regionWait: '다른 요청을 처리하는 중이라 닫지 않았습니다. 찍은 꼭짓점은 그대로 있으니 잠시 뒤 다시 닫아 주십시오.',
   };
   // SG 안내 줄의 토막: [글, 좁은 창에서 눈에만 숨길지]. 이어 붙이면 sgNoteLead + ' ' + sgNoteMore 와 같습니다(시험이 봄).
   // 좁은 창에서는 숨기지 않은 토막만 보여 TEXT.sgNoteShort 가 됩니다(SG 화면 재수정 UX-08).
@@ -260,6 +301,11 @@
     saveOverwrite: null,    // 덮어쓸지 묻는 레시피 이름
     samplesError: null,     // 표본색 칸 아래 오류 글
     categoryFailed: null,   // 받지 못한 겹쳐 보기 그림의 열쇠([색 범주] 단추를 숨김)
+    // 아래는 Phase 6(부분 영역, 설계 6.3)에서 더한 화면 상태입니다. 순서 장치가 아니라 state.ruler 와 같은 화면 상태입니다.
+    draw: {active: false, points: []},   // 영역 그리기 방식과 그리는 중인 꼭짓점(원본 좌표 [[x, y], ...])
+    partsError: null,       // 부분 영역 칸 아래 오류 글(서버의 message + advice)
+    partsHint: null,        // 부분 영역 안내 줄을 잠깐 바꾸는 글(닫을 수 없는 까닭 등). 다음 누르기·그리기에서 지웁니다
+    partsBaseWarnings: [],  // 결과 경고에서 부분 영역 경고(맨 끝)를 뺀 목록. 영역 답이 오면 그 끝만 바꿉니다
   };
 
   let viewer = null;
@@ -588,7 +634,7 @@
   }
 
   // 끝나면 레시피 목록·표본색 칸·레시피 저장의 잠금을 다시 그려야 하는 일(recipeLocked·samplesLocked 의 조건, 재수정 UI-01)
-  const LOCKING_BUSY = new Set(['analyze-request', 'recipe-change', 'samples', 'recipe-save']);
+  const LOCKING_BUSY = new Set(['analyze-request', 'recipe-change', 'samples', 'recipe-save', 'regions']);
 
   function busyEnd(key) {
     state.busy.delete(key);
@@ -608,6 +654,7 @@
         renderRecipeSave();
       }
     }
+    renderParts();               // 부분 영역 칸의 단추 잠금도 같은 규칙으로 다시 그립니다(Phase 6)
     restoreFocus();
   }
 
@@ -1089,7 +1136,7 @@
   /** 레시피를 바꿀 수 없는 때: 분석 중, 내보내는 중, 레시피·표본색 요청을 보내는 중 */
   function recipeLocked() {
     return analysisRunning() || isBusy('analyze-request') || isBusy('export') || isBusy('recipe-change')
-      || isBusy('samples') || isBusy('recipe-save') || Boolean(state.loadingId);
+      || isBusy('samples') || isBusy('recipe-save') || isBusy('regions') || regionDraining || Boolean(state.loadingId);
   }
 
   function renderRecipeList() {
@@ -1248,6 +1295,7 @@
       return;
     }
     const id = state.currentId && state.info && state.info.loaded ? state.currentId : null;
+    leaveDraw();                     // 레시피를 바꾸면 영역 그리기를 끝냅니다(Phase 6 설계 6.3)
     if (dropUnsentForRecipe(id)) {
       toast(TEXT.recipeDropped);
       announce(TEXT.recipeDropped);
@@ -1284,6 +1332,7 @@
     if (!id || !state.info || !state.recipeId || recipeLocked() || exportLocked()) {
       return;
     }
+    leaveDraw();
     if (dropUnsentForRecipe(id)) {
       toast(TEXT.recipeDropped);
       announce(TEXT.recipeDropped);
@@ -1506,6 +1555,8 @@
     if (wasCurrent) {
       state.seq.load += 1;             // 이 사진을 읽던 일이 있었다면 그 답은 버립니다
       leaveRuler();
+      leaveDraw();
+      state.partsError = null;
       state.currentId = null;
       state.loadingId = null;
       state.info = null;
@@ -1719,6 +1770,7 @@
     viewerCall('setObjects', null);
     viewerCall('setSelection', []);
     syncCategoryOverlay();           // 결과가 없으면 겹쳐 보기도 끕니다(Phase 5)
+    syncRegions();                   // 사진 위 부분 영역도 지웁니다(Phase 6)
   }
 
   /** 목록에서 사진을 골랐을 때: 읽기 작업을 돌리고 끝나면 정보와 결과를 받습니다. */
@@ -1735,8 +1787,11 @@
     const seq = ++state.seq.load;
     leaveRuler();
     leavePick(false);                // 다른 사진으로 옮기면 표본 찍기를 끕니다(분석은 부르지 않음, DESIGN_P5 5.2 의 6번)
+    leaveDraw();                     // 영역 그리기도 끕니다(그리던 점은 버리고 알림, Phase 6 설계 6.3)
     closeCategoryBoxes();
     state.samplesError = null;
+    state.partsError = null;
+    state.partsHint = null;
     sampleKeyShown = null;           // viewer 가 사진을 비우며 표본 점과 겹쳐 보기 그림도 지웁니다
     categoryKeyShown = null;
     state.loadingId = id;
@@ -1912,6 +1967,7 @@
     viewerCall('setObjects', {rows: result.rows, autoExcluded: result.auto_excluded, outlines: outlines});
     viewerCall('setSelection', Array.from(state.selection));
     syncMeasureLines();
+    adoptPartsResult(result);        // 부분 영역(Phase 6): 사진 위 영역과 주의 목록의 바탕
     renderTable();
     ensureCategoryImage();           // 색 범주 겹쳐 보기 그림(Phase 5)
   }
@@ -2033,6 +2089,15 @@
         out.push({id: column.key, column: column});
       }
     }
+    // 부분 영역 열(Phase 6, 설계 5.2): 배면적비·배/배유 면적비 또는 강면적비·등가 벽 두께를 색 범주 열 다음에.
+    // 나머지 부분 영역 열(넓이·배 길이·폭 등)은 '고른 물체' 칸에서 봅니다. 이 함수만 떼어 돌려 보는 시험이 있어
+    // 열 목록을 이 안에 둡니다.
+    for (const key of ['part:embryo_pct', 'part:embryo_rest_pct', 'part:lumen_pct', 'part:wall_thickness']) {
+      const column = state.result.columns.find((c) => c.key === key && c.source === 'part');
+      if (column) {
+        out.push({id: column.key, column: column});
+      }
+    }
     out.push({id: 'note'});
     return out;
   }
@@ -2091,6 +2156,10 @@
 
   /** 열의 풀이(풍선 글). SG 열(columns[].source 'sg')은 'SmartGrain 논문 정의 · ImageJ에 없는 값'입니다(SG 화면 단계 B). */
   function columnHelp(column) {
+    if (column.source === 'part') {
+      // 부분 영역 열(Phase 6): 비율은 사진에서 잰 2차원 면적비입니다(무게비가 아님, 설계 6.6)
+      return TEXT.notInImageJ + (column.unit === '%' ? ' · 사진에서 잰 2차원 면적비' : '');
+    }
     return column.source === 'sg' ? TEXT.sgSource + ' · ' + TEXT.notInImageJ : imagejText(column);
   }
 
@@ -2114,7 +2183,7 @@
       // 단위가 없는 다른 열(SG 를 고른 표의 원형도)도 같이 정의 이름을 적습니다(ImageJ 원형도와 헷갈리지 않게, SG 화면 단계 B).
       unit = spec.role === 'ratio' || (c.group && !c.unit) ? c.group : (c.unit || '');
       title = columnFullName(c) + ' · ' + columnHelp(c) + ' · 결과표 열 ' + c.file_name;
-      cls = spec.role ? 'col-wide' : (c.source === 'color' ? 'col-cat' : '');
+      cls = spec.role || c.source === 'part' ? 'col-wide' : (c.source === 'color' ? 'col-cat' : '');
     }
     return el('th', {scope: 'col', class: cls, 'aria-sort': 'none', dataset: {sort: spec.id}},
       el('button', {type: 'button', class: 'th-button', title: title, dataset: {sort: spec.id}},
@@ -2163,7 +2232,7 @@
     // 색 범주 비율 열이 붙는 표는 좁은 꼴(머리글 두 줄, 좁은 열)로 그려 1440 px 에서 범주 셋까지 가로 굴림 없이
     // 보이게 합니다(재수정 UI-07). 범주가 없는 표(종자 형태 등)는 지금과 같습니다.
     $('object-table').classList.toggle('is-compact', Boolean(result)
-      && result.columns.some((c) => c.source === 'color' && c.kind === 'percent'));
+      && result.columns.some((c) => (c.source === 'color' && c.kind === 'percent') || c.source === 'part'));
     if (result) {
       const specs = tableColumns();
       for (const spec of specs) {
@@ -2454,6 +2523,7 @@
     }
     updateTableTools();
     renderSelected();
+    renderParts();           // [고른 물체의 영역 지우기]는 고른 물체를 따릅니다(Phase 6)
   }
 
   function rangeLabels(from, to) {
@@ -2678,7 +2748,8 @@
       }
     }
     // 내보내는 동안에는 빼기·되살리기를 잠급니다. 내보낸 파일과 화면이 달라지지 않게 합니다(검증 P-03).
-    const locked = analysisRunning() || isBusy('edit') || isBusy('export');
+    // 영역 요청이 가는 동안에도 잠급니다(빼기가 옛 판 번호로 나가지 않게, Phase 6 설계 4.6)
+    const locked = analysisRunning() || isBusy('edit') || isBusy('export') || isBusy('regions') || regionDraining;
     setDisabled($('exclude-button'), !canExclude || locked, ['object-table']);
     setDisabled($('include-button'), !canInclude || locked, ['object-table']);
     const parts = [];
@@ -2751,6 +2822,7 @@
     renderSummary();
     renderNotices();
     renderSelected();
+    renderParts();           // 부분 영역 칸(Phase 6)
     renderExport();
     updateTableChrome();
     updateActions();
@@ -2818,7 +2890,9 @@
     }
     // 내보내는 동안에는 분석·되돌리기·다시 하기를 잠급니다(검증 P-03). 지금 사진을 분석하는 동안에는 내보내기를
     // 잠급니다(그 사진이 말없이 빠진 채 내보내지지 않게, 검증 U-03).
-    setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request') || exporting, ['object-table']);
+    // 영역 요청이 가는 동안에도 잠급니다. 분석이 옛 판 번호로 나가지 않게 합니다(Phase 6 설계 4.6, C-07)
+    setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request') || exporting || isBusy('regions')
+      || regionDraining, ['object-table']);
     setDisabled($('export-button'),
       exporting || running || !state.images.some((img) => img.status === 'analyzed'), ['reveal-button']);
 
@@ -3037,6 +3111,7 @@
       renderSamples();
       renderRecipeSave();
     }
+    renderParts();           // 부분 영역 칸도 내보내는 동안을 잠금 조건에 넣어 그립니다(Phase 6)
   }
 
   function setScaleError(e) {
@@ -3184,6 +3259,7 @@
       return;
     }
     leavePick(false);              // 표본 찍기와 함께 켜지지 않습니다(Phase 5)
+    leaveDraw();                   // 영역 그리기와도 함께 켜지지 않습니다(Phase 6)
     const points = Array.isArray(scale.points) && scale.points.length === 2 ? scale.points.map((p) => p.slice()) : [];
     state.ruler = {active: true, points: points};
     $('ruler-length-input').value = points.length === 2 && isNumber(scale.real_length_mm)
@@ -3201,7 +3277,7 @@
     }
     const inside = $('ruler-box').contains(document.activeElement);
     state.ruler = {active: false, points: []};
-    viewerCall('setMode', 'pan');
+    viewerCall('setMode', state.draw.active ? 'points' : 'pan');
     viewerCall('setPoints', []);
     clearScaleError();
     renderRuler();
@@ -3214,6 +3290,7 @@
 
   /** viewer.js 의 onPoint: 점 찍기 방식에서 사진을 누른 자리(원본 픽셀 좌표) */
   function onViewerPoint(x, y) {
+    if (state.draw.active) { addDraftPoint(x, y); return; }    // 영역 그리기(Phase 6 설계 6.3): 맨 앞에 둡니다
     if (state.samplePick.active) {
       addSamplePoint(x, y);        // 표본 찍기(Phase 5): 고른 범주에 표본을 더합니다
       return;
@@ -3300,8 +3377,12 @@
     return Array.isArray(list) ? list : null;
   }
 
+  /** 표본이 없는 범주. 배 면적비를 '직접 그리기'로 재는 사진은 '배' 범주가 비어도 됩니다(Phase 6 설계 3.7 의 2,
+      서버 _missing_for 와 같은 규칙. 서버 목록이 없는 때(기다리는 표본)에도 같게 셉니다). */
   function missingCategories(samples) {
-    return (samples || []).filter((c) => !(c.points || []).length).map((c) => c.name);
+    const parts = state.info && state.info.parts;
+    const skip = parts && parts.kind === 'embryo' && parts.source === 'draw' ? parts.category : null;
+    return (samples || []).filter((c) => !(c.points || []).length && c.name !== skip).map((c) => c.name);
   }
 
   /** 범주 순서에서 name 다음부터 한 바퀴 돌며 표본이 없는 첫 범주(없으면 null) */
@@ -3344,7 +3425,7 @@
   /** 표본색 칸의 단추를 잠글 때: 분석 중, 내보내는 중, 레시피를 바꾸는 중 */
   function samplesLocked() {
     return analysisRunning() || isBusy('analyze-request') || isBusy('export') || isBusy('recipe-change')
-      || Boolean(state.loadingId);
+      || isBusy('regions') || regionDraining || Boolean(state.loadingId);
   }
 
   function setText(node, text) {
@@ -3647,7 +3728,7 @@
 
   /** 표본색 요청을 기다리는 중이면 되돌리기·다시 하기를 미뤄 둡니다. 돌려주는 값: 미뤘는지 */
   function deferHistory(kind) {
-    if (!pickDraining && !isBusy('samples')) {
+    if (!pickDraining && !isBusy('samples') && !regionDraining && !isBusy('regions')) {
       return false;
     }
     deferredHistory = {kind: kind, imageId: state.currentId};
@@ -3658,7 +3739,7 @@
   /** 미뤄 둔 되돌리기·다시 하기를 합니다(같은 사진을 보고 있고 표본색 요청이 끝났을 때만). */
   function runDeferredHistory() {
     const item = deferredHistory;
-    if (!item || pickDraining || isBusy('samples')) {
+    if (!item || pickDraining || isBusy('samples') || regionDraining || isBusy('regions')) {
       return;
     }
     deferredHistory = null;
@@ -3683,6 +3764,7 @@
       return;
     }
     leaveRuler();
+    leaveDraw();                     // 영역 그리기와 함께 켜지지 않습니다(Phase 6)
     state.samplePick.active = true;
     const empty = samples.find((c) => !(c.points || []).length);
     if (empty) {
@@ -3700,7 +3782,7 @@
       return;
     }
     state.samplePick.active = false;
-    if (!state.ruler.active) {
+    if (!state.ruler.active && !state.draw.active) {
       viewerCall('setMode', 'pan');
     }
     const info = state.info;
@@ -3971,7 +4053,7 @@
     }
     $('recipe-overwrite-box').hidden = !state.saveOverwrite;
     setText($('recipe-save-note'), recipeSaveNote());
-    const busy = isBusy('recipe-save') || isBusy('export');
+    const busy = isBusy('recipe-save') || isBusy('export') || isBusy('regions') || regionDraining;
     setDisabled($('recipe-save-button'), busy, ['recipe-save-name']);
     setDisabled($('recipe-save-apply'), busy, ['recipe-save-name']);
     setDisabled($('recipe-overwrite-button'), busy, ['recipe-save-name']);
@@ -4448,6 +4530,11 @@
     if (!id || id !== state.currentId || !state.info || !state.info.loaded || exportLocked()) {
       return;
     }
+    if (isBusy('regions') || regionDraining) {
+      analysisAfterRegions = id;     // 영역 요청이 끝난 뒤 시작합니다(옛 판 번호로 나가지 않게, Phase 6 설계 4.6)
+      return;
+    }
+    leaveDraw();                     // 분석을 시작하면 영역 그리기를 끝냅니다(Phase 6 설계 6.3)
     adoptManualDraft();
     cancelDebounce('settings');
     clearError('analyze');
@@ -4684,6 +4771,12 @@
         line.append(valueItem('평균 ' + columnFullName(column), fmt(means[column.key], column.digits), column.unit));
       }
     }
+    // 부분 영역(Phase 6): 표에 늘 보이는 부분 영역 열의 평균(내가 뺀 물체·빈칸은 넣지 않음, 설계 5.3)
+    for (const column of partTableColumns()) {
+      if (isNumber(means[column.key])) {
+        line.append(valueItem('평균 ' + column.name, fmt(means[column.key], column.digits), column.unit));
+      }
+    }
     line.append(valueItem('프로그램이 뺀 물체', String(summary.auto_excluded || 0)));
     line.append(valueItem('내가 뺀 물체', String(summary.n_user_excluded || 0)));
     renderSgMeanNote();
@@ -4767,7 +4860,7 @@
     if (note) {
       box.append(el('p', {class: 'note', text: note}));
     }
-    box.append(valueList(result.columns.filter((c) => !c.group && c.source !== 'color'), row));
+    box.append(valueList(result.columns.filter((c) => !c.group && c.source !== 'color' && c.source !== 'part'), row));
     for (const name of result.definitions) {
       const columns = result.columns.filter((c) => c.group === name);
       if (columns.length) {
@@ -4787,6 +4880,7 @@
       box.append(el('div', {class: 'small-head', text: '평균 색'}), valueList(colors, row),
         el('p', {class: 'note', text: TEXT.meanColorNote}));
     }
+    box.append(...selectedPartsNodes(row));     // 부분 영역(Phase 6, 설계 6.5)
   }
 
   /** 내보내기 기록의 레시피별 장수 글. 레시피가 하나면 빈 글입니다(서버는 섞였을 때만 recipes 를 줍니다). */
@@ -4837,7 +4931,7 @@
   /** 편집 요청 하나를 보내고 답의 changed 에 따라 필요한 것만 고칩니다. 돌려주는 값: 서버의 답 또는 null */
   async function editRequest(path, body) {
     const id = state.currentId;
-    if (!id || !state.info || isBusy('edit') || exportLocked()) {
+    if (!id || !state.info || isBusy('edit') || exportLocked() || isBusy('regions') || regionDraining) {
       return null;
     }
     busyBegin('edit');
@@ -4870,6 +4964,16 @@
       await refreshCurrent();
       await refreshList();
       return answer;
+    }
+    if (changed.indexOf('regions') >= 0 || changed.indexOf('part_source') >= 0) {
+      // 영역·배 재는 법을 되돌렸습니다(Phase 6, C-07): 답의 regions·parts·values 로 표·사진 위 영역·경고를 바꿉니다.
+      // 보관본에 부분 영역이 없는 사진(답에 parts 가 없음)은 사진 정보를 다시 받아 배 재는 법을 맞춥니다.
+      if (answer.parts) {
+        applyPartsAnswer(answer, null);
+      } else {
+        await refreshCurrent();
+        return answer;
+      }
     }
     if (changed.indexOf('exclusions') >= 0) {
       applyUserExcluded(answer.user_excluded || []);
@@ -4928,6 +5032,16 @@
     if (answer && answer.done_text) {
       announce(answer.done_text);
     }
+  }
+
+  /** [되돌리기] 단추: 같은 단축키(Ctrl+Z)처럼, 그리던 꼭짓점이 있으면 서버 되돌리기 대신 마지막 꼭짓점을 지웁니다
+      (검증 UI-P6-02). */
+  function undoButton() {
+    if (state.draw.active && state.draw.points.length) {
+      dropDraftPoint();
+      return;
+    }
+    undo();
   }
 
   async function undo() {
@@ -5260,6 +5374,10 @@
     const options = {};
     options[name] = state.view[name];
     viewerCall('setOptions', options);
+    if (name === 'outlines') {
+      syncRegions();                 // 부분 영역도 윤곽과 함께 켜고 끕니다(검증 UI-P6-04)
+      renderParts();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -5392,6 +5510,15 @@
         $('sample-pick-button').focus();
         return;
       }
+      if (state.draw.active) {
+        // 영역 그리기(Phase 6 설계 6.3): 그리던 점이 있으면 버리고, 없으면 그리기를 끝냅니다
+        e.preventDefault();
+        escapeDraw();
+        if (!state.draw.active && canFocus($('region-draw-button'))) {
+          $('region-draw-button').focus();
+        }
+        return;
+      }
       if (state.ruler.active) {
         e.preventDefault();
         leaveRuler();
@@ -5419,6 +5546,19 @@
     if (isTextField(e.target) || e.altKey) {
       return;
     }
+    if (state.draw.active && state.draw.points.length) {
+      // 영역 그리기(Phase 6 설계 6.3). 한글 입력기 조합 중의 Enter 는 닫기로 받지 않습니다(C-19)
+      if (e.key === 'Enter' && !e.isComposing && !ctrl && !e.shiftKey) {
+        e.preventDefault();
+        closeDraft();
+        return;
+      }
+      if ((e.key === 'Backspace' && !ctrl) || (ctrl && !e.shiftKey && (key === 'z' || e.code === 'KeyZ'))) {
+        e.preventDefault();          // 그리던 점이 있는 동안 Ctrl+Z 는 서버 되돌리기가 아니라 마지막 꼭짓점 지우기입니다
+        dropDraftPoint();
+        return;
+      }
+    }
     if (e.key === 'Delete' && !ctrl) {
       if (state.selection.size) {
         e.preventDefault();
@@ -5435,6 +5575,698 @@
       e.preventDefault();
       redo();
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 부분 영역(Phase 6, 설계 6.1~6.6): 배 재는 법, 영역 그리기, 사진 위 영역, 고른 물체 칸
+  // 영역 요청은 postSamples 와 같은 꼴(판 번호·409·바쁨 표시)로 보내고, 닫은 다각형은 표본 찍기의 pickQueue 와 같은
+  // 방식으로 앞 요청이 끝난 뒤 하나씩 보냅니다(새 순서 장치가 아닙니다).
+  // ---------------------------------------------------------------------------
+
+  const CLOSE_FIRST_PX = 8;        // 첫 꼭짓점 가까이를 누르면 닫습니다(CSS px, 설계 6.3)
+  const CLOSE_REPEAT_PX = 4;       // 마지막 꼭짓점을 다시 누르면(두 번 누름) 닫습니다(CSS px)
+  const REGION_QUEUE_MAX = 5;      // 앞 영역을 저장하는 동안 닫아 둘 수 있는 다각형 수(설계 4.6)
+  const REGION_VERTEX_MAX = 300000;   // 사진 위에 그리는 꼭짓점 상한(viewer.js·서버 MAX_PART_OUTLINE_VERTICES 와 같음)
+  const REGION_CLIP_WARN = 0.8;    // 그린 영역 가운데 낟알 안에 든 몫이 이보다 작으면 알립니다(C-09)
+  // 'loaded': 저장해 둔 영역을 읽은 것과 배 재는 법을 직접 그리기로 둔 것을 알립니다(검증 UI-P6-05)
+  const REGION_FILE_NOTE_STATES = new Set(['failed', 'blocked', 'mismatch', 'in_source', 'duplicate', 'loaded_some',
+    'loaded']);
+  const regionQueue = [];          // [{imageId, points}]
+  let regionDraining = false;      // 닫은 다각형을 차례로 보내는 중
+  let analysisAfterRegions = null; // 영역 요청이 끝난 뒤 시작할 분석의 사진 id(설계 4.6: 분석이 옛 판 번호로 나가지 않게)
+  let regionsKeyShown = null;      // viewer 에 마지막으로 넘긴 부분 영역(같은 것이면 다시 넘기지 않음)
+  let regionsSkipped = 0;          // 꼭짓점 상한 때문에 사진 위에 그리지 않은 영역 수(C-12)
+  let partRowsSeq = 0;             // 행의 부분 영역 정보(조각 수 등)를 다시 받는 요청의 차례
+
+  function infoParts() {
+    return state.info && state.info.parts ? state.info.parts : null;
+  }
+
+  function resultParts() {
+    return state.result && state.result.parts ? state.result.parts : null;
+  }
+
+  /** 영역을 그릴 수 있는 사진인지(설계 6.1·3.11): 배 면적비로 분석했고, 지금 레시피가 같고, 배를 직접 그리기로 잽니다. */
+  function canDraw() {
+    const p = infoParts();
+    const info = state.info;
+    return Boolean(p && info && info.loaded && info.analyzed && p.analysis_kind === 'embryo' && !p.recipe_stale
+      && p.kind === 'embryo' && p.source === 'draw');
+  }
+
+  /** 영역 그리기를 켤 수 없는 다른 요청 중(설계 4.6). 영역 요청 중에는 켤 수 있습니다(닫은 다각형은 대기열로 감). */
+  function drawBlocked() {
+    return analysisRunning() || isBusy('analyze-request') || isBusy('samples') || pickDraining
+      || isBusy('recipe-change') || isBusy('edit') || Boolean(state.loadingId);
+  }
+
+  /** 영역 단추(배 재는 법·지우기)를 잠그는 때: 다른 요청 중, 영역 요청 중, 내보내는 중(설계 4.6). */
+  function partsLocked() {
+    return drawBlocked() || isBusy('regions') || regionDraining || isBusy('export');
+  }
+
+  /** 부분 영역 안내 줄을 잠깐 바꿉니다(닫을 수 없는 까닭 등). 다음 꼭짓점을 찍으면 지웁니다. */
+  function showPartsHint(text) {
+    state.partsHint = text;
+    announce(text);
+    renderParts();
+  }
+
+  function draftGuide(p) {
+    if (p.recipe_stale && p.analysis_kind === 'embryo') {
+      return TEXT.partsGuideStale;
+    }
+    if (p.kind !== 'embryo') {
+      return '';
+    }
+    if (p.source === 'color') {
+      return TEXT.partsGuideColor;
+    }
+    if (!state.info.analyzed || p.analysis_kind !== 'embryo') {
+      return TEXT.partsGuideDrawNotAnalyzed;
+    }
+    const rp = resultParts();
+    const count = TEXT.regionCount(rp && Array.isArray(rp.regions) ? rp.regions.length : 0);
+    if (state.draw.active && state.draw.points.length) {
+      return TEXT.draftPoints(state.draw.points.length) + ' ' + count;
+    }
+    return TEXT.partsGuideDraw + ' ' + count;
+  }
+
+  /** '부분 영역' 칸을 그립니다(설계 6.1·6.2). state.info.parts 가 있을 때만 보입니다. */
+  function renderParts() {
+    const box = $('parts-box');
+    const p = infoParts();
+    const show = Boolean(p) && Boolean(state.info && state.info.loaded);
+    // 칸을 숨기기 전에 봅니다: 되돌리기로 레시피가 부분 영역 레시피가 아니게 되면 칸이 숨는데, 그때도 그리기를
+    // 끝내야 사진 누르기가 꼭짓점이 되지 않습니다(검증 UI-P6-01)
+    if (state.draw.active && !canDraw()) {
+      leaveDraw();                   // 배 재는 법·레시피가 바뀌었습니다(되돌리기 등). 그리던 점은 버리고 알립니다
+      return;                        // leaveDraw 가 다시 그립니다
+    }
+    box.hidden = !show;
+    if (!show) {
+      $('region-draw-button').setAttribute('aria-pressed', 'false');   // 숨은 칸에 눌린 표시를 남기지 않습니다
+      $('region-draw-button').classList.remove('is-active');
+      return;
+    }
+    if (state.partsHint === TEXT.regionExportLocked && !isBusy('export')) {
+      state.partsHint = null;        // 내보내기가 끝났으면 '닫을 수 없음' 안내를 거둡니다
+    }
+    const rp = resultParts();
+    const embryoNow = p.kind === 'embryo';
+    const embryoAnalysis = p.analysis_kind === 'embryo';
+    const lumen = p.kind === 'lumen' || p.analysis_kind === 'lumen';
+    const guide = state.partsHint || (lumen && !embryoNow ? '' : draftGuide(p));
+    setText($('parts-guide'), guide);
+    $('parts-guide').hidden = !guide;
+    $('embryo-controls').hidden = !(embryoNow || embryoAnalysis);
+    $('lumen-note').hidden = !lumen;
+    setText($('area-ratio-help-text'), lumen && !embryoNow ? TEXT.lumenRatioHelp : TEXT.areaRatioHelp);
+    const error = $('parts-error');
+    setText(error, state.partsError || '');
+    error.hidden = !state.partsError;
+
+    const locked = partsLocked();
+    const sourceGroup = $('part-source-control');
+    setSegmented(sourceGroup, embryoNow ? p.source : null);
+    for (const item of sourceGroup.querySelectorAll('.seg')) {
+      setDisabled(item, !embryoNow || locked, ['photo-view']);
+    }
+    const drawing = embryoNow && p.source === 'draw';
+    $('draw-tools').hidden = !drawing;
+    const drawHint = $('draw-samples-hint');
+    setText(drawHint, drawing ? TEXT.drawSamplesHint : '');
+    drawHint.hidden = !drawing;
+    $('region-brush-note').hidden = !drawing;
+    const drawButton = $('region-draw-button');
+    drawButton.setAttribute('aria-pressed', state.draw.active ? 'true' : 'false');
+    drawButton.classList.toggle('is-active', state.draw.active);
+    // 그리는 중이면 끌 수 있게 둡니다(내보내기 잠금은 그리기를 끝내지 않음, C-07)
+    setDisabled(drawButton, !state.draw.active && (!canDraw() || drawBlocked() || isBusy('export')), ['photo-view']);
+
+    const regions = rp && Array.isArray(rp.regions) ? rp.regions : [];
+    const counts = (rp && rp.counts) || {};
+    const clearRow = drawing && embryoAnalysis && !p.recipe_stale && Boolean(state.info.analyzed);
+    $('region-clear-row').hidden = !clearRow;
+    const selected = new Set(selectedLabels());
+    const selectedHas = regions.some((r) => r.object !== null && selected.has(r.object));
+    setDisabled($('region-clear-selected-button'), locked || !selectedHas, ['region-clear-all-button']);
+    const orphans = Number(counts.orphans || p.n_orphans || 0);
+    $('region-clear-orphans-button').hidden = !(orphans >= 1);
+    setDisabled($('region-clear-orphans-button'), locked || orphans < 1, ['region-clear-all-button']);
+    setDisabled($('region-clear-all-button'), locked || !regions.length, ['region-draw-button']);
+
+    const notes = [];
+    const file = (rp && rp.region_file) || p.region_file;
+    if (embryoNow || embryoAnalysis) {
+      if (file && REGION_FILE_NOTE_STATES.has(file.state) && file.message) {
+        notes.push(file.message);
+      }
+      if (regionsSkipped) {
+        notes.push(TEXT.regionsNotDrawn(regionsSkipped));
+      }
+    }
+    const fileNote = $('region-file-note');
+    setText(fileNote, notes.join(' '));
+    fileNote.hidden = !notes.length;
+  }
+
+  /** 사진 위에 부분 영역을 넘깁니다(설계 6.4): 색으로·줄기 단면은 parts.outlines, 직접 그리기는 parts.regions.
+      꼭짓점 합이 상한을 넘으면 넘는 다각형은 넘기지 않고 부분 영역 칸에 그 수를 알립니다(말없이 버리지 않음, C-12). */
+  function syncRegions() {
+    const rp = resultParts();
+    let polygons = [];
+    // [윤곽]을 끄면 계측 선처럼 부분 영역도 함께 끕니다. 그린 배 경계 아래 원래 색을 채움 없이 볼 수 있게 합니다
+    // (검증 UI-P6-04, DESIGN 2.4 '윤곽 표시를 끄면 함께 끄고')
+    if (rp && state.view.outlines) {
+      if (rp.kind === 'embryo' && rp.source === 'draw') {
+        polygons = (rp.regions || []).map((r) => r.points);
+      } else {
+        for (const label of Object.keys(rp.outlines || {})) {
+          polygons.push(...(rp.outlines[label] || []));
+        }
+      }
+    }
+    let total = 0;
+    let skipped = 0;
+    const shown = [];
+    for (const points of polygons) {
+      if (!Array.isArray(points) || points.length < 3) {
+        continue;
+      }
+      if (total + points.length > REGION_VERTEX_MAX) {
+        skipped += 1;
+        continue;
+      }
+      total += points.length;
+      shown.push({points: points});
+    }
+    regionsSkipped = skipped;
+    if (shown.length === 0 && regionsKeyShown === null) {
+      return;
+    }
+    // 같은 목록(같은 배열들)이면 다시 넘기지 않습니다. 배열을 새로 받으면(답마다) 넘깁니다.
+    const key = shown.length ? shown : null;
+    if (key && regionsKeyShown && key.length === regionsKeyShown.length
+        && key.every((item, i) => item.points === regionsKeyShown[i].points)) {
+      return;
+    }
+    regionsKeyShown = key;
+    viewerCall('setOptions', {regions: key ? shown : []});
+  }
+
+  /** 그리는 중인 다각형을 viewer 에 넘깁니다. */
+  function syncDraft() {
+    const points = state.draw.points;
+    viewerCall('setOptions', {regionDraft: state.draw.active && points.length ? {points: points.slice()} : null});
+  }
+
+  /** 결과를 받을 때(adoptResult): 사진 위 영역과 주의 목록의 바탕(부분 영역 경고를 뺀 목록)을 적어 둡니다. */
+  function adoptPartsResult(result) {
+    const rp = result && result.parts ? result.parts : null;
+    const warnings = result && Array.isArray(result.warnings) ? result.warnings : [];
+    const n = rp && Array.isArray(rp.warnings) ? rp.warnings.length : 0;
+    // 서버는 부분 영역 경고를 /result 의 warnings 맨 끝에 붙입니다(설계 4.5). 영역 답이 오면 그 끝만 바꿉니다.
+    state.partsBaseWarnings = warnings.slice(0, warnings.length - n);
+    regionsKeyShown = null;          // 사진을 다시 받았으면 viewer 가 영역을 비웠을 수 있으므로 늘 다시 넘깁니다
+    syncRegions();
+    renderParts();
+  }
+
+  /** 표에 늘 보이는 부분 영역 열(tableColumns 가 정함, 설계 5.2) */
+  function partTableColumns() {
+    if (!state.result) {
+      return [];
+    }
+    return tableColumns().filter((spec) => spec.column && spec.column.source === 'part').map((spec) => spec.column);
+  }
+
+  // -- 영역 그리기(설계 6.3) -------------------------------------------------------------
+
+  /** [영역 그리기]: 사진을 누르면 꼭짓점이 찍히는 방식으로 바꿉니다. 자로 정하기·표본 찍기와 함께 켜지지 않습니다. */
+  function enterDraw() {
+    if (state.draw.active) {
+      leaveDraw();
+      return;
+    }
+    if (!viewer || !canDraw() || drawBlocked() || exportLocked()) {
+      return;
+    }
+    leaveRuler();
+    leavePick(false);
+    state.draw = {active: true, points: []};
+    state.partsHint = null;
+    state.partsError = null;
+    viewerCall('setMode', 'points');
+    syncDraft();
+    renderParts();
+    announce(TEXT.drawStarted);
+  }
+
+  /** 영역 그리기를 끝냅니다. 그리던 점과 기다리던 다각형은 버리고, 버린 것이 있으면 알립니다(C-07). */
+  function leaveDraw() {
+    if (!state.draw.active) {
+      return;
+    }
+    const dropped = state.draw.points.length > 0 || regionQueue.length > 0;
+    state.draw = {active: false, points: []};
+    regionQueue.length = 0;
+    state.partsHint = null;
+    if (!state.ruler.active && !state.samplePick.active) {
+      viewerCall('setMode', 'pan');
+    }
+    syncDraft();
+    announce(dropped ? TEXT.regionDiscarded : TEXT.drawEnded);
+    renderParts();
+  }
+
+  /** 두 원본 좌표의 화면 거리(CSS px)가 limit 이하인지. viewer 가 값을 주지 않으면 거리 판정을 하지 않습니다(C-06). */
+  function nearOnScreen(p, x, y, limit) {
+    const a = viewerCall('imageToScreen', p[0], p[1]);
+    const b = viewerCall('imageToScreen', x, y);
+    const ok = (v) => Array.isArray(v) && v.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]);
+    if (!ok(a) || !ok(b)) {
+      return false;
+    }
+    return Math.hypot(a[0] - b[0], a[1] - b[1]) <= limit;
+  }
+
+  /** 사진을 누른 자리: 첫 꼭짓점·마지막 꼭짓점 가까이면 닫고, 아니면 꼭짓점을 더합니다. */
+  function addDraftPoint(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      return;
+    }
+    state.partsHint = null;
+    const points = state.draw.points;
+    if (points.length && (nearOnScreen(points[0], x, y, CLOSE_FIRST_PX)
+        || nearOnScreen(points[points.length - 1], x, y, CLOSE_REPEAT_PX))) {
+      closeDraft();
+      return;
+    }
+    points.push([x, y]);
+    syncDraft();
+    renderParts();
+    announce(TEXT.draftPoints(points.length));
+  }
+
+  /** 마지막 꼭짓점 하나를 지웁니다(Backspace, 그리는 중의 Ctrl+Z). */
+  function dropDraftPoint() {
+    if (!state.draw.points.length) {
+      return;
+    }
+    state.draw.points.pop();
+    state.partsHint = null;
+    syncDraft();
+    renderParts();
+    announce(state.draw.points.length ? TEXT.draftPoints(state.draw.points.length) : TEXT.regionDiscarded);
+  }
+
+  /** Esc: 그리던 점이 있으면 버리고, 없으면 그리기를 끝냅니다. */
+  function escapeDraw() {
+    if (state.draw.points.length) {
+      state.draw.points = [];
+      state.partsHint = null;
+      syncDraft();
+      renderParts();
+      announce(TEXT.regionDiscarded);
+      return;
+    }
+    leaveDraw();
+  }
+
+  /** 그리던 다각형을 닫아 보냅니다. 닫을 수 없는 때(점이 모자람·내보내는 중·대기열이 가득 참·다른 요청 중)에는
+      점을 그대로 두고 까닭을 알립니다(C-07). */
+  function closeDraft() {
+    const points = state.draw.points;
+    if (points.length < 3) {
+      showPartsHint(TEXT.regionTooFew);
+      return;
+    }
+    if (isBusy('export')) {
+      showPartsHint(TEXT.regionExportLocked);
+      return;
+    }
+    if (regionDraining) {
+      if (regionQueue.length >= REGION_QUEUE_MAX) {
+        showPartsHint(TEXT.regionBusy);
+        return;
+      }
+    } else if (isBusy('regions')) {
+      showPartsHint(TEXT.regionBusy);
+      return;
+    } else if (drawBlocked()) {
+      showPartsHint(TEXT.regionWait);
+      return;
+    }
+    const item = {imageId: state.currentId, points: points.slice()};
+    state.draw.points = [];
+    state.partsHint = null;
+    syncDraft();
+    if (regionDraining) {
+      regionQueue.push(item);
+      announce(TEXT.regionQueued(regionQueue.length));
+      renderParts();
+      return;
+    }
+    drainRegions(item);
+  }
+
+  /** 닫은 다각형을 하나씩 보냅니다. 사진을 옮기거나 그리기를 끝내거나 요청이 실패하면 남은 것은 버립니다. */
+  async function drainRegions(first) {
+    regionDraining = true;
+    renderRegionLocks();             // 영역을 보내는 동안 레시피 목록·표본색 칸을 잠급니다(recipeLocked·samplesLocked)
+    try {
+      let next = first;
+      while (next) {
+        // 내보내는 동안에는 보내지 않고 기다립니다(내보낸 파일과 화면이 달라지지 않게, 검증 P-03)
+        while (isBusy('export') && next.imageId === state.currentId && state.draw.active) {
+          await sleep(POLL_MS);
+        }
+        if (next.imageId !== state.currentId || !state.draw.active) {
+          regionQueue.length = 0;
+          break;
+        }
+        const answer = await postRegions({action: 'add', points: next.points});
+        if (!answer) {
+          if (regionQueue.length) {
+            announce(TEXT.regionDiscarded);
+          }
+          regionQueue.length = 0;    // 실패한 뒤의 다각형은 보내지 않습니다(오류 글은 부분 영역 칸에 있음)
+          deferredHistory = null;
+          break;
+        }
+        next = regionQueue.shift() || null;
+      }
+    } finally {
+      regionDraining = false;
+      regionQueue.length = 0;
+    }
+    renderRegionLocks();             // 잠금을 풀어 다시 그립니다(busyEnd 의 다시 그리기, 재수정 UI-01 과 같은 규칙)
+    runDeferredHistory();
+    runAnalysisAfterRegions();
+  }
+
+  /** 영역 요청의 잠금이 바뀐 칸을 다시 그립니다: 레시피 목록·표본색 칸·레시피 저장·[분석]·부분 영역 칸. */
+  function renderRegionLocks() {
+    renderRecipeList();
+    if (state.info && state.info.settings) {
+      renderRecipeMismatch();
+      renderSamples();
+      renderRecipeSave();
+    }
+    renderParts();
+    updateActions();
+  }
+
+  /** 영역 요청을 기다리느라 미룬 분석을 시작합니다. */
+  function runAnalysisAfterRegions() {
+    const id = analysisAfterRegions;
+    if (!id || regionDraining || isBusy('regions')) {
+      return;
+    }
+    analysisAfterRegions = null;
+    if (id === state.currentId) {
+      startAnalysis(id);
+    }
+  }
+
+  /** POST /api/images/<id>/regions(설계 4.1). 답을 applyPartsAnswer 로 받아들입니다. 돌려주는 값: 답 또는 null */
+  async function postRegions(body) {
+    const id = state.currentId;
+    if (!id || !state.info || isBusy('regions') || isBusy('export')) {
+      return null;
+    }
+    state.partsError = null;
+    busyBegin('regions');
+    renderRegionLocks();             // 영역 요청이 가는 동안 레시피·표본·분석 단추를 잠근 모습으로 그립니다
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/regions',
+        Object.assign({base_version: state.version}, body));
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'version_conflict') {
+        await adoptConflict(e);
+      }
+      if (id === state.currentId && !(e instanceof NetworkError)) {
+        state.partsError = e instanceof ApiError ? e.message + (e.advice ? ' ' + e.advice : '')
+          : TEXT.fallbackMessage + ' ' + TEXT.fallbackAdvice;
+        announce(state.partsError);
+      }
+      if (!regionDraining) {
+        deferredHistory = null;      // 실패한 뒤에는 미뤄 둔 되돌리기를 하지 않습니다(표본과 같음)
+      }
+      busyEnd('regions');            // 오류 글을 넣은 뒤에 풀어, 잠금이 풀린 칸에 오류 글이 함께 보입니다(재수정 UI-01)
+      if (!regionDraining) {
+        runAnalysisAfterRegions();
+      }
+      return null;
+    }
+    if (id === state.currentId) {
+      applyPartsAnswer(answer, body);
+    }
+    busyEnd('regions');
+    if (!regionDraining) {
+      runDeferredHistory();
+      runAnalysisAfterRegions();
+    }
+    return answer;
+  }
+
+  /** 영역 답과 되돌리기·다시 하기 답(regions·parts·values·region_file)을 화면에 받아들입니다(설계 6.3, C-07). */
+  function applyPartsAnswer(answer, body) {
+    const action = body ? body.action : null;
+    const before = resultParts();
+    const orphansBefore = before && before.counts ? Number(before.counts.orphans || 0) : 0;
+    state.version = Math.max(state.version, answer.version);
+    state.history = answer.history || state.history;
+    const info = state.info;
+    let statusChanged = false;
+    if (info) {
+      info.version = answer.version;
+      info.history = answer.history || info.history;
+      statusChanged = Boolean(answer.status) && answer.status !== info.status;
+      info.status = answer.status || info.status;
+      if (answer.settings) {
+        info.settings = answer.settings;
+      }
+      if (info.parts) {
+        if (answer.parts && answer.parts.source) {
+          info.parts.source = answer.parts.source;
+        } else if (action === 'set_source' && typeof body.source === 'string') {
+          info.parts.source = body.source;
+        }
+        if (Array.isArray(answer.regions)) {
+          info.parts.n_regions = answer.regions.length;
+        }
+        if (answer.parts && answer.parts.counts) {
+          info.parts.n_orphans = answer.parts.counts.orphans || 0;
+        }
+        if ('region_file' in answer) {
+          info.parts.region_file = answer.region_file;
+        }
+      }
+    }
+    const result = state.result;
+    const changedLabels = [];
+    if (result) {
+      result.version = Math.max(result.version || 0, answer.version);
+      if (answer.summary) {
+        result.summary = answer.summary;
+      }
+      if (answer.parts) {
+        // 답의 parts 를 받아들입니다. 윤곽은 영역 답에 없으므로(설계 4.2) 지금 것을 둡니다.
+        const old = result.parts || {};
+        const parts = Object.assign({}, answer.parts);
+        if (!('outlines' in answer.parts)) {
+          parts.outlines = old.outlines || {};
+        }
+        result.parts = parts;
+        result.warnings = (state.partsBaseWarnings || []).concat(parts.warnings || []);
+        const owners = new Map();
+        for (const r of parts.regions || []) {
+          if (r.object !== null && r.object !== undefined) {
+            owners.set(r.object, (owners.get(r.object) || 0) + 1);
+          }
+        }
+        const values = answer.values || {};
+        for (const row of result.rows) {
+          const v = values[String(row.label)];
+          if (!v) {
+            continue;
+          }
+          let changed = false;
+          for (const key of Object.keys(v)) {
+            if (row.values[key] !== v[key]) {
+              changed = true;
+            }
+            row.values[key] = v[key];
+          }
+          if (row.part && parts.kind === 'embryo') {
+            row.part.regions = owners.get(row.label) || 0;
+            const area = v['part:embryo_area'];
+            row.part.has_part = isNumber(area) && area > 0;
+          }
+          if (changed) {
+            changedLabels.push(row.label);
+          }
+        }
+      }
+    }
+    syncRegions();
+    // 알림: 서버의 done_text, 영역을 더했으면 그 물체의 배면적비, 낟알 밖으로 많이 잘렸으면 그 몫(C-09)
+    const texts = [];
+    if (action === 'add' && Array.isArray(answer.regions) && answer.regions.length) {
+      const added = answer.regions[answer.regions.length - 1];
+      const row = added && added.object !== null ? state.rowByLabel.get(added.object) : null;
+      const column = state.result ? state.result.columns.find((c) => c.key === 'part:embryo_pct') : null;
+      if (row && column) {
+        texts.push(TEXT.regionAdded(row.label, fmt(row.values['part:embryo_pct'], column.digits)));
+      } else if (answer.done_text) {
+        texts.push(answer.done_text);
+      }
+      const clip = answer.region_clip;
+      if (clip && clip.filled_px > 0 && clip.kept_px / clip.filled_px < REGION_CLIP_WARN) {
+        // 다른 물체에 걸쳐 잘렸으면 그 까닭을, 배경으로만 잘렸으면 '배' 범주 표본 안내를 냅니다(검증 UI-P6-03)
+        const pct = fmt(100 * clip.kept_px / clip.filled_px, 0);
+        texts.push(Number(clip.others_px) > 0 ? TEXT.regionClippedOthers(pct) : TEXT.regionClipped(pct));
+      }
+    } else if (action === 'set_source') {
+      texts.push(body.source === 'draw' ? TEXT.sourceDraw : TEXT.sourceColor);
+    } else if (action === 'clear_orphans') {
+      texts.push(TEXT.orphansCleared(orphansBefore));
+    } else if (action === 'clear_objects' || action === 'clear_all' || action === 'remove') {
+      texts.push(TEXT.regionCleared);
+    }
+    if (texts.length) {
+      announce(texts.join(' '));
+    }
+    // 표의 부분 영역 칸만 고칩니다(행을 다시 만들지 않음). 조각 수 등 행의 부분 영역 정보는 결과를 다시 받아 맞춥니다.
+    for (const label of changedLabels) {
+      updatePartCells(label);
+    }
+    if (changedLabels.length) {
+      refreshRowParts(changedLabels);
+    }
+    renderSummary();
+    renderSelected();
+    renderNotices();
+    renderRegionLocks();
+    if (statusChanged) {
+      refreshList();
+    }
+  }
+
+  /** 표의 그 행에서 부분 영역 칸의 글을 고칩니다. */
+  function updatePartCells(label) {
+    const entry = state.rowEls.get(label);
+    const row = state.rowByLabel.get(label);
+    if (!entry || !row) {
+      return;
+    }
+    const specs = tableColumns();
+    specs.forEach((spec, i) => {
+      if (spec.column && spec.column.source === 'part') {
+        const td = entry.tr.children[i];
+        if (td) {
+          td.textContent = fmt(row.values[spec.column.key], spec.column.digits);
+        }
+      }
+    });
+  }
+
+  /** 값이 바뀐 행의 부분 영역 정보(배 조각 수·가장 큰 조각 밖 몫)를 /result 에서 다시 받습니다. 영역 답에는 이것이
+      없습니다(설계 4.2). 그 사이에 판이 바뀌었으면 버립니다. 받지 못하면 그 줄을 보이지 않습니다. */
+  async function refreshRowParts(labels) {
+    const id = state.currentId;
+    const version = state.version;
+    const seq = ++partRowsSeq;
+    for (const label of labels) {
+      const row = state.rowByLabel.get(label);
+      if (row && row.part) {
+        row.part.pieces = null;
+        row.part.outside_pct = null;
+      }
+    }
+    let result = null;
+    try {
+      result = await request('GET', '/api/images/' + encodeURIComponent(id) + '/result');
+    } catch (e) {
+      return;
+    }
+    if (seq !== partRowsSeq || id !== state.currentId || !state.result || result.version !== version
+        || state.version !== version || result.analysis_id !== state.result.analysis_id) {
+      return;
+    }
+    for (const fresh of result.rows || []) {
+      const row = state.rowByLabel.get(fresh.label);
+      if (row && fresh.part) {
+        row.part = fresh.part;
+      }
+    }
+    renderSelected();
+  }
+
+  /** 배 재는 법 구획 버튼 [색으로 | 직접 그리기]를 만듭니다(설계 6.2 의 꼴: radiogroup 안의 radio). 정의 고르기처럼
+      app.js 가 만듭니다. 처음 HTML 의 구획 버튼 묶음은 기존 정적 시험이 셋으로 잽니다. */
+  function buildPartSourceControl() {
+    const group = $('part-source-control');
+    group.setAttribute('role', 'radiogroup');
+    for (const [value, name] of [['color', '색으로'], ['draw', '직접 그리기']]) {
+      group.append(el('button', {type: 'button', class: 'seg', role: 'radio', 'aria-checked': 'false', tabindex: '-1',
+        dataset: {value: value}}, name));
+    }
+  }
+
+  /** 배 재는 법 단추(설계 6.3): set_source 를 보냅니다. 레시피·배 재는 법을 바꾸면 그리기를 끝냅니다. */
+  async function setPartSource(value) {
+    const p = infoParts();
+    if (!p || p.kind !== 'embryo' || p.source === value || partsLocked()) {
+      return;
+    }
+    leaveDraw();
+    await postRegions({action: 'set_source', source: value});
+  }
+
+  async function clearRegions(action) {
+    if (partsLocked()) {
+      return;
+    }
+    const body = {action: action};
+    if (action === 'clear_objects') {
+      const rp = resultParts();
+      const selected = new Set(selectedLabels());
+      const labels = Array.from(new Set(((rp && rp.regions) || []).filter((r) => r.object !== null
+        && selected.has(r.object)).map((r) => r.object))).sort((a, b) => a - b);
+      if (!labels.length) {
+        return;
+      }
+      body.labels = labels;
+    }
+    await postRegions(body);
+  }
+
+  /** '고른 물체' 칸의 부분 영역 줄(설계 6.5): 그 kind 의 모든 부분 영역 열, 조각 수, 그리지 않음, 강 없음. */
+  function selectedPartsNodes(row) {
+    const result = state.result;
+    const rp = resultParts();
+    const columns = result.columns.filter((c) => c.source === 'part');
+    if (!columns.length) {
+      return [];
+    }
+    const out = [el('div', {class: 'small-head', text: TEXT.partsHead}), valueList(columns, row)];
+    const part = row.part || {};
+    if (rp && rp.kind === 'embryo') {
+      if ((part.pieces || 0) >= 2) {
+        out.push(el('p', {class: 'note', text: TEXT.embryoPieces(part.pieces, fmt(part.outside_pct, 2))}));
+      }
+      if (rp.source === 'draw' && !part.regions) {
+        out.push(el('p', {class: 'note', text: TEXT.noRegionOnObject}));
+      }
+    } else if (rp && rp.kind === 'lumen' && part.lumen_found === false) {
+      out.push(el('p', {class: 'note', text: TEXT.lumenNotFound}));
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------
@@ -5496,7 +6328,7 @@
       startAnalysis(state.currentId);
     });
     on('export-button', 'click', () => startExport());
-    on('undo-button', 'click', undo);
+    on('undo-button', 'click', undoButton);
     on('redo-button', 'click', redo);
     on('inspector-toggle', 'click', () => {
       const open = !document.body.classList.contains('inspector-open');
@@ -5547,6 +6379,13 @@
 
     // 표본색(Phase 5)
     on('sample-pick-button', 'click', enterPick);
+    // 부분 영역(Phase 6 설계 6.2·6.3). 붓 단추는 늘 꺼 두므로 잇지 않습니다(6.7)
+    buildPartSourceControl();
+    wireSegmented($('part-source-control'), setPartSource);
+    on('region-draw-button', 'click', enterDraw);
+    on('region-clear-selected-button', 'click', () => clearRegions('clear_objects'));
+    on('region-clear-orphans-button', 'click', () => clearRegions('clear_orphans'));
+    on('region-clear-all-button', 'click', () => clearRegions('clear_all'));
     on('sample-category-list', 'click', onCategoryListClick);
     on('sample-category-list', 'keydown', onCategoryListKey);
     on('samples-use-current-button', 'click', () => postSamples({action: 'use_current'}));
@@ -5724,6 +6563,20 @@
         categoryShown: state.categoryShown,
         categoryAlpha: state.categoryAlpha,
         categoryReady: Boolean(state.categoryImage && state.categoryImage.key === categoryKey()),
+        // Phase 6(부분 영역): 칸이 보이는지, 배 재는 법, 그리기, 대기열, 영역 수, 오류 글
+        parts: {
+          shown: !$('parts-box').hidden,
+          kind: infoParts() ? infoParts().kind : null,
+          source: infoParts() ? infoParts().source : null,
+          drawing: state.draw.active,
+          draftPoints: state.draw.points.length,
+          queued: regionQueue.length,
+          draining: regionDraining,
+          regions: resultParts() && Array.isArray(resultParts().regions) ? resultParts().regions.length : 0,
+          error: state.partsError,
+          guide: $('parts-guide').textContent,
+          skipped: regionsSkipped,
+        },
       };
     },
     /** viewer.js 가 만든 사진 보기(없으면 null). 시험에서 좌표를 물을 때 씁니다. */

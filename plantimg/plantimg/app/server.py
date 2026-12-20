@@ -34,6 +34,8 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
                                                않습니다('job_id' 는 늘 null)
     GET  /api/images/<id>/category-overlay?analysis=<aid>  색 범주 겹쳐 보기 PNG(image/png, 3.6). 머리글
                                                X-Plantimg-Version·X-Plantimg-Analysis
+    POST /api/images/<id>/regions              {'action', 'base_version', ...} → 부분 영역(배 영역 그리기·지우기, 배
+                                               재는 법). 작업을 만들지 않고 값을 다시 셉니다(Phase 6 설계 4.1)
     POST /api/images/<id>/edit                 빼기·되살리기
     POST /api/images/<id>/undo, /redo          되돌리기·다시 하기
     POST /api/images/<id>/remove               사진을 목록에서 뺍니다(원본 파일은 그대로). 그 사진의 읽기·분석이 돌고
@@ -457,6 +459,10 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
     @app.route("/api/images/<image_id>/samples", methods=["POST"])
     def samples(image_id):
         return ok(session.samples(image_id, body_json()))
+
+    @app.route("/api/images/<image_id>/regions", methods=["POST"])
+    def regions(image_id):
+        return ok(session.regions(image_id, body_json()))
 
     @app.route("/api/images/<image_id>/recipe", methods=["POST"])
     def image_recipe(image_id):

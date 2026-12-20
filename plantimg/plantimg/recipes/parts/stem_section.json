@@ -1,0 +1,17 @@
+{
+  "format": "plantimg.recipe/1",
+  "name": "줄기 단면",
+  "engine_recipe": "줄기 단면",
+  "definition": "Feret",
+  "segmentation": {
+    "kind": "samples"
+  },
+  "categories": [
+    {"name": "배경", "background": true},
+    {"name": "조직", "background": false}
+  ],
+  "with_color": false,
+  "parts": {"kind": "lumen"},
+  "settings": {},
+  "note": "단면마다 바깥 윤곽 안 면적, 강(가운데 빈 곳) 면적과 강면적비, 벽 면적, 등가 벽 두께를 냅니다. 강은 단면 안의 가장 큰 구멍으로 자동으로 찾으므로 구멍 메우기를 끈 채로 씁니다(엔진 기본값). 염색한 조직이 따로 보이면 화면에서 '염색 조직' 같은 범주를 더해 표본을 찍습니다. 색 범주 열은 단면(벽) 면적에 대한 비율입니다."
+}

@@ -1383,6 +1383,18 @@ body.is-resizing {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--hairline);
 }
+/* 부분 영역 칸(Phase 6 설계 6.2): 표본색 칸 바로 아래 묶음. 표본색 칸과 같이 아래 칸과 가는 선으로 나눕니다.
+   색은 토큰만 씁니다. 배 재는 법 고르기는 기존 구획 버튼(.segmented)이고, 그 위 작은 이름과의 사이만 띄웁니다. */
+.parts-box {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.parts-box .field-label {
+  display: block;
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
 .recipe-mismatch,
 .samples-current,
 .category-add-box,

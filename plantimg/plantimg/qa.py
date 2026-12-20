@@ -69,6 +69,8 @@
     - 주의 줄(banner): 줄마다 '주의'(NOTICE_LABEL, 600) + 이유(400). 노랑·주황을 쓰지 않습니다(DESIGN 2.2·6장).
     - 그라데이션·글자 그림자를 쓰지 않습니다. 채움은 모두 단색입니다(글자·알약 가장자리를 매끄럽게 하는 것만 있음).
     - 틸블루(선택한 물체·부분 영역 표시)는 화면용이라 QA 그림에는 쓰지 않습니다. 값은 plantimg.colors 에 있습니다.
+      그래서 부분 영역(배·강, draw_qa 의 part_masks)은 채우지 않고 경계만 계측 선과 같은 흰 선 + 양쪽 검은 선으로
+      그립니다(Phase 6 재수정 F2).
     - 계측 선(SG 4단계, 사용자 결정 2026-12-10 추천 7. draw_qa 의 measure_lines. 주지 않으면 그리지 않습니다):
       물체마다 받은 선분(SG 방식의 길이 선과 폭 선, plantimg.sg 의 SG_draw 'L'·'W')을 흰 선 + 양쪽 검은 선으로
       그립니다. 색은 윤곽과 같은 흰색(PHOTO_OUTLINE)과 검정(PHOTO_OUTLINE_OUTER)뿐이고 새 색이 없습니다(DESIGN 2.4
@@ -2069,6 +2071,33 @@ def _paint_capsule(img, p0, p1, radius, color, x0, y0, x1, y1):
         img[wy0:wy1, wx0:wx1][_capsule_mask(p0, p1, radius, wx0, wy0, wx1, wy1)] = color
 
 
+def _check_part_masks(part_masks, present):
+    """part_masks 를 확인해 [(번호, r0, c0, bool 마스크)] 로 바꿉니다(번호 순서, 같은 번호 안에서는 받은 순서).
+    빈 마스크는 건너뜁니다. 꼴이 틀리거나 labels 에 없는 번호이면 ValueError."""
+    if not isinstance(part_masks, dict):
+        raise ValueError("part_masks 는 None 이나 {물체 번호: [(r0, c0, 마스크), ...]} dict 여야 합니다. 받은 것: %s"
+                         % (type(part_masks).__name__,))
+    out = []
+    for k in sorted(part_masks, key=lambda v: int(v) if isinstance(v, (int, np.integer)) else -1):
+        if isinstance(k, bool) or not isinstance(k, (int, np.integer)) or int(k) < 1:
+            raise ValueError("part_masks 의 열쇠는 1 이상의 물체 번호(정수)여야 합니다. 받은 값: %r" % (k,))
+        if int(k) not in present:
+            raise ValueError("part_masks 의 물체 번호 %d 는 라벨 영상에 없습니다." % int(k))
+        for item in part_masks[k]:
+            try:
+                r0, c0, m = item
+            except (TypeError, ValueError):
+                raise ValueError("part_masks[%d] 의 원소는 (r0, c0, 마스크) 여야 합니다. 받은 값: %r" % (int(k), item))
+            m = np.asarray(m)
+            if m.ndim != 2 or isinstance(r0, bool) or isinstance(c0, bool) \
+                    or not isinstance(r0, (int, np.integer)) or not isinstance(c0, (int, np.integer)):
+                raise ValueError("part_masks[%d] 의 원소는 (정수 r0, 정수 c0, 2차원 마스크) 여야 합니다." % int(k))
+            m = m.astype(bool, copy=False)
+            if m.any():
+                out.append((int(k), int(r0), int(c0), m))
+    return out
+
+
 def _draw_measure_lines(img, lines):
     """계측 선을 그립니다. lines = [(번호, p0, p1, 흰 선, 검은 선)].
 
@@ -3174,7 +3203,7 @@ def _draw_text_halo(img, text, org, scale, thick, halo):
 
 def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_labels=None,
             category_names=None, category_colors=None, category_background=("배경",), alpha=1.0,
-            line_width=None, banner=None, notice_area="below", info=None, measure_lines=None):
+            line_width=None, banner=None, notice_area="below", info=None, measure_lines=None, part_masks=None):
     """원본 위에 물체 분리 결과를 그린 QA 그림을 만듭니다(SPEC 11장 'QA/<원본 이름>_QA.jpg').
 
     그림 규칙은 docs/DESIGN.md 2.4 를 따릅니다(모듈 설명 참고). 색은 흰·검과 사진에서 찍은 표본색뿐이고,
@@ -3266,6 +3295,12 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    선은 흰 선 + 양쪽 검은 선(윤곽과 같은 흰·검, 새 색 없음)이고, 그 물체 윤곽의 흰 선보다 가늡니다
                    (_measure_line_widths). 물체 윤곽 아래(윤곽보다 먼저)에 그리고, 알약은 그 위에 그립니다(모듈 설명
                    '계측 선').
+        part_masks : 부분 영역(배·강) 경계(Phase 6 재수정 F2). None(기본)이면 그리지 않고, 그림은 이 인자가 생기기
+                   전과 픽셀까지 같습니다. 주면 {물체 번호: [(r0, c0, bool 마스크), ...]} 입니다(마스크[i, j] = 픽셀
+                   (행 r0 + i, 열 c0 + j)). 번호는 labels 에 있는 물체여야 합니다(아니면 ValueError). 조각마다 바깥
+                   경계를 계측 선과 같은 흰 선 + 양쪽 검은 선(새 색 없음, 채움 없음)으로 그립니다. 굵기는 계측 선과
+                   같고(_measure_line_widths), 계측 선 다음·물체 윤곽 앞에 그립니다. info['part_outlines'] 에 그린
+                   조각 수를 셉니다(part_masks 를 줄 때만 그 키가 있음).
     알약 자리(번호·'!'·'?'·'테두리'·'작음', _place_labels)
         어떤 두 알약도 겹치지 않습니다(알약 사이 여유 max(1, 글자 크기 // 8) px). 물체 안 첫 자리가 다른 알약이나
         'overlay' 상자에 막히면, 물체 경계 상자 둘레에서 PILL_MOVE_MAX × 알약 높이 안의 가장 가까운 빈자리로
@@ -3275,7 +3310,7 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
         info['pills_unplaced'] 에 남깁니다.
 
     그리는 순서: 범주 지도 → 뺀 물체 점선(검은 띠, 흰 칸) → 계측 선(measure_lines 를 줄 때만. 모든 선의 검은 띠,
-    그다음 흰 선) → 물체 윤곽(먼저 모든 물체의 검은 띠, 그다음 흰 선·
+    그다음 흰 선) → 부분 영역 경계(part_masks 를 줄 때만. 검은 띠, 그다음 흰 선) → 물체 윤곽(먼저 모든 물체의 검은 띠, 그다음 흰 선·
     흰 칸. 이웃 물체의 검은 띠가 흰 선을 끊지 않게) → 'overlay' 상자 → 분리 의심 '?' 알약의 지시선(검은 띠, 그다음
     흰 선) → 뺀 물체 이유 알약 → 번호 알약 → 분리 의심 알약 → 'below' 여백. 윤곽은 물체의 바깥 경계에 걸치는 띠이고, 물체 안의 구멍 둘레는 그리지 않습니다.
 
@@ -3395,6 +3430,34 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
             drawn_lines.append((k, p0, p1, mw, mb))
         _draw_measure_lines(out, drawn_lines)
 
+    # 2c) 부분 영역 경계(part_masks 를 줄 때만, Phase 6 재수정 F2): 계측 선과 같은 흰 선 + 양쪽 검은 선.
+    #     QA 그림에는 틸블루를 쓰지 않으므로(모듈 설명) 화면의 '틸블루 35 % 채움' 대신 경계만 흰·검으로 그립니다.
+    part_drawn = None
+    if part_masks is not None:
+        areas = {k: a for k, _, _, a in shapes}
+        pieces = _check_part_masks(part_masks, areas)
+        part_drawn = 0
+        part_whites = []
+        for k, r0, c0, m in pieces:
+            if line_width is None:
+                k_in, k_out, _, _ = _object_line(style, areas[k])
+                ow = k_in + k_out
+            else:
+                ow = w_in + w_out
+            mw, mb = _measure_line_widths(ow)
+            sub = np.zeros((m.shape[0] + 2, m.shape[1] + 2), dtype=np.uint8)
+            sub[1:-1, 1:-1] = m
+            contours, _ = cv2.findContours(sub, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE,
+                                           offset=(int(c0) - 1, int(r0) - 1))
+            for c in contours:
+                b = _outline_bands([c], (height, width), (mw + 1) // 2, mw // 2, mb, None, inner_black=mb)
+                _paint_bands(out, b, 4, MEASURE_HALO_COLOR)
+                part_whites.append(_white_points(b))
+                part_drawn += 1
+        for w in part_whites:
+            _paint_points(out, w, MEASURE_LINE_COLOR)
+        del part_whites
+
     # 3) 물체 윤곽: 모든 검은 띠를 먼저 칠하고 그다음 흰 선(주의 물체는 흰 칸만)을 칠합니다.
     #    검은 선은 흰 선 바깥에만 있습니다(DESIGN 2.4 '흰 선 2 px + 바깥 검은 선 1 px').
     #    line_width 를 주지 않았으면 물체마다 그 물체의 지름으로 선을 더 가늘게 할 수 있습니다(_object_line).
@@ -3467,6 +3530,8 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                         for t, p0, p1, wt, bk, _ in stats.get("leaders", [])],
             "measure_lines": [(k, (p0, p1), int(mw), int(mb)) for k, p0, p1, mw, mb in drawn_lines],
         })
+        if part_drawn is not None:
+            info["part_outlines"] = int(part_drawn)
     return full
 
 
