@@ -33,8 +33,10 @@
 import copy
 import datetime
 import functools
+import json
 import math
 import os
+import tempfile
 import threading
 import warnings
 
@@ -46,7 +48,9 @@ from .store import pack_labels, unpack_labels
 from .viewer import (
     TILE_SIZE,
     build_pyramid,
+    category_overlay,
     encode_outlines,
+    encode_png_rgba,
     object_geometry,
     pyramid_info,
     pyramid_shapes,
@@ -170,6 +174,42 @@ TEXT = {
     "not_analyzed_left_out": ("아직 분석하지 않았습니다.", "이 사진을 분석한 뒤 내보내 주십시오."),
     "no_images": ("내보낼 사진이 없습니다.", "사진을 분석한 뒤 내보내 주십시오."),
     "busy_left_out": ("분석이 끝나지 않았습니다.", "분석이 끝난 뒤 내보내 주십시오."),
+    # Phase 5 색 범주(DESIGN_P5 3.8): 레시피·표본색·겹쳐 보기·내 레시피 저장
+    "unknown_recipe": ("모르는 레시피입니다.", "화면을 새로 고쳐 주십시오."),
+    "not_samples_recipe": ("이 사진의 레시피는 표본색을 쓰지 않습니다.",
+                           "표본색 레시피(종자 색 비율, 잎 변색·병반)를 골라 주십시오."),
+    "bad_samples_action": ("모르는 표본색 동작입니다.", "화면을 새로 고쳐 주십시오."),
+    "bad_point": ("찍은 점의 좌표를 읽지 못했습니다.", "화면을 새로 고쳐 주십시오."),
+    "point_outside": ("찍은 점이 사진 밖입니다.", "사진 안을 눌러 주십시오."),
+    "unknown_category": ("'%s' 범주를 찾지 못했습니다.", "화면을 새로 고쳐 주십시오."),
+    "unknown_sample": ("지울 표본을 찾지 못했습니다.", "화면을 새로 고쳐 주십시오."),
+    "background_fixed": ("'배경' 범주는 이름을 바꾸거나 지울 수 없습니다.", "다른 범주를 골라 주십시오."),
+    "category_name_empty": ("범주 이름이 비어 있습니다.", "이름을 넣어 주십시오."),
+    "category_name_long": ("범주 이름은 20자까지 쓸 수 있습니다.", "더 짧은 이름을 넣어 주십시오."),
+    "category_name_chars": ("범주 이름에 쉼표, 큰따옴표, 줄바꿈은 쓸 수 없습니다.", "다른 글자로 바꿔 주십시오."),
+    "category_name_start": ("범주 이름은 =, +, -, @ 로 시작할 수 없습니다.",
+                            "엑셀이 수식으로 읽지 않게 다른 글자로 시작해 주십시오."),
+    "category_name_reserved": ("'%s'은(는) 범주 이름으로 쓸 수 없습니다.", "다른 이름을 넣어 주십시오."),
+    "category_name_taken": ("'%s' 범주가 이미 있습니다.", "다른 이름을 넣어 주십시오."),
+    "too_many_categories": ("범주는 배경을 빼고 11개까지 만들 수 있습니다.", "쓰지 않는 범주를 지운 뒤 더해 주십시오."),
+    "too_many_samples": ("한 범주에 표본은 50개까지 찍을 수 있습니다.", "필요 없는 표본을 지운 뒤 찍어 주십시오."),
+    "samples_missing": ("표본이 없는 범주가 있어 분석하지 않았습니다: %s.", "사진에서 그 범주의 부분을 찍어 주십시오."),
+    "no_category": ("배경이 아닌 범주가 없어 분석하지 않았습니다.", "[범주 더하기]로 잴 범주를 하나 이상 더해 주십시오."),
+    "no_overlay": ("이 분석에는 색 범주 그림이 없습니다.", "다시 분석해 주십시오."),
+    "recipe_name_empty": ("레시피 이름이 비어 있습니다.", "이름을 넣어 주십시오."),
+    "recipe_name_long": ("레시피 이름은 40자까지 쓸 수 있습니다.", "더 짧은 이름을 넣어 주십시오."),
+    "recipe_name_chars": ("레시피 이름에 파일 이름으로 쓸 수 없는 글자가 있습니다.",
+                          "빗금, 쌍점, 별표, 물음표, 큰따옴표, 꺾쇠, 세로줄과 줄바꿈을 빼 주십시오."),
+    "recipe_name_reserved": ("'%s'은(는) Windows가 쓰는 이름이라 파일 이름으로 쓸 수 없습니다.",
+                             "다른 이름을 넣어 주십시오."),
+    "recipe_name_builtin": ("기본 레시피와 같은 이름은 쓸 수 없습니다.", "다른 이름을 넣어 주십시오."),
+    "recipe_no_category": ("배경이 아닌 범주가 없어 레시피로 저장하지 않았습니다.",
+                           "[범주 더하기]로 잴 범주를 하나 이상 더해 주십시오."),
+    "recipe_exists": ("같은 이름의 내 레시피가 있습니다.", "덮어쓰려면 [덮어쓰기]를 눌러 주십시오."),
+    "recipe_in_use": ("이 레시피로 분석한 사진이 열려 있어 덮어쓰지 않았습니다.", "다른 이름으로 저장해 주십시오."),
+    "recipe_save_unavailable": ("'내 레시피' 폴더가 정해지지 않아 저장하지 않았습니다.",
+                                "실행.bat 으로 프로그램을 다시 시작해 주십시오."),
+    "recipe_save_failed": ("레시피 파일을 저장하지 못했습니다.", "'내 레시피' 폴더에 쓸 수 있는지 확인해 주십시오."),
 }
 # 내보내기 오류 가운데 화면에서 할 수 있는 일로 권고를 바꾸는 것(plantimg.export 의 권고는 일괄 처리에도 쓰는 글입니다).
 # 'out_in_source': 화면에는 결과 폴더를 고르는 방법이 없으므로 사진을 새 폴더에 넣게 합니다(검증 V4-03·R-01).
@@ -258,6 +298,102 @@ def _err(code, status=400, args=None, extra=None, detail=""):
     if args is not None:
         message = message % args
     return SessionError(code, message, advice, status=status, extra=extra, detail=detail)
+
+
+# ---------------------------------------------------------------------------
+# 레시피·표본색(Phase 5, DESIGN_P5 2장)
+# ---------------------------------------------------------------------------
+
+GROUP_BUILTIN = "기본"            # /api/state recipes[].group: 프로그램에 든 레시피
+GROUP_MINE = "내 레시피"          # '내 레시피' 폴더에서 읽은 레시피
+USER_RECIPE_PREFIX = "user:"      # 내 레시피 id 의 앞(파일 이름 앞에 붙임)
+SESSION_RECIPE_ID = "session"     # id 가 없는 생성자 레시피의 목록 id
+SAMPLES_METHOD = "samples"        # 표본색 레시피 사진 설정의 method
+SAMPLE_ACTIONS = ("add_point", "remove_point", "add_category", "rename_category", "remove_category", "use_current")
+HISTORY_TEXT_SAMPLES = "표본색 바꾸기"   # 기록 kind 'samples'(DESIGN_P5 2.7)
+HISTORY_TEXT_RECIPE = "레시피 바꾸기"    # 기록 kind 'recipe'
+MY_RECIPE_NOTE = "plantimg 화면의 [레시피로 저장]으로 만든 레시피입니다."
+
+
+def _is_samples_recipe(recipe):
+    return bool(recipe) and (recipe.get("segmentation") or {}).get("kind") == "samples"
+
+
+def _samples_from_categories(categories):
+    """레시피 파일의 categories → 사진 설정 samples 꼴(2.2). 점의 image_id 는 None 입니다(파일에 없음)."""
+    out = []
+    for c in categories:
+        points = []
+        for p in c.get("points") or []:
+            points.append({"rgb": [int(v) for v in p["rgb"]], "x": int(p["x"]), "y": int(p["y"]),
+                           "image": p.get("image", ""), "image_id": None})
+        out.append({"name": c["name"], "background": bool(c["background"]), "points": points})
+    return out
+
+
+# 화면 결과의 색 열(DESIGN_P5 4.3): field → (화면 이름, 단위, 자릿수)
+_COLOR_SCREEN = {"R": ("평균 R", "", 1), "G": ("평균 G", "", 1), "B": ("평균 B", "", 1),
+                 "L": ("평균 L*", "", 2), "a": ("평균 a*", "", 2), "b": ("평균 b*", "", 2)}
+
+
+def _color_column(c):
+    """엔진(export) 색 열 정의 → 화면 열 dict(BASE_COLUMN_KEYS + source·category·field)."""
+    field = c["field"]
+    if field == "px":
+        name, unit, digits = "%s 픽셀" % c["category"], "px", 0
+    elif field == "pct":
+        name, unit, digits = "%s 비율" % c["category"], "%", 2
+    elif field == "bg_px":
+        name, unit, digits = "배경으로 분류", "px", 0
+    else:
+        name, unit, digits = _COLOR_SCREEN[field]
+    return {"key": c["id"], "name": name, "unit": unit, "imagej": None, "digits": digits, "group": None, "role": None,
+            "kind": c["kind"], "file_name": c["name"], "engine_key": None, "ratio_of": None,
+            "source": "color", "category": c["category"], "field": field}
+
+
+def _color_row(info, label):
+    """_color_info 의 값과 물체 번호 → {'ratio', 'color'} 또는 None(색 열이 없는 결과)."""
+    if info is None or (info[2] is None and info[3] is None):
+        return None
+    ratios, colors = info[2], info[3]
+    return {"ratio": ratios.get(label) if ratios is not None else None,
+            "color": colors.get(label) if colors is not None else None}
+
+
+def _color_cell(col, color_row):
+    """화면 색 열 값(엔진 값 그대로, plantimg.export 와 같은 규칙). 없으면 None."""
+    if color_row is None:
+        return None
+    field = col["field"]
+    if field in ("px", "pct", "bg_px"):
+        ratio = color_row.get("ratio")
+        if ratio is None:
+            return None
+        if field == "bg_px":
+            return int(ratio["excluded_px"])
+        table = ratio.get("counts") if field == "px" else ratio.get("ratios_pct")
+        v = (table or {}).get(col["category"])
+        if v is None:
+            return None
+        return int(v) if field == "px" else _finite(v)
+    colors = color_row.get("color")
+    return _finite(colors.get(field)) if colors is not None else None
+
+
+def _finite_number(v):
+    """JSON 수(불리언 아님)이고 유한한지."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _samples_missing(samples):
+    """표본(점)이 하나도 없는 범주 이름(범주 순서)."""
+    return [c["name"] for c in samples if not c.get("points")]
+
+
+def _no_category(samples):
+    """배경이 아닌 범주가 하나도 없는지(BRIEF P5-3 분석 조건 '배경이 아닌 범주 1개 이상', 재수정 V5N-01)."""
+    return not any(not c.get("background") for c in samples)
 
 
 def notice_kind(warning):
@@ -571,7 +707,13 @@ class ImageState:
     def status(self):
         if self.analysis is not None:
             arch = self.archives[self.analysis]
-            return "analyzed" if arch["mm_per_px"] == self.scale.get("mm_per_px") else "stale"
+            if arch["mm_per_px"] != self.scale.get("mm_per_px"):
+                return "stale"
+            # Phase 5(DESIGN_P5 2.5): 분석에 쓴 레시피·표본색과 지금 설정이 다르면 '다시 분석 필요'
+            done, now = arch.get("settings") or {}, self.settings or {}
+            if done.get("recipe") != now.get("recipe") or done.get("samples") != now.get("samples"):
+                return "stale"
+            return "analyzed"
         if self.error is not None:
             return "failed"
         return "ready" if self.sha256 else "new"
@@ -593,17 +735,33 @@ class ImageState:
 class Session:
     """열린 사진 목록과 지금 보는 사진의 메모리, 작업 줄, 내보내기 기록.
 
-    Session(recipe=None, results_dir=DEFAULT_RESULTS_DIR, jobs=None, app_info=None, memory_probe=None)
-        recipe       : engine.load_recipe 가 돌려준 dict(None 이면 'seed_shape')
+    Session(recipe=None, results_dir=DEFAULT_RESULTS_DIR, jobs=None, app_info=None, memory_probe=None,
+            my_recipes_dir=None)
+        recipe       : engine.load_recipe 가 돌려준 dict(None 이면 'seed_shape'). 처음 '지금 레시피'가 됩니다.
+                       id 가 기본 레시피 id 와 같으면 목록의 그 자리를 바꾸고, 목록에 없는 id 이면 목록 맨 앞에
+                       넣습니다(묶음 '기본'). id 가 'user:' 로 시작하면 ValueError 입니다(DESIGN_P5 2.1).
         results_dir  : 결과 폴더의 상위 폴더(이 안의 사진은 열지 않고, 내보내기는 이 안에 폴더를 만듭니다)
         jobs         : JobQueue(None 이면 새로 만듦)
         app_info     : 분석조건.json 의 'app' 에 남길 dict(None 이면 engine.library_versions())
         memory_probe : 남은 메모리(바이트)를 돌려주는 함수(시험용. None 이면 winconsole.available_memory_bytes)
+        my_recipes_dir : '내 레시피' 폴더(DESIGN_P5 2.6). None 이면 내 레시피를 읽지도 쓰지도 않습니다
+                       (목록은 기본 레시피뿐, 저장은 409 recipe_save_unavailable).
     메서드는 모두 JSON 으로 쓸 수 있는 dict 를 돌려주고, 받을 수 없는 요청은 SessionError 를 냅니다.
     """
 
-    def __init__(self, recipe=None, results_dir=DEFAULT_RESULTS_DIR, jobs=None, app_info=None, memory_probe=None):
-        self.recipe = recipe if recipe is not None else engine.load_recipe("seed_shape")
+    def __init__(self, recipe=None, results_dir=DEFAULT_RESULTS_DIR, jobs=None, app_info=None, memory_probe=None,
+                 my_recipes_dir=None):
+        self.my_recipes_dir = os.path.abspath(my_recipes_dir) if my_recipes_dir else None
+        # 레시피 목록(DESIGN_P5 2.1): recipes 의 값은 load_recipe 가 돌려준 순수 dict 그대로이고 화면용 키를 붙이지
+        # 않습니다. 화면용 정보는 recipe_meta·recipe_order 에 따로 둡니다.
+        self.recipes = {}
+        self.recipe_meta = {}
+        self.recipe_order = []
+        self.recipes_skipped = []
+        self.current_samples = {}        # 표본색 레시피 id → 지금 표본색(2.3)
+        first = self._load_recipes(recipe)
+        # self.recipe·self.engine_recipe 는 '세션의 지금 레시피'(모든 새 사진이 쓰는 레시피)입니다. 함께 바꿉니다.
+        self.recipe = self.recipes[first]
         self.engine_recipe = self.recipe["engine_recipe"]
         self.results_dir = os.path.abspath(results_dir)
         self.jobs = jobs if jobs is not None else JobQueue()
@@ -627,9 +785,172 @@ class Session:
 
     # -- 공통 ----------------------------------------------------------------
 
-    def default_settings(self):
-        seg = self.recipe["segmentation"]
-        return {"method": seg["default_method"], "value": None, "given": dict(self.recipe.get("settings") or {})}
+    # -- 레시피(DESIGN_P5 2.1~2.3) ---------------------------------------------
+
+    def _register_recipe(self, rid, recipe, group, file=None, front=False):
+        self.recipes[rid] = recipe
+        self.recipe_meta[rid] = {"group": group, "file": file}
+        if rid not in self.recipe_order:
+            if front:
+                self.recipe_order.insert(0, rid)
+            else:
+                self.recipe_order.append(rid)
+        if _is_samples_recipe(recipe):
+            self.current_samples[rid] = _samples_from_categories(recipe.get("categories") or [])
+        else:
+            self.current_samples.pop(rid, None)
+
+    def _load_recipes(self, recipe):
+        """기본 레시피 → 이 폴더의 나머지 파일(이름순) → 생성자 레시피 → 내 레시피(이름순). 처음 지금 레시피 id 를 돌려줍니다."""
+        names = engine.list_recipes()
+        order = [n for n in engine.BUILTIN_ORDER if n in names] + [n for n in names if n not in engine.BUILTIN_ORDER]
+        for rid in order:
+            self._register_recipe(rid, engine.load_recipe(rid), GROUP_BUILTIN)
+        first = "seed_shape"
+        if recipe is not None:
+            rid = recipe.get("id")
+            if rid is None:
+                rid = SESSION_RECIPE_ID
+            if isinstance(rid, str) and rid.startswith(USER_RECIPE_PREFIX):
+                raise ValueError("생성자 레시피의 id 는 '%s' 로 시작할 수 없습니다(내 레시피 id 와 겹치지 않게). 받은 값: %r"
+                                 % (USER_RECIPE_PREFIX, rid))
+            self._register_recipe(rid, recipe, GROUP_BUILTIN, front=rid not in self.recipes)
+            first = rid
+        if self.my_recipes_dir is not None:
+            self._load_my_recipes()
+        return first
+
+    def _load_my_recipes(self):
+        try:
+            files = sorted(f for f in os.listdir(self.my_recipes_dir) if f.lower().endswith(".json"))
+        except OSError:
+            return
+        for f in files:
+            path = os.path.join(self.my_recipes_dir, f)
+            if not os.path.isfile(path):
+                continue
+            try:
+                r = dict(engine.load_recipe(path))
+            except engine.RecipeError as e:
+                self.recipes_skipped.append({"file": f, "message": str(e)})
+                continue
+            rid = USER_RECIPE_PREFIX + os.path.splitext(f)[0]
+            r["id"] = rid
+            self._register_recipe(rid, r, GROUP_MINE, file=os.path.abspath(path))
+
+    def _recipe_by_id(self, rid):
+        """id 의 레시피 dict. 목록에 없으면 None(레시피를 목록에서 지우는 길은 없으므로 설정의 id 는 늘 있음)."""
+        return self.recipes.get(rid)
+
+    def _recipe_of(self, settings):
+        """사진 설정의 레시피 dict(설정에 'recipe' 가 없으면 세션 지금 레시피)."""
+        rid = settings.get("recipe") if settings else None
+        r = self.recipes.get(rid) if rid is not None else None
+        return r if r is not None else self.recipe
+
+    def _engine_of(self, settings):
+        return self._recipe_of(settings)["engine_recipe"]
+
+    def _recipe_id(self, recipe):
+        """레시피 dict 의 목록 id(세션이 든 그 객체를 찾음)."""
+        for rid, r in self.recipes.items():
+            if r is recipe:
+                return rid
+        return recipe.get("id")
+
+    def default_settings(self, recipe=None):
+        """새 사진 설정(DESIGN_P5 2.2). 사진 설정 dict 를 '새로' 만드는 곳은 여기 하나뿐입니다(2.2.1).
+        recipe : 레시피 dict(None 이면 세션 지금 레시피)."""
+        r = self.recipe if recipe is None else recipe
+        rid = self._recipe_id(r)
+        given = dict(r.get("settings") or {})
+        if _is_samples_recipe(r):
+            return {"method": SAMPLES_METHOD, "value": None, "given": given, "recipe": rid,
+                    "samples": copy.deepcopy(self.current_samples.get(rid) or [])}
+        seg = r["segmentation"]
+        return {"method": seg["default_method"], "value": None, "given": given, "recipe": rid}
+
+    def _engine_samples(self, settings):
+        """엔진 analyze_image 의 표본색 인자 셋(samples dict, background 이름 목록, with_color)을 설정에서 만듭니다.
+        표본색 레시피가 아니면 None. 분석 때와 내보낼 때(범주 지도 다시 세기) 같은 함수를 씁니다(3.4)."""
+        return self._engine_samples_of(self._recipe_of(settings), settings)
+
+    @staticmethod
+    def _engine_samples_of(r, settings):
+        """_engine_samples 의 본체: 레시피 dict(보관본 사본 포함)와 설정으로 만듭니다."""
+        if not _is_samples_recipe(r):
+            return None
+        samples = settings.get("samples") or []
+        return ({c["name"]: [tuple(int(v) for v in p["rgb"]) for p in c.get("points") or []] for c in samples},
+                [c["name"] for c in samples if c.get("background")],
+                bool(r.get("with_color")))
+
+    def _follow_current_recipe(self, img):
+        """분석 전·기다리는 분석 없는 사진의 설정을 세션 지금 레시피로 맞춥니다(3.1 의 2번, 2.2.1 되살린 사진).
+        바꿨으면 True. 기록에서 표본색·레시피 항목을 지우고, 남은 분석 전 스냅숏의 settings 를 새 설정으로 바꿉니다."""
+        if img.analysis is not None or img.pending is not None:
+            return False
+        if img.settings is not None and img.settings.get("recipe") == self._recipe_id(self.recipe):
+            return False
+        new = self.default_settings()
+        img.settings = new
+        for stack in (img.undo, img.redo):
+            stack[:] = [e for e in stack if e.get("kind") not in ("samples", "recipe")]
+            for e in stack:
+                for side in ("before", "after"):
+                    snap = e.get(side)
+                    if snap is not None and snap.get("analysis") is None:
+                        snap["settings"] = copy.deepcopy(new)
+        keep = self._referenced(img)
+        for aid in [a for a in img.archives if a not in keep]:
+            del img.archives[aid]
+        img.version += 1
+        return True
+
+    def _sync_unanalyzed(self, rid, except_id=None):
+        """지금 표본색이 바뀐 뒤 분석하지 않은 사진 맞추기(2.3). 기록에는 넣지 않습니다."""
+        cur = self.current_samples.get(rid)
+        if cur is None:
+            return
+        for img in self.images.values():
+            if (img.id == except_id or img.analysis is not None or img.pending is not None
+                    or img.settings is None or img.settings.get("recipe") != rid):
+                continue
+            if img.settings.get("samples") != cur:
+                img.settings = copy.deepcopy(img.settings)
+                img.settings["samples"] = copy.deepcopy(cur)
+                img.version += 1
+
+    def _match_current_samples(self, img):
+        """분석 전·기다리는 분석 없는 표본색 레시피 사진의 samples 를 지금 표본색으로(되살린 사진용)."""
+        if img.analysis is not None or img.pending is not None or img.settings is None:
+            return
+        rid = img.settings.get("recipe")
+        cur = self.current_samples.get(rid)
+        if cur is not None and img.settings.get("samples") != cur:
+            img.settings = copy.deepcopy(img.settings)
+            img.settings["samples"] = copy.deepcopy(cur)
+            img.version += 1
+
+    def _recipes_view(self):
+        """GET /api/state 의 'recipes'(2.5). 응답 때마다 새로 만들고 세션이 든 dict 를 고치지 않습니다."""
+        out = []
+        for rid in self.recipe_order:
+            r = self.recipes[rid]
+            meta = self.recipe_meta[rid]
+            v = self._recipe_view(r)
+            v["id"] = rid
+            v["group"] = meta["group"]
+            v["kind"] = r["segmentation"].get("kind", "auto_threshold")
+            v["with_color"] = bool(r.get("with_color"))
+            if _is_samples_recipe(r):
+                v["categories"] = [{"name": c["name"], "background": bool(c["background"])}
+                                   for c in r.get("categories") or []]
+                v["samples"] = copy.deepcopy(self.current_samples.get(rid) or [])
+            if meta["file"]:
+                v["file"] = meta["file"]
+            out.append(v)
+        return out
 
     def _img(self, image_id):
         img = self.images.get(image_id)
@@ -657,21 +978,27 @@ class Session:
     def _is_current(self, img):
         return self._cache is not None and self._cache["id"] == img.id
 
-    def _recipe_sg(self):
-        """이 레시피의 결과에 SG 값(sg_rows)이 있는지: 엔진 레시피가 engine.SG_RECIPES(종자)의 하나이면 True."""
-        return self.engine_recipe in engine.SG_RECIPES
+    def _recipe_sg(self, engine_recipe=None):
+        """이 레시피의 결과에 SG 값(sg_rows)이 있는지: 엔진 레시피가 engine.SG_RECIPES(종자)의 하나이면 True.
+        engine_recipe 를 주지 않으면 세션 지금 레시피의 엔진 레시피."""
+        return (self.engine_recipe if engine_recipe is None else engine_recipe) in engine.SG_RECIPES
 
-    def _recipe_view(self):
+    def _recipe_view(self, recipe=None):
         """GET /api/state 의 'recipe'. SG 화면 단계 A(2026-12-10)에 더한 키: 'sg'(이 레시피가 SG 값을 재는지),
         'thin_limits'(까락·지경 제거 세기의 범위와 모양 목록). 'definitions' 에는 'sg' 가 참일 때 'SG' 가 맨 뒤에
         더해집니다. 'defaults' 에는 엔진 기본값 그대로 thin_iterations(0)·thin_kernel('disk')이 들어 있습니다."""
-        r = self.recipe
-        sg = self._recipe_sg()
-        return {"id": r.get("id"), "name": r["name"], "engine_recipe": self.engine_recipe,
-                "definition": self._screen_definition(sg), "definitions": self._definitions(sg),
-                "methods": list(r["segmentation"]["methods"]), "default_method": r["segmentation"]["default_method"],
+        r = self.recipe if recipe is None else recipe
+        eng = r["engine_recipe"]
+        sg = self._recipe_sg(eng)
+        seg = r["segmentation"]
+        samples = _is_samples_recipe(r)
+        # 표본색 레시피는 임계값 방법이 없습니다(methods [], default_method 'samples', DESIGN_P5 2.5)
+        return {"id": r.get("id"), "name": r["name"], "engine_recipe": eng,
+                "definition": self._screen_definition(sg, r), "definitions": self._definitions(sg),
+                "methods": [] if samples else list(seg["methods"]),
+                "default_method": SAMPLES_METHOD if samples else seg["default_method"],
                 "settings": dict(r.get("settings") or {}), "setting_keys": list(engine.SETTING_KEYS),
-                "defaults": dict(engine.RECIPE_DEFAULTS[self.engine_recipe]),
+                "defaults": dict(engine.RECIPE_DEFAULTS[eng]),
                 "default_min_area_mm2": engine.DEFAULT_MIN_AREA_MM2,
                 "sg": sg,
                 # 화면의 '까락·지경 제거' 칸: 세기 정수 min~max, 모양은 화면 순서([원형 | 정사각형])
@@ -679,18 +1006,35 @@ class Session:
                                 "kernels": sorted(engine.THIN_KERNELS, key=lambda k: k != "disk"),
                                 "default_kernel": engine.THIN_DEFAULT_KERNEL}}
 
-    def _settings_view(self, settings, mm_per_px):
+    def _settings_view(self, settings, mm_per_px, pending=None):
+        """사진 설정 보기. Phase 5 에서 레시피·표본색 키를 더했습니다(DESIGN_P5 2.5, 겹친 dict 라 엄격 키 시험 밖).
+        pending : 기다리는 분석의 설정(있으면 samples_pending·recipe_pending 을 정함)."""
+        r = self._recipe_of(settings)
         try:
-            resolved = engine.resolve_settings(self.engine_recipe, settings["given"], mm_per_px)
+            resolved = engine.resolve_settings(r["engine_recipe"], settings["given"], mm_per_px)
         except ValueError:
             resolved = None
-        return {"method": settings["method"], "value": settings["value"], "given": dict(settings["given"]),
-                "resolved": resolved}
+        rid = settings.get("recipe", self._recipe_id(r))
+        out = {"method": settings["method"], "value": settings["value"], "given": dict(settings["given"]),
+               "resolved": resolved,
+               "recipe": rid, "recipe_name": r["name"], "recipe_kind": r["segmentation"].get("kind", "auto_threshold"),
+               "recipe_pending": None}
+        if pending is not None and pending.get("recipe") != settings.get("recipe"):
+            out["recipe_pending"] = pending.get("recipe")
+        if _is_samples_recipe(r):
+            samples = settings.get("samples") or []
+            out["samples"] = copy.deepcopy(samples)
+            out["samples_missing"] = _samples_missing(samples)
+            out["samples_pending"] = None
+            if pending is not None and pending.get("samples") != samples:
+                out["samples_pending"] = copy.deepcopy(pending.get("samples"))
+            out["samples_current"] = samples == self.current_samples.get(rid)
+        return out
 
     def _min_area_view(self, settings, mm_per_px, used=None):
         if used is None:
             try:
-                used = engine.min_area_preview(self.engine_recipe, settings["given"], mm_per_px)
+                used = engine.min_area_preview(self._engine_of(settings), settings["given"], mm_per_px)
             except (ValueError, ArithmeticError):     # 응답을 만들다 500 이 나지 않게(검증 V4-08)
                 return None
         unit = used.get("unit")
@@ -709,7 +1053,7 @@ class Session:
         수)와 'removed_pieces'(통째로 사라진 조각 수)를 더합니다. 설정이 엔진 규칙에 맞지 않으면 None 입니다."""
         if cond is None:
             try:
-                cond = engine.thin_preview(self.engine_recipe, settings["given"], mm_per_px)
+                cond = engine.thin_preview(self._engine_of(settings), settings["given"], mm_per_px)
             except (ValueError, ArithmeticError):     # 응답을 만들다 500 이 나지 않게(_min_area_view 와 같음)
                 return None
         out = {"iterations": cond.get("thin_iterations"), "kernel": cond.get("thin_kernel"),
@@ -751,7 +1095,8 @@ class Session:
             "current": self.current_id == img.id, "loaded": loaded,
             "tile_size": TILE_SIZE, "tile_version": img.sha256[:16] if img.sha256 else "", "levels": levels,
             "scale": copy.deepcopy(img.scale), "scale_warnings": swarn,
-            "settings": self._settings_view(img.settings, mm), "min_area": self._min_area_view(img.settings, mm),
+            "settings": self._settings_view(img.settings, mm, pend["settings"] if pend else None),
+            "min_area": self._min_area_view(img.settings, mm),
             "thin": self._thin_view(img.settings, mm),
             "read_notes": list(img.read_notes), "warnings": swarn + self._read_note_notices(img.read_notes),
             "history": img.history(), "analyzed": img.analysis is not None,
@@ -766,6 +1111,11 @@ class Session:
             return {
                 "app": {"program": "plantimg", "name": "식물 영상 분석기", "version": engine.VERSION},
                 "recipe": self._recipe_view(),
+                # Phase 5(DESIGN_P5 2.5): 레시피 목록과 '내 레시피' 폴더
+                "recipe_id": self._recipe_id(self.recipe),
+                "recipes": self._recipes_view(),
+                "my_recipes_dir": self.my_recipes_dir,
+                "recipes_skipped": copy.deepcopy(self.recipes_skipped),
                 "images": [img.brief(self.current_id) for img in self.images.values()],
                 "current": self.current_id,
                 "results_dir": self.results_dir,
@@ -831,6 +1181,9 @@ class Session:
                     # 목록에서 뺐던 사진입니다. 간직해 둔 상태를 그 번호 그대로 목록 끝에 되살립니다(검증 U-09).
                     # 한 번도 읽지 않은 사진이면 뺄 때의 해상도 대신 지금 파일의 해상도를 씁니다(검증 V2-01).
                     self._refresh_unread(back, file_info, res_err)
+                    # 분석 전 사진은 지금 레시피·지금 표본색을 따릅니다(DESIGN_P5 2.2.1, N-02)
+                    if not self._follow_current_recipe(back):
+                        self._match_current_samples(back)
                     self.images[back.id] = back
                     added.append(back.brief(self.current_id))
                     restored.append(back.id)
@@ -1058,14 +1411,15 @@ class Session:
         """설정과 축척을 엔진 규칙으로 확인합니다. 최소 면적의 px 문턱도 미리 세어 봅니다(셈이 넘치면
         overflow_code 로 SessionError). 상태를 바꾸기 전에 부릅니다."""
         given = settings["given"]
+        eng = self._engine_of(settings)          # 그 사진 설정의 레시피(DESIGN_P5 2.1)
         try:
-            engine.resolve_settings(self.engine_recipe, given, mm_per_px)
+            engine.resolve_settings(eng, given, mm_per_px)
         except ValueError as e:
             if given.get("min_area_mm2") is not None and mm_per_px is None:
                 raise _err("min_area_needs_scale", detail=str(e)) from None
             raise _err("bad_settings", detail=str(e)) from None
         try:
-            engine.min_area_preview(self.engine_recipe, given, mm_per_px)
+            engine.min_area_preview(eng, given, mm_per_px)
         except ArithmeticError as e:
             raise _err(overflow_code, detail="%s: %s" % (type(e).__name__, e)) from None
 
@@ -1149,9 +1503,17 @@ class Session:
     # -- 분석 ----------------------------------------------------------------
 
     def _parse_threshold(self, body, current):
+        recipe = self._recipe_of(current)
+        if _is_samples_recipe(recipe):
+            # 표본색 레시피: method·value 는 없거나 'samples'·null 이어야 합니다(DESIGN_P5 3.4)
+            method = body.get("method", SAMPLES_METHOD)
+            value = body.get("value", None)
+            if method != SAMPLES_METHOD or value is not None:
+                raise _err("bad_threshold", detail="method: %r, value: %r" % (method, value))
+            return SAMPLES_METHOD, None
         method = body.get("method", current["method"])
         value = body.get("value", current["value"] if method == current["method"] else None)
-        if method not in self.recipe["segmentation"]["methods"]:
+        if method not in recipe["segmentation"]["methods"]:
             raise _err("bad_threshold", detail="method: %r" % (method,))
         if method == "manual":
             try:
@@ -1179,7 +1541,7 @@ class Session:
             raw = {}
         if not isinstance(raw, dict):
             raise _err("bad_settings", detail="settings: %r" % (raw,))
-        base = self.recipe.get("settings") if reset else current["given"]
+        base = self._recipe_of(current).get("settings") if reset else current["given"]
         given = dict(base or {})
         if "min_area_px" in raw or "min_area_mm2" in raw:
             given.pop("min_area_px", None)
@@ -1246,12 +1608,20 @@ class Session:
             pend = img.pending
             current = pend["settings"] if pend else img.settings
             method, value = self._parse_threshold(body, current)
+            if _is_samples_recipe(self._recipe_of(current)):
+                missing = _samples_missing(current.get("samples") or [])
+                if _no_category(current.get("samples") or []):
+                    raise _err("no_category", extra={"missing": missing})
+                if missing:
+                    raise _err("samples_missing", args=(", ".join(missing),), extra={"missing": missing})
             reset = body.get("reset_settings", False)
             if not isinstance(reset, bool):
                 raise _err("bad_settings", detail="reset_settings: %r" % (reset,))
             given = self._parse_settings(body.get("settings"), current, reset=reset)
             scale = copy.deepcopy(pend["scale"] if pend else img.scale)
-            settings = {"method": method, "value": value, "given": given}
+            # 지금 설정의 깊은 사본 위에 method·value·given 만 덮어씁니다(recipe·samples 이어받기, DESIGN_P5 2.2.1)
+            settings = copy.deepcopy(current)
+            settings.update({"method": method, "value": value, "given": given})
             self._validate_settings(settings, scale["mm_per_px"])
             kind = "scale" if not _same_scale(scale, img.scale) else "analysis"
             job_id = self._submit_analysis(img, kind, scale, settings)
@@ -1303,6 +1673,9 @@ class Session:
     def _analysis_steps(self, img, job_id, report):
         with self.lock:
             pend = copy.deepcopy(img.pending)
+            # 분석에 쓰는 레시피의 깊은 사본(보관본에 둠. 내 레시피를 나중에 덮어써도 지난 분석은 그대로, DESIGN_P5 2.1)
+            recipe = copy.deepcopy(self._recipe_of(pend["settings"]))
+            eng_samples = self._engine_samples(pend["settings"])
             rgb = self._cache["rgb"] if self._is_current(img) else None
             if self._is_current(img):
                 # 앞 분석의 라벨(int32)을 엔진이 도는 동안 쥐고 있지 않습니다. 같은 라벨인지는 압축본으로 봅니다
@@ -1329,19 +1702,41 @@ class Session:
             self._still_mine(img, job_id)
         report(2)
         settings = pend["settings"]
-        auto = {"method": settings["method"]}
-        if settings["method"] == "manual":
-            auto["value"] = settings["value"]
+        eng = recipe["engine_recipe"]
         try:
-            res = engine.analyze_image(rgb, auto=auto, mm_per_px=pend["scale"]["mm_per_px"],
-                                       recipe=self.engine_recipe, settings=dict(settings["given"]))
+            if eng_samples is not None:
+                # 표본색 레시피(DESIGN_P5 3.4): dict 의 넣는 순서 = 범주 순서
+                samples_arg, background, with_color = eng_samples
+                res = engine.analyze_image(rgb, samples=samples_arg, mm_per_px=pend["scale"]["mm_per_px"],
+                                           recipe=eng, settings=dict(settings["given"]), background=background,
+                                           with_color=with_color)
+            else:
+                auto = {"method": settings["method"]}
+                if settings["method"] == "manual":
+                    auto["value"] = settings["value"]
+                # 평균 색을 내는 자동 임계값 레시피만 with_color 를 넘깁니다(없으면 지금과 글자까지 같은 부르기)
+                extra = {"with_color": True} if recipe.get("with_color") else {}
+                res = engine.analyze_image(rgb, auto=auto, mm_per_px=pend["scale"]["mm_per_px"],
+                                           recipe=eng, settings=dict(settings["given"]), **extra)
         except ValueError as e:
             message, advice = TEXT["bad_settings"]
             raise JobError("bad_settings", message, advice, detail=str(e)) from None
         del rgb
         report(3)
         labels = res.pop("labels")
-        res.pop("category_labels", None)
+        cat = res.pop("category_labels", None)
+        overlay = None
+        if eng_samples is not None and cat is not None:
+            # 겹쳐 보기 PNG 만 만들고 범주 지도는 버립니다(보관하지 않음, 내보낼 때 다시 셈. DESIGN_P5 2.4.1·2.4.2)
+            by_name = {c["name"]: c for c in settings.get("samples") or []}
+            names = list(res.get("category_names") or [])
+            first = [list(by_name[n]["points"][0]["rgb"]) if n in by_name and by_name[n].get("points") else None
+                     for n in names]
+            bgs = [bool(by_name[n]["background"]) if n in by_name else False for n in names]
+            rgba, info = category_overlay(cat, labels, first, bgs)
+            overlay = {"png": encode_png_rgba(rgba), "info": info}
+            del rgba
+        del cat
         outlines = encode_outlines(engine.outline_polygons(labels))
         geometry = object_geometry(labels)
         packed = pack_labels(labels)
@@ -1367,7 +1762,17 @@ class Session:
                 "mm_per_px": pend["scale"]["mm_per_px"], "scale": copy.deepcopy(pend["scale"]),
                 "settings": copy.deepcopy(settings), "analyzed_at": _now_text(),
                 "shape": shape,
+                "recipe": recipe,
             }
+            if eng_samples is not None:
+                img.archives[aid]["categories"] = [
+                    {"name": c["name"], "background": bool(c["background"]),
+                     "rgb": list(c["points"][0]["rgb"]) if c.get("points") else None,
+                     "n_points": len(c.get("points") or [])}
+                    for c in settings.get("samples") or []]
+                if overlay is not None:
+                    img.archives[aid]["overlay_png"] = overlay["png"]
+                    img.archives[aid]["overlay"] = dict(overlay["info"])
             released = []
             if not same and img.user_excluded:
                 released = sorted(img.user_excluded)
@@ -1384,6 +1789,8 @@ class Session:
             img.pending = None
             if pend["kind"] == "scale":
                 text = "축척 바꾸기"
+            elif pend["kind"] == "recipe":
+                text = HISTORY_TEXT_RECIPE
             else:
                 text = "다시 분석" if before["analysis"] is not None else "분석"
             self._push(img, {"kind": pend["kind"], "text": text, "before": before, "after": img.snapshot()})
@@ -1394,6 +1801,329 @@ class Session:
                     "n_rows": len(res["rows"]), "released": released,
                     "notice": RELEASED_NOTICE % len(released) if released else "",
                     "kept_exclusions": bool(same and img.user_excluded), "history": img.history()}
+
+    # -- 레시피·표본색 요청(DESIGN_P5 3장) ---------------------------------------
+
+    @staticmethod
+    def _photo_settings(img):
+        """사진의 '지금 쓸' 설정(기다리는 분석이 있으면 그 설정)."""
+        return img.pending["settings"] if img.pending is not None else img.settings
+
+    def _can_analyze(self, settings):
+        """그 설정으로 분석할 수 있는지(자동 임계값 레시피, 또는 배경이 아닌 범주가 있고 모든 범주에 표본이 있음)."""
+        if not _is_samples_recipe(self._recipe_of(settings)):
+            return True
+        samples = settings.get("samples") or []
+        return not _samples_missing(samples) and not _no_category(samples)
+
+    def _recipe_change_view(self, img, job_id, settings):
+        """POST /api/images/<id>/recipe 응답(3.2) 꼴."""
+        pend = img.pending
+        return {"image_id": img.id, "version": img.version, "status": img.status(), "history": img.history(),
+                "job_id": job_id,
+                "settings": self._settings_view(img.settings, img.scale.get("mm_per_px"),
+                                                pend["settings"] if pend else None),
+                "missing": _samples_missing(settings.get("samples") or []) if _is_samples_recipe(
+                    self._recipe_of(settings)) else [],
+                "warnings": self._memory_warnings(img) if job_id is not None else []}
+
+    def _check_image_recipe(self, img, rid):
+        """사진 레시피 바꾸기를 받을 수 있는지 미리 봅니다(상태를 바꾸기 전). 바꿀 새 설정을 돌려줍니다(같으면 None)."""
+        current = self._photo_settings(img)
+        if current.get("recipe") == rid:
+            return None
+        new = self.default_settings(self.recipes[rid])
+        if img.pending is not None and not self._can_analyze(new):
+            raise _err("busy", 409, extra={"state": self._info(img)})
+        scale = img.pending["scale"] if img.pending is not None else img.scale
+        self._validate_settings(new, scale["mm_per_px"])
+        return new
+
+    def _change_image_recipe(self, img, new):
+        """사진 레시피 바꾸기(3.2 의 하는 일). new 는 _check_image_recipe 가 돌려준 새 설정. 작업 번호 또는 None."""
+        pend = img.pending
+        scale = copy.deepcopy(pend["scale"] if pend else img.scale)
+        if self._can_analyze(new) and (img.analysis is not None or pend is not None):
+            return self._submit_analysis(img, "recipe", scale, new)
+        before = img.snapshot()
+        img.settings = copy.deepcopy(new)
+        self._push(img, {"kind": "recipe", "text": HISTORY_TEXT_RECIPE, "before": before, "after": img.snapshot()})
+        img.version += 1
+        return None
+
+    def set_recipe(self, body):
+        """PUT /api/recipe(DESIGN_P5 3.1). body: {'recipe': id, 'image_id'(선택), 'base_version'(image_id 를 주면 필수)}.
+
+        세션 지금 레시피를 바꾸고, 분석 전·기다리는 분석 없는 사진의 설정을 새 레시피 기본 설정으로 맞춥니다.
+        image_id 의 사진이 분석했거나 기다리는 분석이 있고 레시피가 다르면 그 사진의 레시피도 바꿉니다(3.2).
+        모두 확인한 뒤에 바꿉니다(400·409 이면 아무것도 바뀌지 않음).
+        돌려주는 값: ({'recipe', 'recipe_id', 'recipes', 'changed_images', 'image'}, 상태 코드 200 또는 202)
+        """
+        if not isinstance(body, dict):
+            body = {}
+        with self.lock:
+            rid = body.get("recipe")
+            if not isinstance(rid, str) or rid not in self.recipes:
+                raise _err("unknown_recipe", detail="recipe: %r" % (rid,))
+            img = None
+            if body.get("image_id") is not None:
+                img = self._img(body.get("image_id"))
+                self._check_version(img, body.get("base_version"))
+            new_for_img = None
+            if img is not None and (img.analysis is not None or img.pending is not None):
+                new_for_img = self._check_image_recipe(img, rid)
+            # 1) 세션 지금 레시피
+            self.recipe = self.recipes[rid]
+            self.engine_recipe = self.recipe["engine_recipe"]
+            # 2) 분석 전 사진이 지금 레시피를 따라감
+            changed = [other.id for other in self.images.values() if self._follow_current_recipe(other)]
+            image = None
+            status = 200
+            if new_for_img is not None:
+                job_id = self._change_image_recipe(img, new_for_img)
+                if img.id not in changed:
+                    changed.append(img.id)
+                image = self._recipe_change_view(img, job_id, new_for_img)
+                status = 202 if job_id is not None else 200
+            elif img is not None and img.id in changed:
+                image = self._recipe_change_view(img, None, img.settings)
+            return ({"recipe": self._recipe_view(), "recipe_id": rid, "recipes": self._recipes_view(),
+                     "changed_images": changed, "image": image}, status)
+
+    def set_image_recipe(self, image_id, body):
+        """POST /api/images/<id>/recipe(DESIGN_P5 3.2). body: {'recipe': id, 'base_version'}. 세션 지금 레시피는 그대로.
+
+        돌려주는 값: ({'image_id', 'version', 'status', 'history', 'job_id', 'settings', 'missing', 'warnings'},
+                     상태 코드 200(바로 바꿈·그대로) 또는 202(작업))
+        """
+        if not isinstance(body, dict):
+            body = {}
+        with self.lock:
+            img = self._img(image_id)
+            self._check_version(img, body.get("base_version"))
+            rid = body.get("recipe")
+            if not isinstance(rid, str) or rid not in self.recipes:
+                raise _err("unknown_recipe", detail="recipe: %r" % (rid,))
+            new = self._check_image_recipe(img, rid)
+            if new is None:
+                return self._recipe_change_view(img, None, self._photo_settings(img)), 200
+            job_id = self._change_image_recipe(img, new)
+            return self._recipe_change_view(img, job_id, new), (202 if job_id is not None else 200)
+
+    def samples(self, image_id, body):
+        """POST /api/images/<id>/samples(DESIGN_P5 3.3). 표본색을 바꾸고 기록 한 줄('표본색 바꾸기')을 남깁니다.
+        분석 작업을 만들지 않습니다(분석한 사진은 '다시 분석 필요'가 됨). 확인 순서는 3.3 의 규칙 1~7 입니다.
+
+        돌려주는 값: {'image_id', 'version', 'status', 'history', 'job_id'(늘 None), 'samples', 'missing',
+                     'point'(add_point 일 때 {'category', 'index', 'rgb', 'x', 'y'}, 아니면 None), 'settings', 'warnings'}
+        """
+        if not isinstance(body, dict):
+            body = {}
+        with self.lock:
+            img = self._img(image_id)
+            self._check_version(img, body.get("base_version"))
+            self._check_idle(img)
+            if not _is_samples_recipe(self._recipe_of(img.settings)):
+                raise _err("not_samples_recipe")
+            action = body.get("action")
+            if not isinstance(action, str) or action not in SAMPLE_ACTIONS:
+                raise _err("bad_samples_action", detail="action: %r" % (action,))
+            rid = img.settings.get("recipe")
+            samples = copy.deepcopy(img.settings.get("samples") or [])
+            names = [c["name"] for c in samples]
+
+            def find(name):
+                if not isinstance(name, str) or name not in names:
+                    raise _err("unknown_category", args=(str(name),))
+                return samples[names.index(name)]
+
+            point = None
+            if action == "add_point":
+                if not self._is_current(img):
+                    raise _err("not_loaded", 409)
+                x, y = body.get("x"), body.get("y")
+                if not (_finite_number(x) and _finite_number(y)):
+                    raise _err("bad_point", detail="x: %r, y: %r" % (x, y))
+                rgb = self._cache["rgb"]
+                height, width = int(rgb.shape[0]), int(rgb.shape[1])
+                if not (0 <= x < width and 0 <= y < height):
+                    raise _err("point_outside", detail="x: %r, y: %r" % (x, y))
+                name = body.get("category")
+                if isinstance(name, str) and name in names and len(samples[names.index(name)]["points"]) >= \
+                        engine.MAX_POINTS:
+                    raise _err("too_many_samples")
+                cat = find(name)
+                color = engine.sample_color(rgb, x, y, diameter=engine.SAMPLE_DIAMETER)
+                p = {"rgb": [int(v) for v in color], "x": int(math.floor(x)), "y": int(math.floor(y)),
+                     "image": img.name, "image_id": img.id}
+                cat["points"].append(p)
+                point = {"category": name, "index": len(cat["points"]) - 1, "rgb": list(p["rgb"]), "x": p["x"],
+                         "y": p["y"]}
+            elif action == "remove_point":
+                cat = find(body.get("category"))
+                index = body.get("index")
+                if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(cat["points"]):
+                    raise _err("unknown_sample", detail="index: %r" % (index,))
+                del cat["points"][index]
+            elif action == "add_category":
+                name = body.get("name")
+                name = name.strip() if isinstance(name, str) else name
+                self._check_category_name(name, names)
+                if len(samples) + 1 > engine.MAX_CATEGORIES:
+                    raise _err("too_many_categories")
+                samples.append({"name": name, "background": False, "points": []})
+            elif action == "rename_category":
+                cat = find(body.get("category"))
+                if cat["background"]:
+                    raise _err("background_fixed")
+                name = body.get("name")
+                name = name.strip() if isinstance(name, str) else name
+                self._check_category_name(name, [n for n in names if n != cat["name"]])
+                cat["name"] = name
+            elif action == "remove_category":
+                cat = find(body.get("category"))
+                if cat["background"]:
+                    raise _err("background_fixed")
+                samples.remove(cat)
+            else:                                   # use_current
+                samples = copy.deepcopy(self.current_samples.get(rid) or [])
+            if samples != (img.settings.get("samples") or []):
+                before = img.snapshot()
+                new = copy.deepcopy(img.settings)
+                new["samples"] = samples
+                img.settings = new
+                self._push(img, {"kind": "samples", "text": HISTORY_TEXT_SAMPLES, "before": before,
+                                 "after": img.snapshot()})
+                img.version += 1
+            # 지금 표본색과 분석 전 사진 맞추기(2.3 의 1번)
+            self.current_samples[rid] = copy.deepcopy(samples)
+            self._sync_unanalyzed(rid, except_id=img.id)
+            return {"image_id": img.id, "version": img.version, "status": img.status(), "history": img.history(),
+                    "job_id": None, "samples": copy.deepcopy(samples), "missing": _samples_missing(samples),
+                    "point": point,
+                    "settings": self._settings_view(img.settings, img.scale.get("mm_per_px")), "warnings": []}
+
+    @staticmethod
+    def _check_category_name(name, others):
+        code = engine.category_name_problem(name, others)
+        if code is not None:
+            args = (str(name),) if code in ("category_name_reserved", "category_name_taken") else None
+            raise _err(code, args=args)
+
+    def category_overlay(self, image_id, analysis_id):
+        """GET /api/images/<id>/category-overlay?analysis=<aid>(3.6): (PNG 바이트, 판 번호, 보관본 번호)."""
+        with self.lock:
+            img = self._img(image_id)
+            arch = img.archives.get(analysis_id) if isinstance(analysis_id, str) else None
+            if arch is None or arch.get("overlay_png") is None:
+                raise _err("no_overlay", 404)
+            return arch["overlay_png"], img.version, analysis_id
+
+    def _recipe_in_use(self, rid):
+        """열린 사진의 설정·기다리는 분석·보관본이 그 레시피를 쓰는지."""
+        for img in self.images.values():
+            sets = [img.settings] + ([img.pending["settings"]] if img.pending else [])
+            sets += [a.get("settings") or {} for a in img.archives.values()]
+            if any((st or {}).get("recipe") == rid for st in sets):
+                return True
+        return False
+
+    def save_recipe(self, body):
+        """POST /api/recipes(DESIGN_P5 3.7). body: {'name', 'overwrite'(bool), 'image_id'(선택)}.
+        세션 지금 레시피(와 지금 표본색)를 '내 레시피' 폴더에 <이름>.json 으로 씁니다. 지금 레시피는 바꾸지 않습니다.
+        돌려주는 값: {'saved': {'id', 'name', 'file'}, 'overwritten', 'recipes'}"""
+        if not isinstance(body, dict):
+            body = {}
+        with self.lock:
+            if self.my_recipes_dir is None:
+                raise _err("recipe_save_unavailable", 409)
+            name = body.get("name")
+            code = engine.recipe_name_problem(name)
+            if code is not None:
+                raise _err(code, args=(name,) if code == "recipe_name_reserved" else None, detail="name: %r" % (name,))
+            overwrite = body.get("overwrite", False)
+            if not isinstance(overwrite, bool):
+                overwrite = False
+            folder = self.my_recipes_dir
+            file_name = name + ".json"
+            try:
+                existing = [f for f in os.listdir(folder) if f.casefold() == file_name.casefold()]
+            except OSError:
+                existing = []
+            if existing and not overwrite:
+                raise _err("recipe_exists", 409)
+            old_ids = [USER_RECIPE_PREFIX + os.path.splitext(f)[0] for f in existing]
+            if any(self._recipe_in_use(old) for old in old_ids):
+                raise _err("recipe_in_use", 409)
+            cur_id = self._recipe_id(self.recipe)
+            if _is_samples_recipe(self.recipe) and _no_category(self.current_samples.get(cur_id) or []):
+                raise _err("recipe_no_category")      # 파일을 쓰기 전에 까닭을 알립니다(재수정 V5N-01)
+            content = copy.deepcopy(self.recipe)
+            content.pop("id", None)
+            content["name"] = name
+            content["based_on"] = cur_id
+            content["saved_at"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+            content["note"] = MY_RECIPE_NOTE
+            if _is_samples_recipe(self.recipe):
+                content["categories"] = [
+                    {"name": c["name"], "background": bool(c["background"]),
+                     "points": [{"rgb": list(p["rgb"]), "x": int(p["x"]), "y": int(p["y"]),
+                                 "image": str(p.get("image", ""))} for p in c.get("points") or []]}
+                    for c in self.current_samples.get(cur_id) or []]
+            img = self.images.get(body.get("image_id")) if isinstance(body.get("image_id"), str) else None
+            if img is not None and img.settings.get("recipe") == cur_id:
+                content["settings"] = dict(img.settings["given"])
+                if not _is_samples_recipe(self.recipe):
+                    content["segmentation"] = dict(content["segmentation"], default_method=img.settings["method"])
+            target = os.path.join(folder, file_name)
+            tmp = None
+            try:
+                os.makedirs(folder, exist_ok=True)
+                fd, tmp = tempfile.mkstemp(prefix=".저장중_", suffix=".tmp", dir=folder)
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                    json.dump(content, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
+                os.replace(tmp, target)
+                tmp = None
+            except OSError as e:
+                if tmp is not None:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                raise _err("recipe_save_failed", 500, detail=str(e)) from None
+            try:
+                loaded = dict(engine.load_recipe(target))
+            except engine.RecipeError as e:
+                try:
+                    os.remove(target)
+                except OSError:
+                    pass
+                raise _err("recipe_save_failed", 500, detail=str(e)) from None
+            for f in existing:                       # 대소문자만 다른 옛 파일(Windows 밖에서만 따로 남음)
+                if f != file_name:
+                    try:
+                        os.remove(os.path.join(folder, f))
+                    except OSError:
+                        pass
+            for old in old_ids:
+                if old in self.recipes and old != USER_RECIPE_PREFIX + name:
+                    del self.recipes[old]
+                    del self.recipe_meta[old]
+                    self.recipe_order.remove(old)
+                    self.current_samples.pop(old, None)
+            uid = USER_RECIPE_PREFIX + name
+            loaded["id"] = uid
+            self._register_recipe(uid, loaded, GROUP_MINE, file=os.path.abspath(target))
+            if cur_id in old_ids:
+                # 세션 지금 레시피를 덮어썼으면(쓰는 사진이 없을 때만 여기 옴) 지금 레시피도 새 파일의 dict 로 바꿉니다.
+                # 옛 dict 를 붙들고 있으면 새로 여는 사진이 덮어쓰기 전 내용으로 설정을 만들기 때문입니다.
+                self.recipe = loaded
+                self.engine_recipe = loaded["engine_recipe"]
+            mine = sorted(r for r in self.recipe_order if self.recipe_meta[r]["group"] == GROUP_MINE)
+            self.recipe_order = [r for r in self.recipe_order if self.recipe_meta[r]["group"] != GROUP_MINE] + mine
+            return {"saved": {"id": uid, "name": name, "file": os.path.abspath(target)},
+                    "overwritten": bool(existing), "recipes": self._recipes_view()}
 
     # -- 기록(되돌리기) ----------------------------------------------------------
 
@@ -1440,6 +2170,12 @@ class Session:
             parts.append("analysis")
         if list(a["user_excluded"]) != list(b["user_excluded"]):
             parts.append("exclusions")
+        # Phase 5(DESIGN_P5 2.5): 표본색·레시피가 다르면 알림(종자 형태 흐름에서는 생기지 않음)
+        sa, sb = a["settings"] or {}, b["settings"] or {}
+        if sa.get("samples") != sb.get("samples"):
+            parts.append("samples")
+        if sa.get("recipe") != sb.get("recipe"):
+            parts.append("recipe")
         return parts
 
     def _apply(self, img, entry, forward):
@@ -1452,6 +2188,15 @@ class Session:
             return ["exclusions"]
         before = img.snapshot()
         self._restore(img, entry["after"] if forward else entry["before"])
+        rid = img.settings.get("recipe") if img.settings else None
+        if rid in self.current_samples:
+            if entry["kind"] == "samples":
+                # '표본색 바꾸기' 항목만 지금 표본색을 바꿉니다(DESIGN_P5 2.3 의 2번)
+                self.current_samples[rid] = copy.deepcopy(img.settings.get("samples") or [])
+                self._sync_unanalyzed(rid, except_id=img.id)
+            elif img.analysis is None and img.settings.get("samples") != self.current_samples[rid]:
+                # 분석 전 상태로 가는 다른 항목은 samples 를 지금 표본색으로 둡니다(2.3, 고침 C-05)
+                img.settings["samples"] = copy.deepcopy(self.current_samples[rid])
         return self._changed_parts(before, img.snapshot())
 
     def _edit_view(self, img, changed, done_text=""):
@@ -1535,10 +2280,11 @@ class Session:
         """화면에 보내는 정의 목록: SG 값이 있으면(sg 가 참) 네 정의(SCREEN_DEFINITIONS), 없으면 앞의 셋."""
         return list(SCREEN_DEFINITIONS if sg else IMAGEJ_DEFINITIONS)
 
-    def _screen_definition(self, sg):
+    def _screen_definition(self, sg, recipe=None):
         """화면에 먼저 보이는 정의: 레시피의 기본 정의(seed_shape 는 Feret, 추천 13). 그 정의가 이 응답의 정의 목록
-        (_definitions(sg))에 없으면(SG 값이 없는데 기본 정의가 'SG') 첫 정의(Feret)입니다."""
-        d = self.recipe["definition"]
+        (_definitions(sg))에 없으면(SG 값이 없는데 기본 정의가 'SG') 첫 정의(Feret)입니다.
+        recipe : 정의를 가져올 레시피 dict(None 이면 세션 지금 레시피. 결과 보기는 보관본의 레시피 사본, DESIGN_P5 4.7)."""
+        d = (self.recipe if recipe is None else recipe)["definition"]
         names = self._definitions(sg)
         return d if d in names else names[0]
 
@@ -1547,18 +2293,47 @@ class Session:
         """분석 결과에 SG 값(엔진의 'sg_rows', 종자 레시피)이 있으면 True."""
         return res.get("sg_rows") is not None
 
-    def _columns(self, unit, sg=False):
+    @staticmethod
+    def _arch_recipe(arch, fallback):
+        """보관본의 레시피 사본(DESIGN_P5 2.1). Phase 5 전에 만든 보관본은 없으므로 fallback."""
+        return arch.get("recipe") or fallback
+
+    def _color_info(self, arch):
+        """보관본의 색 열 정보(DESIGN_P5 4.1·4.3): (범주 이름(배경 뺌), 평균색 열인지, ratios, colors).
+        열은 보관본 레시피의 표지(kind 'samples' → 색 범주, with_color → 평균색)로만 켭니다."""
+        recipe = self._arch_recipe(arch, self.recipe)
+        res = arch["result"]
+        ratios = res.get("ratios") if _is_samples_recipe(recipe) else None
+        colors = res.get("colors") if recipe.get("with_color") else None
+        cats = ()
+        if ratios is not None:
+            bg = {c["name"] for c in arch.get("categories") or [] if c.get("background")}
+            cats = tuple(n for n in res.get("category_names") or [] if n not in bg)
+        return cats, colors is not None, ratios, colors
+
+    def _arch_columns(self, arch):
+        """보관본 결과의 화면 열(정의는 보관본 레시피, 색 열은 _color_info)."""
+        res = arch["result"]
+        cats, color, _, _ = self._color_info(arch)
+        return self._columns(res["unit"], self._has_sg(res), cats, color, self._arch_recipe(arch, self.recipe))
+
+    def _columns(self, unit, sg=False, categories=(), color=False, recipe=None):
         """화면 표의 열 정의. 순서는 결과 파일의 시트 1 과 같습니다(레시피 기본 정의 먼저, SG 열은 맨 끝).
 
         sg 가 참이면(결과에 SG 값이 있으면) SG 여섯 열(길이 SG_L, 폭 SG_W, 장폭비 SG_LWR, 면적 SG_AS, 둘레 SG_PL,
         원형도 SG_CS. group 'SG')을 맨 끝에 더합니다(SG 화면 단계 A). 앞의 16열(Feret·타원·사각형과 정의 밖 열)은
         sg 와 상관없이 key·순서·값이 같습니다. SG 열에만 'source': 'sg' 와 'replaces'(SG_REPLACES: SG 를 고른 표에서
         맡는 ImageJ 열의 key 또는 None)가 있습니다. SG 면적(SG_AS)은 px 단위에서도 0.5 px² 단위의 값(윤곽 다각형의
-        넓이)이라 자릿수를 1로 둡니다(ImageJ 면적은 픽셀 수라 0)."""
-        definition = self._screen_definition(sg)
+        넓이)이라 자릿수를 1로 둡니다(ImageJ 면적은 픽셀 수라 0).
+        Phase 5(DESIGN_P5 4.3): categories·color 를 주면 무게중심 다음(SG 열 앞)에 색 범주·평균색 열을 더합니다
+        ('source': 'color', 'category', 'field'). recipe 는 정의 문구를 가져올 레시피(보관본의 레시피 사본)."""
+        definition = self._screen_definition(sg, recipe)
         cols = []
-        for c in engine.sheet1_columns(unit, definition, sg=sg):
+        for c in engine.sheet1_columns(unit, definition, sg=sg, categories=categories, color=color):
             if c["id"] in ("image", "Label"):
+                continue
+            if c.get("source") == "color":
+                cols.append(_color_column(c))
                 continue
             ratio = c.get("ratio")
             is_sg = c.get("source") == "sg"
@@ -1579,14 +2354,16 @@ class Session:
         return cols
 
     @staticmethod
-    def _row_values(cols, row, sg_row=None):
+    def _row_values(cols, row, sg_row=None, color_row=None):
         """엔진 행 하나 → {열 key: 값}. 잰 값 그대로이고, 장폭비_Feret·장폭비_사각형만 이 표의 두 값으로 나눕니다
         (plantimg.export 와 같은 계산). 유한하지 않은 값은 None(JSON null)입니다.
         SG 열('source': 'sg')의 값은 같은 번호의 sg_rows 행(sg_row)의 값 그대로입니다(SG_LWR 도 다시 나누지 않음).
         잴 수 없는 물체(값 NaN)는 None 입니다."""
         values = {}
         for c in cols:
-            if c.get("source") == "sg":
+            if c.get("source") == "color":
+                values[c["key"]] = _color_cell(c, color_row)
+            elif c.get("source") == "sg":
                 values[c["key"]] = _finite(sg_row.get(c["engine_key"])) if sg_row is not None else None
             elif c["engine_key"] is not None:
                 values[c["key"]] = _finite(row.get(c["engine_key"]))
@@ -1600,18 +2377,22 @@ class Session:
         """결과의 sg_rows → {물체 번호: 행}. SG 값이 없으면 빈 dict."""
         return {int(r["label"]): r for r in res.get("sg_rows") or []}
 
-    def _result_values(self, res, cols):
-        """결과의 모든 행 → {물체 번호: {열 key: 값}}(_row_values). SG 열은 같은 번호의 sg_rows 행에서 가져옵니다."""
+    def _result_values(self, res, cols, arch=None):
+        """결과의 모든 행 → {물체 번호: {열 key: 값}}(_row_values). SG 열은 같은 번호의 sg_rows 행에서 가져옵니다.
+        arch(보관본)를 주면 색 열 값도 넣습니다."""
         sg = self._sg_by_label(res)
-        return {int(r["Label"]): self._row_values(cols, r, sg.get(int(r["Label"]))) for r in res["rows"]}
+        color = self._color_info(arch) if arch is not None else None
+        return {int(r["Label"]): self._row_values(cols, r, sg.get(int(r["Label"])),
+                                                  _color_row(color, int(r["Label"])))
+                for r in res["rows"]}
 
     def _summary(self, img, cols=None, values=None):
         arch = img.archives[img.analysis]
         res = arch["result"]
         sg = self._has_sg(res)
-        cols = cols if cols is not None else self._columns(res["unit"], sg)
+        cols = cols if cols is not None else self._arch_columns(arch)
         if values is None:
-            values = self._result_values(res, cols)
+            values = self._result_values(res, cols, arch)
         kept = [v for k, v in values.items() if k not in img.user_excluded]
         means = {}
         for c in cols:
@@ -1624,7 +2405,8 @@ class Session:
             "excluded_edge": int(counts.get("excluded_edge", 0)), "excluded_small": int(counts.get("excluded_small", 0)),
             "absorbed_objects": int(counts.get("absorbed_objects", 0)),
             "released_kept": int(counts.get("released_kept", 0)),
-            "means": means, "unit": res["unit"], "definition": self._screen_definition(sg),
+            "means": means, "unit": res["unit"],
+            "definition": self._screen_definition(sg, self._arch_recipe(arch, self.recipe)),
         }
 
     @staticmethod
@@ -1663,7 +2445,9 @@ class Session:
             arch = img.archives[img.analysis]
             res = arch["result"]
             sg = self._has_sg(res)
-            cols = self._columns(res["unit"], sg)
+            arecipe = self._arch_recipe(arch, self.recipe)
+            cols = self._arch_columns(arch)
+            color = self._color_info(arch)
             sg_rows = self._sg_by_label(res)
             flags = {int(o["label"]): list(o.get("flags") or []) for o in res.get("objects") or []}
             geom = {g["label"]: g for g in arch["geometry"]}
@@ -1672,7 +2456,7 @@ class Session:
             for r in res["rows"]:
                 label = int(r["Label"])
                 sg_row = sg_rows.get(label)
-                v = self._row_values(cols, r, sg_row)
+                v = self._row_values(cols, r, sg_row, _color_row(color, label))
                 values[label] = v
                 f = flags.get(label, [])
                 mark = "?" if "split_suspect" in f else ("!" if ("split" in f or "edge" in f) else "")
@@ -1699,11 +2483,17 @@ class Session:
             objects_cond = (res.get("conditions") or {}).get("objects") or {}
             settings_view = {"method": arch["settings"]["method"], "value": arch["settings"]["value"],
                              "given": dict(arch["settings"]["given"]),
-                             "resolved": {k: objects_cond.get(k) for k in engine.SETTING_KEYS}}
-            return {
+                             "resolved": {k: objects_cond.get(k) for k in engine.SETTING_KEYS},
+                             # Phase 5(DESIGN_P5 2.5): 분석에 쓴 레시피·표본색(보관본 설정·레시피 사본)
+                             "recipe": arch["settings"].get("recipe", arecipe.get("id")),
+                             "recipe_name": arecipe["name"],
+                             "recipe_kind": arecipe["segmentation"].get("kind", "auto_threshold")}
+            if _is_samples_recipe(arecipe):
+                settings_view["samples"] = copy.deepcopy(arch["settings"].get("samples") or [])
+            out = {
                 "image_id": img.id, "version": img.version, "status": img.status(), "analysis_id": arch["id"],
                 "analyzed_at": arch["analyzed_at"], "unit": res["unit"],
-                "definition": self._screen_definition(sg), "definitions": self._definitions(sg),
+                "definition": self._screen_definition(sg, arecipe), "definitions": self._definitions(sg),
                 "sg_measured": sg,
                 "columns": cols, "rows": rows, "auto_excluded": auto_excluded,
                 "summary": self._summary(img, cols, values), "warnings": warnings_out,
@@ -1722,6 +2512,14 @@ class Session:
                                         counts=res.get("counts") or {}),
                 "width": arch["shape"][1], "height": arch["shape"][0],
             }
+            # Phase 5: 범주·평균 색이 있는 결과에만 더하는 맨 위 키(DESIGN_P5 2.5)
+            if color[2] is not None and arch.get("categories") is not None:
+                out["categories"] = copy.deepcopy(arch["categories"])
+                if arch.get("overlay") is not None:
+                    out["category_overlay"] = dict(arch["overlay"], analysis_id=arch["id"])
+            if color[1]:
+                out["colors_measured"] = True
+            return out
 
     def outlines(self, image_id):
         """GET /api/images/<id>/outlines: (윤곽 2진 꼴 bytes(plantimg.app.viewer.encode_outlines), 판 번호)."""
@@ -1801,6 +2599,9 @@ class Session:
         if definition == engine.SG_DEFINITION and items and all(
                 it["result"].get("sg_rows") is not None for it in items):
             return engine.SG_DEFINITION
+        # 정의는 사진 보관본의 레시피 사본에서 옵니다. 여러 사진이면 첫 사진의 레시피(DESIGN_P5 4.7)
+        if items:
+            return items[0]["recipe"]["definition"]
         return self.recipe["definition"]
 
     def _export_item(self, img):
@@ -1810,7 +2611,12 @@ class Session:
                 "scale": copy.deepcopy(arch["scale"]), "read_notes": list(img.read_notes),
                 "analyzed_at": arch["analyzed_at"], "result": dict(arch["result"]), "packed": arch["packed"],
                 "shape": arch["shape"], "folder_key": img.folder_key,
-                "rgb": self._cache["rgb"] if self._is_current(img) else None}
+                "rgb": self._cache["rgb"] if self._is_current(img) else None,
+                # Phase 5: 분석에 쓴 레시피 사본·설정·범주 요약(DESIGN_P5 3.5·4.6)
+                "recipe": copy.deepcopy(self._arch_recipe(arch, self.recipe)),
+                "recipe_id": arch["settings"].get("recipe", self._recipe_id(self.recipe)),
+                "settings": copy.deepcopy(arch["settings"]),
+                "categories": copy.deepcopy(arch.get("categories"))}
 
     def _export_work(self, items, left_out, report, definition=None):
         report(0, "내보낼 준비를 하고 있습니다")
@@ -1827,18 +2633,28 @@ class Session:
             entry["labels_shape"] = it["shape"]
             if it["rgb"] is not None:
                 entry["rgb"] = it["rgb"]
+            self._export_color_entry(entry, it)
             images.append(entry)
+        recipes = self._export_recipes(items)
+        if recipes is not None:
+            for entry, it in zip(images, items):
+                entry["recipe_name"] = it["recipe"]["name"]
+                entry["recipe_id"] = it["recipe_id"]
 
         def progress(done, total, text):
             # 엔진은 끝낸 단계 수(0 부터)를 알리고, 작업 줄은 '지금 하는 단계'(1 부터)를 보입니다(검증 V4-07).
             report(min(done + 1, total), text)
 
         if definition is None:
-            definition = self.recipe["definition"]
+            definition = self._export_definition(None, items)
+        if recipes is None:
+            # 한 레시피: 보관본의 순수 레시피 dict(seed_shape 만이면 load_recipe('seed_shape') 와 같은 dict)
+            kwargs = {"recipe_name": items[0]["recipe"]["name"], "recipe": items[0]["recipe"]}
+        else:
+            kwargs = {"recipe_name": engine.MIXED_RECIPES_NAME, "recipe": None, "recipes": recipes}
         try:
-            out = engine.export_results(images, self.results_dir, recipe_name=self.recipe["name"],
-                                        definition=definition, app_info=self.app_info,
-                                        progress=progress, recipe=self.recipe)
+            out = engine.export_results(images, self.results_dir, definition=definition, app_info=self.app_info,
+                                        progress=progress, **kwargs)
         except engine.ExportError as e:
             extra = None
             if e.code == "same_name":
@@ -1865,9 +2681,44 @@ class Session:
                       # 있는 결과일 때만 선을 그리고, _export_definition 은 모든 사진에 SG 값이 있을 때만 'SG' 를 줍니다.
                       "definition": definition,
                       "qa_lines": definition == engine.SG_DEFINITION}
+            if recipes is not None:
+                # 레시피가 섞였을 때만(DESIGN_P5 3.5. 섞이지 않으면 키가 없어 엄격 키 시험 그대로)
+                record["recipes"] = [{"id": r["id"], "name": r["name"], "count": r["count"]} for r in recipes]
             self.exports[export_id] = record
             self.last_export = record
             return copy.deepcopy(record)
+
+    def _export_color_entry(self, entry, it):
+        """내보내기 사진 항목에 색 열 표지와 표본색 키를 붙입니다(DESIGN_P5 3.5·4.1·4.6).
+        종자 형태(자동 임계값, with_color 없음)는 키를 하나도 넣지 않습니다(값이 거짓인 키도 두지 않음)."""
+        recipe = it["recipe"]
+        if _is_samples_recipe(recipe):
+            entry["category_columns"] = True
+        if recipe.get("with_color"):
+            entry["color_columns"] = True
+        eng = self._engine_samples_of(recipe, it["settings"])
+        if eng is not None:
+            samples_arg, background, _ = eng
+            entry["category_samples"] = samples_arg
+            entry["category_names"] = list(it["result"].get("category_names") or [])
+            entry["category_colors"] = {c["name"]: tuple(int(v) for v in c["points"][0]["rgb"])
+                                        for c in it["settings"].get("samples") or [] if c.get("points")}
+            entry["category_background"] = list(background)
+            entry["samples"] = [{"name": c["name"], "background": bool(c["background"]),
+                                 "points": [{k: v for k, v in p.items() if k != "image_id"}
+                                            for p in c.get("points") or []]}
+                                for c in it["settings"].get("samples") or []]
+
+    @staticmethod
+    def _export_recipes(items):
+        """레시피 섞임(보관본 레시피 id 가 둘 이상)이면 [{'id', 'name', 'count', 'recipe'}](처음 나온 순서), 아니면 None."""
+        out = {}
+        for it in items:
+            rid = it["recipe_id"]
+            if rid not in out:
+                out[rid] = {"id": rid, "name": it["recipe"]["name"], "count": 0, "recipe": it["recipe"]}
+            out[rid]["count"] += 1
+        return list(out.values()) if len(out) > 1 else None
 
     @staticmethod
     def _export_folders(items):

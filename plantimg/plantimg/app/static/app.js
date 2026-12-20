@@ -36,6 +36,14 @@
     needAnalysis: '분석을 눌러 주십시오.',
     noObjects: '물체를 찾지 못했습니다. 설정에서 임계값 방법을 바꿔 보십시오.',
     exported: '내보냈습니다.',
+    exportRecipes: '레시피별: ',                 // 레시피가 섞인 내보내기(재수정 UI-02)
+    // [레시피로 저장] 칸의 설명(재수정 UI-10)
+    recipeSaveBase: (name) => "지금 레시피 '" + name + "'" + pairParticle(name, '을', '를') + ' 바탕으로 저장합니다.',
+    recipeSaveSamples: '지금 표본색도 함께 저장합니다.',
+    recipeSavePhoto: '이 사진의 설정(분리 방식, 최소 면적 등)도 담습니다.',
+    recipeSaveOther: (name) => "이 사진의 레시피 '" + name + "'" + pairParticle(name, '과', '와')
+      + " 달라 이 사진의 설정은 담지 않습니다. '" + name + "'" + roParticle(name)
+      + ' 저장하려면 레시피 목록에서 먼저 골라 주십시오.',
     disconnected: '프로그램과 연결이 끊겼습니다. 실행.bat을 두 번 눌러 다시 열어 주십시오.',
     dropped: '끌어다 놓은 파일은 위치를 알 수 없습니다. 파일 열기를 누르거나 경로를 붙여 넣어 주십시오.',
     pickPhoto: '목록에서 사진을 골라 주십시오.',
@@ -110,6 +118,43 @@
     // 장면을 150 dpi 로 줄이고 세기 15 이면 물체 23개가 모두 지워져 조각 37개). 예전 글: '통째로 지워진 작은 조각 N개(티끌·가는 선)'
     thinPieces: (n) => '통째로 지워진 조각 ' + n + '개(지우는 폭보다 가는 조각)',
     thinRectOff: '켜면 정사각형은 비스듬한 부분을 더 넓게(최대 약 1.4배) 지웁니다.',   // 세기 0 에서 정사각형(UX-07)
+    // 아래는 Phase 5(색 범주, DESIGN_P5 5.7)에서 더한 글입니다.
+    samplesGuideStart: '[표본 찍기]를 누른 뒤 사진에서 범주마다 대표 색을 눌러 주십시오.',
+    samplesGuideBackground: "'배경' 표본을 찍을 차례입니다. 사진에서 물체가 없는 바탕을 눌러 주십시오.",
+    samplesGuideTurn: (name) => "'" + name + "' 표본을 찍을 차례입니다. 사진에서 " + name + ' 부분을 눌러 주십시오.',
+    samplesGuideMore: (name) => "모든 범주에 표본이 있습니다. 더 찍으면 고른 범주 '" + name + "'에 표본이 더해집니다.",
+    samplesGuideReady: '모든 범주에 표본이 있습니다. [분석]을 눌러 주십시오.',
+    samplesGuideAnalyzed: '표본색을 바꾼 뒤 [찍기 끝내기]나 [분석]을 누르면 이 사진을 다시 분석합니다.',
+    samplesMissing: (names) => '표본이 없는 범주: ' + names.join(', ') + '. 모든 범주에 표본을 하나 이상 찍어 주십시오.',
+    samplesMissingStale: '표본색이 바뀌어 다시 분석해야 합니다.',
+    // 분석한 레시피와 지금 사진의 레시피가 다를 때(레시피만 바꾼 사진, 재수정 UI-05)
+    samplesMissingRecipeStale: '레시피가 바뀌어 다시 분석해야 합니다.',
+    // 배경이 아닌 범주가 없을 때(서버 no_category 와 같은 조건, 재수정 V5N-01)
+    samplesNoCategory: '배경이 아닌 범주가 없습니다. [범주 더하기]로 잴 범주를 하나 이상 더해 주십시오.',
+    recipeAnalyzed: (photo, now) => "이 사진은 '" + photo + "'" + roParticle(photo) + ' 분석했습니다. 지금 레시피는 '
+      + "'" + now + "'입니다.",
+    recipeOfPhoto: (photo, now) => "이 사진의 레시피는 '" + photo + "'입니다. 지금 레시피는 '" + now + "'입니다.",
+    pickOn: '찍기 끝내기',
+    pickOff: '표본 찍기',
+    pickStarted: '표본 찍기를 시작했습니다. 사진을 누르면 고른 범주에 표본이 더해집니다.',
+    pickEnded: '표본 찍기를 마쳤습니다.',
+    pickEndedAnalyze: '표본 찍기를 마쳤습니다. 바뀐 표본색으로 다시 분석합니다.',
+    pickBusy: '앞 표본을 보내는 중입니다.',
+    pickQueued: (n) => '누른 자리를 차례로 넣습니다. 남은 자리는 ' + n + '개입니다.',   // 재수정 UI-09
+    historyDeferred: '표본을 넣은 뒤 되돌립니다.',
+    pointAdded: (name, rgb) => "'" + name + "'에 표본을 더했습니다. R " + rgb[0] + ', G ' + rgb[1] + ', B ' + rgb[2] + '.',
+    pointCount: (n) => (n > 0 ? '표본 ' + n + '개' : '표본 없음'),
+    pointRemoveLabel: (name, n) => name + ' 표본 ' + n + ' 지우기',
+    recipeDropped: '레시피를 바꿔 보내지 않은 설정은 버렸습니다.',
+    recipeSaved: (name) => "'" + name + "' 레시피를 저장했습니다. 레시피 목록의 '내 레시피'에서 고를 수 있습니다.",
+    recipeOverwritten: (name) => "'" + name + "' 레시피를 덮어썼습니다.",
+    recipeSkipped: (files) => '읽지 못한 내 레시피 파일이 있습니다: ' + files.join(', ') + '. 파일 내용을 확인해 주십시오.',
+    overlayFailed: '색 범주 그림을 받지 못했습니다. 다시 분석해 주십시오.',
+    summaryCategory: '범주 평균 비율',
+    meanColorNote: '평균 색은 같은 장비·같은 설정으로 찍은 사진끼리만 비교합니다.',
+    renameNote: (name) => "'" + name + "' 범주의 새 이름을 넣어 주십시오.",
+    recipeGroupBase: '기본',
+    recipeGroupMine: '내 레시피',
   };
   // SG 안내 줄의 토막: [글, 좁은 창에서 눈에만 숨길지]. 이어 붙이면 sgNoteLead + ' ' + sgNoteMore 와 같습니다(시험이 봄).
   // 좁은 창에서는 숨기지 않은 토막만 보여 TEXT.sgNoteShort 가 됩니다(SG 화면 재수정 UX-08).
@@ -200,6 +245,21 @@
     manualDraft: null,      // 수동 임계값 칸에 미리 채운 값(아직 서버에 보내지 않음, 검증 U-04)
     exportAfter: null,      // {id, imageIds}: 그 사진의 다시 분석이 끝나면 이어서 내보냅니다(검증 R1-02)
     unsentShown: '',        // 파일 목록을 마지막으로 그릴 때 '보내지 않은 설정'이 있던 사진 번호(검증 R2-02)
+    // 아래는 Phase 5(색 범주, DESIGN_P5 5장)에서 더한 화면 상태입니다. 순서 장치가 아니라 state.ruler 와 같은 화면 상태입니다.
+    recipeId: null,         // 세션의 지금 레시피 id(/api/state 의 recipe_id)
+    recipes: [],            // 고를 수 있는 레시피(기본 넷, 그다음 내 레시피). 원소는 서버의 레시피 보기 + group·kind
+    myRecipesDir: null,     // '내 레시피' 폴더(없으면 [레시피로 저장]을 숨김)
+    recipesSkipped: [],     // 읽지 못한 내 레시피 파일 [{file, message}]
+    recipeCursor: null,     // 레시피 목록에서 키보드가 가리키는 레시피 id
+    samplePick: {active: false, category: null},   // 표본 찍기 모드와 고른 범주
+    categoryEdit: null,     // 이름을 바꾸는 범주 이름(이름 바꾸기 칸이 열렸을 때)
+    categoryShown: false,   // 사진 위에 색 범주를 칠해 보는지(화면 상태. 사진을 바꿔도 그대로)
+    categoryAlpha: 60,      // 색 범주 진하기(%, 0~100)
+    categoryImage: null,    // {key: '사진 번호/분석 번호', bitmap} 받아 푼 겹쳐 보기 그림
+    categoryLoading: null,  // 받는 중인 겹쳐 보기 그림의 열쇠
+    saveOverwrite: null,    // 덮어쓸지 묻는 레시피 이름
+    samplesError: null,     // 표본색 칸 아래 오류 글
+    categoryFailed: null,   // 받지 못한 겹쳐 보기 그림의 열쇠([색 범주] 단추를 숨김)
   };
 
   let viewer = null;
@@ -250,6 +310,58 @@
   function clear(node) {
     node.textContent = '';
     return node;
+  }
+
+  /** 이름 뒤에 붙는 조사 '로'/'으로'(받침이 있으면 '으로', 받침이 ㄹ 이거나 없으면 '로'). 한글이 아니면 '로'. */
+  function roParticle(name) {
+    const text = String(name || '');
+    const code = text.charCodeAt(text.length - 1) - 0xac00;
+    if (!(code >= 0 && code <= 11171)) {
+      return '로';
+    }
+    const last = code % 28;
+    return last === 0 || last === 8 ? '로' : '으로';
+  }
+
+  /** 이름 뒤 조사: 받침이 있으면 앞 글, 없으면 뒤 글(한글이 아니면 뒤 글). 예: pairParticle('잎 변색·병반', '을', '를') */
+  function pairParticle(name, withFinal, withoutFinal) {
+    const text = String(name || '');
+    const code = text.charCodeAt(text.length - 1) - 0xac00;
+    if (!(code >= 0 && code <= 11171)) {
+      return withoutFinal;
+    }
+    return code % 28 === 0 ? withoutFinal : withFinal;
+  }
+
+  /** 잰 색(0~255 정수 셋)을 '#' + 두 자리 16진 셋 글로 바꿉니다. 표본색 칩과 사진 위 표본 점에만 씁니다(DESIGN 2.4 '색 범주':
+      표본색은 토큰이 아니라 잰 자료입니다). 값이 맞지 않으면 null. */
+  function colorFromRgb(r, g, b) {
+    const parts = [r, g, b];
+    if (!parts.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) {
+      return null;
+    }
+    return '#' + parts.map((v) => v.toString(16).padStart(2, '0')).join('');
+  }
+
+  /** 표본색 칩: 12 px 네모. 칠은 SVG 의 fill 로 넣습니다(화면 코드는 style 로 색을 넣지 않습니다). 색이 없으면 점선 빈 칩. */
+  function colorChip(rgb) {
+    const color = Array.isArray(rgb) && rgb.length === 3 ? colorFromRgb(rgb[0], rgb[1], rgb[2]) : null;
+    if (!color) {
+      return el('span', {class: 'legend-chip is-empty', 'aria-hidden': 'true'});
+    }
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'legend-chip');
+    svg.setAttribute('viewBox', '0 0 12 12');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('data-measured-color', '');
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('width', '12');
+    rect.setAttribute('height', '12');
+    rect.setAttribute('fill', color);
+    svg.append(rect);
+    return svg;
   }
 
   function sleep(ms) {
@@ -475,6 +587,9 @@
     document.body.dataset.busy = 'true';
   }
 
+  // 끝나면 레시피 목록·표본색 칸·레시피 저장의 잠금을 다시 그려야 하는 일(recipeLocked·samplesLocked 의 조건, 재수정 UI-01)
+  const LOCKING_BUSY = new Set(['analyze-request', 'recipe-change', 'samples', 'recipe-save']);
+
   function busyEnd(key) {
     state.busy.delete(key);
     document.body.dataset.busy = state.busy.size ? 'true' : 'false';
@@ -483,6 +598,15 @@
       // 내보내는 동안 잠갔던 표 도구와 설정 칸을 풉니다(검증 P-03).
       updateTableTools();
       renderLocks();
+    } else if (LOCKING_BUSY.has(key)) {
+      // 요청이 거절되어(400 samples_missing 등) 다른 그리기가 없어도 잠금이 풀린 모습으로 다시 그립니다(재수정 UI-01).
+      // 전에는 오류 갈래의 renderAll 이 이 일이 끝나기 전에 불려 [표본 찍기]·레시피 목록이 잠긴 채 남았습니다.
+      renderRecipeList();
+      if (state.info && state.info.settings) {
+        renderRecipeMismatch();
+        renderSamples();
+        renderRecipeSave();
+      }
     }
     restoreFocus();
   }
@@ -668,6 +792,7 @@
       message: error.message || TEXT.fallbackMessage,
       advice: error.advice || '',
       names: (error.names || []).slice(),
+      code: error.code || '',
       items: (extra && extra.items) || [],
       actions: (extra && extra.actions) || [],
       imageId: (extra && extra.imageId) || null,
@@ -697,7 +822,7 @@
       return;
     }
     if (e instanceof ApiError) {
-      setError(source, {message: e.message, advice: e.advice, names: e.names}, extra);
+      setError(source, {message: e.message, advice: e.advice, names: e.names, code: e.code}, extra);
       return;
     }
     console.error(e);
@@ -894,6 +1019,10 @@
 
   function applyState(st) {
     state.recipe = st.recipe || state.recipe;
+    state.recipeId = st.recipe_id || state.recipeId;
+    state.recipes = Array.isArray(st.recipes) ? st.recipes : state.recipes;
+    state.myRecipesDir = st.my_recipes_dir === undefined ? state.myRecipesDir : st.my_recipes_dir;
+    state.recipesSkipped = Array.isArray(st.recipes_skipped) ? st.recipes_skipped : state.recipesSkipped;
     state.images = st.images || [];
     state.lastExport = st.last_export || state.lastExport;
     if (!state.definition && state.recipe) {
@@ -933,7 +1062,250 @@
     const name = state.recipe ? state.recipe.name : '';
     $('recipe-name').textContent = name;
     $('sidebar-recipe').textContent = name;
+    renderRecipeList();
     renderDefinitionControl();
+  }
+
+  // -- 레시피 고르기(Phase 5, DESIGN_P5 5.3) -------------------------------------------------------
+  // 사이드바의 목록 상자(파일 목록과 같은 꼴). 기본 넷과 '내 레시피'를 묶음으로 나눕니다.
+
+  function recipeById(id) {
+    return state.recipes.find((r) => r.id === id) || null;
+  }
+
+  /** 지금 보는 사진의 레시피(서버가 바꾸는 중이면 그 레시피). 사진이 없거나 목록에 없으면 세션의 지금 레시피입니다.
+      설정 칸(방법·기본값·까락·지경 제거)과 길이·폭 정의 단추가 이 레시피를 따릅니다. */
+  function photoRecipe() {
+    const settings = state.info && state.info.settings;
+    const id = settings ? (settings.recipe_pending || settings.recipe) : null;
+    return (id && recipeById(id)) || state.recipe || {};
+  }
+
+  /** 표본색 레시피인지(잎 변색·병반, 종자 색 비율, 그렇게 만든 내 레시피) */
+  function isSamplesRecipe(recipe) {
+    return Boolean(recipe) && recipe.kind === 'samples';
+  }
+
+  /** 레시피를 바꿀 수 없는 때: 분석 중, 내보내는 중, 레시피·표본색 요청을 보내는 중 */
+  function recipeLocked() {
+    return analysisRunning() || isBusy('analyze-request') || isBusy('export') || isBusy('recipe-change')
+      || isBusy('samples') || isBusy('recipe-save') || Boolean(state.loadingId);
+  }
+
+  function renderRecipeList() {
+    const list = $('recipe-list');
+    const groups = [[TEXT.recipeGroupBase, []], [TEXT.recipeGroupMine, []]];
+    for (const recipe of state.recipes) {
+      (recipe.group === TEXT.recipeGroupMine ? groups[1][1] : groups[0][1]).push(recipe);
+    }
+    if (!state.recipeCursor || !recipeById(state.recipeCursor)) {
+      state.recipeCursor = state.recipeId;
+    }
+    clear(list);
+    for (const [name, recipes] of groups) {
+      if (!recipes.length) {
+        continue;
+      }
+      const group = el('div', {class: 'recipe-group', role: 'group', 'aria-label': name},
+        el('div', {class: 'recipe-group-name', 'aria-hidden': 'true', text: name}));
+      for (const recipe of recipes) {
+        const current = recipe.id === state.recipeId;
+        group.append(el('div', {
+          class: 'recipe-item' + (recipe.id === state.recipeCursor ? ' is-active' : ''),
+          role: 'option',
+          id: 'recipe-item-' + String(recipes.indexOf(recipe)) + '-' + (recipe.group === TEXT.recipeGroupMine ? 'mine' : 'base'),
+          'aria-selected': current ? 'true' : 'false',
+          title: recipe.description || recipe.name,
+          dataset: {recipeId: recipe.id},
+        },
+        el('span', {class: 'recipe-dot', 'aria-hidden': 'true'}),
+        el('span', {class: 'recipe-item-name', text: recipe.name})));
+      }
+      list.append(group);
+    }
+    const locked = recipeLocked();
+    list.setAttribute('aria-disabled', locked ? 'true' : 'false');
+    const active = list.querySelector('.recipe-item.is-active');
+    if (active) {
+      list.setAttribute('aria-activedescendant', active.id);
+    } else {
+      list.removeAttribute('aria-activedescendant');
+    }
+    const skipped = $('recipe-skipped-note');
+    const files = state.recipesSkipped.map((item) => item.file);
+    skipped.textContent = files.length ? TEXT.recipeSkipped(files) : '';
+    skipped.hidden = files.length === 0;
+  }
+
+  function setRecipeCursor(id) {
+    state.recipeCursor = id;
+    const list = $('recipe-list');
+    let node = null;
+    for (const item of list.querySelectorAll('.recipe-item')) {
+      const on = item.dataset.recipeId === id;
+      item.classList.toggle('is-active', on);
+      if (on) {
+        node = item;
+      }
+    }
+    if (node) {
+      list.setAttribute('aria-activedescendant', node.id);
+      node.scrollIntoView({block: 'nearest'});
+    }
+  }
+
+  function onRecipeListKey(e) {
+    const ids = state.recipes.map((r) => r.id);
+    if (!ids.length) {
+      return;
+    }
+    const at = ids.indexOf(state.recipeCursor);
+    let next = null;
+    if (e.key === 'ArrowDown') {
+      next = at < 0 ? 0 : Math.min(ids.length - 1, at + 1);
+    } else if (e.key === 'ArrowUp') {
+      next = at < 0 ? ids.length - 1 : Math.max(0, at - 1);
+    } else if (e.key === 'Home') {
+      next = 0;
+    } else if (e.key === 'End') {
+      next = ids.length - 1;
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (at >= 0) {
+        chooseRecipe(ids[at]);
+      }
+      return;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    setRecipeCursor(ids[next]);
+  }
+
+  /** 레시피를 바꾸기 전에 지금 사진의 보내지 않은 설정을 버립니다. 옛 레시피의 방법('otsu'·'manual' 등)을 담고 있어
+      새 레시피 사진에 보내면 서버가 거절합니다(DESIGN_P5 5.3 의 1번). 버린 것이 있으면 true. */
+  function dropUnsentForRecipe(id) {
+    if (!id) {
+      return false;
+    }
+    const waiting = numberWaiting(id);
+    cancelDebounce('settings');
+    const had = overlayChanged(state.overlay.get(id)) || waiting;
+    state.overlay.delete(id);
+    state.manualDraft = null;
+    return had;
+  }
+
+  /** 레시피 요청의 답(PUT /api/recipe 또는 POST /api/images/<id>/recipe)을 받아들입니다. */
+  async function adoptRecipeAnswer(answer, id) {
+    // 레시피가 바뀌면 그 앞 레시피에서 표본색 때문에 거절된 분석의 오류 글은 맞지 않습니다. 지금 모자란 범주는
+    // 표본색 칸이 알립니다(재확인 N3, 재수정 UI-04 와 같은 규칙)
+    if (id) {
+      dropSamplesErrors(id);
+    }
+    if (answer.recipe && !answer.image_id) {
+      state.recipe = answer.recipe;
+    }
+    if (answer.recipe_id) {
+      state.recipeId = answer.recipe_id;
+      state.recipeCursor = answer.recipe_id;
+    }
+    if (Array.isArray(answer.recipes)) {
+      state.recipes = answer.recipes;
+    }
+    const image = answer.image_id ? answer : answer.image;
+    renderRecipe();
+    if (image && id && image.image_id === id && id === state.currentId) {
+      state.version = Math.max(state.version, image.version);
+      state.history = image.history || state.history;
+      if (state.info) {
+        state.info.version = image.version;
+        state.info.status = image.status || state.info.status;
+        if (image.settings) {
+          state.info.settings = image.settings;
+        }
+      }
+      leavePick(false);
+      // 서버가 다시 분석하는 작업을 넣었으면(202) 사진 정보의 pending_job 으로 그 작업을 찾아 따라갑니다(refreshCurrent 가
+      // 화면이 보내지 않은 작업을 따라가는 지금 길. 보낸 설정은 위에서 버렸습니다)
+    }
+    await refreshList();
+    if (state.currentId) {
+      await refreshCurrent();
+    }
+    renderAll();
+  }
+
+  /** 세션의 지금 레시피를 바꿉니다(PUT /api/recipe). 지금 보는 사진도 함께 그 레시피로 바뀝니다(분석한 사진이면 서버가
+      다시 분석하는 작업을 넣습니다). */
+  async function chooseRecipe(recipeId) {
+    if (!recipeId || recipeLocked() || exportLocked()) {
+      return;
+    }
+    if (recipeId === state.recipeId && !(state.info && state.info.settings
+        && (state.info.settings.recipe_pending || state.info.settings.recipe) !== recipeId)) {
+      setRecipeCursor(recipeId);
+      return;
+    }
+    const id = state.currentId && state.info && state.info.loaded ? state.currentId : null;
+    if (dropUnsentForRecipe(id)) {
+      toast(TEXT.recipeDropped);
+      announce(TEXT.recipeDropped);
+    }
+    clearError('recipe');
+    const body = {recipe: recipeId};
+    if (id) {
+      body.image_id = id;
+      body.base_version = state.version;
+    }
+    busyBegin('recipe-change');
+    renderRecipeList();
+    let answer = null;
+    try {
+      answer = await request('PUT', '/api/recipe', body);
+    } catch (e) {
+      busyEnd('recipe-change');
+      state.recipeCursor = state.recipeId;
+      if (e instanceof ApiError && e.code === 'version_conflict') {
+        await adoptConflict(e);
+      }
+      reportError('recipe', e, {imageId: id});
+      renderAll();
+      renderRecipeList();
+      return;
+    }
+    busyEnd('recipe-change');
+    await adoptRecipeAnswer(answer, id);
+  }
+
+  /** [지금 레시피로 다시 분석]: 이 사진만 세션의 지금 레시피로 바꿉니다(POST /api/images/<id>/recipe). */
+  async function reanalyzeWithCurrentRecipe() {
+    const id = state.currentId;
+    if (!id || !state.info || !state.recipeId || recipeLocked() || exportLocked()) {
+      return;
+    }
+    if (dropUnsentForRecipe(id)) {
+      toast(TEXT.recipeDropped);
+      announce(TEXT.recipeDropped);
+    }
+    clearError('recipe');
+    busyBegin('recipe-change');
+    renderRecipeList();
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/recipe',
+        {recipe: state.recipeId, base_version: state.version});
+    } catch (e) {
+      busyEnd('recipe-change');
+      if (e instanceof ApiError && e.code === 'version_conflict') {
+        await adoptConflict(e);
+      }
+      reportError('recipe', e, {imageId: id});
+      renderAll();
+      return;
+    }
+    busyEnd('recipe-change');
+    await adoptRecipeAnswer(answer, id);
   }
 
   function imageBrief(id) {
@@ -1346,6 +1718,7 @@
     state.hover = null;
     viewerCall('setObjects', null);
     viewerCall('setSelection', []);
+    syncCategoryOverlay();           // 결과가 없으면 겹쳐 보기도 끕니다(Phase 5)
   }
 
   /** 목록에서 사진을 골랐을 때: 읽기 작업을 돌리고 끝나면 정보와 결과를 받습니다. */
@@ -1361,6 +1734,11 @@
     flushDebounce('settings');     // 기다리던 숫자 변경이 있으면 사진을 바꾸기 전에 보냅니다
     const seq = ++state.seq.load;
     leaveRuler();
+    leavePick(false);                // 다른 사진으로 옮기면 표본 찍기를 끕니다(분석은 부르지 않음, DESIGN_P5 5.2 의 6번)
+    closeCategoryBoxes();
+    state.samplesError = null;
+    sampleKeyShown = null;           // viewer 가 사진을 비우며 표본 점과 겹쳐 보기 그림도 지웁니다
+    categoryKeyShown = null;
     state.loadingId = id;
     state.currentId = id;
     state.info = null;
@@ -1535,6 +1913,7 @@
     viewerCall('setSelection', Array.from(state.selection));
     syncMeasureLines();
     renderTable();
+    ensureCategoryImage();           // 색 범주 겹쳐 보기 그림(Phase 5)
   }
 
   /** SG 를 보는 동안 사진 위에 물체마다 SG 길이 선·폭 선을 그립니다(SG 화면 단계 C, DESIGN 2.4 '계측 선').
@@ -1648,6 +2027,12 @@
         out.push({id: column.key, column: column});
       }
     }
+    // 색 범주 비율 열(Phase 5, DESIGN_P5 5.5): 범주 순서대로 '비고' 앞에. 픽셀 수·평균 색은 '고른 물체' 칸에서 봅니다.
+    for (const column of state.result.columns) {
+      if (column.source === 'color' && column.kind === 'percent') {
+        out.push({id: column.key, column: column});
+      }
+    }
     out.push({id: 'note'});
     return out;
   }
@@ -1729,7 +2114,7 @@
       // 단위가 없는 다른 열(SG 를 고른 표의 원형도)도 같이 정의 이름을 적습니다(ImageJ 원형도와 헷갈리지 않게, SG 화면 단계 B).
       unit = spec.role === 'ratio' || (c.group && !c.unit) ? c.group : (c.unit || '');
       title = columnFullName(c) + ' · ' + columnHelp(c) + ' · 결과표 열 ' + c.file_name;
-      cls = spec.role ? 'col-wide' : '';
+      cls = spec.role ? 'col-wide' : (c.source === 'color' ? 'col-cat' : '');
     }
     return el('th', {scope: 'col', class: cls, 'aria-sort': 'none', dataset: {sort: spec.id}},
       el('button', {type: 'button', class: 'th-button', title: title, dataset: {sort: spec.id}},
@@ -1754,6 +2139,7 @@
       } else if (spec.id === 'note') {
         td.className = 'col-note';
         td.textContent = noteText(row);
+        td.title = td.textContent;       // 주의 칸은 좁으면 말줄임하므로 전체 글을 풍선 글로 둡니다(재확인 N1)
         entry.note = td;
       } else {
         td.textContent = fmt(row.values[spec.column.key], spec.column.digits);
@@ -1774,6 +2160,10 @@
     state.rowEls = new Map();
     state.order = [];
     const result = state.result;
+    // 색 범주 비율 열이 붙는 표는 좁은 꼴(머리글 두 줄, 좁은 열)로 그려 1440 px 에서 범주 셋까지 가로 굴림 없이
+    // 보이게 합니다(재수정 UI-07). 범주가 없는 표(종자 형태 등)는 지금과 같습니다.
+    $('object-table').classList.toggle('is-compact', Boolean(result)
+      && result.columns.some((c) => c.source === 'color' && c.kind === 'percent'));
     if (result) {
       const specs = tableColumns();
       for (const spec of specs) {
@@ -1887,7 +2277,8 @@
 
   function renderDefinitionControl() {
     const group = $('definition-control');
-    const names = (state.result && state.result.definitions) || (state.recipe && state.recipe.definitions) || [];
+    // 결과가 없으면 사진의 레시피(Phase 5: 세션의 지금 레시피와 다를 수 있음)의 정의를 보입니다.
+    const names = (state.result && state.result.definitions) || photoRecipe().definitions || [];
     const have = Array.from(group.querySelectorAll('.seg')).map((item) => item.dataset.value);
     if (have.join('|') !== names.join('|')) {
       clear(group);
@@ -2219,6 +2610,7 @@
         if (entry) {
           entry.tr.classList.toggle('is-excluded', on);
           entry.note.textContent = noteText(row);
+          entry.note.title = entry.note.textContent;
         }
       }
     }
@@ -2351,6 +2743,8 @@
 
   function renderAll() {
     renderView();
+    renderRecipeList();
+    syncCategoryOverlay();
     renderFileList();
     renderScale();
     renderSettings();
@@ -2636,6 +3030,13 @@
     if (!exporting && state.info) {
       renderScale();        // 풀린 뒤에는 저마다의 규칙(파일 값이 없으면 잠금 등)으로 다시 맞춥니다
     }
+    // 레시피 목록·표본색 칸·레시피 저장은 저마다 내보내는 동안을 잠금 조건에 넣어 그립니다(Phase 5)
+    renderRecipeList();
+    if (state.info && state.info.settings) {
+      renderRecipeMismatch();
+      renderSamples();
+      renderRecipeSave();
+    }
   }
 
   function setScaleError(e) {
@@ -2782,6 +3183,7 @@
       leaveRuler();
       return;
     }
+    leavePick(false);              // 표본 찍기와 함께 켜지지 않습니다(Phase 5)
     const points = Array.isArray(scale.points) && scale.points.length === 2 ? scale.points.map((p) => p.slice()) : [];
     state.ruler = {active: true, points: points};
     $('ruler-length-input').value = points.length === 2 && isNumber(scale.real_length_mm)
@@ -2812,6 +3214,10 @@
 
   /** viewer.js 의 onPoint: 점 찍기 방식에서 사진을 누른 자리(원본 픽셀 좌표) */
   function onViewerPoint(x, y) {
+    if (state.samplePick.active) {
+      addSamplePoint(x, y);        // 표본 찍기(Phase 5): 고른 범주에 표본을 더합니다
+      return;
+    }
     if (!state.ruler.active) {
       return;
     }
@@ -2876,6 +3282,767 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 표본색(Phase 5, DESIGN_P5 5.1·5.2): 범주마다 사진에서 대표 색을 찍습니다(스포이트).
+  // 표본색 요청(POST /samples)은 분석 작업을 만들지 않습니다. 분석한 사진은 '다시 분석 필요'가 되고, [찍기 끝내기]나
+  // [분석]을 누를 때 한 번 다시 분석합니다. 순서는 지금 판 번호(base_version)·409 흐름을 그대로 씁니다.
+  // ---------------------------------------------------------------------------
+
+  let sampleKeyShown = null;       // viewer 에 마지막으로 넘긴 표본 점(같으면 다시 넘기지 않음)
+  let categoryKeyShown = null;     // viewer 에 마지막으로 넘긴 겹쳐 보기 그림·진하기
+
+  /** 지금 사진의 표본색 범주 목록(기다리는 분석이 있으면 그 표본색). 표본색 레시피가 아니면 null */
+  function shownSamples() {
+    const settings = state.info && state.info.settings;
+    if (!settings) {
+      return null;
+    }
+    const list = settings.samples_pending || settings.samples;
+    return Array.isArray(list) ? list : null;
+  }
+
+  function missingCategories(samples) {
+    return (samples || []).filter((c) => !(c.points || []).length).map((c) => c.name);
+  }
+
+  /** 범주 순서에서 name 다음부터 한 바퀴 돌며 표본이 없는 첫 범주(없으면 null) */
+  function nextMissing(samples, name) {
+    const names = samples.map((c) => c.name);
+    const start = names.indexOf(name);
+    for (let k = 1; k <= names.length; k += 1) {
+      const c = samples[(start + k + names.length) % names.length];
+      if (!(c.points || []).length) {
+        return c.name;
+      }
+    }
+    return null;
+  }
+
+  /** 고른 범주가 목록에 없으면 정합니다: 표본이 없는 첫 범주, 그런 범주가 없으면 배경이 아닌 첫 범주. */
+  function ensurePickCategory(samples) {
+    if (samples.some((c) => c.name === state.samplePick.category)) {
+      return;
+    }
+    const empty = samples.find((c) => !(c.points || []).length);
+    const plain = samples.find((c) => !c.background);
+    state.samplePick.category = empty ? empty.name : (plain ? plain.name : (samples[0] ? samples[0].name : null));
+  }
+
+  /** 점들의 평균 색(칩에 보이는 범주 대표 색). 점이 없으면 null */
+  function meanRgb(points) {
+    if (!points || !points.length) {
+      return null;
+    }
+    const sum = [0, 0, 0];
+    for (const p of points) {
+      for (let k = 0; k < 3; k += 1) {
+        sum[k] += Number(p.rgb[k]) || 0;
+      }
+    }
+    return sum.map((v) => Math.round(v / points.length));
+  }
+
+  /** 표본색 칸의 단추를 잠글 때: 분석 중, 내보내는 중, 레시피를 바꾸는 중 */
+  function samplesLocked() {
+    return analysisRunning() || isBusy('analyze-request') || isBusy('export') || isBusy('recipe-change')
+      || Boolean(state.loadingId);
+  }
+
+  function setText(node, text) {
+    if (node.textContent !== text) {
+      node.textContent = text;         // 바뀔 때만 고칩니다(화면 읽기 프로그램이 같은 글을 되풀이해 읽지 않게)
+    }
+    node.hidden = text === '';
+  }
+
+  /** 사진의 레시피가 세션의 지금 레시피와 다를 때의 안내와 [지금 레시피로 다시 분석] */
+  function renderRecipeMismatch() {
+    const info = state.info;
+    const settings = info && info.loaded ? info.settings : null;
+    const photoId = settings ? (settings.recipe_pending || settings.recipe) : null;
+    const differs = Boolean(photoId) && Boolean(state.recipeId) && photoId !== state.recipeId;
+    $('samples-recipe-box').hidden = !differs;
+    if (!differs) {
+      return;
+    }
+    const photo = recipeById(photoId);
+    const photoName = photo ? photo.name : (settings.recipe_name || photoId);
+    const nowName = state.recipe ? state.recipe.name : '';
+    setText($('samples-recipe-note'), info.analyzed ? TEXT.recipeAnalyzed(photoName, nowName)
+      : TEXT.recipeOfPhoto(photoName, nowName));
+    setDisabled($('recipe-reanalyze-button'), samplesLocked() || isBusy('samples'), ['samples-recipe-note']);
+  }
+
+  function renderSamples() {
+    const info = state.info;
+    const samples = info && info.loaded && isSamplesRecipe(photoRecipe()) ? shownSamples() : null;
+    $('samples-box').hidden = !samples;
+    if (!samples) {
+      if (state.samplePick.active) {
+        leavePick(false);
+      }
+      syncSamplePoints();
+      return;
+    }
+    ensurePickCategory(samples);
+    const pick = state.samplePick;
+    const locked = samplesLocked();
+    if (pick.active && (analysisRunning() || isBusy('export'))) {
+      leavePick(false);
+    }
+    const missing = missingCategories(samples);
+    const chosen = samples.find((c) => c.name === pick.category) || null;
+    let guide = '';
+    if (pick.active) {
+      if (!missing.length) {
+        guide = TEXT.samplesGuideMore(pick.category);
+      } else {
+        guide = chosen && chosen.background ? TEXT.samplesGuideBackground : TEXT.samplesGuideTurn(pick.category);
+      }
+    } else if (missing.length) {
+      guide = TEXT.samplesGuideStart;
+    } else if (!samples.some((c) => !c.background)) {
+      guide = '';                    // 배경이 아닌 범주가 없으면 '모든 범주에 표본이 있습니다'라 하지 않습니다(V5N-01)
+    } else {
+      guide = info.analyzed ? TEXT.samplesGuideAnalyzed : TEXT.samplesGuideReady;
+    }
+    setText($('samples-guide'), guide);
+    const button = $('sample-pick-button');
+    button.setAttribute('aria-pressed', pick.active ? 'true' : 'false');
+    button.textContent = pick.active ? TEXT.pickOn : TEXT.pickOff;
+    setDisabled(button, !pick.active && (locked || !viewer), ['sample-category-list']);
+
+    // 범주 줄. 초점을 가진 단추는 다시 그린 뒤 같은 자리의 새 단추로 돌려줍니다.
+    const list = $('sample-category-list');
+    const active = document.activeElement;
+    let focusAct = null;
+    let focusCat = null;
+    let focusIndex = null;
+    if (active && list.contains(active) && active.dataset.act) {
+      focusAct = active.dataset.act;
+      focusCat = active.closest('.category-row').dataset.category;
+      focusIndex = active.dataset.index || null;
+    }
+    clear(list);
+    for (const cat of samples) {
+      const selected = cat.name === pick.category;
+      const points = cat.points || [];
+      const row = el('div', {class: 'category-row' + (selected ? ' is-selected' : ''), dataset: {category: cat.name}},
+        el('button', {type: 'button', class: 'category-pick', 'aria-pressed': selected ? 'true' : 'false',
+                      dataset: {act: 'pick'}},
+          colorChip(meanRgb(points)),
+          el('span', {class: 'category-name', text: cat.name}),
+          el('span', {class: 'category-count', text: TEXT.pointCount(points.length)})),
+        cat.background ? null : el('button', {type: 'button', class: 'btn btn-quiet', dataset: {act: 'rename'},
+                                              'aria-label': cat.name + ' 이름 바꾸기', text: '이름 바꾸기'}),
+        // 범주 지우기와 표본 지우기는 눈으로도 가를 수 있게 글을 다르게 둡니다(재수정 UI-06)
+        cat.background ? null : el('button', {type: 'button', class: 'btn btn-quiet', dataset: {act: 'remove'},
+                                              'aria-label': cat.name + ' 범주 지우기', text: '범주 지우기'}),
+        selected && points.length ? el('ul', {class: 'sample-points'}, points.map((p, k) => el('li',
+          {class: 'sample-point'},
+          colorChip(p.rgb),
+          el('span', {class: 'point-text', text: 'R ' + p.rgb[0] + ' · G ' + p.rgb[1] + ' · B ' + p.rgb[2]}),
+          el('button', {type: 'button', class: 'btn btn-quiet', dataset: {act: 'remove-point', index: String(k)},
+                        'aria-label': TEXT.pointRemoveLabel(cat.name, k + 1),
+                        title: (p.image ? "'" + p.image + "' " : '') + 'x ' + p.x + ', y ' + p.y, text: '표본 지우기'}))))
+          : null);
+      for (const node of row.querySelectorAll('button')) {
+        node.disabled = locked && node.dataset.act !== 'pick';
+      }
+      list.append(row);
+    }
+    if (focusAct) {
+      const selector = '.category-row[data-category="' + CSS.escape(focusCat) + '"] [data-act="' + focusAct + '"]'
+        + (focusIndex !== null ? '[data-index="' + focusIndex + '"]' : '');
+      const again = list.querySelector(selector) || list.querySelector('.category-row.is-selected .category-pick');
+      if (again && !again.disabled) {
+        again.focus();
+      }
+    }
+
+    let missingText = missing.length ? TEXT.samplesMissing(missing) : '';
+    if (!samples.some((c) => !c.background)) {
+      missingText = (TEXT.samplesNoCategory + ' ' + missingText).trim();
+    }
+    if (missingText && info.analyzed && info.status === 'stale') {
+      // 분석에 쓴 레시피와 지금 사진의 레시피가 다르면 레시피 때문이라고 적습니다(재수정 UI-05)
+      const used = state.result && state.result.settings ? state.result.settings.recipe : null;
+      const now = info.settings.recipe_pending || info.settings.recipe;
+      missingText += ' ' + (used && now && used !== now ? TEXT.samplesMissingRecipeStale : TEXT.samplesMissingStale);
+    }
+    setText($('samples-missing'), pick.active ? '' : missingText);
+    const settings = info.settings;
+    $('samples-current-box').hidden = settings.samples_current !== false || Boolean(settings.samples_pending);
+    setDisabled($('samples-use-current-button'), locked, ['sample-category-list']);
+    setDisabled($('category-add-button'), locked, ['sample-category-list']);
+    setDisabled($('category-add-apply'), locked, ['category-name-input']);
+    setDisabled($('category-rename-apply'), locked, ['category-rename-input']);
+    if (state.categoryEdit && !samples.some((c) => c.name === state.categoryEdit)) {
+      closeCategoryBoxes();
+    }
+    setText($('samples-error'), state.samplesError || '');
+    syncSamplePoints();
+  }
+
+  /** 사진 위 표본 점: 이 사진에서 찍은 점만 넘깁니다. 표본색 칸이 숨으면 지웁니다. */
+  function syncSamplePoints() {
+    const samples = $('samples-box').hidden ? null : shownSamples();
+    const points = [];
+    for (const cat of samples || []) {
+      for (const p of cat.points || []) {
+        const color = p.image_id === state.currentId && Array.isArray(p.rgb) ? colorFromRgb(p.rgb[0], p.rgb[1], p.rgb[2])
+          : null;
+        if (color) {
+          points.push({x: p.x, y: p.y, color: color, active: cat.name === state.samplePick.category});
+        }
+      }
+    }
+    const key = JSON.stringify(points);
+    if (key !== sampleKeyShown) {
+      sampleKeyShown = key;
+      viewerCall('setOptions', {samplePoints: points});
+    }
+  }
+
+  /** POST /api/images/<id>/samples. 답의 판 번호·기록·설정을 받아들이고 칸을 다시 그립니다. 돌려주는 값: 답 또는 null */
+  async function postSamples(body) {
+    const id = state.currentId;
+    if (!id || !state.info || isBusy('samples') || exportLocked()) {
+      return null;
+    }
+    state.samplesError = null;
+    busyBegin('samples');
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/samples',
+        Object.assign({base_version: state.version}, body));
+    } catch (e) {
+      busyEnd('samples');
+      if (e instanceof NetworkError) {
+        return null;
+      }
+      if (e instanceof ApiError && e.code === 'version_conflict') {
+        await adoptConflict(e);
+      }
+      if (id === state.currentId) {
+        state.samplesError = e instanceof ApiError ? e.message + (e.advice ? ' ' + e.advice : '')
+          : TEXT.fallbackMessage + ' ' + TEXT.fallbackAdvice;
+        announce(state.samplesError);
+        renderSamples();
+      }
+      if (!pickDraining) {
+        deferredHistory = null;        // 실패한 뒤에는 미뤄 둔 되돌리기를 하지 않습니다
+      }
+      return null;
+    }
+    busyEnd('samples');
+    if (id !== state.currentId) {
+      return answer;
+    }
+    // 표본이 모자라 거절된 분석의 오류 글은 표본색을 바꾸면 지웁니다. 지금 모자란 범주는 표본색 칸이 알립니다(재수정 UI-04)
+    dropSamplesErrors(id);
+    state.version = Math.max(state.version, answer.version);
+    state.history = answer.history || state.history;
+    let statusChanged = false;
+    if (state.info) {
+      state.info.version = answer.version;
+      state.info.history = answer.history || state.info.history;
+      statusChanged = Boolean(answer.status) && answer.status !== state.info.status;
+      state.info.status = answer.status || state.info.status;
+      if (answer.settings) {
+        state.info.settings = answer.settings;
+      }
+    }
+    renderAll();
+    if (statusChanged) {
+      refreshList();
+    }
+    if (!pickDraining) {
+      runDeferredHistory();
+    }
+    return answer;
+  }
+
+  // 분석 요청이 표본색 때문에 거절된 오류 code(서버 TEXT 의 samples_missing·no_category)
+  const SAMPLES_ERROR_CODES = new Set(['samples_missing', 'no_category']);
+
+  /** 그 사진의 '표본색 때문에 분석하지 않았습니다' 오류 글을 지웁니다(재수정 UI-04). */
+  function dropSamplesErrors(id) {
+    state.errors = state.errors.filter((item) => !(item.source === 'analyze' && item.imageId === id
+      && SAMPLES_ERROR_CODES.has(item.code)));
+  }
+
+  // 찍기 모드에서 앞 표본의 답을 기다리는 동안 누른 자리(재수정 UI-09). 전에는 버리고 낭독용 글만 냈습니다.
+  // 앞 답을 받아들인 뒤(판 번호·다음 빈 범주가 정해진 뒤) 누른 차례대로 하나씩 보냅니다. 사진을 옮기거나 찍기를
+  // 끝내거나 요청이 실패하면 남은 자리는 버립니다. 새 순서 장치가 아니라 앞 요청이 끝난 뒤 다음을 보내는 것입니다.
+  const PICK_QUEUE_MAX = 20;
+  const pickQueue = [];
+  let pickDraining = false;
+  // 표본색 요청의 답을 기다리는 동안 누른 Ctrl+Z·Ctrl+Y(되돌리기 단추 포함): 답을 받은 뒤 한 번 합니다(재수정 UI-09).
+  // 전에는 옛 판 번호로 바로 보내 409 와 빨간 오류 글이 났습니다.
+  let deferredHistory = null;      // {kind: 'undo'|'redo', imageId}
+
+  /** 사진을 누른 자리에 고른 범주의 표본을 더합니다. 앞 표본의 답을 기다리는 중이면 줄에 세워 두었다가 차례로 보냅니다. */
+  async function addSamplePoint(x, y) {
+    if (pickDraining) {
+      if (pickQueue.length < PICK_QUEUE_MAX) {
+        pickQueue.push({imageId: state.currentId, x: x, y: y});
+        announce(TEXT.pickQueued(pickQueue.length));
+      } else {
+        announce(TEXT.pickBusy);
+      }
+      return;
+    }
+    if (isBusy('samples')) {
+      announce(TEXT.pickBusy);       // 범주 더하기 등 다른 표본색 요청의 답을 기다리는 중
+      return;
+    }
+    pickDraining = true;
+    try {
+      let next = {imageId: state.currentId, x: x, y: y};
+      while (next) {
+        if (next.imageId !== state.currentId || !state.samplePick.active || exportLocked()) {
+          pickQueue.length = 0;
+          break;
+        }
+        if (!(await addOnePoint(next.x, next.y))) {
+          pickQueue.length = 0;      // 실패한 뒤의 자리는 보내지 않습니다(오류 글은 표본색 칸에 있음)
+          deferredHistory = null;
+          break;
+        }
+        next = pickQueue.shift() || null;
+      }
+    } finally {
+      pickDraining = false;
+      pickQueue.length = 0;
+    }
+    runDeferredHistory();
+  }
+
+  /** 표본 하나를 보냅니다. 그 범주가 비어 있었으면 다음 빈 범주로 옮깁니다(DESIGN_P5 5.2 의 4번). 돌려주는 값: 받아들여졌는지 */
+  async function addOnePoint(x, y) {
+    const samples = shownSamples();
+    const name = state.samplePick.category;
+    const cat = samples ? samples.find((c) => c.name === name) : null;
+    if (!cat) {
+      return false;
+    }
+    const wasEmpty = !(cat.points || []).length;
+    const answer = await postSamples({action: 'add_point', category: name, x: x, y: y});
+    if (!answer) {
+      return false;
+    }
+    if (answer.point && Array.isArray(answer.point.rgb)) {
+      announce(TEXT.pointAdded(answer.point.category, answer.point.rgb));
+    }
+    const now = shownSamples();
+    if (wasEmpty && now && state.samplePick.active && state.samplePick.category === name) {
+      const next = nextMissing(now, name);
+      if (next) {
+        state.samplePick.category = next;
+      }
+      renderSamples();
+    }
+    return true;
+  }
+
+  /** 표본색 요청을 기다리는 중이면 되돌리기·다시 하기를 미뤄 둡니다. 돌려주는 값: 미뤘는지 */
+  function deferHistory(kind) {
+    if (!pickDraining && !isBusy('samples')) {
+      return false;
+    }
+    deferredHistory = {kind: kind, imageId: state.currentId};
+    announce(TEXT.historyDeferred);
+    return true;
+  }
+
+  /** 미뤄 둔 되돌리기·다시 하기를 합니다(같은 사진을 보고 있고 표본색 요청이 끝났을 때만). */
+  function runDeferredHistory() {
+    const item = deferredHistory;
+    if (!item || pickDraining || isBusy('samples')) {
+      return;
+    }
+    deferredHistory = null;
+    if (item.imageId !== state.currentId) {
+      return;
+    }
+    if (item.kind === 'undo') {
+      undo();
+    } else {
+      redo();
+    }
+  }
+
+  /** [표본 찍기]: 사진을 누르면 고른 범주에 표본이 더해지는 방식으로 바꿉니다. 자로 정하기와 함께 켜지지 않습니다. */
+  function enterPick() {
+    if (state.samplePick.active) {
+      leavePick(true);
+      return;
+    }
+    const samples = shownSamples();
+    if (!viewer || !state.info || !samples || $('samples-box').hidden || samplesLocked() || exportLocked()) {
+      return;
+    }
+    leaveRuler();
+    state.samplePick.active = true;
+    const empty = samples.find((c) => !(c.points || []).length);
+    if (empty) {
+      state.samplePick.category = empty.name;
+    }
+    viewerCall('setMode', 'points');
+    renderSamples();
+    announce(TEXT.pickStarted);
+  }
+
+  /** 찍기 모드를 끝냅니다. analyze 이면(찍기 끝내기 단추·Esc) 분석한 사진이 다시 분석할 상태이고 표본이 모자라지 않을 때
+      한 번 다시 분석합니다. 다른 사진으로 옮길 때 등은 분석하지 않습니다. */
+  function leavePick(analyze) {
+    if (!state.samplePick.active) {
+      return;
+    }
+    state.samplePick.active = false;
+    if (!state.ruler.active) {
+      viewerCall('setMode', 'pan');
+    }
+    const info = state.info;
+    const samples = shownSamples();
+    let started = false;
+    if (analyze && info && info.loaded && info.analyzed && info.status === 'stale' && samples
+        && !missingCategories(samples).length && samples.some((c) => !c.background) && !analysisRunning()
+        && !isBusy('analyze-request')) {
+      startAnalysis(state.currentId);
+      started = true;
+    }
+    if (analyze) {
+      announce(started ? TEXT.pickEndedAnalyze : TEXT.pickEnded);
+    }
+    renderSamples();
+  }
+
+  function closeCategoryBoxes() {
+    state.categoryEdit = null;
+    $('category-add-box').hidden = true;
+    $('category-rename-box').hidden = true;
+  }
+
+  function openCategoryAdd() {
+    if (samplesLocked() || exportLocked()) {
+      return;
+    }
+    closeCategoryBoxes();
+    $('category-add-box').hidden = false;
+    $('category-name-input').value = '';
+    $('category-name-input').focus();
+  }
+
+  async function applyCategoryAdd() {
+    const name = $('category-name-input').value;
+    const answer = await postSamples({action: 'add_category', name: name});
+    if (answer) {
+      const added = (shownSamples() || []).find((c) => c.name === name.trim());
+      closeCategoryBoxes();
+      if (added) {
+        state.samplePick.category = added.name;
+      }
+      renderSamples();
+      $('category-add-button').focus();
+    }
+  }
+
+  function openCategoryRename(name) {
+    closeCategoryBoxes();
+    state.categoryEdit = name;
+    $('category-rename-note').textContent = TEXT.renameNote(name);
+    $('category-rename-box').hidden = false;
+    $('category-rename-input').value = name;
+    $('category-rename-input').focus();
+    $('category-rename-input').select();
+  }
+
+  async function applyCategoryRename() {
+    const from = state.categoryEdit;
+    const name = $('category-rename-input').value;
+    if (!from) {
+      return;
+    }
+    const answer = await postSamples({action: 'rename_category', category: from, name: name});
+    if (answer) {
+      const renamed = (shownSamples() || []).find((c) => c.name === name.trim());
+      if (renamed && state.samplePick.category === from) {
+        state.samplePick.category = renamed.name;
+      }
+      closeCategoryBoxes();
+      renderSamples();
+    }
+  }
+
+  function onCategoryListClick(e) {
+    const button = e.target.closest('button');
+    const row = e.target.closest('.category-row');
+    if (!button || !row || button.disabled) {
+      return;
+    }
+    const name = row.dataset.category;
+    const act = button.dataset.act;
+    if (act === 'pick') {
+      state.samplePick.category = name;
+      renderSamples();
+    } else if (act === 'rename') {
+      openCategoryRename(name);
+    } else if (act === 'remove') {
+      postSamples({action: 'remove_category', category: name});
+    } else if (act === 'remove-point') {
+      postSamples({action: 'remove_point', category: name, index: Number(button.dataset.index)});
+    }
+  }
+
+  /** 범주 고르기 단추에서 위·아래 화살표로 범주를 옮깁니다. */
+  function onCategoryListKey(e) {
+    if (!e.target.classList.contains('category-pick') || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) {
+      return;
+    }
+    const samples = shownSamples() || [];
+    const names = samples.map((c) => c.name);
+    const at = names.indexOf(state.samplePick.category);
+    const next = e.key === 'ArrowDown' ? Math.min(names.length - 1, at + 1) : Math.max(0, at - 1);
+    e.preventDefault();
+    if (next >= 0 && names[next] !== undefined) {
+      state.samplePick.category = names[next];
+      renderSamples();
+      const node = $('sample-category-list').querySelector('.category-row.is-selected .category-pick');
+      if (node) {
+        node.focus();
+      }
+    }
+  }
+
+  // -- 색 범주 겹쳐 보기(DESIGN_P5 5.4): 결과의 겹쳐 보기 그림을 받아 viewer 에 넘깁니다 ----------------------
+
+  /** 지금 결과의 겹쳐 보기 그림 열쇠('사진 번호/분석 번호'). 색 범주가 없는 결과면 null */
+  function categoryKey() {
+    const r = state.result;
+    return r && r.category_overlay && state.currentId ? state.currentId + '/' + r.category_overlay.analysis_id : null;
+  }
+
+  function dropCategoryImage() {
+    if (state.categoryImage && state.categoryImage.bitmap && typeof state.categoryImage.bitmap.close === 'function') {
+      viewerCall('setOptions', {categoryImage: null});
+      categoryKeyShown = null;
+      state.categoryImage.bitmap.close();
+    }
+    state.categoryImage = null;
+  }
+
+  /** 결과가 오면 겹쳐 보기 그림을 받습니다. 다 받았을 때 그 사진·그 분석이 그대로일 때만 씁니다(지난 답 버리기). */
+  async function ensureCategoryImage() {
+    const key = categoryKey();
+    if (!key) {
+      syncCategoryOverlay();
+      return;
+    }
+    if ((state.categoryImage && state.categoryImage.key === key) || state.categoryLoading === key
+        || state.categoryFailed === key) {
+      syncCategoryOverlay();
+      return;
+    }
+    dropCategoryImage();
+    state.categoryLoading = key;
+    syncCategoryOverlay();
+    const id = state.currentId;
+    const aid = state.result.category_overlay.analysis_id;
+    let bitmap = null;
+    try {
+      const got = await request('GET', '/api/images/' + encodeURIComponent(id) + '/category-overlay?analysis='
+        + encodeURIComponent(String(aid)), undefined, {binary: true});
+      bitmap = await createImageBitmap(new Blob([got.data], {type: 'image/png'}));
+    } catch (e) {
+      if (state.categoryLoading === key) {
+        state.categoryLoading = null;
+      }
+      if (categoryKey() === key && !(e instanceof NetworkError)) {
+        state.categoryFailed = key;
+        toast(TEXT.overlayFailed);
+        announce(TEXT.overlayFailed);
+      }
+      syncCategoryOverlay();
+      return;
+    }
+    if (state.categoryLoading === key) {
+      state.categoryLoading = null;
+    }
+    if (categoryKey() !== key) {
+      bitmap.close();
+      return;
+    }
+    dropCategoryImage();
+    state.categoryImage = {key: key, bitmap: bitmap};
+    syncCategoryOverlay();
+  }
+
+  /** [색 범주] 단추·범례·진하기와 viewer 의 겹쳐 보기를 맞춥니다. */
+  function syncCategoryOverlay() {
+    const result = state.result;
+    const key = categoryKey();
+    const has = Boolean(key) && (result.categories || []).length > 0 && state.categoryFailed !== key;
+    const shown = Boolean(state.info && state.info.loaded) && Boolean(viewer);
+    const button = $('show-categories-button');
+    button.hidden = !has;
+    // [색 범주] 단추가 붙는 동안만 도구 줄의 글 단추 둘레를 줄입니다(재수정 UI-08, app.css .view-tools.has-categories)
+    $('view-tools').classList.toggle('has-categories', has);
+    button.setAttribute('aria-pressed', state.categoryShown ? 'true' : 'false');
+    button.disabled = !shown;
+    const on = has && shown && state.categoryShown;
+    const legend = $('category-legend');
+    legend.hidden = !on;
+    if (on) {
+      const items = clear($('legend-items'));
+      for (const cat of result.categories) {
+        if (!cat.background) {
+          items.append(el('span', {class: 'legend-item'}, colorChip(cat.rgb), el('span', {text: cat.name})));
+        }
+      }
+    }
+    syncLegendSpace();
+    $('category-alpha-readout').textContent = state.categoryAlpha + ' %';
+    setDisabled($('category-alpha-down'), state.categoryAlpha <= 0, ['category-alpha-up']);
+    setDisabled($('category-alpha-up'), state.categoryAlpha >= 100, ['category-alpha-down']);
+    const image = on && state.categoryImage && state.categoryImage.key === key ? state.categoryImage.bitmap : null;
+    const want = (image ? state.categoryImage.key : '') + '|' + state.categoryAlpha;
+    if (want !== categoryKeyShown) {
+      categoryKeyShown = want;
+      viewerCall('setOptions', {categoryImage: image, categoryAlpha: state.categoryAlpha / 100});
+    }
+  }
+
+  /** 범례 띠가 보이면 사진 보기의 높이를 띠 높이만큼 줄입니다(재수정 UI-03). 사진 보기 크기가 바뀌면 viewer 가
+      맞춤 보기를 다시 셉니다(viewer.js onResize). 띠 높이가 바뀌면(창 폭, 범주 수) ResizeObserver 가 다시 부릅니다. */
+  function syncLegendSpace() {
+    const legend = $('category-legend');
+    const height = legend.hidden ? 0 : Math.ceil(legend.getBoundingClientRect().height);
+    // 크기만 style 로 넣습니다(높이. 위·아래 끝을 다 둔 절대 위치 상자에 높이를 주면 위 끝을 따릅니다)
+    const want = height > 0 ? 'calc(100% - ' + height + 'px)' : '';
+    const view = $('photo-view');
+    if (view.style.height !== want) {
+      view.style.height = want;
+    }
+  }
+
+  function toggleCategories() {
+    state.categoryShown = !state.categoryShown;
+    syncCategoryOverlay();
+  }
+
+  function stepCategoryAlpha(direction) {
+    state.categoryAlpha = Math.max(0, Math.min(100, state.categoryAlpha + 10 * direction));
+    syncCategoryOverlay();
+    announce('색 범주 진하기 ' + state.categoryAlpha + ' %');
+  }
+
+  // -- 레시피로 저장(DESIGN_P5 3.7): 지금 레시피와 이 사진의 표본색을 '내 레시피' 폴더에 씁니다 -------------------
+
+  /** [레시피로 저장] 칸의 설명: 세션의 지금 레시피를 바탕으로 저장하고, 이 사진의 레시피가 다르면 이 사진의 설정은
+      담지 않는다고 적습니다(서버 save_recipe 와 같은 규칙, 재수정 UI-10). */
+  function recipeSaveNote() {
+    const now = state.recipe;
+    if (!now) {
+      return '';
+    }
+    let text = TEXT.recipeSaveBase(now.name);
+    // /api/state 의 recipe 에는 kind 가 없고 목록(recipes[])의 항목에만 있습니다. 목록 항목으로 가립니다(재확인 N2)
+    if (isSamplesRecipe(recipeById(state.recipeId) || now)) {
+      text += ' ' + TEXT.recipeSaveSamples;
+    }
+    const settings = state.info && state.info.loaded ? state.info.settings : null;
+    const photoId = settings ? settings.recipe : null;
+    if (photoId && photoId === state.recipeId) {
+      text += ' ' + TEXT.recipeSavePhoto;
+    } else if (photoId) {
+      const photo = recipeById(photoId);
+      text += ' ' + TEXT.recipeSaveOther(photo ? photo.name : (settings.recipe_name || photoId));
+    }
+    return text;
+  }
+
+  function renderRecipeSave() {
+    const can = Boolean(state.myRecipesDir) && Boolean(state.info && state.info.loaded);
+    $('recipe-save-button').hidden = !can;
+    if (!can) {
+      $('recipe-save-box').hidden = true;
+      state.saveOverwrite = null;
+    }
+    $('recipe-overwrite-box').hidden = !state.saveOverwrite;
+    setText($('recipe-save-note'), recipeSaveNote());
+    const busy = isBusy('recipe-save') || isBusy('export');
+    setDisabled($('recipe-save-button'), busy, ['recipe-save-name']);
+    setDisabled($('recipe-save-apply'), busy, ['recipe-save-name']);
+    setDisabled($('recipe-overwrite-button'), busy, ['recipe-save-name']);
+  }
+
+  function openRecipeSave() {
+    if (exportLocked()) {
+      return;
+    }
+    const box = $('recipe-save-box');
+    if (!box.hidden) {
+      closeRecipeSave();
+      return;
+    }
+    box.hidden = false;
+    state.saveOverwrite = null;
+    setText($('recipe-save-error'), '');
+    renderRecipeSave();
+    $('recipe-save-name').focus();
+  }
+
+  function closeRecipeSave() {
+    $('recipe-save-box').hidden = true;
+    state.saveOverwrite = null;
+    setText($('recipe-save-error'), '');
+    renderRecipeSave();
+  }
+
+  async function saveRecipe(overwrite) {
+    const name = overwrite && state.saveOverwrite ? state.saveOverwrite : $('recipe-save-name').value;
+    if (isBusy('recipe-save') || exportLocked()) {
+      return;
+    }
+    setText($('recipe-save-error'), '');
+    busyBegin('recipe-save');
+    renderRecipeSave();
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/recipes', {name: name, overwrite: Boolean(overwrite),
+                                                      image_id: state.currentId});
+    } catch (e) {
+      busyEnd('recipe-save');
+      if (e instanceof ApiError && e.code === 'recipe_exists' && !overwrite) {
+        state.saveOverwrite = name;
+        renderRecipeSave();
+        announce($('recipe-overwrite-text').textContent);
+        $('recipe-overwrite-button').focus();
+        return;
+      }
+      state.saveOverwrite = null;
+      const text = e instanceof ApiError ? e.message + (e.advice ? ' ' + e.advice : '') : e.message;
+      setText($('recipe-save-error'), text);
+      announce(text);
+      renderRecipeSave();
+      return;
+    }
+    busyEnd('recipe-save');
+    if (Array.isArray(answer.recipes)) {
+      state.recipes = answer.recipes;
+    }
+    const saved = answer.saved || {name: name};
+    const text = answer.overwritten ? TEXT.recipeOverwritten(saved.name) : TEXT.recipeSaved(saved.name);
+    $('recipe-save-name').value = '';
+    closeRecipeSave();
+    renderRecipeList();
+    toast(text);
+    announce(text);
+    $('recipe-save-button').focus();
+  }
+
+  // ---------------------------------------------------------------------------
   // 물체 분리 설정(계획 4·5장). 분석한 사진은 바꾸면 바로 다시 분석하고, 분석 전에는 기억만 해 둡니다.
   // ---------------------------------------------------------------------------
 
@@ -2888,9 +4055,9 @@
   function shownSettings() {
     const info = state.info;
     const overlay = state.overlay.get(info.id) || null;
-    const recipe = state.recipe || {};
+    const recipe = photoRecipe();      // 사진의 레시피(Phase 5). 표본색 레시피의 방법은 'samples'(서버가 정함)
     const base = overlay && overlay.reset
-      ? {method: recipe.default_method, value: null,
+      ? {method: isSamplesRecipe(recipe) ? 'samples' : recipe.default_method, value: null,
          resolved: Object.assign({}, recipe.defaults || {}, recipe.settings || {})}
       : info.settings;
     return {
@@ -2909,13 +4076,17 @@
   // 세기 N(정수, 0이면 끔)과 요소 모양(원형 'disk' · 정사각형 'rect'). 엔진은 폭이 2N + 1 px 보다 가는 부분을 지웁니다.
 
   function thinLimits() {
-    return (state.recipe && state.recipe.thin_limits) || THIN_LIMITS_DEFAULT;
+    // 사진의 레시피(photoRecipe 와 같은 규칙, Phase 5). 이 함수는 state 만 읽습니다(시험이 이 함수만 떼어 돌립니다)
+    const settings = state.info && state.info.settings;
+    const id = settings ? (settings.recipe_pending || settings.recipe) : null;
+    const recipe = (id && (state.recipes || []).find((r) => r.id === id)) || state.recipe;
+    return (recipe && recipe.thin_limits) || THIN_LIMITS_DEFAULT;
   }
 
   /** 까락·지경 제거 칸을 보일지: 종자 레시피(recipe.sg)이고 서버 설정에 그 열쇠가 있을 때입니다. 이름이 종자의
       까락·지경이라 잎·줄기 단면 레시피에는 보이지 않습니다(헷갈리지 않게). */
   function thinShown() {
-    const recipe = state.recipe || {};
+    const recipe = photoRecipe();
     return Boolean(recipe.sg) && (recipe.setting_keys || []).indexOf('thin_iterations') >= 0;
   }
 
@@ -3046,9 +4217,14 @@
       return;
     }
     const shown = shownSettings();
+    // 표본색 레시피(Phase 5)는 임계값 방법·수동 값·지금 임계값을 쓰지 않으므로 숨깁니다(DESIGN_P5 5.1)
+    const bySamples = isSamplesRecipe(photoRecipe());
+    $('method-head').hidden = bySamples;
+    $('method-control').hidden = bySamples;
+    $('threshold-row').hidden = bySamples;
     setSegmented($('method-control'), shown.method);
-    $('manual-row').hidden = shown.method !== 'manual';
-    $('manual-help').hidden = shown.method !== 'manual';
+    $('manual-row').hidden = bySamples || shown.method !== 'manual';
+    $('manual-help').hidden = bySamples || shown.method !== 'manual';
     const threshold = state.result && state.result.threshold ? state.result.threshold.value : null;
     const manual = $('manual-input');
     const noValue = shown.value === null || shown.value === undefined;
@@ -3071,7 +4247,7 @@
     if (pending.textContent !== hint) {
       pending.textContent = hint;        // 글이 바뀔 때만 고칩니다(화면 읽기 프로그램이 같은 글을 되풀이해 읽지 않게)
     }
-    pending.hidden = hint === '';
+    pending.hidden = hint === '' || bySamples;
     $('threshold-value').textContent = fmt(threshold, 2);
 
     for (const toggle of [$('split-toggle'), $('fill-toggle'), $('edges-toggle')]) {
@@ -3113,6 +4289,9 @@
     removed.textContent = counts.specks_removed > 0 ? '최소 면적보다 작아 지운 조각 ' + counts.specks_removed + '개' : '';
     removed.hidden = removed.textContent === '';
     renderThin(shown);
+    renderRecipeMismatch();
+    renderSamples();
+    renderRecipeSave();
     if (isBusy('export')) {
       renderLocks();
     }
@@ -3127,7 +4306,9 @@
     }
     let overlay = state.overlay.get(id) || {settings: {}};
     if (change.reset) {
-      overlay = {reset: true, method: state.recipe ? state.recipe.default_method : undefined, settings: {}};
+      // 표본색 레시피는 방법을 보내지 않습니다(서버가 'samples' 로 둡니다, DESIGN_P5 3.4)
+      const recipe = photoRecipe();
+      overlay = {reset: true, method: isSamplesRecipe(recipe) ? undefined : recipe.default_method, settings: {}};
     }
     if (change.method !== undefined) {
       overlay.method = change.method;
@@ -3491,6 +4672,7 @@
     const line = clear($('summary-line'));
     const result = state.result;
     if (!result) {
+      renderCategorySummary();
       return;
     }
     const summary = result.summary || {};
@@ -3505,6 +4687,24 @@
     line.append(valueItem('프로그램이 뺀 물체', String(summary.auto_excluded || 0)));
     line.append(valueItem('내가 뺀 물체', String(summary.n_user_excluded || 0)));
     renderSgMeanNote();
+    renderCategorySummary();
+  }
+
+  /** 범주 평균 비율 한 줄(Phase 5, DESIGN_P5 5.5). 범주가 있는 결과에서만 보입니다. */
+  function renderCategorySummary() {
+    const line = clear($('summary-category-line'));
+    const result = state.result;
+    const columns = result ? result.columns.filter((c) => c.source === 'color' && c.kind === 'percent') : [];
+    const means = (result && result.summary && result.summary.means) || {};
+    line.hidden = columns.length === 0;
+    $('summary-category-note').hidden = columns.length === 0;
+    if (!columns.length) {
+      return;
+    }
+    line.append(el('span', {class: 'value-name', text: TEXT.summaryCategory}));
+    for (const column of columns) {
+      line.append(valueItem(column.category || column.name, fmt(means[column.key], column.digits), column.unit));
+    }
   }
 
   /** SG 를 보는 동안, 남은 물체(내가 뺀 물체 밖) 가운데 SG 로 잴 수 없는 것이 있으면 요약 아래에 'SG로 잴 수 없는 물체
@@ -3567,7 +4767,7 @@
     if (note) {
       box.append(el('p', {class: 'note', text: note}));
     }
-    box.append(valueList(result.columns.filter((c) => !c.group), row));
+    box.append(valueList(result.columns.filter((c) => !c.group && c.source !== 'color'), row));
     for (const name of result.definitions) {
       const columns = result.columns.filter((c) => c.group === name);
       if (columns.length) {
@@ -3577,6 +4777,25 @@
           valueList(columns, row, name === SG_DEFINITION));
       }
     }
+    // 색 범주(Phase 5, DESIGN_P5 5.6): 범주마다 픽셀 수·비율, 배경으로 분류. 그다음 평균 색과 비교 주의 한 줄
+    const counts = result.columns.filter((c) => c.source === 'color' && (c.kind === 'count' || c.kind === 'percent'));
+    if (counts.length) {
+      box.append(el('div', {class: 'small-head', text: '색 범주'}), valueList(counts, row));
+    }
+    const colors = result.columns.filter((c) => c.source === 'color' && c.kind === 'color');
+    if (colors.length) {
+      box.append(el('div', {class: 'small-head', text: '평균 색'}), valueList(colors, row),
+        el('p', {class: 'note', text: TEXT.meanColorNote}));
+    }
+  }
+
+  /** 내보내기 기록의 레시피별 장수 글. 레시피가 하나면 빈 글입니다(서버는 섞였을 때만 recipes 를 줍니다). */
+  function exportRecipesText(last) {
+    const list = Array.isArray(last.recipes) ? last.recipes : [];
+    if (list.length < 2) {
+      return '';
+    }
+    return TEXT.exportRecipes + list.map((r) => r.name + ' ' + r.count + '장').join(' · ');
   }
 
   function renderExport() {
@@ -3600,6 +4819,10 @@
       parts.push('빠진 사진 ' + last.left_out.length + '장');
     }
     $('export-file-count').textContent = parts.join(' · ');
+    // 레시피가 섞인 내보내기는 레시피별 장수를 적습니다(BRIEF P5-2, 재수정 UI-02)
+    const recipes = $('export-recipes');
+    recipes.textContent = exportRecipesText(last);
+    recipes.hidden = recipes.textContent === '';
     // SG 를 보며 내보냈으면(서버 기록의 qa_lines) QA 그림에 SG 길이·폭 선이 들어갔다고 한 줄 적습니다(SG 화면 단계 C).
     const qaLines = $('export-qa-lines');
     qaLines.textContent = last.qa_lines === true ? TEXT.exportQaLines : '';
@@ -3639,7 +4862,8 @@
     state.version = Math.max(state.version, answer.version);
     state.history = answer.history || state.history;
     const changed = answer.changed || [];
-    if (changed.indexOf('analysis') >= 0 || changed.indexOf('scale') >= 0 || !state.result) {
+    if (changed.indexOf('analysis') >= 0 || changed.indexOf('scale') >= 0 || changed.indexOf('samples') >= 0
+        || changed.indexOf('recipe') >= 0 || !state.result) {
       // 분석이나 축척이 바뀌었습니다: 사진 정보와 결과를 다시 받습니다.
       // 앞 분석의 알림('뺀 물체가 풀렸습니다. Ctrl+Z로 …')은 되돌린 뒤에는 맞지 않으므로 지웁니다.
       clearNote('analysis', true);
@@ -3707,11 +4931,19 @@
   }
 
   async function undo() {
-    if (exportLocked() || $('undo-button').disabled) {
+    if (exportLocked() || deferHistory('undo') || $('undo-button').disabled) {
       return;
     }
+    const id = state.currentId;
     const answer = await editRequest('/undo');
     if (answer) {
+      // 되돌리기·다시 하기로 표본색·레시피가 바뀌었을 수 있으므로 표본색 때문에 거절된 분석의 오류 글을 지웁니다.
+      // 지금 모자란 범주는 표본색 칸이 알립니다(재확인 N3)
+      if (id && state.errors.some((item) => item.source === 'analyze' && item.imageId === id
+          && SAMPLES_ERROR_CODES.has(item.code))) {
+        dropSamplesErrors(id);
+        renderNotices();
+      }
       const text = answer.done_text ? '되돌렸습니다(' + answer.done_text + ').' : '되돌렸습니다.';
       toast(text);
       announce(text);
@@ -3719,11 +4951,19 @@
   }
 
   async function redo() {
-    if (exportLocked() || $('redo-button').disabled) {
+    if (exportLocked() || deferHistory('redo') || $('redo-button').disabled) {
       return;
     }
+    const id = state.currentId;
     const answer = await editRequest('/redo');
     if (answer) {
+      // 되돌리기·다시 하기로 표본색·레시피가 바뀌었을 수 있으므로 표본색 때문에 거절된 분석의 오류 글을 지웁니다.
+      // 지금 모자란 범주는 표본색 칸이 알립니다(재확인 N3)
+      if (id && state.errors.some((item) => item.source === 'analyze' && item.imageId === id
+          && SAMPLES_ERROR_CODES.has(item.code))) {
+        dropSamplesErrors(id);
+        renderNotices();
+      }
       const text = answer.done_text ? '다시 했습니다(' + answer.done_text + ').' : '다시 했습니다.';
       toast(text);
       announce(text);
@@ -3887,6 +5127,9 @@
       let text = '사진 ' + photos + '장, 물체 ' + (isNumber(result.n_rows) ? result.n_rows : 0) + '개를 ' + TEXT.exported;
       if (leftOut.length) {
         text += ' ' + leftOut.length + '장은 빠졌습니다.';
+      }
+      if (exportRecipesText(result)) {
+        text += ' ' + exportRecipesText(result) + '.';
       }
       const notAnalyzed = imageIds ? 0
         : state.images.filter((img) => img.status === 'new' || img.status === 'ready').length;
@@ -4129,6 +5372,26 @@
       return;
     }
     if (e.key === 'Escape') {
+      // 열린 이름 칸(범주 더하기·이름 바꾸기·레시피 저장)이 있으면 그것을 닫고, 아니면 표본 찍기를 끝냅니다(Phase 5)
+      const box = e.target && e.target.closest ? e.target.closest('#category-add-box, #category-rename-box, #recipe-save-box')
+        : null;
+      if (box) {
+        e.preventDefault();
+        if (box.id === 'recipe-save-box') {
+          closeRecipeSave();
+          $('recipe-save-button').focus();
+        } else {
+          closeCategoryBoxes();
+          $('category-add-button').focus();
+        }
+        return;
+      }
+      if (state.samplePick.active) {
+        e.preventDefault();
+        leavePick(true);
+        $('sample-pick-button').focus();
+        return;
+      }
       if (state.ruler.active) {
         e.preventDefault();
         leaveRuler();
@@ -4203,6 +5466,10 @@
     }
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('drop', onDrop);
+    // 범례 띠의 높이가 바뀌면 사진 보기 자리를 다시 맞춥니다(재수정 UI-03)
+    if (typeof window.ResizeObserver === 'function') {
+      new window.ResizeObserver(() => syncLegendSpace()).observe($('category-legend'));
+    }
 
     // 사진 목록
     on('file-list', 'click', (e) => {
@@ -4261,6 +5528,60 @@
     on('show-outlines-button', 'click', (e) => toggleViewOption(e.currentTarget, 'outlines'));
     on('show-numbers-button', 'click', (e) => toggleViewOption(e.currentTarget, 'numbers'));
     on('show-excluded-button', 'click', (e) => toggleViewOption(e.currentTarget, 'autoExcluded'));
+    // 색 범주 겹쳐 보기(Phase 5)
+    on('show-categories-button', 'click', toggleCategories);
+    on('category-alpha-down', 'click', () => stepCategoryAlpha(-1));
+    on('category-alpha-up', 'click', () => stepCategoryAlpha(1));
+
+    // 레시피 고르기(Phase 5)
+    on('recipe-list', 'click', (e) => {
+      const item = e.target.closest('.recipe-item');
+      if (item && $('recipe-list').getAttribute('aria-disabled') !== 'true') {
+        setRecipeCursor(item.dataset.recipeId);
+        chooseRecipe(item.dataset.recipeId);
+      }
+    });
+    on('recipe-list', 'keydown', onRecipeListKey);
+    on('recipe-list', 'focus', () => setRecipeCursor(state.recipeCursor || state.recipeId));
+    on('recipe-reanalyze-button', 'click', reanalyzeWithCurrentRecipe);
+
+    // 표본색(Phase 5)
+    on('sample-pick-button', 'click', enterPick);
+    on('sample-category-list', 'click', onCategoryListClick);
+    on('sample-category-list', 'keydown', onCategoryListKey);
+    on('samples-use-current-button', 'click', () => postSamples({action: 'use_current'}));
+    on('category-add-button', 'click', openCategoryAdd);
+    on('category-add-apply', 'click', applyCategoryAdd);
+    onEnter('category-name-input', applyCategoryAdd);
+    on('category-add-cancel', 'click', () => {
+      closeCategoryBoxes();
+      $('category-add-button').focus();
+    });
+    on('category-rename-apply', 'click', applyCategoryRename);
+    onEnter('category-rename-input', applyCategoryRename);
+    on('category-rename-cancel', 'click', () => {
+      closeCategoryBoxes();
+      $('category-add-button').focus();
+    });
+
+    // 레시피로 저장(Phase 5)
+    on('recipe-save-button', 'click', openRecipeSave);
+    on('recipe-save-apply', 'click', () => saveRecipe(false));
+    onEnter('recipe-save-name', () => saveRecipe(false));
+    on('recipe-save-name', 'input', () => {
+      state.saveOverwrite = null;
+      renderRecipeSave();
+    });
+    on('recipe-save-cancel', 'click', () => {
+      closeRecipeSave();
+      $('recipe-save-button').focus();
+    });
+    on('recipe-overwrite-button', 'click', () => saveRecipe(true));
+    on('recipe-overwrite-cancel', 'click', () => {
+      state.saveOverwrite = null;
+      renderRecipeSave();
+      $('recipe-save-name').focus();
+    });
 
     // 개체별 표
     wireSegmented($('definition-control'), setDefinition);
@@ -4395,6 +5716,14 @@
         columns: state.result ? tableColumns().map((spec) => spec.id) : [],
         definitions: Array.from($('definition-control').querySelectorAll('.seg')).map((item) => item.dataset.value),
         thin: thinState(),
+        // Phase 5(색 범주): 세션의 지금 레시피, 사진의 레시피, 표본 찍기, 겹쳐 보기
+        recipeId: state.recipeId,
+        photoRecipe: photoRecipe().id || null,
+        samplePick: {active: state.samplePick.active, category: state.samplePick.category},
+        samplesMissing: missingCategories(shownSamples() || []),
+        categoryShown: state.categoryShown,
+        categoryAlpha: state.categoryAlpha,
+        categoryReady: Boolean(state.categoryImage && state.categoryImage.key === categoryKey()),
       };
     },
     /** viewer.js 가 만든 사진 보기(없으면 null). 시험에서 좌표를 물을 때 씁니다. */

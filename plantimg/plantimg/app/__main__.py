@@ -24,6 +24,8 @@
                    건너뜁니다(시험용). 65535 를 넘는 포트는 보지 않습니다.
     --no-browser   브라우저를 열지 않습니다(시험용). 환경 변수 PLANTIMG_NO_BROWSER=1 도 같습니다.
     --results DIR  결과 폴더의 상위 폴더(기본: 저장소 뿌리의 results).
+    --my-recipes DIR  '내 레시피' 폴더(기본: 저장소 뿌리의 '내 레시피'). 화면의 [레시피로 저장]이 여기에 쓰고, 시작할 때
+                   여기의 레시피 파일을 읽습니다(Phase 5). 폴더는 저장할 때 만듭니다.
     경로 …         실행.bat 위에 사진을 끌어다 놓으면 들어오는 경로. 열지 않고, 화면에서 열라고 콘솔에 알립니다
                    (검증 SEC-06).
 끝 코드: 0 정상, 1 포트를 찾지 못함·서버를 띄우지 못함, 2 파이썬 판·꾸러미가 맞지 않음, 3 실행 인자를 읽지 못함.
@@ -92,6 +94,7 @@ TEXT_NO_FREE_PORT = "쓸 수 있는 포트를 찾지 못했습니다."
 TEXT_STARTED = "식물 영상 분석기를 시작했습니다."
 TEXT_ADDRESS = "주소: %s"
 TEXT_RESULTS = "결과 폴더: %s"
+TEXT_MY_RECIPES = "내 레시피 폴더: %s"
 TEXT_BROWSER = "브라우저가 열리지 않으면 위 주소를 브라우저 주소 칸에 붙여 넣어 주십시오."
 TEXT_CLOSE = "이 창을 닫으면 프로그램이 끝납니다."
 TEXT_STOPPED = "프로그램을 끝냈습니다."
@@ -305,6 +308,7 @@ def _parse(argv):
     parser.add_argument("--port", type=_port_value, default=DEFAULT_PORT, help="처음 볼 포트(0 이면 빈 포트)")
     parser.add_argument("--no-browser", action="store_true", help="브라우저를 열지 않음")
     parser.add_argument("--results", default=None, help="결과 폴더의 상위 폴더")
+    parser.add_argument("--my-recipes", default=None, help="내 레시피 폴더(기본: 저장소 뿌리의 '내 레시피')")
     parser.add_argument("paths", nargs="*", help="(열지 않음) 실행.bat 위에 끌어다 놓은 파일")
     return parser.parse_args(argv)
 
@@ -350,7 +354,7 @@ def main(argv=None, find_spec=None, open_browser=None, version_info=None, ready=
 
     from werkzeug.serving import make_server
 
-    from .paths import DEFAULT_RESULTS_DIR
+    from .paths import DEFAULT_MY_RECIPES_DIR, DEFAULT_RESULTS_DIR
     from .server import QuietRequestHandler, create_app
     from .session import Session
     from .winconsole import disable_quick_edit
@@ -379,7 +383,8 @@ def main(argv=None, find_spec=None, open_browser=None, version_info=None, ready=
     port = sock.getsockname()[1]
     url = _url(port)
     results_dir = os.path.abspath(args.results or DEFAULT_RESULTS_DIR)
-    session = Session(results_dir=results_dir)
+    my_recipes_dir = os.path.abspath(args.my_recipes or DEFAULT_MY_RECIPES_DIR)
+    session = Session(results_dir=results_dir, my_recipes_dir=my_recipes_dir)
     app = create_app(port=port, session=session)
     try:
         server = make_server(HOST, port, app, threaded=True, request_handler=QuietRequestHandler, fd=sock.fileno())
@@ -397,6 +402,7 @@ def main(argv=None, find_spec=None, open_browser=None, version_info=None, ready=
     say(TEXT_STARTED)
     say(TEXT_ADDRESS % url)
     say(TEXT_RESULTS % results_dir)
+    say(TEXT_MY_RECIPES % my_recipes_dir)
     say(TEXT_BROWSER)
     say(TEXT_CLOSE)
     say(URL_LINE % url)
