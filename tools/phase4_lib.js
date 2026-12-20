@@ -256,13 +256,40 @@ class Watch {
     this.expected = [];           // {kind, text}
     this.expectations = [];       // {status, method, pattern, left}
     this.offline = false;         // 서버를 끈 뒤: 닿지 못한 요청은 기대한 것입니다
-    this.inflight = 0;            // 답을 기다리는 요청 수
+    this.inflight = 0;            // 답을 기다리는 요청 수(= waitingReqs 의 크기)
     this.withToken = 0;           // 토큰 머리글을 붙여 보낸 POST·PUT 요청 수
     this.noToken = [];            // 토큰 머리글 없이 나간 POST·PUT 요청(있으면 안 됩니다. 검증 P-07)
+    // 답을 기다리는 요청과, 새로 고침으로 문서가 바뀌어 셈에서 뺀 옛 문서의 GET(2026-12-20, tools/watch_reload_check.js).
+    // 이 컨테이너의 Playwright 1.63 + Chromium 에서는 답을 받기 전에 page.reload() 로 끊긴 요청에 끝·실패 사건이 오지
+    // 않습니다. 그래서 주 프레임이 새 문서로 바뀌면(그 앞에 문서 요청이 있었던 framenavigated) 옛 문서가 보낸 GET·HEAD 는
+    // 셈에서 빼고 orphaned 에 적습니다. 그 밖의 요청(POST 등)은 서버 쪽 효과가 있을 수 있으므로 그대로 셉니다.
+    this.waitingReqs = new Map();     // Request → {text, doc}
+    this.orphaned = [];           // '방법 경로' 글
+    this.doc = 0;                 // 주 프레임 문서 번호(새 문서가 뜰 때마다 1 씩)
+    this.docRequested = false;    // 주 프레임의 문서 요청이 나갔고 아직 그 문서가 뜨지 않음
+    page.on('framenavigated', (frame) => {
+      if (frame !== page.mainFrame() || !this.docRequested) {
+        return;                   // 같은 문서 안의 이동(주소 # 등)은 문서가 바뀐 것이 아닙니다
+      }
+      this.docRequested = false;
+      const old = this.doc;
+      this.doc += 1;
+      for (const [req, item] of this.waitingReqs) {
+        if (item.doc <= old && !req.isNavigationRequest() && (req.method() === 'GET' || req.method() === 'HEAD')) {
+          this.waitingReqs.delete(req);
+          this.orphaned.push(item.text);
+        }
+      }
+      this.inflight = this.waitingReqs.size;
+    });
     page.on('request', (req) => {
       const url = req.url();
       this.requests += 1;
-      this.inflight += 1;
+      if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+        this.docRequested = true;
+      }
+      this.waitingReqs.set(req, { text: req.method() + ' ' + this.pathOf(url), doc: this.doc });
+      this.inflight = this.waitingReqs.size;
       if (req.method() !== 'GET' && url.startsWith(this.origin + '/api/')) {
         if (req.headers()['x-plantimg-token']) {
           this.withToken += 1;
@@ -274,8 +301,9 @@ class Watch {
         this.external.push(url);
       }
     });
-    page.on('requestfinished', () => {
-      this.inflight -= 1;
+    page.on('requestfinished', (req) => {
+      this.waitingReqs.delete(req);   // 셈에서 이미 뺀 옛 문서의 GET 이면 아무것도 바뀌지 않습니다
+      this.inflight = this.waitingReqs.size;
     });
     page.on('response', (res) => {
       const url = res.url();
@@ -289,7 +317,8 @@ class Watch {
       }
     });
     page.on('requestfailed', (req) => {
-      this.inflight -= 1;
+      this.waitingReqs.delete(req);
+      this.inflight = this.waitingReqs.size;
       const failure = req.failure();
       const text = req.method() + ' ' + this.pathOf(req.url()) + ' ' + (failure ? failure.errorText : '');
       this.note('requestfailed', text, this.offline);
@@ -313,6 +342,11 @@ class Watch {
 
   pathOf(url) {
     return url.startsWith(this.origin) ? url.slice(this.origin.length) : url;
+  }
+
+  /** 답을 기다리는 요청의 '방법 경로' 글 목록(가라앉지 않을 때 무엇을 기다리는지 알리려고 씁니다). */
+  waitingList() {
+    return Array.from(this.waitingReqs.values(), (item) => item.text);
   }
 
   note(kind, text, expected) {
@@ -403,7 +437,9 @@ async function settle(page, watch, timeout) {
       return;
     }
     if (Date.now() > limit) {
-      throw new Error('화면이 가라앉지 않았습니다(답을 기다리는 요청 ' + (watch ? watch.inflight : '?') + '개).');
+      const waiting = watch && typeof watch.waitingList === 'function' ? watch.waitingList() : [];
+      throw new Error('화면이 가라앉지 않았습니다(답을 기다리는 요청 ' + (watch ? watch.inflight : '?') + '개'
+        + (waiting.length ? ': ' + waiting.slice(0, 5).join(', ') : '') + ').');
     }
     await page.waitForTimeout(30);
   }

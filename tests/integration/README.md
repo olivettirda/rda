@@ -275,3 +275,24 @@ python -m pytest tests/integration/test_app_sg_e2e.py -q    # 약 38초(재확�
   JSON(`recipe_report.json`)이 남습니다. node·Playwright 가 없을 때 건너뛰는 규칙은 위 흐름 시험과 같습니다.
 - 2026-12-10 에 Python 3.13 으로 이 파일만 돌린 결과: 11 passed, 약 10초(흐름 자체 5.1초). 고치기 전 화면(0b9b0fd 의 `app.js`)에
   같은 시험을 넣으면 2 failed, 9 passed 입니다.
+
+## 시험 도구의 요청 셈 확인(`test_watch_reload.py`, 2026-12-20)
+
+- 화면 흐름 시험들이 함께 쓰는 `tools/phase4_lib.js` 의 `Watch` 는 '답을 기다리는 요청 수'(`inflight`)를 세고, `settle` 은
+  그 수가 0 이 될 때까지 기다립니다(최대 30 초).
+- 2026-12-20 Phase 6 전체 시험의 Python 3.11 한 판에서 `test_app_e2e.py` 의 흐름이 `left_out_reload`(새로 고침 직후) 단계에서
+  '화면이 가라앉지 않았습니다(답을 기다리는 요청 1개)'로 멈춰, 그 흐름에 딸린 시험 10개가 실패했습니다. 같은 파일을 3.11 로
+  다시 세 번 돌리면 세 번 모두 통과했습니다(164 passed).
+- 까닭은 앱이 아니라 시험 도구였습니다. 이 컨테이너의 Playwright 1.63 + Chromium 에서는 답을 받기 전에 `page.reload()` 로
+  끊긴 요청에 'request' 사건만 오고 'requestfinished'·'requestfailed' 가 오지 않습니다(작은 서버로 20 번 해 20 번 모두,
+  `response()` 도 끝나지 않음). 앱은 5 초마다 `/api/ping` 을 보내므로, 그 요청이 새로 고침과 겹치면 셈이 1 로 남았습니다.
+- 고친 것: 주 프레임이 새 문서로 바뀌면(문서 요청이 나간 뒤의 `framenavigated`) 옛 문서가 보내고 답을 받지 못한 GET·HEAD 는
+  셈에서 빼고 `watch.orphaned` 에 적습니다. POST 등은 서버 쪽 효과가 있을 수 있으므로 그대로 세고, 가라앉지 않으면 오류 글에
+  기다리는 요청의 '방법 경로'(`watch.waitingList()`, 다섯 개까지)를 적습니다. 같은 문서 안의 이동(주소 `#` 등)은 문서가 바뀐
+  것으로 보지 않습니다.
+- `tools/watch_reload_check.js` 가 작은 서버(파일 안)로 다섯 경우(끝난 요청, 새로 고침에 끊긴 GET, 새 문서의 GET, 새로 고침에
+  끊긴 POST, 기존의 '알렸는데 오지 않은 응답' 목록 `pending()`·`summary()`)를 돌린 보고를 이 시험이 판정합니다.
+- 첫 고침은 새 셈을 `this.pending` 이라 이름 지어 기존 함수 `pending()` 을 덮었고, 그 판으로 돌린 전체 시험은 세 파이썬 모두
+  92 failed, 6 errors(흐름 시험이 `summary()` 에서 'this.pending is not a function')였습니다. 이름을 `waitingReqs`·`waitingList()`
+  로 바꾸고 다섯째 경우를 더했습니다. 결과: 고치기 전 `phase4_lib.js` 3 failed, 2 passed / 이름이 겹친 판 5 errors /
+  고친 판 5 passed.

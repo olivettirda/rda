@@ -37,6 +37,7 @@ __all__ = [
     "IMAGE_EXTENSIONS",
     "DEFAULT_RESULTS_DIR",
     "DEFAULT_MY_RECIPES_DIR",
+    "DEFAULT_REGIONS_DIR",
     "NO_IMAGES_NOTE",
     "EMPTY_TEXT_MESSAGE",
     "EMPTY_TEXT_ADVICE",
@@ -70,6 +71,9 @@ DEFAULT_RESULTS_DIR = os.path.join(
 # (--results D:\결과 처럼 주면 결과 폴더의 상위가 드라이브 뿌리가 되므로 결과 폴더에서 끌어내지 않음).
 DEFAULT_MY_RECIPES_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "내 레시피")
+# 영역 파일 폴더(Phase 6 설계 4.4): '내 레시피'와 같은 뿌리의 '영역'. --results 를 바꿔도 따라가지 않습니다(B12).
+DEFAULT_REGIONS_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "영역")
 
 # 사진이 없는 폴더의 안내는 Phase 3 도구(tools/phase3_qa.py 의 NO_IMAGES_NOTE)와 같은 글입니다.
 _NO_IMAGES_REASON = "이 폴더에서 사진(jpg·png·tif·bmp)을 찾지 못했습니다."

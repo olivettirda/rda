@@ -24,6 +24,12 @@ seed_color.json('종자 색 비율'), leaf_shape.json('잎 면적·형태'), lea
 - 'settings'      : 엔진 기본값을 덮어쓸 값(pipeline.SETTING_KEYS 의 일부). 보통 빈 dict 입니다.
                     까락·지경 제거의 'thin_iterations'(정수 0~15), 'thin_kernel'('rect'|'disk')는 읽을 때 값도 확인합니다
                     (엔진과 같은 규칙. 2026-12-10 SG 2단계).
+- 'parts'         : (선택, Phase 6 부분 영역) {'kind': 'embryo', 'category': <배경이 아닌 범주 이름>,
+                    'default_source': 'color'|'draw'}(segmentation.kind 가 'samples' 일 때만) 또는 {'kind': 'lumen'}.
+                    embryo 에는 'rest_category'(선택, <배경도 category 도 아닌 범주 이름>)를 더 둘 수 있습니다.
+                    category 와 rest_category 범주의 색 범주 열은 부분 영역 열과 겹치므로 내지 않습니다(2026-12-20 R1).
+                    없으면 부분 영역을 재지 않습니다(기본 넷에는 없음). 부분 영역 레시피 둘('배 면적비', '줄기 단면')은
+                    하위 폴더 parts/ 에 있어 list_recipes() 의 목록에 들지 않습니다(PART_RECIPE_DIR, load_part_recipe).
 엔진 기본값(붙은 물체 분리, 구멍 메우기, 가장자리 물체 제외, 최소 면적, 까락·지경 제거)은 RECIPE_DEFAULTS 에만 있습니다.
 두 곳에 값이 생기지 않게 레시피 파일에 다시 적지 않습니다.
 """
@@ -37,7 +43,8 @@ from ..pipeline import RECIPE_DEFAULTS, SETTING_KEYS, SG_RECIPES, _check_thin_it
 __all__ = ["DEFINITIONS", "SG_DEFINITION", "THRESHOLD_METHODS", "RECIPE_DIR", "RecipeError", "list_recipes",
            "load_recipe", "BUILTIN_ORDER", "SEGMENTATION_KINDS", "MAX_CATEGORIES", "MAX_POINTS", "CATEGORY_NAME_MAX",
            "RECIPE_NAME_MAX", "SAMPLE_DIAMETER", "BACKGROUND_NAME", "BUILTIN_NAMES", "category_name_problem",
-           "recipe_name_problem"]
+           "recipe_name_problem", "PART_KINDS", "PART_RECIPE_DIR", "PART_RECIPE_ORDER", "PART_RECIPE_NAMES",
+           "PART_SOURCES", "load_part_recipe"]
 
 # 길이·폭·장폭비의 네 정의(docs/SPEC.md 4.1). 결과표 열 이름에 쓰는 이름 그대로입니다(장폭비_Feret, 장폭비_SG 등).
 # 처음 셋은 ImageJ 정의 값(rows)으로 재고, 'SG' 는 SmartGrain 논문 정의(plantimg.sg, sg_rows)로 잽니다.
@@ -52,6 +59,13 @@ _FORMAT = "plantimg.recipe/1"
 BUILTIN_ORDER = ("seed_shape", "seed_color", "leaf_shape", "leaf_lesion")
 # 기본 레시피의 이름(내 레시피 이름으로 쓰지 못함). BUILTIN_ORDER 와 같은 순서입니다.
 BUILTIN_NAMES = ("종자 형태", "종자 색 비율", "잎 면적·형태", "잎 변색·병반")
+# 부분 영역 레시피(Phase 6 설계 1.3): 하위 폴더 parts/ 에 두어 list_recipes()·BUILTIN_ORDER 는 그대로입니다.
+# 화면 서버는 Session(part_recipes=True)일 때만 기본 넷 다음에 이 둘을 '기본' 묶음으로 넣습니다.
+PART_RECIPE_DIR = os.path.join(RECIPE_DIR, "parts")
+PART_RECIPE_ORDER = ("embryo_area", "stem_section")
+PART_RECIPE_NAMES = ("배 면적비", "줄기 단면")
+PART_KINDS = ("embryo", "lumen")       # plantimg.parts.PART_KINDS 와 같습니다
+PART_SOURCES = ("color", "draw")       # 배 재는 법: 색으로, 직접 그리기
 # 분리 방식. 앞으로 'color_range'(색공간 범위, 후순위)를 더할 자리는 이 튜플 하나입니다.
 SEGMENTATION_KINDS = ("auto_threshold", "samples")
 BACKGROUND_NAME = "배경"
@@ -159,6 +173,42 @@ def load_recipe(name="seed_shape"):
     return _check(data, path)
 
 
+def load_part_recipe(rid):
+    """부분 영역 레시피 파일(PART_RECIPE_DIR 의 <rid>.json)을 읽습니다. rid 는 'embryo_area'·'stem_section' 등.
+    돌려주는 값과 예외는 load_recipe 와 같습니다(id 는 파일 이름)."""
+    if not isinstance(rid, str) or not rid or os.sep in rid or (os.altsep and os.altsep in rid):
+        raise RecipeError("부분 영역 레시피 이름은 빈 글이 아닌 파일 이름이어야 합니다. 받은 값: %r" % (rid,))
+    return load_recipe(os.path.join(PART_RECIPE_DIR, rid + ".json"))
+
+
+def _check_parts(parts, out, path):
+    """레시피의 parts 키(Phase 6 설계 1.2)를 확인하고 새 사본을 돌려줍니다."""
+    if not isinstance(parts, dict):
+        raise RecipeError("레시피 파일 '%s'의 parts 는 JSON 객체여야 합니다." % path)
+    kind = parts.get("kind")
+    if kind not in PART_KINDS:
+        raise RecipeError("레시피 파일 '%s'의 parts.kind 는 'embryo' 나 'lumen' 이어야 합니다. 받은 값: %r"
+                          % (path, kind))
+    allowed = ("kind", "category", "default_source", "rest_category") if kind == "embryo" else ("kind",)
+    unknown = sorted(str(k) for k in parts if k not in allowed)
+    if unknown:
+        raise RecipeError("레시피 파일 '%s'의 parts 에 모르는 키가 있습니다: %s" % (path, ", ".join(unknown)))
+    if kind == "embryo":
+        cats = out.get("categories") if (out.get("segmentation") or {}).get("kind") == "samples" else None
+        names = [c["name"] for c in cats or [] if not c.get("background")]
+        if parts.get("category") not in names:
+            raise RecipeError("레시피 파일 '%s'의 parts.category %r 은(는) 배경이 아닌 범주 이름이어야 합니다."
+                              % (path, parts.get("category")))
+        if parts.get("default_source") not in PART_SOURCES:
+            raise RecipeError("레시피 파일 '%s'의 parts.default_source 는 'color' 나 'draw' 여야 합니다. 받은 값: %r"
+                              % (path, parts.get("default_source")))
+        if "rest_category" in parts and (parts["rest_category"] not in names
+                                         or parts["rest_category"] == parts.get("category")):
+            raise RecipeError("레시피 파일 '%s'의 parts.rest_category %r 은(는) 배경도 parts.category 도 아닌 범주 "
+                              "이름이어야 합니다." % (path, parts.get("rest_category")))
+    return dict(parts)
+
+
 def _check(data, path):
     if not isinstance(data, dict):
         raise RecipeError("레시피 파일 '%s'의 내용은 JSON 객체여야 합니다." % path)
@@ -220,6 +270,8 @@ def _check(data, path):
                 raise RecipeError("레시피 파일 '%s'의 settings.%s 값이 맞지 않습니다. %s" % (path, key, e)) from None
     out["settings"] = dict(settings)
     out["segmentation"] = out_seg
+    if "parts" in out:
+        out["parts"] = _check_parts(out["parts"], out, path)
     out["id"] = os.path.splitext(os.path.basename(path))[0]
     return out
 

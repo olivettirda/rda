@@ -271,6 +271,38 @@
           <p class="note">색공간 범위로 고르기는 다음 판에 넣습니다. 지금은 표본색(스포이트)으로 나눕니다.</p>
         </details>
       </div>
+      <!-- 부분 영역(Phase 6 설계 6.2): '배 면적비'·'줄기 단면' 레시피에서만 보입니다. 구역 제목(h2)을 새로 만들지 않고
+           표본색 칸처럼 이 구역 안의 작은 머리글로 둡니다 -->
+      <div class="parts-box" id="parts-box" hidden>
+        <div class="small-head" id="parts-head">부분 영역</div>
+        <p class="note" id="parts-guide" role="status"></p>
+        <!-- 배 면적비만 -->
+        <div id="embryo-controls" hidden>
+          <div class="field-label" id="part-source-head">배 재는 법</div>
+          <!-- 단추(색으로·직접 그리기)와 radiogroup·radio 역할은 app.js 가 만듭니다(정의 고르기와 같은 방식). 기존 정적
+               시험이 처음 HTML 의 구획 버튼 묶음을 셋으로 잽니다 -->
+          <div class="segmented" id="part-source-control" aria-labelledby="part-source-head"></div>
+          <div class="button-row" id="draw-tools" hidden>
+            <button type="button" class="btn" id="region-draw-button" aria-pressed="false">영역 그리기</button>
+            <button type="button" class="btn" id="region-brush-button" disabled aria-describedby="region-brush-note">붓으로 그리기</button>
+          </div>
+          <p class="note" id="region-brush-note">붓은 다음 판에 넣습니다. 지금은 다각형으로 그려 주십시오.</p>
+          <p class="note" id="draw-samples-hint" hidden></p>
+          <div class="button-row" id="region-clear-row" hidden>
+            <button type="button" class="btn" id="region-clear-selected-button">고른 물체의 영역 지우기</button>
+            <button type="button" class="btn" id="region-clear-orphans-button" hidden>주인 없는 영역 지우기</button>
+            <button type="button" class="btn" id="region-clear-all-button">이 사진의 영역 모두 지우기</button>
+          </div>
+          <p class="note" id="region-file-note" hidden></p>
+        </div>
+        <!-- 줄기 단면만 -->
+        <p class="note" id="lumen-note" hidden>강(가운데 빈 곳)은 단면 안의 가장 큰 구멍으로 자동으로 찾습니다. 구멍 메우기를 켜면 강을 찾을 수 없습니다.</p>
+        <p class="error-text" id="parts-error" role="alert" hidden></p>
+        <details class="more" id="area-ratio-help">
+          <summary>면적비와 무게비</summary>
+          <p class="note" id="area-ratio-help-text"></p>
+        </details>
+      </div>
       <div class="small-head" id="method-head">임계값 방법</div>
       <div class="segmented" id="method-control" role="radiogroup" aria-labelledby="method-head">
         <button type="button" class="seg" role="radio" aria-checked="false" data-value="otsu" tabindex="-1">Otsu</button>
