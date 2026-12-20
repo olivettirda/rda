@@ -10,6 +10,8 @@
 - Phase 5(색 범주, 2026-12-20)에 옮긴 이름: sample_color(스포이트, plantimg.segment), list_recipes, RECIPE_DIR,
   BUILTIN_ORDER, BUILTIN_NAMES, category_name_problem, recipe_name_problem, MAX_CATEGORIES, MAX_POINTS, SAMPLE_DIAMETER,
   BACKGROUND_NAME(plantimg.recipes).
+- Phase 6(부분 영역, 2026-12-20)에 옮긴 이름: plantimg.parts 의 함수·상수(설계 2.9), PART_RECIPE_DIR·PART_RECIPE_ORDER·
+  PART_RECIPE_NAMES·PART_SOURCES·load_part_recipe(plantimg.recipes), part_column_specs(plantimg.export).
 """
 
 import importlib.metadata
@@ -25,10 +27,32 @@ from ..export import (
     ExportError,
     column_definitions,
     export_results,
+    part_column_specs,
     sheet1_columns,
+    source_out_relation,
 )
 from ..io import ImageNotFoundError, ImageReadError, ImageValueChangeWarning
 from ..measure import outline_polygons
+from ..parts import (
+    EMBRYO_FIELDS,
+    LUMEN_FIELDS,
+    MAX_PART_OUTLINE_VERTICES,
+    MAX_REGION_POINTS,
+    PART_KINDS,
+    assign_owner,
+    clean_points,
+    clip_counts,
+    embryo_add_polygon,
+    embryo_none_row,
+    measure_embryo_color,
+    measure_embryo_regions,
+    measure_lumen,
+    part_outlines,
+    part_warning,
+    part_warnings,
+    polygon_problem,
+    rasterize_polygon,
+)
 from ..pipeline import (
     DEFAULT_MIN_AREA_MM2,
     NO_SCALE_BANNER,
@@ -46,6 +70,10 @@ from ..recipes import (
     DEFINITIONS,
     MAX_CATEGORIES,
     MAX_POINTS,
+    PART_RECIPE_DIR,
+    PART_RECIPE_NAMES,
+    PART_RECIPE_ORDER,
+    PART_SOURCES,
     RECIPE_DIR,
     SAMPLE_DIAMETER,
     SG_DEFINITION,
@@ -53,6 +81,7 @@ from ..recipes import (
     RecipeError,
     category_name_problem,
     list_recipes,
+    load_part_recipe,
     load_recipe,
     recipe_name_problem,
 )
@@ -121,6 +150,32 @@ __all__ = [
     "MAX_POINTS",
     "SAMPLE_DIAMETER",
     "BACKGROUND_NAME",
+    # Phase 6 부분 영역
+    "PART_KINDS",
+    "MAX_REGION_POINTS",
+    "MAX_PART_OUTLINE_VERTICES",
+    "EMBRYO_FIELDS",
+    "LUMEN_FIELDS",
+    "clean_points",
+    "polygon_problem",
+    "rasterize_polygon",
+    "assign_owner",
+    "clip_counts",
+    "embryo_none_row",
+    "embryo_add_polygon",
+    "measure_embryo_color",
+    "measure_embryo_regions",
+    "measure_lumen",
+    "part_outlines",
+    "part_warning",
+    "part_warnings",
+    "PART_RECIPE_DIR",
+    "PART_RECIPE_ORDER",
+    "PART_RECIPE_NAMES",
+    "PART_SOURCES",
+    "load_part_recipe",
+    "part_column_specs",
+    "source_out_relation",
 ]
 
 VERSION = __version__

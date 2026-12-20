@@ -1,0 +1,18 @@
+{
+  "format": "plantimg.recipe/1",
+  "name": "배 면적비",
+  "engine_recipe": "종자",
+  "definition": "Feret",
+  "segmentation": {
+    "kind": "samples"
+  },
+  "categories": [
+    {"name": "배경", "background": true},
+    {"name": "배유", "background": false},
+    {"name": "배", "background": false}
+  ],
+  "with_color": false,
+  "parts": {"kind": "embryo", "category": "배", "default_source": "color", "rest_category": "배유"},
+  "settings": {},
+  "note": "낟알마다 배의 2차원 면적비(배 ÷ 낟알, 배 ÷ (낟알 − 배))와 배 길이·폭(가장 큰 조각의 Feret·MinFeret)을 냅니다. 사진에서 잰 면적비이고 무게비가 아닙니다(docs/SPEC.md 7장). 기본은 '배' 범주의 표본색으로 배를 찾고(색으로), 화면에서 [직접 그리기]를 고르면 낟알 위에 그린 다각형으로 잽니다. 엔진 레시피가 '종자'라서 SG 여섯 열도 결과표 맨 끝에 나옵니다. '배'·'배유' 범주의 색 범주 열(배_px, 배_비율_%, 배유_px, 배유_비율_%)은 배면적·배면적비·배_배유_면적비 열과 겹치고, 직접 그리기에서는 그린 배를 모르는 색 분류 값이라 내지 않습니다. 사용자가 더한 범주(예: 착색)의 색 범주 열은 냅니다."
+}

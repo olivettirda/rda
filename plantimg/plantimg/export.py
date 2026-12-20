@@ -60,6 +60,7 @@ from scipy import ndimage
 
 from . import __version__
 from .api import read_image, write_image
+from .parts import measure_lumen, rasterize_polygon
 from .qa import draw_qa
 from .ratio import category_ratios
 from .recipes import DEFINITIONS, SAMPLE_DIAMETER, SG_DEFINITION
@@ -77,6 +78,9 @@ __all__ = [
     "sheet1_columns",
     "summary_columns",
     "column_definitions",
+    "part_column_specs",
+    "PART_COLUMN_SPECS",
+    "PART_KINDS",
     "DEFINITIONS",
     "COLUMN_SPECS",
     "SHEET_NAMES",
@@ -172,6 +176,26 @@ COLOR_LAB_FORMULA = ("물체 픽셀(위와 같은 픽셀)마다 CIE L*a*b*(D65, 
 COLOR_COLUMN_ORDER_NOTE = ("무게중심 다음에 색 범주 열(범주마다 _px 와 _비율_%, 그리고 배경으로분류_px)과 평균색 여섯 열을 "
                            "두었습니다. 기존 열의 자리·이름·값을 바꾸지 않으려고 docs/SPEC.md 11장의 '충실도, 색 범주 비율' "
                            "차례와 다르게 두었습니다.")
+# 범주 열만 있고 평균색 열이 없는 표(예: 배 면적비 레시피)·평균색 열만 있는 표의 글(검증 UI-P6-06). 둘 다 있으면
+# 위 COLOR_COLUMN_ORDER_NOTE 그대로입니다(Phase 5 파일과 같음).
+CATEGORY_ONLY_ORDER_NOTE = ("무게중심 다음에 색 범주 열(범주마다 _px 와 _비율_%, 그리고 배경으로분류_px)을 두었습니다. 기존 "
+                            "열의 자리·이름·값을 바꾸지 않으려고 docs/SPEC.md 11장의 '충실도, 색 범주 비율' 차례와 다르게 "
+                            "두었습니다.")
+COLOR_ONLY_ORDER_NOTE = ("무게중심 다음에 평균색 여섯 열을 두었습니다. 기존 열의 자리·이름·값을 바꾸지 않으려고 "
+                         "docs/SPEC.md 11장의 '충실도, 색 범주 비율' 차례와 다르게 두었습니다.")
+
+
+def _color_order_note(cats, color):
+    """열 순서 글의 색 열 부분(없으면 None). 범주 열·평균색 열 가운데 실제로 둔 것만 말합니다."""
+    if cats and color:
+        return COLOR_COLUMN_ORDER_NOTE
+    if cats:
+        return CATEGORY_ONLY_ORDER_NOTE
+    if color:
+        return COLOR_ONLY_ORDER_NOTE
+    return None
+
+
 RECIPES_COUNT_ROW = "레시피별 사진 수"
 MIXED_RECIPES_NAME = "여러 레시피"
 DEFINITION_MIXED_NOTE = "(레시피마다 기본 정의가 달라 첫 사진의 레시피를 따랐습니다)"
@@ -218,6 +242,53 @@ CATEGORY_MISMATCH_ADVICE = "이 사진을 다시 분석한 뒤 내보내 주십�
 LABEL_FORMULA = ("1부터 매긴 물체 번호(물체의 첫 픽셀을 래스터 순서로 만난 차례). ImageJ 결과표의 행 번호에 해당합니다. "
                  "ImageJ 의 'Label' 열(영상 제목)과는 다릅니다.")
 _FORMAT = "plantimg.export/1"
+# Phase 6 부분 영역(설계 5.5~5.7). 부분 영역 열이 있을 때만 씁니다(없으면 예전과 같은 파일).
+PART_COLUMN_ORDER_NOTE = "부분 영역 열(배 또는 강)은 색 범주 열 뒤, SG 열 앞에 둡니다."
+PART_SUMMARY_ROW = "부분 영역 열 요약 계산"
+PART_SUMMARY_NOTE = ("부분 영역 열의 평균·표준편차는 빈칸(영역을 그리지 않은 낟알, 배가 없어 길이·폭을 잴 수 없는 낟알, "
+                     "배유가 없는 낟알(낟알 전체가 배라서 배_배유_면적비를 셀 수 없음), 강을 찾지 못한 단면, 구멍 메우기를 "
+                     "켜서 강을 잴 수 없는 단면)을 빼고 셉니다. 그래서 열마다 평균에 쓴 물체 수가 '개수'보다 적을 수 있고, 값이 "
+                     "하나뿐이면 표준편차가 빕니다.")
+PART_COLUMNS_ROW = "부분 영역 열"
+PART_COLUMNS_VALUE = {"embryo": "넣음: 배(배면적, 배면적비, 배_배유_면적비, 배길이_Feret, 배폭_MinFeret)",
+                      "lumen": "넣음: 강(바깥면적, 강면적, 강면적비, 벽면적, 등가벽두께, 그밖구멍)"}
+PART_EMBRYO_ROWS = (
+    ("배 면적비의 분모", "물체 면적(면적 열을 센 픽셀. 종자 레시피는 메운 구멍 포함)입니다."),
+    ("면적비와 무게비", "배면적비와 배_배유_면적비는 사진에서 잰 2차원 면적비입니다. 문헌의 배 비율은 대부분 무게비(배/배유 "
+                       "무게비, 현미 중 쌀눈 무게 비율)이므로 값을 바로 견주지 마십시오. 무게비가 필요하면 일부 시료로 둘의 "
+                       "관계를 먼저 확인해 주십시오."),
+    ("배 길이·폭", "배가 여러 조각이면 길이·폭은 가장 큰 조각(8-연결)의 ImageJ Feret·MinFeret 이고, 배면적·배면적비는 모든 "
+                  "조각으로 셉니다. 조각 수에 문턱을 두지 않습니다."),
+)
+PART_DRAWN_ROW = ("직접 그린 영역", "픽셀 중심이 다각형 안에 드는 픽셀 가운데 그 물체의 픽셀만 셉니다. 다각형이 겹치면 한 번만 "
+                                  "세고, 두 물체에 걸치면 더 많이 겹친 물체에만 넣습니다.")
+PART_LUMEN_ROW = ("강의 정의", "단면 바깥 윤곽 안에서 단면이 아닌 픽셀의 4-연결 덩어리 가운데 가장 큰 것입니다. 벽면적 = "
+                              "바깥면적 − 강면적이고, 등가벽두께 = (√(4·바깥면적/π) − √(4·강면적/π)) ÷ 2 입니다. 강을 찾지 "
+                              "못한 단면은 강면적·강면적비·등가벽두께가 빈칸이고 벽면적은 바깥면적과 같습니다. 구멍 "
+                              "메우기를 켠 사진은 강이 채워져 강면적·강면적비·벽면적·등가벽두께·그밖구멍이 모두 "
+                              "빈칸입니다.")
+PART_MIXED_ROW = "부분 영역 열 빈칸"
+PART_MIXED_NOTE = "부분 영역을 재지 않은 레시피로 분석한 사진의 행은 부분 영역 칸이 빈칸이고, 영상별 요약에서도 빈칸입니다."
+PART_MIXED_IMAGES_ROW = "부분 영역 열 빈칸인 사진"
+PART_PER_IMAGE_ROW = "부분 영역 열 값"
+PART_PER_IMAGE_NO = "없음(이 사진의 행과 영상별 요약의 부분 영역 칸은 빈칸)"
+PART_MIXED_IMAGES_LONG = "%d장(이름이 길어 줄였습니다. 사진마다 '" + PART_PER_IMAGE_ROW + "' 줄을 보십시오.)"
+PART_SOURCE_ROW = "배 재는 법"
+PART_SOURCE_COLOR = "색으로(표본색 '%s' 범주)"
+PART_SOURCE_DRAW = "직접 그림(영역 %d개)"
+PART_NO_REGION_ROW = "영역을 그리지 않은 물체"
+PART_NO_REGION_VALUE = "%d개(그 행의 배 칸은 빈칸): 번호 %s"
+PART_REGION_FILE_ROW = "영역 파일"
+PART_WARNINGS_ROW = "부분 영역 주의"
+REGIONS_DIR = "영역"
+PART_JSON = {
+    "ratio_kind": "2차원 면적비(무게비 아님)",
+    "embryo": {"area_denominator": "물체 면적(면적 열을 센 픽셀)",
+               "length_width": "가장 큰 8-연결 조각의 ImageJ Feret·MinFeret",
+               "region_rule": "픽셀 중심이 다각형 안(짝홀 규칙, 경계 반열림)인 픽셀 ∩ 물체 픽셀"},
+    "lumen": {"lumen": "바깥 윤곽 안 비단면 픽셀의 4-연결 덩어리 중 가장 큰 것", "wall_area": "바깥면적 − 강면적",
+              "wall_thickness": "(√(4·바깥/π) − √(4·강/π)) / 2"},
+}
 _HASH_CHUNK = 1 << 20
 
 # 시트 1(개체별 값)의 열 정의. 열 이름과 ImageJ 키를 이곳 한 곳에만 둡니다(docs/PHASE4_PLAN.md 8장 표, 결정 P4-4).
@@ -401,7 +472,71 @@ def color_column_specs(categories=(), color=False):
     return out
 
 
-def sheet1_columns(unit="mm", definition="Feret", sg=False, categories=(), color=False):
+# 부분 영역 열(Phase 6 설계 5.1). field 는 plantimg.parts 의 행 키(엔진 키)입니다. 값은 엔진 값 그대로입니다.
+PART_KINDS = ("embryo", "lumen")
+PART_COLUMN_SPECS = (
+    {"id": "part:embryo_area", "name": "배면적_{A}", "kind": "area", "part": "embryo", "field": "area",
+     "formula": ("물체 안 배 픽셀 수 × (mm/px)². 배는 '색으로'면 '배' 범주로 분류된 픽셀, '직접 그리기'면 그린 다각형(픽셀 "
+                 "중심이 안에 드는 픽셀)과 물체가 겹친 픽셀입니다. 배가 여러 조각이면 모든 조각을 셉니다.")},
+    {"id": "part:embryo_pct", "name": "배면적비_%", "kind": "percent", "part": "embryo", "field": "pct",
+     "formula": "배 픽셀 수 ÷ 물체 면적(면적 열을 센 픽셀) × 100. 사진에서 잰 2차원 면적비이고 무게비가 아닙니다."},
+    {"id": "part:embryo_rest_pct", "name": "배_배유_면적비_%", "kind": "percent", "part": "embryo", "field": "rest_pct",
+     "formula": ("배 픽셀 수 ÷ (물체 면적 − 배 픽셀 수) × 100. 배유는 낟알에서 배를 뺀 나머지 픽셀입니다. 2차원 면적비이고 "
+                 "무게비가 아닙니다.")},
+    {"id": "part:embryo_feret", "name": "배길이_Feret_{L}", "kind": "length", "part": "embryo", "field": "feret",
+     "formula": ("배의 가장 큰 8-연결 조각의 ImageJ Feret(최대 캘리퍼 지름)입니다. 배면적·배면적비는 모든 조각으로 "
+                 "셉니다.")},
+    {"id": "part:embryo_minferet", "name": "배폭_MinFeret_{L}", "kind": "length", "part": "embryo",
+     "field": "minferet",
+     "formula": ("배의 가장 큰 8-연결 조각의 ImageJ MinFeret(최소 캘리퍼 지름)입니다. 배면적·배면적비는 모든 조각으로 "
+                 "셉니다.")},
+    {"id": "part:outer_area", "name": "바깥면적_{A}", "kind": "area", "part": "lumen", "field": "outer_area",
+     "formula": "단면 바깥 윤곽 안의 픽셀 수(강·구멍 포함) × (mm/px)²."},
+    {"id": "part:lumen_area", "name": "강면적_{A}", "kind": "area", "part": "lumen", "field": "lumen_area",
+     "formula": ("바깥 윤곽 안에서 단면이 아닌 픽셀의 4-연결 덩어리 가운데 가장 큰 것(강)의 픽셀 수 × (mm/px)². "
+                 "강이 없으면 빈칸.")},
+    {"id": "part:lumen_pct", "name": "강면적비_%", "kind": "percent", "part": "lumen", "field": "lumen_pct",
+     "formula": "강 픽셀 수 ÷ 바깥 윤곽 안 픽셀 수 × 100(2차원 면적비). 강이 없으면 빈칸."},
+    {"id": "part:wall_area", "name": "벽면적_{A}", "kind": "area", "part": "lumen", "field": "wall_area",
+     "formula": ("바깥면적 − 강면적(강이 없으면 바깥면적). 강이 아닌 작은 구멍(그밖구멍)은 벽에 넣습니다. 면적 열 + "
+                 "그밖구멍과 같습니다. 구멍 메우기를 켠 사진은 빈칸.")},
+    {"id": "part:wall_thickness", "name": "등가벽두께_{L}", "kind": "length", "part": "lumen",
+     "field": "wall_thickness",
+     "formula": ("(√(4·바깥면적/π) − √(4·강면적/π)) ÷ 2. 바깥과 강을 같은 넓이의 원으로 본 두 지름 차의 절반입니다. "
+                 "강이 없으면 빈칸.")},
+    {"id": "part:other_holes_area", "name": "그밖구멍_{A}", "kind": "area", "part": "lumen",
+     "field": "other_holes_area",
+     "formula": "바깥 윤곽 안의 구멍 가운데 강이 아닌 것의 픽셀 수 합 × (mm/px)². 구멍 메우기를 켠 사진은 빈칸."},
+)
+
+
+def _part_kinds(parts):
+    """parts 인자를 PART_KINDS 차례의 튜플로 바꿉니다(언제나 embryo → lumen). 모르는 값이면 ValueError."""
+    if isinstance(parts, str):
+        parts = (parts,)
+    parts = tuple(parts or ())
+    bad = [k for k in parts if k not in PART_KINDS]
+    if bad:
+        raise ValueError("부분 영역 종류는 %s 가운데 하나여야 합니다. 받은 값: %r" % (PART_KINDS, bad))
+    return tuple(k for k in PART_KINDS if k in parts)
+
+
+def part_column_specs(kinds=()):
+    """부분 영역 열 정의(설계 5.1). 부를 때마다 새 dict 를 만듭니다. 이름의 {A}·{L} 은 아직 채우지 않은 틀입니다.
+    kinds : ('embryo',), ('lumen',), ('embryo', 'lumen') 가운데 하나(차례는 언제나 embryo → lumen)."""
+    kinds = _part_kinds(kinds)
+    return [dict(s, key=None, imagej=None, group=None, summary=True, source="part")
+            for k in kinds for s in PART_COLUMN_SPECS if s["part"] == k]
+
+
+def _resolved_part(spec, unit):
+    out = _resolved(spec, unit)
+    if spec["kind"] == "percent":
+        out["unit"] = "%"
+    return out
+
+
+def sheet1_columns(unit="mm", definition="Feret", sg=False, categories=(), color=False, parts=()):
     """시트 1(개체별 값)과 CSV 의 열 목록. 원소: COLUMN_SPECS 의 dict 에 'name'(단위를 넣은 열 이름)과
     'unit'('mm', 'mm²', 'px', 'px²' 또는 None)을 채운 새 dict 입니다.
 
@@ -410,23 +545,25 @@ def sheet1_columns(unit="mm", definition="Feret", sg=False, categories=(), color
     sg         : SG 여섯 열을 맨 끝에 붙일지(종자 레시피의 결과를 내보낼 때 참). 기본 False 이면 예전과 같은 18열입니다.
     categories, color : 색 범주 열·평균색 열(color_column_specs). 무게중심Y 바로 뒤, SG 열 앞에 둡니다(DESIGN_P5 4.2).
                  기본값(없음)이면 예전과 같은 열입니다.
+    parts      : 부분 영역 열의 종류(part_column_specs, Phase 6 설계 5.1). 색 열 뒤, SG 열 앞에 둡니다. 기본값(없음)이면
+                 예전과 같은 열입니다.
     """
     unit = _check_unit(unit)
     definition = _check_definition(definition)
     sg = _check_sg(sg, definition)
     cols = [_resolved(s, unit) for s in _ordered_specs(definition, sg)]
-    extra = color_column_specs(categories, color)
+    extra = color_column_specs(categories, color) + [_resolved_part(s, unit) for s in part_column_specs(parts)]
     if extra:
         at = next((i for i, c in enumerate(cols) if c.get("source") == "sg"), len(cols))
         cols[at:at] = extra
     return cols
 
 
-def summary_columns(unit="mm", definition="Feret", sg=False, categories=(), color=False):
+def summary_columns(unit="mm", definition="Feret", sg=False, categories=(), color=False, parts=()):
     """시트 2(영상별 요약)의 열 이름 목록: 영상 이름, 개수, 그리고 요약하는 열마다 '평균_<열 이름>',
     '표준편차_<열 이름>'(시트 1 열 순서, 무게중심 제외. 결정 P4-3). sg 가 참이면 SG 여섯 열의 것이 맨 끝입니다."""
     names = ["영상 이름", "개수"]
-    for col in sheet1_columns(unit, definition, sg, categories, color):
+    for col in sheet1_columns(unit, definition, sg, categories, color, parts):
         if col["summary"]:
             names.append("평균_" + col["name"])
             names.append("표준편차_" + col["name"])
@@ -434,6 +571,8 @@ def summary_columns(unit="mm", definition="Feret", sg=False, categories=(), colo
 
 
 def _formula(col, cols_by_id):
+    if col.get("source") == "part":
+        return col["formula"]
     if col.get("source") == "color":
         field = col["field"]
         if field == "px":
@@ -458,10 +597,10 @@ def _formula(col, cols_by_id):
     return "ImageJ %s" % col["imagej"]
 
 
-def column_definitions(unit="mm", definition="Feret", sg=False, categories=(), color=False):
+def column_definitions(unit="mm", definition="Feret", sg=False, categories=(), color=False, parts=()):
     """열 정의 목록(분석 조건 기록용): [{'name', 'id', 'imagej', 'engine_key', 'unit', 'formula'}] 시트 1 열 순서.
     SG 열의 engine_key 는 sg_rows 행의 키(SG_L 등)입니다. 색 열(categories, color)의 engine_key 는 None 입니다."""
-    cols = sheet1_columns(unit, definition, sg, categories, color)
+    cols = sheet1_columns(unit, definition, sg, categories, color, parts)
     by_id = {c["id"]: c for c in cols}
     return [{"name": c["name"], "id": c["id"], "imagej": c["imagej"], "engine_key": c["key"], "unit": c["unit"],
              "formula": _formula(c, by_id)} for c in cols]
@@ -550,6 +689,8 @@ def _color_value(col, color_row):
             return None
         if field == "bg_px":
             return int(ratio["excluded_px"])
+        if col["category"] in (color_row.get("hidden") or ()):
+            return None                          # 배 레시피 사진의 '배' 범주 칸(Phase 6 설계 5.1, C-03)
         if field == "px":
             v = (ratio.get("counts") or {}).get(col["category"])
             return int(v) if v is not None else None
@@ -559,7 +700,7 @@ def _color_value(col, color_row):
     return _finite(colors.get(field)) if colors is not None else None
 
 
-def _row_values(cols, name, row, sg_row=None, color_row=None):
+def _row_values(cols, name, row, sg_row=None, color_row=None, part_row=None):
     """엔진 행 하나(와 같은 번호의 sg_rows 행)를 시트 1 의 값 목록으로 바꿉니다(반올림 없음).
     유한하지 않은 값(NaN 등)은 None(빈 칸)입니다. sg_row 가 None 이면(SG 값이 없는 사진의 행. V-NUM-02) SG 칸도
     None(빈 칸)입니다. 잴 수 없는 물체(NaN)와 같은 표기입니다."""
@@ -572,6 +713,9 @@ def _row_values(cols, name, row, sg_row=None, color_row=None):
             v = _finite(sg_row[col["key"]]) if sg_row is not None else None
         elif col.get("source") == "color":
             v = _color_value(col, color_row)
+        elif col.get("source") == "part":
+            # 부분 영역 열(Phase 6 설계 5.1): 그 사진의 parts.rows 행 값 그대로. 행이 없으면 빈칸
+            v = _finite(part_row.get(col["field"])) if part_row is not None else None
         elif col["kind"] == "int":
             v = int(row[col["key"]])
         elif col["key"] is not None:
@@ -737,7 +881,32 @@ def _prepare(images):
             "sg": sg,
         })
         _prepare_color(prepared[-1], img, result, i)
+        _prepare_parts(prepared[-1], img, row_labels, i)
     return prepared
+
+
+def _prepare_parts(item, img, row_labels, i):
+    """부분 영역 입력(Phase 6 설계 5.8)을 확인해 item 에 'parts'·'part_sig' 를 둡니다. 없으면 part_sig 는 None."""
+    parts = img.get("parts")
+    item["part_sig"] = None
+    if parts is None:
+        return
+    if not isinstance(parts, dict) or parts.get("kind") not in PART_KINDS:
+        raise ValueError("images[%d] 의 parts 는 kind 가 %s 가운데 하나인 dict 여야 합니다." % (i, PART_KINDS))
+    rows = parts.get("rows")
+    if not isinstance(rows, dict):
+        raise ValueError("images[%d] 의 parts['rows'] 는 {물체 번호: 행} 이어야 합니다." % i)
+    rows = {int(k): v for k, v in rows.items()}
+    if set(rows) != set(row_labels):
+        raise ValueError("images[%d] 의 parts['rows'] 번호가 결과 rows 의 번호와 다릅니다(넘음 %s, 빠짐 %s)."
+                         % (i, sorted(set(rows) - set(row_labels)), sorted(set(row_labels) - set(rows))))
+    record = parts.get("region_record")
+    if record is not None and (not isinstance(record, dict) or not isinstance(record.get("image"), dict)):
+        raise ValueError("images[%d] 의 parts['region_record'] 는 영역 파일 꼴 dict 여야 합니다." % i)
+    item["parts"] = dict(parts, rows=rows, regions=list(parts.get("regions") or []),
+                         warnings=list(parts.get("warnings") or []),
+                         warnings_summary=dict(parts.get("warnings_summary") or {}))
+    item["part_sig"] = parts["kind"]
 
 
 def _prepare_color(item, img, result, i):
@@ -754,7 +923,16 @@ def _prepare_color(item, img, result, i):
         bg = ((result.get("conditions") or {}).get("segmentation") or {}).get("background") or ()
     bg = {bg} if isinstance(bg, str) else set(bg)
     names = result.get("category_names") or []
-    item["cat_sig"] = (tuple(n for n in names if n not in bg) if item["ratios"] is not None else None)
+    hidden = img.get("category_hidden")
+    if hidden is not None:
+        # 배 레시피 사진(Phase 6 설계 5.1, C-03): 이 범주의 색 범주 열은 내지 않습니다
+        if not isinstance(hidden, (list, tuple)) or any(not isinstance(n, str) for n in hidden):
+            raise ValueError("images[%d] 의 category_hidden 은 범주 이름(문자열) 목록이어야 합니다. 받은 값: %r"
+                             % (i, hidden))
+        item["category_hidden"] = list(hidden)
+    hide = set(hidden or ())
+    item["cat_sig"] = (tuple(n for n in names if n not in bg and n not in hide)
+                       if item["ratios"] is not None else None)
     item["color_sig"] = item["colors"] is not None
     samples = img.get("category_samples")
     if samples is not None:
@@ -977,8 +1155,19 @@ def _color_row(it, label):
     if it.get("ratios") is None and it.get("colors") is None:
         return None
     ratios, colors = it.get("ratios"), it.get("colors")
-    return {"ratio": _by_label(ratios, label) if ratios is not None else None,
-            "color": _by_label(colors, label) if colors is not None else None}
+    out = {"ratio": _by_label(ratios, label) if ratios is not None else None,
+           "color": _by_label(colors, label) if colors is not None else None}
+    if it.get("category_hidden"):
+        out["hidden"] = tuple(it["category_hidden"])
+    return out
+
+
+def _part_row(it, label):
+    """그 사진·물체의 부분 영역 행(Phase 6 설계 5.8). 부분 영역 사진이 아니면 None."""
+    parts = it.get("parts")
+    if parts is None:
+        return None
+    return parts["rows"].get(label)
 
 
 def _by_label(table, label):
@@ -990,8 +1179,19 @@ def _by_label(table, label):
 def _sheet1_rows(it, cols):
     user = set(it["user_excluded"])
     sg = it["sg"] or {}
-    return [_row_values(cols, it["name"], r, sg.get(int(r["Label"])), _color_row(it, int(r["Label"])))
+    return [_row_values(cols, it["name"], r, sg.get(int(r["Label"])), _color_row(it, int(r["Label"])),
+                        _part_row(it, int(r["Label"])))
             for r in it["result"]["rows"] if int(r["Label"]) not in user]
+
+
+def _parts_mode(items):
+    """부분 영역 열을 넣을지와 섞임(Phase 6 설계 5.4). {'kinds': (...), 'blank': [빈칸인 사진 이름]}.
+    섞임은 kinds 가 하나라도 있고 사진마다의 표지(part_sig)가 둘 이상일 때입니다."""
+    kinds = tuple(k for k in PART_KINDS if any(it.get("part_sig") == k for it in items))
+    blank = []
+    if kinds and len({it.get("part_sig") for it in items}) > 1:
+        blank = [it["name"] for it in items if it.get("part_sig") is None]
+    return {"kinds": kinds, "blank": blank, "mixed": bool(kinds) and len({it.get("part_sig") for it in items}) > 1}
 
 
 def _color_mode(items):
@@ -1188,7 +1388,7 @@ def _sample_lines(samples):
 
 
 def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, n_rows, sg=False, no_sg=(),
-                    cmode=None, recipes=None):
+                    cmode=None, recipes=None, pmode=None):
     """시트 3(분석 조건): (영상 이름, 항목, 값) 목록. 주의·경고 글은 넣지 않습니다(V-07).
     no_sg: SG 열이 있는 표에서 SG 값이 없는 사진의 이름(_no_sg_names). 있을 때만 그 뜻과 이름을 두 줄로 적고, 사진마다
     'SG 열 값' 줄(있음·없음)을 더합니다(섞인 내보내기. 섞이지 않은 내보내기의 시트 3 은 예전과 같음).
@@ -1199,9 +1399,13 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
     color = bool(cmode and cmode["color"])
     cat_blank = list(cmode["cat_blank"]) if cmode else []
     color_blank = list(cmode["color_blank"]) if cmode else []
+    kinds = tuple(pmode["kinds"]) if pmode else ()
+    part_blank = list(pmode["blank"]) if pmode else []
     order_note = COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG
     if cats or color:
-        order_note = order_note + " " + COLOR_COLUMN_ORDER_NOTE
+        order_note = order_note + " " + _color_order_note(cats, color)
+    if kinds:
+        order_note = order_note + " " + PART_COLUMN_ORDER_NOTE
     rows = [
         (common, "프로그램", "식물 영상 분석기(plantimg) %s" % __version__),
         (common, "파이썬", platform.python_version()),
@@ -1233,6 +1437,17 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
         if color_blank:
             rows.append((common, COLOR_MIXED_ROW, COLOR_MIXED_NOTE))
             rows.append((common, COLOR_MIXED_IMAGES_ROW, _names_text(color_blank, COLOR_MIXED_IMAGES_LONG)))
+    if kinds:                                    # Phase 6 설계 5.5 의 '전체 줄'
+        rows.append((common, PART_COLUMNS_ROW, "; ".join(PART_COLUMNS_VALUE[k] for k in kinds)))
+        if "embryo" in kinds:
+            rows.extend((common, k, v) for k, v in PART_EMBRYO_ROWS)
+            if any((it.get("parts") or {}).get("source") == "draw" for it in items):
+                rows.append((common,) + PART_DRAWN_ROW)
+        if "lumen" in kinds:
+            rows.append((common,) + PART_LUMEN_ROW)
+        if part_blank:
+            rows.append((common, PART_MIXED_ROW, PART_MIXED_NOTE))
+            rows.append((common, PART_MIXED_IMAGES_ROW, _names_text(part_blank, PART_MIXED_IMAGES_LONG)))
     rows += [
         (common, "내보낸 시각", exported_at),
         (common, "사진 수", len(items)),
@@ -1242,10 +1457,12 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
     ]
     if sg:
         rows.append((common, SG_SUMMARY_ROW, SG_SUMMARY_NOTE))
+    if kinds:
+        rows.append((common, PART_SUMMARY_ROW, PART_SUMMARY_NOTE))
     rows += [
         (common, "엑셀 자릿수", XLSX_DIGITS_NOTE),
     ]
-    for d in column_definitions(unit, definition, sg, cats, color):
+    for d in column_definitions(unit, definition, sg, cats, color, kinds):
         rows.append((common, "열 정의: %s" % d["name"], d["formula"]))
     for it, qa_name in zip(items, qa_names):
         res = it["result"]
@@ -1312,8 +1529,48 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
         lines.append(("프로그램이 뺀 물체: 작음", sum(1 for e in auto_ex if e.get("reason") == "small")))
         lines.append(("잡티로 지운 조각 수", int(counts.get("specks_removed", 0))))
         lines.append(("QA 그림", "%s/%s" % (QA_DIR, qa_name)))
+        if kinds:
+            lines.extend(_part_image_lines(it, bool(pmode and pmode.get("mixed"))))
         rows.extend((name, k, v) for k, v in lines)
     return rows
+
+
+def _region_file_rel(it):
+    """결과 폴더 안 영역 파일의 상대 경로(직접 그림이고 영역이 있을 때만) 또는 None."""
+    parts = it.get("parts") or {}
+    record = parts.get("region_record")
+    if record is None:
+        return None
+    image = record["image"]
+    return "%s/%s_%s.json" % (REGIONS_DIR, image["name"], str(image["sha256"])[:12])
+
+
+def _part_image_lines(it, mixed):
+    """시트 3 의 사진별 부분 영역 줄(설계 5.5): 그 사진의 'QA 그림' 줄 바로 다음."""
+    parts = it.get("parts")
+    lines = []
+    if mixed:
+        lines.append((PART_PER_IMAGE_ROW, PER_IMAGE_YES if parts is not None else PART_PER_IMAGE_NO))
+    if parts is None:
+        return lines
+    if parts["kind"] == "embryo":
+        if parts.get("source") == "draw":
+            regions = parts.get("regions") or []
+            lines.append((PART_SOURCE_ROW, PART_SOURCE_DRAW % len(regions)))
+            gone = set(it["user_excluded"])
+            missing = [k for k in (parts.get("warnings_summary") or {}).get("objects_without_region") or []
+                       if k not in gone]
+            if missing:
+                lines.append((PART_NO_REGION_ROW, PART_NO_REGION_VALUE % (len(missing), _number_list(missing))))
+            rel = _region_file_rel(it)
+            if rel is not None:
+                lines.append((PART_REGION_FILE_ROW, rel))
+        else:
+            lines.append((PART_SOURCE_ROW, PART_SOURCE_COLOR % (parts.get("category") or "")))
+    messages = [w.get("message") for w in parts.get("warnings") or [] if isinstance(w, dict) and w.get("message")]
+    if messages:
+        lines.append((PART_WARNINGS_ROW, " / ".join(messages)))
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -1362,6 +1619,21 @@ def _banner_lines(result):
         text = text.strip()
         if text and text not in out:
             out.append(text)
+    return out or None
+
+
+def _qa_banner(it):
+    """QA 그림의 주의 줄(Phase 6 설계 5.10): 결과 경고 banner 다음에 그 사진 parts.warnings 의 banner 를 같은 규칙
+    (빈 글 건너뜀, 같은 글 한 번)으로 잇습니다. 부분 영역 사진이 아니면 _banner_lines(result) 그대로입니다."""
+    lines = _banner_lines(it["result"])
+    parts = it.get("parts")
+    if parts is None:
+        return lines
+    out = list(lines or [])
+    for w in parts.get("warnings") or ():
+        text = w.get("banner") if isinstance(w, dict) else None
+        if isinstance(text, str) and text.strip() and text.strip() not in out:
+            out.append(text.strip())
     return out or None
 
 
@@ -1434,11 +1706,73 @@ def _qa_image(it, rgb, labels=None, in_place=False):
         if lines is not None:
             extra_args["measure_lines"] = lines
         extra_args.update(category_args)
-        return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below",
+        part_masks = _part_qa_masks(it, labels, category_args, gone)
+        if part_masks is not None:
+            extra_args["part_masks"] = part_masks
+        return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_qa_banner(it), notice_area="below",
                        **extra_args)
     finally:
         for sub, where, k in erased:
             sub[where] = k
+
+
+def _part_qa_masks(it, labels, category_args, gone):
+    """QA 그림에 그릴 부분 영역 조각(Phase 6 재수정 F2): {물체 번호: [(r0, c0, bool 마스크)]} 또는 None(부분 영역 사진이
+    아님. 그림은 예전과 같음).
+
+    값을 낸 것과 같은 정의로 다시 만듭니다. 색으로 잰 배 = 물체 ∩ 다시 센 범주 지도의 배 범주, 직접 그린 배 = 그린
+    다각형(픽셀 중심 규칙) ∩ 그 영역의 주인 물체, 강 = measure_lumen 의 강(가장 큰 구멍). 사용자가 뺀 물체(gone)는
+    넣지 않습니다. labels 는 사용자 제외를 지우기 전의 라벨입니다(읽기만 함).
+    """
+    parts = it.get("parts")
+    if parts is None:
+        return None
+    rows = set(int(k) for k in (parts.get("rows") or {})) - set(gone)
+    out = {}
+    if parts.get("kind") == "lumen":
+        masks = {}
+        measure_lumen(labels, masks=masks)
+        for k, piece in masks.items():
+            if int(k) in rows:
+                out[int(k)] = [piece]
+        return out
+    if parts.get("source") == "draw":
+        shape = labels.shape
+        for reg in parts.get("regions") or ():
+            k = reg.get("object")
+            if k is None or int(k) not in rows:
+                continue
+            r0, c0, m = rasterize_polygon(reg["points"], shape)
+            if not m.size:
+                continue
+            m = m & (labels[r0:r0 + m.shape[0], c0:c0 + m.shape[1]] == int(k))
+            if m.any():
+                out.setdefault(int(k), []).append((r0, c0, m))
+        # 같은 물체의 영역이 겹치면 합쳐 한 조각 경계로 그립니다(값도 합으로 셈)
+        for k, items in out.items():
+            if len(items) > 1:
+                y0 = min(a for a, _, _ in items)
+                x0 = min(b for _, b, _ in items)
+                y1 = max(a + q.shape[0] for a, _, q in items)
+                x1 = max(b + q.shape[1] for _, b, q in items)
+                union = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+                for a, b, q in items:
+                    union[a - y0:a - y0 + q.shape[0], b - x0:b - x0 + q.shape[1]] |= q
+                out[k] = [(y0, x0, union)]
+        return out
+    cat = category_args.get("category_labels")
+    names = list(category_args.get("category_names") or [])
+    category = parts.get("category")
+    if cat is None or category not in names:
+        return out
+    idx = names.index(category)
+    for k, sl in enumerate(ndimage.find_objects(labels), start=1):
+        if sl is None or k not in rows:
+            continue
+        m = (labels[sl] == k) & (cat[sl] == idx)
+        if m.any():
+            out[k] = [(int(sl[0].start), int(sl[1].start), m)]
+    return out
 
 
 def _category_qa_args(it, rgb, labels):
@@ -1629,6 +1963,8 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
     sheet1_columns("mm", definition, sg)         # 'SG' 정의를 SG 값이 없는 결과에 주면 파일을 쓰기 전에 ValueError
     cmode = _color_mode(items)                   # 색 열(표지가 참인 사진이 있을 때만, DESIGN_P5 4.1)
     cats, color = cmode["categories"], cmode["color"]
+    pmode = _parts_mode(items)                   # 부분 영역 열(parts 가 있는 사진이 있을 때만, Phase 6 설계 5.4)
+    kinds = pmode["kinds"]
     recipes = _recipes_mode(recipes)
     _check_blocks(items)
     _check_out_root(out_root, items)
@@ -1661,17 +1997,20 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
         raise ExportError("source_changed", SOURCE_CHANGED_MANY_TEXT, SOURCE_CHANGED_ADVICE, names=changed)
 
     unit = items[0]["result"]["unit"]
-    cols = sheet1_columns(unit, definition, sg, cats, color)
+    cols = sheet1_columns(unit, definition, sg, cats, color, kinds)
     header1 = [c["name"] for c in cols]
     for it in items:
         it["rows1"] = _sheet1_rows(it, cols)
     rows1 = [r for it in items for r in it["rows1"]]
-    header2 = summary_columns(unit, definition, sg, cats, color)
+    header2 = summary_columns(unit, definition, sg, cats, color, kinds)
     rows2 = [_summary_row(it, cols, it["rows1"]) for it in items]
     qa_names = qa_file_names([it["path"] for it in items])
     exported_at = stamp.astimezone().isoformat(timespec="seconds")
     libs = _versions(items, app_info)
-    if cats or color or recipes:
+    if kinds:
+        rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1), sg,
+                                no_sg, cmode=cmode, recipes=recipes, pmode=pmode)
+    elif cats or color or recipes:
         rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1), sg,
                                 no_sg, cmode=cmode, recipes=recipes)
     else:
@@ -1719,10 +2058,25 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             write_image(os.path.join(qa_dir, qa_name), qa)
             del qa
             step[0] += 1
+        # 영역 파일(Phase 6 설계 5.7): 직접 그림이고 영역이 있는 사진만. 진행 단계 수는 바꾸지 않습니다
+        region_items = [it for it in items if _region_file_rel(it) is not None]
+        if region_items:
+            tell("영역 파일을 쓰고 있습니다")
+            current = REGIONS_DIR
+            regions_dir = os.path.join(folder, REGIONS_DIR)
+            os.mkdir(regions_dir)
+            made_dirs.append(regions_dir)
+            for it in region_items:
+                current = _region_file_rel(it)
+                written.append(current)
+                with open(os.path.join(folder, *current.split("/")), "w", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps(_json_value(it["parts"]["region_record"]), ensure_ascii=False, indent=1))
+                    f.write("\n")
         current = JSON_FILE
         tell("'%s' 파일을 쓰고 있습니다" % JSON_FILE)
         record = _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
-                              folder_name, written + [JSON_FILE], len(rows1), sg, no_sg, cmode, recipes)
+                              folder_name, written + [JSON_FILE], len(rows1), sg, no_sg, cmode, recipes,
+                              pmode=pmode if kinds else None)
         written.append(JSON_FILE)
         with open(os.path.join(folder, JSON_FILE), "w", encoding="utf-8", newline="\n") as f:
             json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)
@@ -1764,7 +2118,7 @@ def _cleanup(folder, written, made_dirs):
 
 
 def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
-                 folder_name, files, n_rows, sg=False, no_sg=(), cmode=None, recipes=None):
+                 folder_name, files, n_rows, sg=False, no_sg=(), cmode=None, recipes=None, pmode=None):
     """분석조건.json 의 내용(PHASE4_PLAN 8장 '분석조건.json에 넣는 것' 전부).
 
     SG 3단계(2026-12-10)에 더한 키: images[].settings 의 'thin_iterations', 'thin_kernel', 'thin_removed_width_px',
@@ -1777,6 +2131,7 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
     기존 키는 그대로입니다(형식 이름 'plantimg.export/1' 그대로)."""
     cats = tuple(cmode["categories"]) if cmode else ()
     color = bool(cmode and cmode["color"])
+    kinds = tuple(pmode["kinds"]) if pmode else ()
     images = []
     for it, qa_name in zip(items, qa_names):
         res = it["result"]
@@ -1832,6 +2187,18 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
                 for c in it["samples"]]
         if recipes:
             images[-1]["recipe"] = {"id": it.get("recipe_id"), "name": it.get("recipe_name")}
+        parts = it.get("parts")
+        if parts is not None:                    # Phase 6 설계 5.6: 부분 영역 레시피 사진만
+            ws = parts.get("warnings_summary") or {}
+            images[-1]["parts"] = {
+                "kind": parts["kind"], "source": parts.get("source"), "category": parts.get("category"),
+                "n_regions": len(parts.get("regions") or []), "region_file": _region_file_rel(it),
+                "objects_without_region": list(ws.get("objects_without_region") or []),
+                "multi_piece_objects": list(ws.get("multi_piece_objects") or []),
+                "lumen_missing": list(ws.get("lumen_missing") or []),
+                "warnings": [w.get("code") for w in parts.get("warnings") or [] if isinstance(w, dict)]}
+        if pmode and pmode.get("mixed"):
+            images[-1]["part_output"] = {"part_columns": parts is not None}
     record = {
         "format": _FORMAT,
         "program": {"name": "식물 영상 분석기(plantimg)", "version": __version__},
@@ -1844,10 +2211,11 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
         "exported_at": exported_at,
         "output": {"folder_name": folder_name, "files": files, "sheets": list(SHEET_NAMES), "unit": unit,
                    "n_rows": n_rows, "sg_columns": sg},
-        "columns": column_definitions(unit, definition, sg, cats, color),
-        "summary_columns": summary_columns(unit, definition, sg, cats, color),
+        "columns": column_definitions(unit, definition, sg, cats, color, kinds),
+        "summary_columns": summary_columns(unit, definition, sg, cats, color, kinds),
         "column_order": ((COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG)
-                         + (" " + COLOR_COLUMN_ORDER_NOTE if (cats or color) else "")),
+                         + (" " + _color_order_note(cats, color) if (cats or color) else "")
+                         + (" " + PART_COLUMN_ORDER_NOTE if kinds else "")),
         "summary": SUMMARY_NOTE,
         "summary_sg": SG_SUMMARY_NOTE if sg else None,
         "excluded_note": EXCLUDED_NOTE,
@@ -1866,6 +2234,15 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
         record["category_mixed"] = {"note": CATEGORY_MIXED_NOTE, "images": list(cmode["cat_blank"])}
     if cmode and cmode["color_blank"]:
         record["color_mixed"] = {"note": COLOR_MIXED_NOTE, "images": list(cmode["color_blank"])}
+    if kinds:
+        part_json = {"kinds": list(kinds), "ratio_kind": PART_JSON["ratio_kind"]}
+        for k in kinds:
+            part_json[k] = dict(PART_JSON[k])
+        part_json["region_files"] = [rel for rel in (_region_file_rel(it) for it in items) if rel is not None]
+        record["parts"] = part_json
+        record["output"]["part_columns"] = [c["name"] for c in sheet1_columns(unit, definition, sg, cats, color, kinds)
+                                            if c.get("source") == "part"]
+        record["summary_parts"] = PART_SUMMARY_NOTE
     if recipes:
         record["recipe"] = {"name": recipe_name, "definition": definition, "file": None}
         record["recipes"] = [{"id": r.get("id"), "name": r.get("name"), "count": int(r.get("count", 0)),

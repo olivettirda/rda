@@ -41,10 +41,11 @@ import threading
 import warnings
 
 from . import engine
+from . import regions as region_files
 from .jobs import JobError, JobQueue, Superseded, is_memory_error
 from .paths import DEFAULT_RESULTS_DIR, EMPTY_TEXT_ADVICE, EMPTY_TEXT_MESSAGE, HOLDS_RESULTS_ADVICE, \
     collect_images, open_pasted, same_file_key, sha256_file
-from .store import pack_labels, unpack_labels
+from .store import pack_labels, unpack_labels, unpack_rows
 from .viewer import (
     TILE_SIZE,
     build_pyramid,
@@ -76,6 +77,8 @@ __all__ = [
     "SCALE_RANGE_TEXT",
     "EXPORT_ADVICE",
     "EXPORT_ADVICE_MORE",
+    "REGION_ACTIONS",
+    "PART_SOURCE_TEXT",
 ]
 
 HISTORY_LIMIT = 100               # 사진마다 되돌리기 기록 단계 수(계획 4장)
@@ -210,6 +213,27 @@ TEXT = {
     "recipe_save_unavailable": ("'내 레시피' 폴더가 정해지지 않아 저장하지 않았습니다.",
                                 "실행.bat 으로 프로그램을 다시 시작해 주십시오."),
     "recipe_save_failed": ("레시피 파일을 저장하지 못했습니다.", "'내 레시피' 폴더에 쓸 수 있는지 확인해 주십시오."),
+    # Phase 6 부분 영역(설계 4.3)
+    "not_part_recipe": ("이 사진의 레시피는 부분 영역을 재지 않습니다.", "'배 면적비' 레시피를 고른 뒤 그려 주십시오."),
+    "regions_not_for_lumen": ("줄기 단면은 강을 자동으로 찾으므로 영역을 그리지 않습니다.",
+                              "강이 이상하면 구멍 메우기가 꺼져 있는지 확인하고 다시 분석해 주십시오."),
+    "bad_region_action": ("영역 요청의 종류를 알 수 없습니다.", "화면을 새로 고친 뒤 다시 해 주십시오."),
+    "bad_part_source": ("배 재는 법은 '색으로'나 '직접 그리기'여야 합니다.", "화면을 새로 고친 뒤 다시 골라 주십시오."),
+    "draw_not_chosen": ("지금은 배를 색으로 잽니다.", "[직접 그리기]를 고른 뒤 그려 주십시오."),
+    "region_bad_points": ("영역의 꼭짓점 목록이 맞지 않습니다.", "다각형을 다시 그려 주십시오."),
+    "region_too_few_points": ("꼭짓점이 3개보다 적어 영역을 닫을 수 없습니다.", "꼭짓점을 3개 이상 찍은 뒤 닫아 주십시오."),
+    "region_too_many_points": ("꼭짓점이 1000개보다 많습니다.", "영역을 나눠 그려 주십시오."),
+    "region_point_outside": ("사진 밖에 찍은 꼭짓점이 있습니다.", "사진 안에서만 꼭짓점을 찍어 주십시오."),
+    "region_self_cross": ("다각형의 변이 서로 엇갈렸습니다.", "변이 엇갈리지 않게 다시 그려 주십시오."),
+    "region_empty": ("다각형 안에 든 픽셀이 없습니다.", "조금 더 크게 그려 주십시오."),
+    "region_flat": ("꼭짓점이 모두 한 직선 위에 있어 다각형에 넓이가 없습니다.", "배 둘레를 따라 꼭짓점을 찍어 주십시오."),
+    "region_no_object": ("그린 영역이 어느 물체와도 겹치지 않습니다.", "배를 잴 낟알 위에 그려 주십시오."),
+    "region_on_excluded": ("프로그램이 뺀 물체(사진 테두리에 닿음·작음) 위에는 영역을 그릴 수 없습니다.",
+                           "그 낟알을 재려면 가장자리 물체 제외나 최소 면적을 바꿔 다시 분석한 뒤 그려 주십시오."),
+    "parts_recipe_stale": ("지금 고른 레시피가 이 결과를 낸 레시피와 다릅니다.", "다시 분석한 뒤 영역을 그리거나 지워 주십시오."),
+    "too_many_regions": ("이 사진의 영역이 2000개입니다. 더 그릴 수 없습니다.", "필요 없는 영역을 지운 뒤 그려 주십시오."),
+    "unknown_region": ("그 영역을 찾지 못했습니다.", "화면을 새로 고친 뒤 다시 해 주십시오."),
+    "part_category_fixed": ("'%s' 범주는 배 면적비에 쓰므로 이름을 바꾸거나 지울 수 없습니다.", "다른 범주를 고쳐 주십시오."),
 }
 # 내보내기 오류 가운데 화면에서 할 수 있는 일로 권고를 바꾸는 것(plantimg.export 의 권고는 일괄 처리에도 쓰는 글입니다).
 # 'out_in_source': 화면에는 결과 폴더를 고르는 방법이 없으므로 사진을 새 폴더에 넣게 합니다(검증 V4-03·R-01).
@@ -267,6 +291,25 @@ READ_NOTE_TEXTS = (
     ("알파(투명도) 채널을 버리고", "투명도 정보를 버리고 저장된 색을 그대로 읽었습니다."),
 )
 READ_NOTE_OTHER = "읽으면서 값이 달라지는 변환을 했습니다."
+
+
+
+class _RowsMemo:
+    """라벨 줄 읽기 함수(labels_rows)를 감싸 마지막에 푼 줄 범위를 기억합니다. 그 안의 줄을 다시 달라고 하면 다시 풀지
+    않고 잘라 줍니다(압축이 한 흐름이라 사진 아래쪽 줄일수록 풀기가 오래 걸리므로, 검증 F5). 돌려주는 배열은 바꾸지
+    마십시오(같은 배열을 나눠 씀)."""
+
+    def __init__(self, read):
+        self._read = read
+        self._lo = self._hi = None
+        self._rows = None
+
+    def __call__(self, r0, r1):
+        r0, r1 = int(r0), int(r1)
+        if self._rows is None or r0 < self._lo or r1 > self._hi:
+            self._lo, self._hi = r0, r1
+            self._rows = self._read(r0, r1)
+        return self._rows[r0 - self._lo:r1 - self._lo]
 
 
 class SessionError(Exception):
@@ -394,6 +437,98 @@ def _samples_missing(samples):
 def _no_category(samples):
     """배경이 아닌 범주가 하나도 없는지(BRIEF P5-3 분석 조건 '배경이 아닌 범주 1개 이상', 재수정 V5N-01)."""
     return not any(not c.get("background") for c in samples)
+
+
+# ---------------------------------------------------------------------------
+# 부분 영역(Phase 6 설계 3장·4장)
+# ---------------------------------------------------------------------------
+
+REGION_ACTIONS = ("add", "remove", "clear_objects", "clear_orphans", "clear_all", "set_source")
+# 기록 kind 'part_source' 의 글(바뀐 뒤 값, 설계 3.6)
+PART_SOURCE_TEXT = {"color": "배 재는 법: 색으로", "draw": "배 재는 법: 직접 그리기"}
+PARTS_PROGRESS_TEXT = "부분 영역을 재고 있습니다"
+REGION_ORPHANS_TEXT = "주인 없는 영역 지우기(%d개)"
+REGION_ALL_TEXT = "영역 모두 지우기(%d개)"
+# 화면에 늘 보이는 부분 영역 열(설계 5.2). 나머지는 '고른 물체' 칸에서 봅니다(화면 몫)
+_PART_SCREEN = {
+    "part:embryo_area": ("배면적", None), "part:embryo_pct": ("배면적비", 2),
+    "part:embryo_rest_pct": ("배/배유 면적비", 2), "part:embryo_feret": ("배 길이(Feret)", 3),
+    "part:embryo_minferet": ("배 폭(MinFeret)", 3), "part:outer_area": ("바깥 면적", None),
+    "part:lumen_area": ("강 면적", None), "part:lumen_pct": ("강면적비", 2), "part:wall_area": ("벽 면적", None),
+    "part:wall_thickness": ("등가 벽 두께", 3), "part:other_holes_area": ("그 밖 구멍", None),
+}
+
+
+def _parts_of(recipe):
+    """레시피의 parts dict(없으면 None)."""
+    if not recipe:
+        return None
+    p = recipe.get("parts")
+    return p if isinstance(p, dict) else None
+
+
+def _fixed_part_categories(parts):
+    """배 레시피에서 색 범주 열을 내지 않고 이름 바꾸기·지우기를 막는 범주 이름 목록(배 레시피가 아니면 []).
+
+    parts.category('배')와 parts.rest_category('배유', 있으면)입니다. 두 범주의 색 범주 열은 배면적·배면적비·
+    배_배유_면적비 열과 겹치고, 직접 그리기에서는 그린 배를 모르는 색 분류 값이라 '배유 비율 100 %' 처럼 헷갈리게
+    나옵니다(2026-12-20 주 작업자 고침 R1). 사용자가 더한 범주는 들지 않습니다."""
+    if parts is None or parts.get("kind") != "embryo":
+        return []
+    out = [parts.get("category")]
+    rest = parts.get("rest_category")
+    if rest and rest not in out:
+        out.append(rest)
+    return out
+
+
+def _part_kind(recipe):
+    p = _parts_of(recipe)
+    return p.get("kind") if p is not None else None
+
+
+def _part_column(c, unit):
+    """엔진(export) 부분 영역 열 정의 → 화면 열 dict(BASE_COLUMN_KEYS + source·part·field, 설계 5.2)."""
+    name, digits = _PART_SCREEN[c["id"]]
+    if digits is None:                      # 넓이: mm 3 자리, px 0 자리
+        digits = 0 if unit == "px" else 3
+    return {"key": c["id"], "name": name, "unit": c["unit"] or "", "imagej": None, "digits": digits, "group": None,
+            "role": None, "kind": c["kind"], "file_name": c["name"], "engine_key": None, "ratio_of": None,
+            "source": "part", "part": c["part"], "field": c["field"]}
+
+
+def _json_keys(value):
+    """경고 details 의 번호 키를 글자로(JSON 으로 보낼 때 번호 키는 글자, 설계 2.8)."""
+    if isinstance(value, dict):
+        return {str(k): _json_keys(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_keys(v) for v in value]
+    return value
+
+
+def _part_notice(w):
+    """parts 경고 dict → 화면 경고(기존 warnings 와 같은 꼴 + kind)."""
+    item = {k: copy.deepcopy(w.get(k)) for k in ("code", "level", "banner", "message", "advice")}
+    item["details"] = _json_keys(w.get("details") or {})
+    item["kind"] = notice_kind(item)
+    return item
+
+
+def _region_view(region, owner=None):
+    """영역 dict → 화면·파일로 보내는 꼴(설계 3.2). owner 는 parts_cache['owners'] 의 값(없으면 None·0)."""
+    return {"id": region["id"], "points": region["points"].tolist(),
+            "object": owner.get("object") if owner else None,
+            "overlap_px": int(owner.get("overlap_px", 0)) if owner else 0,
+            "drawn_at": region["drawn_at"]}
+
+
+def _settings_for_file(settings):
+    """영역 파일·내보내기에 남기는 설정 사본: samples[].points[] 의 image_id 를 뺍니다(설계 4.4, C-18)."""
+    out = copy.deepcopy(settings)
+    if isinstance(out, dict) and isinstance(out.get("samples"), list):
+        for c in out["samples"]:
+            c["points"] = [{k: v for k, v in p.items() if k != "image_id"} for p in c.get("points") or []]
+    return out
 
 
 def notice_kind(warning):
@@ -699,6 +834,14 @@ class ImageState:
         self.version = 1
         self.pending = None              # {'job_id', 'kind', 'scale', 'settings'} 분석을 기다리는 동안
         self.opened_at = _now_text()
+        # Phase 6 부분 영역(설계 3.1). snapshot() 의 키는 바꾸지 않습니다(영역은 분석과 무관한 원본 좌표 자료)
+        self.regions = []                  # 영역 dict 목록(설계 3.2). 그린 차례. 영역 dict 는 만든 뒤 바꾸지 않습니다
+        self.region_serial = 0             # 영역 번호 'r<n>' 의 n(되돌려도 줄이지 않음)
+        self.part_source = None            # 'color' | 'draw' | None(고른 적 없음). 읽는 쪽은 Session._part_source
+        self.region_file = None            # {'name', 'state', 'message'} 또는 None(regions_dir 없음·아직 SHA 모름)
+        self.region_file_owned = False     # 이 세션이 그 파일을 읽었거나 썼는지(덮어쓰기 막기)
+        self.region_file_backup = False    # loaded_some 파일을 처음 덮어쓰기 전에 .bak 를 만들었는지
+        self.parts_cache = None            # 직접 그림의 주인·값 캐시(설계 3.5)
 
     def snapshot(self):
         return {"scale": copy.deepcopy(self.scale), "settings": copy.deepcopy(self.settings),
@@ -746,12 +889,18 @@ class Session:
         memory_probe : 남은 메모리(바이트)를 돌려주는 함수(시험용. None 이면 winconsole.available_memory_bytes)
         my_recipes_dir : '내 레시피' 폴더(DESIGN_P5 2.6). None 이면 내 레시피를 읽지도 쓰지도 않습니다
                        (목록은 기본 레시피뿐, 저장은 409 recipe_save_unavailable).
+        part_recipes : 참이면 부분 영역 레시피 둘('배 면적비', '줄기 단면')을 기본 넷 다음에 넣습니다(Phase 6 설계 1.3).
+                       기본 거짓(지금과 같음). 실행한 앱(python -m plantimg.app)은 참으로 만듭니다.
+        regions_dir  : 영역 파일 폴더(Phase 6 설계 4.4). None 이면 영역 파일을 읽지도 쓰지도 않습니다.
     메서드는 모두 JSON 으로 쓸 수 있는 dict 를 돌려주고, 받을 수 없는 요청은 SessionError 를 냅니다.
     """
 
     def __init__(self, recipe=None, results_dir=DEFAULT_RESULTS_DIR, jobs=None, app_info=None, memory_probe=None,
-                 my_recipes_dir=None):
+                 my_recipes_dir=None, part_recipes=False, regions_dir=None):
         self.my_recipes_dir = os.path.abspath(my_recipes_dir) if my_recipes_dir else None
+        # Phase 6(설계 1.3·4.4): 부분 영역 레시피 둘을 목록에 넣을지, 영역 파일 폴더(None 이면 읽지도 쓰지도 않음)
+        self.part_recipes = bool(part_recipes)
+        self.regions_dir = os.path.abspath(regions_dir) if regions_dir else None
         # 레시피 목록(DESIGN_P5 2.1): recipes 의 값은 load_recipe 가 돌려준 순수 dict 그대로이고 화면용 키를 붙이지
         # 않습니다. 화면용 정보는 recipe_meta·recipe_order 에 따로 둡니다.
         self.recipes = {}
@@ -804,7 +953,14 @@ class Session:
         """기본 레시피 → 이 폴더의 나머지 파일(이름순) → 생성자 레시피 → 내 레시피(이름순). 처음 지금 레시피 id 를 돌려줍니다."""
         names = engine.list_recipes()
         order = [n for n in engine.BUILTIN_ORDER if n in names] + [n for n in names if n not in engine.BUILTIN_ORDER]
-        for rid in order:
+        builtin = [n for n in engine.BUILTIN_ORDER if n in names]
+        for rid in builtin:
+            self._register_recipe(rid, engine.load_recipe(rid), GROUP_BUILTIN)
+        if self.part_recipes:
+            # 기본 넷 다음, 이 폴더의 나머지 파일 앞(Phase 6 설계 1.3)
+            for rid in engine.PART_RECIPE_ORDER:
+                self._register_recipe(rid, engine.load_part_recipe(rid), GROUP_BUILTIN)
+        for rid in order[len(builtin):]:
             self._register_recipe(rid, engine.load_recipe(rid), GROUP_BUILTIN)
         first = "seed_shape"
         if recipe is not None:
@@ -877,13 +1033,22 @@ class Session:
 
     @staticmethod
     def _engine_samples_of(r, settings):
-        """_engine_samples 의 본체: 레시피 dict(보관본 사본 포함)와 설정으로 만듭니다."""
+        """_engine_samples 의 본체: 레시피 dict(보관본 사본 포함)와 설정으로 만듭니다.
+        Phase 6(설계 3.7 의 1, C-01): 배 레시피이고 parts.category 범주에 점이 하나도 없으면 그 범주를 뺍니다
+        (직접 그리기에서 '배' 표본 없이 분석). 입력은 레시피와 설정뿐이라 분석 때와 내보낼 때가 같습니다."""
         if not _is_samples_recipe(r):
             return None
         samples = settings.get("samples") or []
+        parts = _parts_of(r)
+        if parts is not None and parts.get("kind") == "embryo":
+            drop = parts.get("category")
+            samples = [c for c in samples if not (c["name"] == drop and not c.get("points"))]
+        # 부분 영역 레시피는 파일의 with_color 가 거짓(평균색 열을 내지 않음)이어도 엔진에는 참을 넘깁니다. 엔진은 이 인자로
+        # 색 범주 비율(ratios)도 함께 켜기 때문입니다(설계 5.1 의 색 범주 열, '구현 중 바꾼 것' E5). 평균색 열은
+        # _color_info 가 레시피의 with_color 로만 켜므로 나오지 않습니다.
         return ({c["name"]: [tuple(int(v) for v in p["rgb"]) for p in c.get("points") or []] for c in samples},
                 [c["name"] for c in samples if c.get("background")],
-                bool(r.get("with_color")))
+                bool(r.get("with_color")) or parts is not None)
 
     def _follow_current_recipe(self, img):
         """분석 전·기다리는 분석 없는 사진의 설정을 세션 지금 레시피로 맞춥니다(3.1 의 2번, 2.2.1 되살린 사진).
@@ -952,6 +1117,32 @@ class Session:
             out.append(v)
         return out
 
+    # -- 부분 영역: 레시피·배 재는 법(Phase 6 설계 3.3·3.7·3.11) ------------------------
+
+    @staticmethod
+    def _part_source(img, recipe):
+        """배 재는 법(설계 3.3): img.part_source 가 있으면 그 값, 없으면 레시피의 parts.default_source.
+        레시피가 배(embryo) 레시피가 아니면 None. 계산만 하고 img 에 쓰지 않습니다(GET 은 상태를 바꾸지 않음, C-21)."""
+        parts = _parts_of(recipe)
+        if parts is None or parts.get("kind") != "embryo":
+            return None
+        return img.part_source or parts.get("default_source") or "color"
+
+    @staticmethod
+    def _missing_for(recipe, settings, source):
+        """모자란 범주(설계 3.7 의 2, C-09): _samples_missing 에서, 배 레시피이고 source 가 'draw' 이면
+        parts.category 를 뺍니다. source=None 이면 _samples_missing 과 같습니다."""
+        missing = _samples_missing((settings or {}).get("samples") or [])
+        parts = _parts_of(recipe)
+        if source == "draw" and parts is not None and parts.get("kind") == "embryo":
+            missing = [n for n in missing if n != parts.get("category")]
+        return missing
+
+    def _img_source(self, img, settings=None):
+        """사진의 그 설정(None 이면 지금 쓸 설정)의 레시피로 정한 배 재는 법."""
+        settings = self._photo_settings(img) if settings is None else settings
+        return self._part_source(img, self._recipe_of(settings))
+
     def _img(self, image_id):
         img = self.images.get(image_id)
         if img is None:
@@ -1004,11 +1195,13 @@ class Session:
                 # 화면의 '까락·지경 제거' 칸: 세기 정수 min~max, 모양은 화면 순서([원형 | 정사각형])
                 "thin_limits": {"min": 0, "max": engine.THIN_MAX_ITERATIONS,
                                 "kernels": sorted(engine.THIN_KERNELS, key=lambda k: k != "disk"),
-                                "default_kernel": engine.THIN_DEFAULT_KERNEL}}
+                                "default_kernel": engine.THIN_DEFAULT_KERNEL},
+                **({"parts": copy.deepcopy(_parts_of(r))} if _parts_of(r) is not None else {})}
 
-    def _settings_view(self, settings, mm_per_px, pending=None):
+    def _settings_view(self, settings, mm_per_px, pending=None, source=None):
         """사진 설정 보기. Phase 5 에서 레시피·표본색 키를 더했습니다(DESIGN_P5 2.5, 겹친 dict 라 엄격 키 시험 밖).
-        pending : 기다리는 분석의 설정(있으면 samples_pending·recipe_pending 을 정함)."""
+        pending : 기다리는 분석의 설정(있으면 samples_pending·recipe_pending 을 정함).
+        source  : 배 재는 법(Phase 6 설계 3.7 의 2). 'draw' 이면 samples_missing 에서 '배' 를 뺍니다(_missing_for)."""
         r = self._recipe_of(settings)
         try:
             resolved = engine.resolve_settings(r["engine_recipe"], settings["given"], mm_per_px)
@@ -1024,7 +1217,7 @@ class Session:
         if _is_samples_recipe(r):
             samples = settings.get("samples") or []
             out["samples"] = copy.deepcopy(samples)
-            out["samples_missing"] = _samples_missing(samples)
+            out["samples_missing"] = self._missing_for(r, settings, source)
             out["samples_pending"] = None
             if pending is not None and pending.get("samples") != samples:
                 out["samples_pending"] = copy.deepcopy(pending.get("samples"))
@@ -1095,12 +1288,14 @@ class Session:
             "current": self.current_id == img.id, "loaded": loaded,
             "tile_size": TILE_SIZE, "tile_version": img.sha256[:16] if img.sha256 else "", "levels": levels,
             "scale": copy.deepcopy(img.scale), "scale_warnings": swarn,
-            "settings": self._settings_view(img.settings, mm, pend["settings"] if pend else None),
+            "settings": self._settings_view(img.settings, mm, pend["settings"] if pend else None,
+                                            source=self._img_source(img, img.settings)),
             "min_area": self._min_area_view(img.settings, mm),
             "thin": self._thin_view(img.settings, mm),
             "read_notes": list(img.read_notes), "warnings": swarn + self._read_note_notices(img.read_notes),
             "history": img.history(), "analyzed": img.analysis is not None,
             "error": dict(img.error) if img.error else None, "resolution_error": img.resolution_error,
+            **self._info_parts(img),
         }
 
     # -- 상태 보기 -------------------------------------------------------------
@@ -1121,6 +1316,8 @@ class Session:
                 "results_dir": self.results_dir,
                 "last_export": copy.deepcopy(self.last_export),
                 "busy": self.jobs.busy(),
+                # Phase 6(설계 3.10): 부분 영역 레시피를 켠 세션에만
+                **({"regions_dir": self.regions_dir} if self.part_recipes else {}),
             }
 
     def info(self, image_id):
@@ -1351,6 +1548,14 @@ class Session:
         img.user_excluded = set()
         img.file_info, img.resolution_error = self._read_resolution(img.path)
         img.scale = initial_scale(img.file_info)
+        # Phase 6(설계 3.9): 영역 관련 상태도 처음 값으로. 옛 파일(이름에 옛 SHA)은 덮어쓰지 않습니다
+        img.regions = []
+        img.region_serial = 0
+        img.parts_cache = None
+        img.part_source = None
+        img.region_file = None
+        img.region_file_owned = False
+        img.region_file_backup = False
 
     def _load_work(self, image_id, report, reload=False):
         report(1)
@@ -1384,7 +1589,11 @@ class Session:
             elif resolution is not None:
                 self._refresh_unread(img, *resolution)
             changed = img.sha256 != digest or img.error is not None
+            new_sha = img.sha256 != digest
             img.sha256 = digest
+            if new_sha:
+                img.shape = (int(rgb.shape[0]), int(rgb.shape[1]))
+                self._attach_region_file(img)        # Phase 6 설계 3.12
             img.size_bytes = size
             img.file_stamp = stamp
             img.shape = (int(rgb.shape[0]), int(rgb.shape[1]))
@@ -1609,7 +1818,7 @@ class Session:
             current = pend["settings"] if pend else img.settings
             method, value = self._parse_threshold(body, current)
             if _is_samples_recipe(self._recipe_of(current)):
-                missing = _samples_missing(current.get("samples") or [])
+                missing = self._missing_for(self._recipe_of(current), current, self._img_source(img, current))
                 if _no_category(current.get("samples") or []):
                     raise _err("no_category", extra={"missing": missing})
                 if missing:
@@ -1683,6 +1892,7 @@ class Session:
                 self._cache["labels"] = None
                 self._cache["labels_aid"] = None
             path, name, digest, stamp = img.path, img.name, img.sha256, img.file_stamp
+            regions_now = list(img.regions)          # 분석 중에는 /regions 가 409 busy 라 바뀌지 않습니다
         fresh = None
         if rgb is not None and self._source_changed(path, digest, stamp):
             # 메모리에 있는 사진은 바뀌기 전의 것입니다. 그대로 분석하면 내보낼 때에야 막힙니다(검증 U-02).
@@ -1736,9 +1946,15 @@ class Session:
             rgba, info = category_overlay(cat, labels, first, bgs)
             overlay = {"png": encode_png_rgba(rgba), "info": info}
             del rgba
-        del cat
         outlines = encode_outlines(engine.outline_polygons(labels))
         geometry = object_geometry(labels)
+        parts_arch, drawn_cache = None, None
+        if _parts_of(recipe) is not None:
+            # Phase 6(설계 3.4): 분석에 쓴 레시피에 parts 가 있을 때만. 라벨·범주 지도를 버리기 전에 잽니다
+            report(3, PARTS_PROGRESS_TEXT)
+            parts_arch, drawn_cache = self._measure_parts(recipe, res, labels, cat, geometry,
+                                                          pend["scale"]["mm_per_px"], regions_now)
+        del cat
         packed = pack_labels(labels)
         shape = (int(labels.shape[0]), int(labels.shape[1]))
         del labels                           # 풀린 라벨은 여기서 버립니다(압축본만 남김, 검증 R-05)
@@ -1778,11 +1994,18 @@ class Session:
                 released = sorted(img.user_excluded)
                 img.user_excluded = set()
             if fresh is not None:
+                new_sha = img.sha256 != fresh["sha256"]
                 img.sha256 = fresh["sha256"]
                 img.size_bytes = fresh["size_bytes"]
                 img.read_notes = fresh["read_notes"]
                 img.shape = fresh["shape"]
                 img.error = None
+                if new_sha:
+                    self._attach_region_file(img)    # Phase 6 설계 3.12(보지 않던 사진을 분석, C-02)
+            if parts_arch is not None:
+                img.archives[aid]["parts"] = parts_arch
+                if drawn_cache is not None and drawn_cache["key"] == tuple(r["id"] for r in img.regions):
+                    img.parts_cache = dict(drawn_cache, aid=aid)
             img.analysis = aid
             img.scale = copy.deepcopy(pend["scale"])
             img.settings = copy.deepcopy(settings)
@@ -1809,12 +2032,14 @@ class Session:
         """사진의 '지금 쓸' 설정(기다리는 분석이 있으면 그 설정)."""
         return img.pending["settings"] if img.pending is not None else img.settings
 
-    def _can_analyze(self, settings):
-        """그 설정으로 분석할 수 있는지(자동 임계값 레시피, 또는 배경이 아닌 범주가 있고 모든 범주에 표본이 있음)."""
-        if not _is_samples_recipe(self._recipe_of(settings)):
+    def _can_analyze(self, settings, source=None):
+        """그 설정으로 분석할 수 있는지(자동 임계값 레시피, 또는 배경이 아닌 범주가 있고 모든 범주에 표본이 있음).
+        source: 배 재는 법(Phase 6 설계 3.7 의 2, 'draw' 이면 '배' 범주는 표본이 없어도 됨)."""
+        r = self._recipe_of(settings)
+        if not _is_samples_recipe(r):
             return True
         samples = settings.get("samples") or []
-        return not _samples_missing(samples) and not _no_category(samples)
+        return not self._missing_for(r, settings, source) and not _no_category(samples)
 
     def _recipe_change_view(self, img, job_id, settings):
         """POST /api/images/<id>/recipe 응답(3.2) 꼴."""
@@ -1822,9 +2047,10 @@ class Session:
         return {"image_id": img.id, "version": img.version, "status": img.status(), "history": img.history(),
                 "job_id": job_id,
                 "settings": self._settings_view(img.settings, img.scale.get("mm_per_px"),
-                                                pend["settings"] if pend else None),
-                "missing": _samples_missing(settings.get("samples") or []) if _is_samples_recipe(
-                    self._recipe_of(settings)) else [],
+                                                pend["settings"] if pend else None,
+                                                source=self._img_source(img, img.settings)),
+                "missing": self._missing_for(self._recipe_of(settings), settings, self._img_source(img, settings))
+                if _is_samples_recipe(self._recipe_of(settings)) else [],
                 "warnings": self._memory_warnings(img) if job_id is not None else []}
 
     def _check_image_recipe(self, img, rid):
@@ -1833,7 +2059,7 @@ class Session:
         if current.get("recipe") == rid:
             return None
         new = self.default_settings(self.recipes[rid])
-        if img.pending is not None and not self._can_analyze(new):
+        if img.pending is not None and not self._can_analyze(new, self._img_source(img, new)):
             raise _err("busy", 409, extra={"state": self._info(img)})
         scale = img.pending["scale"] if img.pending is not None else img.scale
         self._validate_settings(new, scale["mm_per_px"])
@@ -1843,7 +2069,7 @@ class Session:
         """사진 레시피 바꾸기(3.2 의 하는 일). new 는 _check_image_recipe 가 돌려준 새 설정. 작업 번호 또는 None."""
         pend = img.pending
         scale = copy.deepcopy(pend["scale"] if pend else img.scale)
-        if self._can_analyze(new) and (img.analysis is not None or pend is not None):
+        if self._can_analyze(new, self._img_source(img, new)) and (img.analysis is not None or pend is not None):
             return self._submit_analysis(img, "recipe", scale, new)
         before = img.snapshot()
         img.settings = copy.deepcopy(new)
@@ -1976,6 +2202,7 @@ class Session:
                 cat = find(body.get("category"))
                 if cat["background"]:
                     raise _err("background_fixed")
+                self._check_part_category(img, cat["name"])
                 name = body.get("name")
                 name = name.strip() if isinstance(name, str) else name
                 self._check_category_name(name, [n for n in names if n != cat["name"]])
@@ -1984,6 +2211,7 @@ class Session:
                 cat = find(body.get("category"))
                 if cat["background"]:
                     raise _err("background_fixed")
+                self._check_part_category(img, cat["name"])
                 samples.remove(cat)
             else:                                   # use_current
                 samples = copy.deepcopy(self.current_samples.get(rid) or [])
@@ -1999,9 +2227,19 @@ class Session:
             self.current_samples[rid] = copy.deepcopy(samples)
             self._sync_unanalyzed(rid, except_id=img.id)
             return {"image_id": img.id, "version": img.version, "status": img.status(), "history": img.history(),
-                    "job_id": None, "samples": copy.deepcopy(samples), "missing": _samples_missing(samples),
+                    "job_id": None, "samples": copy.deepcopy(samples),
+                    "missing": self._missing_for(self._recipe_of(img.settings), img.settings,
+                                                 self._img_source(img, img.settings)),
                     "point": point,
-                    "settings": self._settings_view(img.settings, img.scale.get("mm_per_px")), "warnings": []}
+                    "settings": self._settings_view(img.settings, img.scale.get("mm_per_px"),
+                                                    source=self._img_source(img, img.settings)),
+                    "warnings": []}
+
+    def _check_part_category(self, img, name):
+        """배 레시피의 parts.category·parts.rest_category 범주는 이름 바꾸기·지우기를 막습니다(Phase 6 설계 3.7,
+        400 part_category_fixed. rest_category 는 주 작업자 고침 R1)."""
+        if name in _fixed_part_categories(_parts_of(self._recipe_of(img.settings))):
+            raise _err("part_category_fixed", args=(name,))
 
     @staticmethod
     def _check_category_name(name, others):
@@ -2038,7 +2276,8 @@ class Session:
             if self.my_recipes_dir is None:
                 raise _err("recipe_save_unavailable", 409)
             name = body.get("name")
-            code = engine.recipe_name_problem(name)
+            builtin = engine.BUILTIN_NAMES + (engine.PART_RECIPE_NAMES if self.part_recipes else ())
+            code = engine.recipe_name_problem(name, builtin)
             if code is not None:
                 raise _err(code, args=(name,) if code == "recipe_name_reserved" else None, detail="name: %r" % (name,))
             overwrite = body.get("overwrite", False)
@@ -2125,6 +2364,502 @@ class Session:
             return {"saved": {"id": uid, "name": name, "file": os.path.abspath(target)},
                     "overwritten": bool(existing), "recipes": self._recipes_view()}
 
+    # -- 부분 영역: 분석 때 재기·직접 그림 캐시(Phase 6 설계 3.4·3.5) -----------------------
+
+    @staticmethod
+    def _drawn_compute(regions, prev, shape, labels_rows, mm_per_px, object_px, all_labels, excluded, known=None):
+        """직접 그림의 주인과 값(설계 3.5). 잠금 안·밖 어디서나 부를 수 있는 계산만 합니다(상태를 바꾸지 않음).
+
+        prev  : 같은 분석의 앞 캐시(있으면 새로 생긴 영역의 주인만 정하고, 주인이 바뀐 물체만 다시 셈). None 이면 모두.
+        known : {영역 id: 주인 값} 이미 정한 주인(영역 더하기에서 정한 것을 다시 정하지 않게).
+        돌려주는 값: {'key', 'owners', 'rows', 'emb'}(aid 는 부르는 쪽이 넣음). emb 는 {물체 번호: 배 마스크}
+        (engine.measure_embryo_regions 의 masks 꼴)이고, 영역 하나를 더할 때 그 물체의 다른 다각형을 다시 채우지 않고
+        새 다각형만 더하는 데 씁니다(검증 F5. 값은 처음부터 잰 것과 같음)."""
+        owners = {}
+        changed = set()
+        removed = set()                 # 영역이 빠진 물체(처음부터 다시 셈)
+        fresh = set()                   # 이 계산에서 주인을 정한 영역이 있는 물체(처음부터 다시 셈)
+        added = {}                      # {물체: [known 으로 더한 영역 points, ...]}(새 다각형만 더할 수 있음)
+        keep = {r["id"] for r in regions}
+        if prev is not None:
+            for rid, o in prev["owners"].items():
+                if rid in keep:
+                    owners[rid] = o
+                elif o["object"] is not None:
+                    changed.add(o["object"])
+                    removed.add(o["object"])
+        for rid, o in (known or {}).items():
+            if rid in keep and rid not in owners:
+                owners[rid] = o
+                if o["object"] is not None:
+                    changed.add(o["object"])
+                    added.setdefault(o["object"], []).append(rid)
+        for r in regions:
+            if r["id"] in owners:
+                continue
+            owner, overlap, others, on_ex = engine.assign_owner(r["points"], shape, labels_rows, excluded)
+            owners[r["id"]] = {"object": owner, "overlap_px": int(overlap), "others": dict(others),
+                               "on_excluded": bool(on_ex)}
+            if owner is not None:
+                changed.add(owner)
+                fresh.add(owner)
+        owned = {}
+        for r in regions:
+            k = owners[r["id"]]["object"]
+            if k is not None:
+                owned.setdefault(k, []).append(r["points"])
+        prev_emb = prev.get("emb") if prev is not None else None
+        if prev is None:
+            rows, wanted, emb = {}, list(all_labels), {}
+        else:
+            rows = dict(prev["rows"])
+            wanted = sorted(changed & set(all_labels))
+            emb = dict(prev_emb or {})
+        quick = []
+        if prev_emb is not None:
+            by_id = {r["id"]: r["points"] for r in regions}
+            for k in wanted:
+                old = prev["rows"].get(k) or {}
+                if (k in added and k not in removed and k not in fresh
+                        and (k in prev_emb or not old.get("part_px"))):
+                    quick.append(k)
+            for k in quick:
+                mask = prev_emb.get(k)
+                for rid in added[k]:
+                    row, mask = engine.embryo_add_polygon(k, mask, by_id[rid], shape, labels_rows,
+                                                          object_px.get(k, 0), mm_per_px)
+                rows[k] = row
+                if mask is None:
+                    emb.pop(k, None)
+                else:
+                    emb[k] = mask
+        slow = [k for k in wanted if k not in quick]
+        if slow:
+            masks = {}
+            rows.update(engine.measure_embryo_regions(owned, shape, labels_rows, mm_per_px, labels_wanted=slow,
+                                                      object_px=object_px, masks=masks))
+            for k in slow:
+                emb.pop(k, None)
+            emb.update(masks)
+        return {"key": tuple(r["id"] for r in regions), "owners": owners, "rows": rows, "emb": emb}
+
+    @staticmethod
+    def _excluded_boxes(res):
+        return [e.get("bbox") for e in res.get("excluded") or [] if e.get("bbox") is not None]
+
+    @staticmethod
+    def _measure_parts(recipe, res, labels, cat, geometry, mm_per_px, regions):
+        """분석 직후(라벨·범주 지도를 버리기 전) 부분 영역을 잽니다(설계 3.4). 잠금 밖에서 부릅니다.
+        돌려주는 값: (보관본 parts dict, 직접 그림 캐시(영역이 있을 때. aid 없음) 또는 None)."""
+        parts = _parts_of(recipe)
+        kind = parts.get("kind")
+        masks = {}
+        drawn = None
+        if kind == "embryo":
+            names = list(res.get("category_names") or [])
+            rows, warns = engine.measure_embryo_color(labels, cat, names, parts.get("category"), mm_per_px,
+                                                      masks=masks)
+            present = parts.get("category") in names and cat is not None
+            if regions:
+                object_px = {int(g["label"]): int(g["area_px"]) for g in geometry}
+                drawn = Session._drawn_compute(regions, None, labels.shape, lambda r0, r1: labels[r0:r1], mm_per_px,
+                                               object_px, sorted(int(r["Label"]) for r in res["rows"]),
+                                               Session._excluded_boxes(res))
+        else:
+            cond = (res.get("conditions") or {}).get("objects") or {}
+            edge = [int(o["label"]) for o in res.get("objects") or [] if "edge" in (o.get("flags") or [])]
+            rows, warns = engine.measure_lumen(labels, mm_per_px, fill_used=bool(cond.get("fill")),
+                                               edge_labels=edge, masks=masks)
+            present = None
+        outlines, cut = engine.part_outlines(labels, masks)
+        del masks
+        arch = {"kind": kind, "category": parts.get("category") if kind == "embryo" else None,
+                "rows": rows, "outlines": outlines, "outlines_cut": int(cut), "warnings": warns,
+                "category_present": bool(present) if kind == "embryo" else None}
+        return arch, drawn
+
+    def _drawn(self, img, known=None, labels_rows=None):
+        """지금 분석·지금 영역의 직접 그림 캐시(설계 3.5). 맞으면 그대로, 아니면 다시 셉니다(잠금 안).
+        labels_rows: (선택) 같은 보관본의 줄 읽기 함수(영역 더하기가 이미 푼 줄을 다시 풀지 않게, 검증 F5)."""
+        arch = img.archives[img.analysis]
+        key = tuple(r["id"] for r in img.regions)
+        c = img.parts_cache
+        if c is not None and c["aid"] == arch["id"] and c["key"] == key and not known:
+            return c
+        res = arch["result"]
+        object_px = {int(g["label"]): int(g["area_px"]) for g in arch["geometry"]}
+        all_labels = sorted(int(r["Label"]) for r in res["rows"])
+        if c is not None and c["aid"] == arch["id"]:
+            prev = c
+            if labels_rows is None:
+                labels_rows = functools.partial(unpack_rows, arch["packed"])
+        else:
+            prev = None
+            # 분석이 달라졌으면 압축본 전체를 한 번 풉니다(되돌리기로 다른 보관본에 갈 때 한 번)
+            full = unpack_labels(arch["packed"]) if img.regions else None
+
+            def labels_rows(r0, r1):
+                return full[r0:r1]
+        new = self._drawn_compute(img.regions, prev, arch["shape"], labels_rows, arch["mm_per_px"], object_px,
+                                  all_labels, self._excluded_boxes(res), known=known)
+        new["aid"] = arch["id"]
+        img.parts_cache = new
+        return new
+
+    @staticmethod
+    def _drawn_warnings(regions, cache):
+        """직접 그림 쪽 경고(설계 2.8): regions_missing·embryo_pieces·region_orphan·region_shared."""
+        orphans = [r["id"] for r in regions if cache["owners"][r["id"]]["object"] is None]
+        shared = [r["id"] for r in regions
+                  if cache["owners"][r["id"]]["object"] is not None and cache["owners"][r["id"]]["others"]]
+        shared_labels = sorted({cache["owners"][rid]["object"] for rid in shared})
+        return engine.part_warnings("embryo", cache["rows"], "draw",
+                                    {"orphans": len(orphans), "orphan_ids": orphans, "shared": len(shared),
+                                     "shared_labels": shared_labels, "shared_ids": shared})
+
+    def _parts_now(self, img, arch):
+        """지금 보이는 부분 영역 값(보관본 레시피를 따름, 설계 3.11). 보관본에 parts 가 없으면 None.
+        돌려주는 값: {'kind', 'source', 'category', 'rows', 'warnings'(엔진 꼴), 'outlines', 'outlines_cut',
+                     'cache'(직접 그림 캐시 또는 None), 'category_present'}"""
+        p = arch.get("parts")
+        recipe = self._arch_recipe(arch, self.recipe)
+        if p is None or _parts_of(recipe) is None:
+            return None
+        out = {"kind": p["kind"], "source": None, "category": p.get("category"), "rows": p["rows"],
+               "warnings": list(p["warnings"]), "outlines": p["outlines"], "outlines_cut": p["outlines_cut"],
+               "cache": None, "category_present": p.get("category_present")}
+        if p["kind"] != "embryo":
+            return out
+        out["source"] = self._part_source(img, recipe)
+        if img.regions:
+            out["cache"] = self._drawn(img)
+        if out["source"] == "draw":
+            cache = out["cache"] or self._drawn(img)
+            out["cache"] = cache
+            out["rows"] = cache["rows"]
+            out["warnings"] = self._drawn_warnings(img.regions, cache)
+            out["outlines"], out["outlines_cut"] = {}, 0
+        return out
+
+    def _region_views(self, img, cache=None):
+        owners = cache["owners"] if cache is not None else {}
+        return [_region_view(r, owners.get(r["id"])) for r in img.regions]
+
+    @staticmethod
+    def _part_values(cols, now, label):
+        """부분 영역 열 값({열 key: 값}). now 가 None 이거나 그 번호의 행이 없으면 빈칸."""
+        row = (now or {}).get("rows", {}).get(label) if now is not None else None
+        return {c["key"]: (_finite(row.get(c["field"])) if row is not None else None)
+                for c in cols if c.get("source") == "part"}
+
+    def _parts_screen(self, img, arch, now, outlines=True):
+        """/result 맨 위 parts(설계 4.5). outlines=False 이면 'outlines' 를 뺍니다(/regions 답, 설계 4.2)."""
+        cache = now["cache"]
+        n_rows = len(arch["result"]["rows"])
+        rows = now["rows"]
+        if now["kind"] == "embryo":
+            with_part = sum(1 for r in rows.values() if r.get("part_px"))
+            multi = sum(1 for r in rows.values() if (r.get("pieces") or 0) >= 2)
+            orphans = sum(1 for o in cache["owners"].values() if o["object"] is None) if cache is not None else 0
+        else:
+            with_part = sum(1 for r in rows.values() if r.get("lumen_px"))
+            multi = orphans = 0
+        warns = [_part_notice(w) for w in now["warnings"]]
+        if now["outlines_cut"]:
+            warns.append(_part_notice(engine.part_warning("part_outlines_cut", int(now["outlines_cut"]),
+                                                          {"labels": []})))
+        embryo = now["kind"] == "embryo"
+        out = {"kind": now["kind"], "source": now["source"], "category": now["category"] if embryo else None,
+               "color_ready": bool(now["category_present"]) if embryo else None}
+        if outlines:
+            out["outlines"] = {str(k): v for k, v in now["outlines"].items()}
+        out.update({"outlines_cut": int(now["outlines_cut"]),
+                    "regions": self._region_views(img, cache) if embryo else None,
+                    "region_file": copy.deepcopy(img.region_file) if embryo else None,
+                    "warnings": warns,
+                    "counts": {"objects": n_rows, "with_part": with_part, "regions": len(img.regions) if embryo else 0,
+                               "orphans": orphans, "multi_piece": multi}})
+        return out
+
+    def _row_part(self, img, now, label):
+        """/result rows[].part(설계 4.5)."""
+        row = now["rows"].get(label) or {}
+        if now["kind"] != "embryo":
+            found = row.get("lumen_px") is not None and bool(row.get("lumen_px"))
+            return {"pieces": None, "outside_pct": None, "regions": None, "has_part": found, "lumen_found": found}
+        cache = now["cache"]
+        n = sum(1 for o in cache["owners"].values() if o["object"] == label) if cache is not None else 0
+        return {"pieces": row.get("pieces"), "outside_pct": _finite(row.get("outside_pct")), "regions": n,
+                "has_part": bool(row.get("part_px")), "lumen_found": None}
+
+    def _parts_extra(self, img, outlines=False):
+        """edit·undo·redo·/regions 답에 더하는 넷(설계 4.2): regions, parts, values, region_file."""
+        arch = img.archives[img.analysis] if img.analysis is not None else None
+        now = self._parts_now(img, arch) if arch is not None else None
+        if now is None:
+            cache = img.parts_cache if (arch is not None and img.parts_cache is not None
+                                        and img.parts_cache["aid"] == arch["id"]) else None
+            return {"regions": self._region_views(img, cache), "parts": None, "values": {},
+                    "region_file": copy.deepcopy(img.region_file)}
+        cols = [c for c in self._arch_columns(arch) if c.get("source") == "part"]
+        values = {str(int(r["Label"])): self._part_values(cols, now, int(r["Label"])) for r in arch["result"]["rows"]}
+        return {"regions": self._region_views(img, now["cache"]) if now["kind"] == "embryo" else [],
+                "parts": self._parts_screen(img, arch, now, outlines=outlines), "values": values,
+                "region_file": copy.deepcopy(img.region_file)}
+
+    def _info_parts(self, img):
+        """/api/images/<id> 의 'parts'(설계 4.5). 지금 설정 레시피나 보관본 레시피에 parts 가 있을 때만 {'parts': …}."""
+        settings = self._photo_settings(img) if img.settings is not None else None
+        cur = self._recipe_of(settings) if settings is not None else None
+        arch = img.archives[img.analysis] if img.analysis is not None else None
+        arecipe = self._arch_recipe(arch, self.recipe) if arch is not None else None
+        if _parts_of(cur) is None and _parts_of(arecipe) is None:
+            return {}
+        akind = _part_kind(arecipe)
+        n_orphans = 0
+        if akind == "embryo" and img.regions and arch.get("parts") is not None:
+            cache = self._drawn(img)
+            n_orphans = sum(1 for o in cache["owners"].values() if o["object"] is None)
+        category = None
+        for r in (cur, arecipe):
+            if _part_kind(r) == "embryo":
+                category = _parts_of(r).get("category")
+                break
+        return {"parts": {"kind": _part_kind(cur), "analysis_kind": akind,
+                          "recipe_stale": bool(arch is not None and (settings or {}).get("recipe")
+                                               != arch["settings"].get("recipe")),
+                          "source": self._part_source(img, cur), "category": category,
+                          "n_regions": len(img.regions), "n_orphans": n_orphans,
+                          "region_file": copy.deepcopy(img.region_file)}}
+
+    # -- 부분 영역: 영역 파일(Phase 6 설계 3.12·4.4) ------------------------------------
+
+    def _region_file_state(self, img, state, *args):
+        name = region_files.file_name(img.name, img.sha256)
+        img.region_file = {"name": name, "state": state, "message": region_files.region_message(state, *args)}
+
+    def _attach_region_file(self, img):
+        """사진의 SHA-256 이 정해지거나 바뀐 자리에서(잠금 안) 영역 파일을 붙입니다(설계 3.12)."""
+        img.region_file_owned = False
+        img.region_file_backup = False
+        if self.regions_dir is None or img.sha256 is None:
+            img.region_file = None
+            return
+        name = region_files.file_name(img.name, img.sha256)
+        if engine.source_out_relation(img.folder, self.regions_dir) in ("same", "out_under_source",
+                                                                        "out_made_in_source"):
+            self._region_file_state(img, "in_source")
+            return
+        for other in list(self.images.values()) + list(self._removed.values()):
+            if other is img or other.region_file is None:
+                continue
+            if other.region_file.get("name") == name and other.region_file.get("state") not in ("duplicate",
+                                                                                                 "in_source"):
+                self._region_file_state(img, "duplicate", other.name)
+                return
+        found, state, message, counts = region_files.read_regions(self.regions_dir, img.name, img.sha256,
+                                                                  shape=img.shape)
+        img.region_file = {"name": name, "state": state, "message": message}
+        if state in ("loaded", "loaded_some"):
+            img.region_file_owned = True
+            img.regions = found
+            img.region_serial = max(img.region_serial, int(counts["serial"]))
+            img.parts_cache = None
+            if found:
+                img.part_source = "draw"
+                # 배 재는 법을 직접 그리기로 바꾼 것도 함께 알립니다(검증 UI-P6-05)
+                img.region_file["message"] = (message + " " + region_files.REGION_LOADED_SOURCE_TEXT).strip()
+
+    def _region_record(self, img):
+        """영역 파일 꼴 dict(설계 4.4)."""
+        arch = img.archives[img.analysis] if img.analysis is not None else None
+        recipe = self._arch_recipe(arch, self.recipe) if arch is not None else self._recipe_of(img.settings)
+        owners = {}
+        if arch is not None and arch.get("parts") is not None and _part_kind(recipe) == "embryo":
+            owners = self._drawn(img)["owners"]
+        rid = arch["settings"].get("recipe") if arch is not None else (img.settings or {}).get("recipe")
+        return {"format": region_files.REGIONS_FORMAT,
+                "image": {"name": img.name, "sha256": img.sha256,
+                          "width": img.shape[1] if img.shape else None, "height": img.shape[0] if img.shape else None},
+                "recipe": {"id": rid, "name": recipe["name"]},
+                "part": (_parts_of(recipe) or {}).get("category"),
+                "coordinates": region_files.COORDINATES_TEXT,
+                "analysis": ({"analyzed_at": arch["analyzed_at"], "settings": _settings_for_file(arch["settings"])}
+                             if arch is not None else None),
+                "saved_at": _now_text(),
+                "program": {"name": "plantimg", "version": engine.VERSION},
+                "regions": [{"id": r["id"], "object": (owners.get(r["id"]) or {}).get("object"),
+                             "points": r["points"].tolist(), "drawn_at": r["drawn_at"]} for r in img.regions]}
+
+    def _write_region_file(self, img):
+        """받아들인 영역 변경마다 영역 파일을 씁니다(설계 3.12 의 4). 실패해도 메모리의 영역은 그대로입니다."""
+        rf = img.region_file
+        if self.regions_dir is None or rf is None or img.sha256 is None:
+            return
+        if rf.get("state") in ("in_source", "duplicate", "blocked"):
+            return
+        path = region_files.region_path(self.regions_dir, img.name, img.sha256)
+        if os.path.lexists(path) and not img.region_file_owned:
+            self._region_file_state(img, "blocked", rf["name"])
+            return
+        try:
+            if rf.get("state") == "loaded_some" and not img.region_file_backup:
+                region_files.backup_regions(self.regions_dir, img.name, img.sha256)
+                img.region_file_backup = True
+            if img.regions:
+                region_files.write_regions(self.regions_dir, self._region_record(img))
+            else:
+                region_files.remove_regions(self.regions_dir, img.name, img.sha256)
+        except OSError as e:
+            self._region_file_state(img, "failed", e.strerror or type(e).__name__)
+            return
+        img.region_file_owned = True
+        if img.region_file.get("state") == "loaded_some":
+            img.region_file_backup = True
+        self._region_file_state(img, "saved")
+
+    # -- 부분 영역: POST /api/images/<id>/regions(Phase 6 설계 4.1~4.3) ------------------
+
+    def _region_arch(self, img):
+        """add·remove·clear_* 를 받을 수 있는지(보관본 레시피를 봄, 설계 3.11). (보관본, 보관본 레시피)."""
+        if img.analysis is None:
+            raise _err("not_analyzed", 409)
+        arch = img.archives[img.analysis]
+        arecipe = self._arch_recipe(arch, self.recipe)
+        kind = _part_kind(arecipe)
+        if kind is None or arch.get("parts") is None:
+            raise _err("not_part_recipe", 409)
+        if kind == "lumen":
+            raise _err("regions_not_for_lumen", 409)
+        if self._photo_settings(img).get("recipe") != arch["settings"].get("recipe"):
+            raise _err("parts_recipe_stale", 409)
+        return arch, arecipe
+
+    def _regions_answer(self, img, changed, text="", outlines=False):
+        out = self._edit_view(img, changed, text)
+        out.update(self._parts_extra(img, outlines=outlines))
+        return out
+
+    def _accept_regions(self, img, entry):
+        self._apply(img, entry, True)
+        self._push(img, entry)
+        img.version += 1
+
+    def regions(self, image_id, body):
+        """POST /api/images/<id>/regions(설계 4.1). body: {'action', 'base_version', ...}.
+        작업을 만들지 않고 값만 다시 셉니다. 돌려주는 값은 _edit_view 의 키에 regions·parts·values·region_file 을 더한
+        것(add 는 region_clip, set_source 는 missing·settings 도)."""
+        if not isinstance(body, dict):
+            body = {}
+        with self.lock:
+            img = self._img(image_id)
+            self._check_version(img, body.get("base_version"))
+            self._check_idle(img)
+            action = body.get("action")
+            if not isinstance(action, str) or action not in REGION_ACTIONS:
+                raise _err("bad_region_action", detail="action: %r" % (action,))
+            if action == "set_source":
+                return self._set_part_source(img, body)
+            arch, arecipe = self._region_arch(img)
+            if action == "add":
+                return self._add_region(img, arch, arecipe, body)
+            cache = self._drawn(img)
+            owners = cache["owners"]
+            if action == "remove":
+                rid = body.get("region_id")
+                ids = [r["id"] for r in img.regions]
+                if not isinstance(rid, str) or rid not in ids:
+                    raise _err("unknown_region", detail="region_id: %r" % (rid,))
+                drop = [rid]
+                owner = owners[rid]["object"]
+                text = _label_text([owner], "영역 지우기") if owner is not None else "영역 지우기"
+            elif action == "clear_objects":
+                labels = body.get("labels")
+                if (not isinstance(labels, list) or not labels
+                        or any(isinstance(k, bool) or not isinstance(k, int) for k in labels)):
+                    raise _err("bad_labels", detail="labels: %r" % (labels,))
+                unknown = sorted(set(labels) - self._labels_in_result(img))
+                if unknown:
+                    raise _err("unknown_label", detail="번호: %s" % unknown)
+                want = set(labels)
+                drop = [r["id"] for r in img.regions if owners[r["id"]]["object"] in want]
+                text = _label_text(sorted({owners[rid]["object"] for rid in drop}), "영역 지우기") if drop else ""
+            elif action == "clear_orphans":
+                drop = [r["id"] for r in img.regions if owners[r["id"]]["object"] is None]
+                text = REGION_ORPHANS_TEXT % len(drop)
+            else:                                   # clear_all
+                drop = [r["id"] for r in img.regions]
+                text = REGION_ALL_TEXT % len(drop)
+            if not drop:
+                return self._regions_answer(img, [])
+            gone = set(drop)
+            entry = {"kind": "regions", "op": "remove", "text": text,
+                     "items": [(i, r) for i, r in enumerate(img.regions) if r["id"] in gone]}
+            self._accept_regions(img, entry)
+            return self._regions_answer(img, ["regions"], text)
+
+    def _add_region(self, img, arch, arecipe, body):
+        if self._part_source(img, arecipe) != "draw":
+            raise _err("draw_not_chosen", 409)
+        points = body.get("points")
+        shape = arch["shape"]
+        code = engine.polygon_problem(points, shape)
+        if code is not None:
+            raise _err("region_" + code)
+        if len(img.regions) >= region_files.MAX_REGIONS:
+            raise _err("too_many_regions", 409)
+        pts = region_files.frozen_points(engine.clean_points(points))
+        self._drawn(img)                            # 지금 영역의 캐시를 맞춰 둡니다(새 영역만 더 셈)
+        # 새 다각형의 줄만 한 번 풀어 주인 정하기·잘림 세기·배 값 더하기가 함께 씁니다(검증 F5)
+        labels_rows = _RowsMemo(functools.partial(unpack_rows, arch["packed"]))
+        owner, overlap, others, on_ex = engine.assign_owner(pts, shape, labels_rows,
+                                                            self._excluded_boxes(arch["result"]))
+        if owner is None:
+            raise _err("region_on_excluded" if on_ex else "region_no_object")
+        filled, kept = engine.clip_counts(pts, shape, labels_rows, owner)
+        img.region_serial += 1
+        region = {"id": "r%d" % img.region_serial, "points": pts, "drawn_at": _now_text()}
+        text = _label_text([owner], "영역 그리기")
+        entry = {"kind": "regions", "op": "add", "text": text, "items": [(len(img.regions), region)]}
+        known = {region["id"]: {"object": owner, "overlap_px": int(overlap), "others": dict(others),
+                                "on_excluded": False}}
+        # 새 영역을 넣은 목록으로 캐시를 먼저 맞춥니다(주인을 다시 정하지 않고 그 물체만 다시 셈). 목록은 기록을 적용하는
+        # _apply 가 바꾸므로 여기서는 잠시 넣었다 돌려 둡니다. 캐시의 key 는 넣은 뒤의 목록과 같아 그대로 쓰입니다
+        img.regions = img.regions + [region]
+        self._drawn(img, known=known, labels_rows=labels_rows)
+        img.regions = img.regions[:-1]
+        self._accept_regions(img, entry)
+        out = self._regions_answer(img, ["regions"], text)
+        # others_px: 그린 영역 가운데 다른 물체의 픽셀 수(화면 알림이 잘린 까닭을 바르게 말하게, 검증 UI-P6-03)
+        out["region_clip"] = {"filled_px": int(filled), "kept_px": int(kept),
+                              "others_px": int(sum(int(v) for v in others.values()))}
+        return out
+
+    def _set_part_source(self, img, body):
+        settings = self._photo_settings(img)
+        recipe = self._recipe_of(settings)
+        kind = _part_kind(recipe)
+        if kind is None:
+            raise _err("not_part_recipe", 409)
+        if kind == "lumen":
+            raise _err("regions_not_for_lumen", 409)
+        source = body.get("source")
+        if not isinstance(source, str) or source not in engine.PART_SOURCES:
+            raise _err("bad_part_source", detail="source: %r" % (source,))
+        changed, text = [], ""
+        if source != self._part_source(img, recipe):
+            entry = {"kind": "part_source", "text": PART_SOURCE_TEXT[source], "source_before": img.part_source,
+                     "source_after": source}
+            self._accept_regions(img, entry)
+            changed, text = ["part_source"], entry["text"]
+        out = self._regions_answer(img, changed, text, outlines=True)
+        pend = img.pending
+        out["missing"] = self._missing_for(recipe, settings, source)
+        out["settings"] = self._settings_view(img.settings, img.scale.get("mm_per_px"),
+                                              pend["settings"] if pend else None,
+                                              source=self._img_source(img, img.settings))
+        return out
+
     # -- 기록(되돌리기) ----------------------------------------------------------
 
     def _referenced(self, img):
@@ -2178,7 +2913,29 @@ class Session:
             parts.append("recipe")
         return parts
 
+    def _apply_regions(self, img, entry, forward):
+        """기록 kind 'regions'(설계 3.6): add 를 앞으로·remove 를 뒤로 → 그 자리에 넣음, 반대 → 그 id 들을 뺌."""
+        items = entry["items"]
+        if (entry["op"] == "add") == forward:
+            new = list(img.regions)
+            for pos, region in items:               # 자리 오름차순이라 차례로 넣으면 원래 자리가 됩니다
+                assert pos <= len(new)
+                new.insert(pos, region)
+            img.regions = new
+        else:
+            gone = {region["id"] for _, region in items}
+            assert gone <= {r["id"] for r in img.regions}
+            img.regions = [r for r in img.regions if r["id"] not in gone]
+
     def _apply(self, img, entry, forward):
+        # Phase 6(설계 3.6): 영역·배 재는 법 기록은 스냅숏을 쓰지 않습니다
+        if entry["kind"] == "regions":
+            self._apply_regions(img, entry, forward)
+            self._write_region_file(img)
+            return ["regions"]
+        if entry["kind"] == "part_source":
+            img.part_source = entry["source_after"] if forward else entry["source_before"]
+            return ["part_source"]
         if entry["kind"] in ("exclude", "include"):
             labels = set(entry["labels"])
             if (entry["kind"] == "exclude") == forward:
@@ -2200,11 +2957,16 @@ class Session:
         return self._changed_parts(before, img.snapshot())
 
     def _edit_view(self, img, changed, done_text=""):
-        return {"image_id": img.id, "version": img.version, "status": img.status(),
-                "user_excluded": sorted(img.user_excluded),
-                "summary": self._summary(img) if img.analysis is not None else None,
-                "history": img.history(), "changed": changed, "done_text": done_text,
-                "scale": copy.deepcopy(img.scale)}
+        out = {"image_id": img.id, "version": img.version, "status": img.status(),
+               "user_excluded": sorted(img.user_excluded),
+               "summary": self._summary(img) if img.analysis is not None else None,
+               "history": img.history(), "changed": changed, "done_text": done_text,
+               "scale": copy.deepcopy(img.scale)}
+        # Phase 6(설계 3.10): 보관본 레시피에 parts 가 있는 사진만 regions·parts·values·region_file 을 더합니다
+        if img.analysis is not None and img.archives[img.analysis].get("parts") is not None and _parts_of(
+                self._arch_recipe(img.archives[img.analysis], self.recipe)) is not None:
+            out.update(self._parts_extra(img))
+        return out
 
     def _labels_in_result(self, img):
         return {int(r["Label"]) for r in img.archives[img.analysis]["result"]["rows"]}
@@ -2312,12 +3074,22 @@ class Session:
         return cats, colors is not None, ratios, colors
 
     def _arch_columns(self, arch):
-        """보관본 결과의 화면 열(정의는 보관본 레시피, 색 열은 _color_info)."""
+        """보관본 결과의 화면 열(정의는 보관본 레시피, 색 열은 _color_info).
+        Phase 6(설계 5.1·5.2): 보관본 레시피에 parts 가 있으면 부분 영역 열을 더하고, 배 레시피이면 parts.category
+        범주의 색 범주 열(배_px, 배_비율_%)과 parts.rest_category('배유') 범주의 열은 뺍니다(R1, _color_info 는 그대로)."""
         res = arch["result"]
         cats, color, _, _ = self._color_info(arch)
-        return self._columns(res["unit"], self._has_sg(res), cats, color, self._arch_recipe(arch, self.recipe))
+        recipe = self._arch_recipe(arch, self.recipe)
+        parts = _parts_of(recipe) if arch.get("parts") is not None else None
+        kinds = ()
+        if parts is not None:
+            kinds = (parts["kind"],)
+            if parts["kind"] == "embryo":
+                hide = _fixed_part_categories(parts)          # '배'·'배유'(R1)
+                cats = tuple(n for n in cats if n not in hide)
+        return self._columns(res["unit"], self._has_sg(res), cats, color, recipe, parts=kinds)
 
-    def _columns(self, unit, sg=False, categories=(), color=False, recipe=None):
+    def _columns(self, unit, sg=False, categories=(), color=False, recipe=None, parts=()):
         """화면 표의 열 정의. 순서는 결과 파일의 시트 1 과 같습니다(레시피 기본 정의 먼저, SG 열은 맨 끝).
 
         sg 가 참이면(결과에 SG 값이 있으면) SG 여섯 열(길이 SG_L, 폭 SG_W, 장폭비 SG_LWR, 면적 SG_AS, 둘레 SG_PL,
@@ -2329,11 +3101,14 @@ class Session:
         ('source': 'color', 'category', 'field'). recipe 는 정의 문구를 가져올 레시피(보관본의 레시피 사본)."""
         definition = self._screen_definition(sg, recipe)
         cols = []
-        for c in engine.sheet1_columns(unit, definition, sg=sg, categories=categories, color=color):
+        for c in engine.sheet1_columns(unit, definition, sg=sg, categories=categories, color=color, parts=parts):
             if c["id"] in ("image", "Label"):
                 continue
             if c.get("source") == "color":
                 cols.append(_color_column(c))
+                continue
+            if c.get("source") == "part":
+                cols.append(_part_column(c, unit))
                 continue
             ratio = c.get("ratio")
             is_sg = c.get("source") == "sg"
@@ -2363,6 +3138,8 @@ class Session:
         for c in cols:
             if c.get("source") == "color":
                 values[c["key"]] = _color_cell(c, color_row)
+            elif c.get("source") == "part":
+                values[c["key"]] = None             # 부분 영역 값은 부르는 쪽이 채웁니다(_part_values)
             elif c.get("source") == "sg":
                 values[c["key"]] = _finite(sg_row.get(c["engine_key"])) if sg_row is not None else None
             elif c["engine_key"] is not None:
@@ -2393,6 +3170,10 @@ class Session:
         cols = cols if cols is not None else self._arch_columns(arch)
         if values is None:
             values = self._result_values(res, cols, arch)
+            if any(c.get("source") == "part" for c in cols):
+                now = self._parts_now(img, arch)
+                for label, v in values.items():
+                    v.update(self._part_values(cols, now, label))
         kept = [v for k, v in values.items() if k not in img.user_excluded]
         means = {}
         for c in cols:
@@ -2449,6 +3230,7 @@ class Session:
             cols = self._arch_columns(arch)
             color = self._color_info(arch)
             sg_rows = self._sg_by_label(res)
+            now = self._parts_now(img, arch)           # Phase 6: 보관본 레시피에 parts 가 없으면 None
             flags = {int(o["label"]): list(o.get("flags") or []) for o in res.get("objects") or []}
             geom = {g["label"]: g for g in arch["geometry"]}
             values = {}
@@ -2457,6 +3239,8 @@ class Session:
                 label = int(r["Label"])
                 sg_row = sg_rows.get(label)
                 v = self._row_values(cols, r, sg_row, _color_row(color, label))
+                if now is not None:
+                    v.update(self._part_values(cols, now, label))
                 values[label] = v
                 f = flags.get(label, [])
                 mark = "?" if "split_suspect" in f else ("!" if ("split" in f or "edge" in f) else "")
@@ -2466,6 +3250,8 @@ class Session:
                              "user_excluded": label in img.user_excluded,
                              "bbox": g.get("bbox"), "anchor": g.get("anchor"), "area_px": g.get("area_px"),
                              "sg_lines": copy.deepcopy(draw) if isinstance(draw, dict) else None})
+                if now is not None:
+                    rows[-1]["part"] = self._row_part(img, now, label)
             auto_excluded = [{"reason": e.get("reason"), "tag": engine.EXCLUDED_TAGS.get(e.get("reason"), e.get("reason")),
                               "bbox": e.get("bbox"), "area_px": e.get("area_px"), "area_mm2": e.get("area_mm2"),
                               "centroid": e.get("centroid"), "first_pixel": e.get("first_pixel")}
@@ -2479,6 +3265,10 @@ class Session:
                 warnings_out.append(item)
             warnings_out += self._hole_notices(res.get("counts") or {})
             warnings_out += self._read_note_notices(img.read_notes)
+            parts_screen = self._parts_screen(img, arch, now) if now is not None else None
+            if parts_screen is not None:
+                # 2.8 의 경고는 기존 warnings 목록에도 같은 꼴로(설계 4.5)
+                warnings_out += copy.deepcopy(parts_screen["warnings"])
             auto = res.get("auto_info") or {}
             objects_cond = (res.get("conditions") or {}).get("objects") or {}
             settings_view = {"method": arch["settings"]["method"], "value": arch["settings"]["value"],
@@ -2519,6 +3309,8 @@ class Session:
                     out["category_overlay"] = dict(arch["overlay"], analysis_id=arch["id"])
             if color[1]:
                 out["colors_measured"] = True
+            if parts_screen is not None:
+                out["parts"] = parts_screen
             return out
 
     def outlines(self, image_id):
@@ -2616,7 +3408,86 @@ class Session:
                 "recipe": copy.deepcopy(self._arch_recipe(arch, self.recipe)),
                 "recipe_id": arch["settings"].get("recipe", self._recipe_id(self.recipe)),
                 "settings": copy.deepcopy(arch["settings"]),
-                "categories": copy.deepcopy(arch.get("categories"))}
+                "categories": copy.deepcopy(arch.get("categories")),
+                **self._export_parts_input(img, arch)}
+
+    def _export_parts_input(self, img, arch):
+        """내보내기 항목의 부분 영역 입력(설계 3.5·5.8, 잠금 안). 부분 영역 레시피 사진만 {'parts_input': …}.
+        영역 목록은 얕은 사본, 직접 그림 캐시는 지금 분석·영역과 맞을 때만 넣고, 다시 세기는 _export_work 에서 합니다."""
+        recipe = self._arch_recipe(arch, self.recipe)
+        p = arch.get("parts")
+        if p is None or _parts_of(recipe) is None:
+            return {}
+        key = tuple(r["id"] for r in img.regions)
+        c = img.parts_cache
+        cache = None
+        if c is not None and c["aid"] == arch["id"] and c["key"] == key:
+            cache = {"key": c["key"], "owners": dict(c["owners"]), "rows": dict(c["rows"])}
+        return {"parts_input": {"kind": p["kind"], "source": self._part_source(img, recipe), "parts": p,
+                                "regions": list(img.regions), "cache": cache, "geometry": arch["geometry"],
+                                "mm_per_px": arch["mm_per_px"],
+                                "region_record": self._region_record_base(img, arch, recipe)}}
+
+    def _region_record_base(self, img, arch, recipe):
+        """영역 파일 꼴(설계 4.4)에서 영역 목록을 뺀 것(내보내기가 결과 폴더의 영역/ 에 씀, 설계 5.7)."""
+        return {"format": region_files.REGIONS_FORMAT,
+                "image": {"name": img.name, "sha256": img.sha256, "width": arch["shape"][1],
+                          "height": arch["shape"][0]},
+                "recipe": {"id": arch["settings"].get("recipe"), "name": recipe["name"]},
+                "part": (_parts_of(recipe) or {}).get("category"),
+                "coordinates": region_files.COORDINATES_TEXT,
+                "analysis": {"analyzed_at": arch["analyzed_at"], "settings": _settings_for_file(arch["settings"])},
+                "saved_at": None, "program": {"name": "plantimg", "version": engine.VERSION}, "regions": []}
+
+    def _export_parts_entry(self, entry, it):
+        """내보내기 사진 항목의 'parts'(설계 5.8). 잠금 밖(작업 안)에서 부릅니다. 직접 그림 캐시가 없으면 여기서 셉니다."""
+        pin = it.get("parts_input")
+        if pin is None:
+            return
+        p = pin["parts"]
+        res = it["result"]
+        kind = p["kind"]
+        regions = pin["regions"] if kind == "embryo" else []
+        source = pin["source"] if kind == "embryo" else None
+        owners = {}
+        if kind == "embryo" and regions:
+            cache = pin["cache"]
+            if cache is None:
+                full = unpack_labels(it["packed"])
+                cache = self._drawn_compute(regions, None, it["shape"], lambda r0, r1: full[r0:r1], pin["mm_per_px"],
+                                            {int(g["label"]): int(g["area_px"]) for g in pin["geometry"]},
+                                            sorted(int(r["Label"]) for r in res["rows"]), self._excluded_boxes(res))
+                del full
+            owners = cache["owners"]
+        if kind == "embryo" and source == "draw":
+            if not regions:
+                cache = self._drawn_compute([], None, it["shape"], None, pin["mm_per_px"],
+                                            {int(g["label"]): int(g["area_px"]) for g in pin["geometry"]},
+                                            sorted(int(r["Label"]) for r in res["rows"]), [])
+            rows = cache["rows"]
+            warns = self._drawn_warnings(regions, cache)
+        else:
+            rows = p["rows"]
+            warns = list(p["warnings"])
+        views = [_region_view(r, owners.get(r["id"])) for r in regions]
+        record = None
+        if source == "draw" and regions:
+            record = copy.deepcopy(pin["region_record"])
+            record["saved_at"] = _now_text()
+            record["regions"] = [{"id": v["id"], "object": v["object"], "points": v["points"],
+                                  "drawn_at": v["drawn_at"]} for v in views]
+        labels = sorted(rows)
+        entry["parts"] = {
+            "kind": kind, "source": source, "category": p.get("category") if kind == "embryo" else None,
+            "rows": {int(k): dict(v) for k, v in rows.items()}, "regions": views, "region_record": record,
+            "warnings": copy.deepcopy(warns),
+            "warnings_summary": {
+                "objects_without_region": [k for k in labels if rows[k].get("part_px") is None]
+                if (kind == "embryo" and source == "draw") else [],
+                "multi_piece_objects": [k for k in labels if (rows[k].get("pieces") or 0) >= 2]
+                if kind == "embryo" else [],
+                "lumen_missing": [k for k in labels if rows[k].get("lumen_px") is None] if kind == "lumen" else []},
+        }
 
     def _export_work(self, items, left_out, report, definition=None):
         report(0, "내보낼 준비를 하고 있습니다")
@@ -2634,6 +3505,7 @@ class Session:
             if it["rgb"] is not None:
                 entry["rgb"] = it["rgb"]
             self._export_color_entry(entry, it)
+            self._export_parts_entry(entry, it)      # Phase 6: 부분 영역 레시피 사진만 'parts'
             images.append(entry)
         recipes = self._export_recipes(items)
         if recipes is not None:
@@ -2708,6 +3580,10 @@ class Session:
                                  "points": [{k: v for k, v in p.items() if k != "image_id"}
                                             for p in c.get("points") or []]}
                                 for c in it["settings"].get("samples") or []]
+        parts = _parts_of(recipe)
+        if parts is not None and parts.get("kind") == "embryo" and _is_samples_recipe(recipe):
+            # 배 레시피 사진은 '배'·'배유' 범주의 색 범주 열을 내지 않습니다(설계 5.1, C-03, 주 작업자 고침 R1)
+            entry["category_hidden"] = _fixed_part_categories(parts)
 
     @staticmethod
     def _export_recipes(items):

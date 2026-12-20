@@ -602,6 +602,7 @@
   var PICK_SLOP_TOUCH = 8;
   var KEY_PAN = 64;           // 화살표 한 번에 옮기는 거리(px)
   var DIM_OPACITY = '0.35';   // 분석 중 앞 결과를 흐리게
+  var REGION_VERTEX_MAX = 300000;   // 부분 영역 꼭짓점 합의 상한(서버 MAX_PART_OUTLINE_VERTICES 와 같음, Phase 6 설계 6.4)
   var TILE_RETRY_MS = 2000;   // 받지 못한 타일은 이만큼 지나야 다시 받아 봅니다
   var TILE_RETRY_MAX = 3;     // 저절로 다시 받아 보는 횟수(서버가 꺼졌을 때 끝없이 묻지 않게)
 
@@ -663,6 +664,11 @@
     // 덮는 축소 그림이고, 진하기는 0~1 입니다. 표본 점은 [{x, y, color, active}](원본 정수 좌표, color 는 '#' + 16진 여섯 자리)
     var category = { image: null, alpha: 0.6 };
     var samplePoints = [];
+    // 부분 영역(Phase 6 설계 6.4): app.js 가 setOptions 로 넘깁니다. regions 는 [{points: [[x, y], ...]}](원본 좌표, 픽셀
+    // (c, r) 은 [c, c+1) × [r, r+1)), regionDraft 는 그리는 중인 다각형 {points} 또는 null 입니다. 새 메서드·생성 옵션은
+    // 두지 않습니다(계약 시험). 꼭짓점 합이 REGION_VERTEX_MAX 를 넘는 다각형은 그리지 않습니다(app.js 가 알림).
+    var regionPaths = [];
+    var regionDraft = null;
     var mode = 'pan';
     var points = [];
     var style = null;
@@ -704,7 +710,12 @@
         labelBgAlpha: number('--photo-label-bg-alpha', 0.6),
         fontPx: number('--photo-label-font-px', 11),
         fontWeight: number('--photo-label-font-weight', 600),
-        fontFamily: cs.fontFamily || 'sans-serif'
+        fontFamily: cs.fontFamily || 'sans-serif',
+        // 부분 영역(Phase 6 설계 6.4, DESIGN 2.4 '부분 영역 = 틸블루 35 % 채움 + 틸블루 실선 1.5 px')
+        regionFill: color('--photo-region-fill'),
+        regionFillAlpha: number('--photo-region-fill-alpha', 0.35),
+        regionLine: color('--photo-region-line'),
+        regionLinePx: number('--photo-region-line-px', 1.5)
       };
       s.font = s.fontWeight + ' ' + s.fontPx + 'px ' + s.fontFamily;
       // SG 계측 선의 굵기(CSS px, DESIGN 2.4): 흰 선 = 2 × ⌊윤곽 흰 선 / 4⌋ + 1(홀수), 검은 선(한쪽) = max(1, ⌊흰 선 / 2⌋).
@@ -1348,6 +1359,9 @@
       // 3) 프로그램이 뺀 물체: 가는 점선 상자 + 이유 알약
       if (show.autoExcluded && autoExcluded.length) drawAutoExcluded(ctx, a, ox, oy, x0, y0, x1, y1);
 
+      // 3b) 부분 영역(Phase 6): 물체 윤곽 다음, 번호 알약 앞. 윤곽 숨기기와 상관없이 그립니다
+      if (regionPaths.length) drawRegions(ctx, a, ox, oy, x0, y0, x1, y1);
+
       // 4) 번호. 물체보다 알약이 크면 숨깁니다. 고른 물체와 마우스를 올린 물체는 언제나 보이고 맨 위에 그립니다.
       var top = [];
       for (k = 0; k < seen.length; k++) {
@@ -1368,6 +1382,9 @@
 
       // 6) 표본색 점(Phase 5): 번호 알약 위에 그립니다
       if (samplePoints.length) drawSamplePoints(ctx, a, ox, oy);
+
+      // 7) 그리는 중인 다각형(Phase 6): 맨 위
+      if (regionDraft) drawRegionDraft(ctx, a, ox, oy);
 
       if (atlas.full) resetSprites();
     }
@@ -1569,6 +1586,99 @@
         ctx.fill();
       }
       ctx.restore();
+    }
+
+    /* 부분 영역 다각형을 사진 좌표 그대로(변환 a) 채우고 긋습니다. 채움은 regionFillAlpha 로 짝홀 규칙, 선은 알파 1 의
+       regionLinePx 실선(기기 px 로 regionLinePx × dpr)입니다. 보이는 자리 밖의 다각형은 건너뜁니다. */
+    function drawRegions(ctx, a, ox, oy, x0, y0, x1, y1) {
+      var shown = [];
+      for (var i = 0; i < regionPaths.length; i++) {
+        var r = regionPaths[i];
+        if (r.x1 < x0 || r.x0 > x1 || r.y1 < y0 || r.y0 > y1) continue;
+        shown.push(r.path);
+      }
+      if (!shown.length) return;
+      ctx.save();
+      ctx.setTransform(a, 0, 0, a, -ox, -oy);
+      ctx.setLineDash([]);
+      ctx.lineJoin = 'round';
+      ctx.globalAlpha = style.regionFillAlpha;
+      ctx.fillStyle = style.regionFill;
+      for (var k = 0; k < shown.length; k++) ctx.fill(shown[k], 'evenodd');
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = style.regionLine;
+      ctx.lineWidth = style.regionLinePx * dpr / a;
+      for (var j = 0; j < shown.length; j++) ctx.stroke(shown[j]);
+      ctx.restore();
+    }
+
+    /* 그리는 중인 다각형: 이은 선(닫는 변은 긋지 않음)과 꼭짓점마다 작은 원(바깥 --photo-outline-outer, 안
+       --photo-outline). 첫 꼭짓점은 반지름 5 px 로 크게 그려 닫는 자리를 보입니다. */
+    function drawRegionDraft(ctx, a, ox, oy) {
+      var pts = regionDraft.points;
+      if (!pts.length) return;
+      var t = dpr;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      if (pts.length > 1) {
+        ctx.beginPath();
+        for (var i = 0; i < pts.length; i++) {
+          var sx = pts[i][0] * a - ox;
+          var sy = pts[i][1] * a - oy;
+          if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        }
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = style.regionLine;
+        ctx.lineWidth = style.regionLinePx * t;
+        ctx.stroke();
+      }
+      for (var k = pts.length - 1; k >= 0; k--) {
+        var cx = pts[k][0] * a - ox;
+        var cy = pts[k][1] * a - oy;
+        ctx.beginPath();
+        ctx.arc(cx, cy, (k === 0 ? 5 : 3) * t, 0, 2 * Math.PI);
+        ctx.fillStyle = style.outline;
+        ctx.fill();
+        ctx.strokeStyle = style.outlineOuter;
+        ctx.lineWidth = style.outlineOuterPx * t;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /* 받은 점 목록 → [[x, y], ...](유한한 수만, min 개 이상). 하나라도 어긋나면 null */
+    function cleanPolygon(list, min) {
+      if (!Array.isArray(list) || list.length < min) return null;
+      var out = [];
+      for (var i = 0; i < list.length; i++) {
+        var p = list[i];
+        if (!p || !isFinite(p[0]) || !isFinite(p[1])) return null;
+        out.push([Number(p[0]), Number(p[1])]);
+      }
+      return out;
+    }
+
+    /* 부분 영역 목록을 받아 다각형마다 Path2D 와 경계 상자를 만들어 둡니다(그릴 때마다 만들지 않게). */
+    function setRegions(list) {
+      regionPaths = [];
+      var total = 0;
+      for (var i = 0; i < (list || []).length; i++) {
+        var pts = cleanPolygon(list[i] && list[i].points, 3);
+        if (!pts) continue;
+        if (total + pts.length > REGION_VERTEX_MAX) continue;      // 상한을 넘는 다각형은 그리지 않습니다
+        total += pts.length;
+        var path = new Path2D();
+        var box = [Infinity, Infinity, -Infinity, -Infinity];
+        for (var k = 0; k < pts.length; k++) {
+          if (k === 0) path.moveTo(pts[k][0], pts[k][1]); else path.lineTo(pts[k][0], pts[k][1]);
+          box = [Math.min(box[0], pts[k][0]), Math.min(box[1], pts[k][1]), Math.max(box[2], pts[k][0]),
+                 Math.max(box[3], pts[k][1])];
+        }
+        path.closePath();
+        regionPaths.push({ path: path, x0: box[0], y0: box[1], x1: box[2], y1: box[3] });
+      }
     }
 
     function frame(now) {
@@ -1836,6 +1946,8 @@
         points = [];
         category.image = null;
         samplePoints = [];
+        setRegions([]);
+        regionDraft = null;
         invalidate(true);
         return;
       }
@@ -1848,6 +1960,8 @@
       clearTiles();
       clearObjects();
       points = [];
+      setRegions([]);
+      regionDraft = null;
       anim = null;
       image = { key: key, width: info.width, height: info.height, levels: levels };
       notifiedZoom = null;
@@ -1948,6 +2062,12 @@
         }).map(function (p) {
           return { x: Number(p.x), y: Number(p.y), color: p.color, active: !!p.active };
         });
+      }
+      // 부분 영역(Phase 6 설계 6.4): 빈 목록이나 null 이면 지웁니다
+      if ('regions' in o) setRegions(Array.isArray(o.regions) ? o.regions : []);
+      if ('regionDraft' in o) {
+        var draft = o.regionDraft ? cleanPolygon(o.regionDraft.points, 1) : null;
+        regionDraft = draft ? { points: draft } : null;
       }
       invalidate(tilesToo);
     }
