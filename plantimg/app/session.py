@@ -1260,8 +1260,11 @@ class Session:
 
     def _submit_analysis(self, img, kind, scale, settings):
         """잠금 안에서 부릅니다. 기다리는 분석이 있으면 이 작업이 밀어냅니다."""
+        # 작업 번호는 submit 이 돌려준 뒤에야 압니다. 일꾼이 그 전에 작업을 집을 수 있으므로 번호는 holder 에 두고
+        # _analysis_work 가 잠금을 쥔 뒤에 읽습니다(이 함수는 잠금 안에서 불리므로 그때는 늘 적혀 있음). 드물게 나던
+        # KeyError: 'id'('처리 중에 뜻밖의 오류가 났습니다.')와 '분석 중'으로 남는 사진을 막습니다(2026-12-20, 백업 가지 c0c2889 를 옮김)
         holder = {}
-        job_id = self.jobs.submit("analyze", lambda report: self._analysis_work(img.id, holder["id"], report),
+        job_id = self.jobs.submit("analyze", lambda report: self._analysis_work(img.id, holder, report),
                                   image_id=img.id, steps=3)
         holder["id"] = job_id
         img.pending = {"job_id": job_id, "kind": kind, "scale": copy.deepcopy(scale),
@@ -1281,8 +1284,10 @@ class Session:
             return self._cache["labels"]
         return unpack_labels(img.archives[aid]["packed"])
 
-    def _analysis_work(self, image_id, job_id, report):
+    def _analysis_work(self, image_id, holder, report):
+        """분석 작업의 몸통(일꾼 스레드). holder['id'] 는 _submit_analysis 가 잠금 안에서 적으므로 잠금을 쥔 뒤에 읽습니다."""
         with self.lock:
+            job_id = holder["id"]
             img = self._img_job(image_id)
             self._still_mine(img, job_id)
         try:
