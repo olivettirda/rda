@@ -1,0 +1,17 @@
+{
+  "format": "plantimg.recipe/1",
+  "name": "종자 색 비율",
+  "engine_recipe": "종자",
+  "definition": "Feret",
+  "segmentation": {
+    "kind": "samples"
+  },
+  "categories": [
+    {"name": "배경", "background": true},
+    {"name": "투명부", "background": false},
+    {"name": "백색부", "background": false}
+  ],
+  "with_color": true,
+  "settings": {},
+  "note": "표본색 분류(docs/SPEC.md 5.1)로 물체를 나누고, 물체마다 범주별 면적 비율과 평균 색을 냅니다. 범주는 배경, 투명부, 백색부이고 표본색은 화면에서 스포이트로 찍습니다(처음에는 비어 있음). 엔진 레시피가 '종자'라서 SG 여섯 열도 결과표 맨 끝에 나옵니다. 붙은 물체 분리 등 기본값은 엔진 레시피(plantimg.pipeline.RECIPE_DEFAULTS['종자'])에서 옵니다."
+}

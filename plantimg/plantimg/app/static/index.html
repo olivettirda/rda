@@ -61,10 +61,15 @@
     <label class="small-head" for="path-input">경로 붙여넣기</label>
     <textarea class="path-input" id="path-input" rows="1" autocomplete="off" autocapitalize="off"
               spellcheck="false" wrap="off" placeholder="경로를 붙여 넣고 Enter"></textarea>
+    <!-- 레시피 고르기(Phase 5 화면, DESIGN_P5 5.1·5.3): 파일 목록과 같은 목록 상자입니다. 기본 넷과 '내 레시피'를
+         묶음으로 나눠 보이고, 위아래 화살표로 옮겨 Enter·Space 나 누르기로 고릅니다(고르기 상자 select 는
+         쓰지 않음. 화면 틀 시험 test_app_static_ui.py 가 막음). 고른 이름은 목록에 보이므로 아래 이름 칸은 눈에서만 숨깁니다 -->
     <div class="sidebar-recipe">
-      <span class="small-head">레시피</span>
-      <span class="sidebar-recipe-name" id="sidebar-recipe"></span>
+      <span class="small-head" id="recipe-head">레시피</span>
+      <span class="sidebar-recipe-name visually-hidden" id="sidebar-recipe"></span>
     </div>
+    <div class="recipe-list" id="recipe-list" role="listbox" tabindex="0" aria-labelledby="recipe-head"></div>
+    <p class="note recipe-skipped" id="recipe-skipped-note" hidden></p>
     <div class="small-head" id="file-list-head">사진</div>
     <div class="file-list" id="file-list" role="listbox" tabindex="0" aria-labelledby="file-list-head"></div>
   </aside>
@@ -85,6 +90,9 @@
       <button type="button" class="btn btn-quiet btn-toggle" id="show-outlines-button" aria-pressed="true">윤곽</button>
       <button type="button" class="btn btn-quiet btn-toggle" id="show-numbers-button" aria-pressed="true">번호</button>
       <button type="button" class="btn btn-quiet btn-toggle" id="show-excluded-button" aria-pressed="false">뺀 물체 보기</button>
+      <!-- 색 범주 겹쳐 보기(Phase 5). 결과에 색 범주가 있을 때만 보입니다. 진하기는 범례 상자에서 고칩니다 -->
+      <button type="button" class="btn btn-quiet btn-toggle" id="show-categories-button" aria-pressed="false"
+              title="사진 위에 색 범주를 칠해 봅니다." hidden>색 범주</button>
     </div>
 
     <div class="photo-stage" id="photo-stage">
@@ -103,6 +111,21 @@
         <label class="small-head" for="empty-path-input">경로 붙여넣기</label>
         <textarea class="path-input" id="empty-path-input" rows="1" autocomplete="off" autocapitalize="off"
                   spellcheck="false" wrap="off" placeholder="경로를 붙여 넣고 Enter"></textarea>
+      </div>
+
+      <!-- 색 범주 범례(Phase 5, DESIGN_P5 5.1): 사진 칸 아래쪽 띠. 사진 보기는 띠 위까지만 씁니다(재수정 UI-03). 칩 색은 잰 표본색 그대로입니다(app.js 가
+           colorFromRgb 로 넣음, DESIGN 2.4 '색 범주'). 진하기는 [−]·[+]로 10씩 고칩니다(range 입력은 쓰지 않음) -->
+      <div class="category-legend" id="category-legend" role="group" aria-label="색 범주 범례" hidden>
+        <div class="legend-items" id="legend-items"></div>
+        <div class="legend-alpha">
+          <span class="legend-alpha-name" id="category-alpha-name">진하기</span>
+          <button type="button" class="btn btn-quiet btn-icon" id="category-alpha-down" aria-label="색 범주 옅게"
+                  title="옅게"><span class="icon icon-minus" aria-hidden="true"></span></button>
+          <span class="zoom-readout" id="category-alpha-readout" aria-live="off">60 %</span>
+          <button type="button" class="btn btn-quiet btn-icon" id="category-alpha-up" aria-label="색 범주 진하게"
+                  title="진하게"><span class="icon icon-plus" aria-hidden="true"></span></button>
+        </div>
+        <p class="note legend-note">분석한 물체 안만 칠합니다(내가 뺀 물체는 칠하고, 프로그램이 뺀 가장자리·작은 물체는 칠하지 않습니다). QA 그림에는 사진 전체의 분류를 칠합니다.</p>
       </div>
 
       <p class="stage-message" id="stage-message" hidden></p>
@@ -191,6 +214,63 @@
 
     <section class="insp-section" id="settings-section" aria-labelledby="settings-head" hidden>
       <h2 class="section-head" id="settings-head">물체 분리 설정</h2>
+      <!-- 사진의 레시피가 지금 레시피와 다를 때(Phase 5, DESIGN_P5 5.1·5.3) -->
+      <div class="recipe-mismatch" id="samples-recipe-box" hidden>
+        <p class="note" id="samples-recipe-note"></p>
+        <div class="button-row">
+          <button type="button" class="btn" id="recipe-reanalyze-button">지금 레시피로 다시 분석</button>
+        </div>
+      </div>
+      <!-- 표본색(Phase 5, DESIGN_P5 5.1·5.2): 표본색 레시피(잎 변색·병반, 종자 색 비율)에서만 보입니다. 구역 제목(h2)은
+           계획 2.1 의 여섯 구역 그대로 두고, 이 구역 안의 작은 머리글로 둡니다 -->
+      <div class="samples-box" id="samples-box" hidden>
+        <div class="small-head" id="samples-head">표본색</div>
+        <p class="note" id="samples-guide" role="status"></p>
+        <div class="button-row">
+          <button type="button" class="btn" id="sample-pick-button" aria-pressed="false">표본 찍기</button>
+        </div>
+        <div class="category-list" id="sample-category-list" role="group" aria-labelledby="samples-head"></div>
+        <p class="note" id="samples-missing" hidden></p>
+        <div class="samples-current" id="samples-current-box" hidden>
+          <p class="note" id="samples-current-note">이 사진의 표본색은 지금 표본색과 다릅니다.</p>
+          <div class="button-row">
+            <button type="button" class="btn" id="samples-use-current-button">지금 표본색 쓰기</button>
+          </div>
+        </div>
+        <div class="button-row">
+          <button type="button" class="btn" id="category-add-button">범주 더하기</button>
+        </div>
+        <div class="category-add-box" id="category-add-box" hidden>
+          <div class="field-row">
+            <label class="field-label" for="category-name-input">범주 이름</label>
+            <input class="text-input" id="category-name-input" type="text" autocomplete="off" spellcheck="false"
+                   maxlength="20" placeholder="범주 이름(20자까지)">
+          </div>
+          <div class="button-row">
+            <button type="button" class="btn" id="category-add-apply">더하기</button>
+            <button type="button" class="btn" id="category-add-cancel">그만두기</button>
+          </div>
+        </div>
+        <!-- 범주 이름 바꾸기: 범주 줄의 [이름 바꾸기]를 누르면 열립니다(입력칸은 index.html 에 둡니다) -->
+        <div class="category-add-box" id="category-rename-box" hidden>
+          <p class="note" id="category-rename-note"></p>
+          <div class="field-row">
+            <label class="field-label" for="category-rename-input">새 이름</label>
+            <input class="text-input" id="category-rename-input" type="text" autocomplete="off" spellcheck="false"
+                   maxlength="20" placeholder="범주 이름(20자까지)">
+          </div>
+          <div class="button-row">
+            <button type="button" class="btn" id="category-rename-apply">이름 바꾸기</button>
+            <button type="button" class="btn" id="category-rename-cancel">그만두기</button>
+          </div>
+        </div>
+        <p class="error-text" id="samples-error" role="alert" hidden></p>
+        <p class="note" id="mean-color-note">평균 색은 같은 장비·같은 설정으로 찍은 사진끼리만 비교합니다.</p>
+        <details class="more" id="color-range-later">
+          <summary>색공간 범위로 고르기</summary>
+          <p class="note">색공간 범위로 고르기는 다음 판에 넣습니다. 지금은 표본색(스포이트)으로 나눕니다.</p>
+        </details>
+      </div>
       <div class="small-head" id="method-head">임계값 방법</div>
       <div class="segmented" id="method-control" role="radiogroup" aria-labelledby="method-head">
         <button type="button" class="seg" role="radio" aria-checked="false" data-value="otsu" tabindex="-1">Otsu</button>
@@ -205,7 +285,7 @@
       <!-- 수동 값을 골랐지만 아직 그 값으로 분석하지 않았을 때 할 일을 한 줄로 알립니다(검증 R1-01) -->
       <p class="note" id="manual-pending" role="status" hidden></p>
       <p class="note" id="manual-help" hidden>배경과의 색 차이입니다. 값이 클수록 배경과 뚜렷이 다른 곳만 물체로 봅니다. ImageJ의 0~255 값과 다릅니다.</p>
-      <p class="pair"><span class="pair-name">지금 임계값</span><span class="pair-value" id="threshold-value"></span></p>
+      <p class="pair" id="threshold-row"><span class="pair-name">지금 임계값</span><span class="pair-value" id="threshold-value"></span></p>
 
       <div class="toggle-row">
         <span class="toggle-name" id="split-name">붙은 물체 분리</span>
@@ -265,6 +345,30 @@
       </div>
       <div class="button-row">
         <button type="button" class="btn" id="settings-reset-button">기본값 쓰기</button>
+        <!-- 지금 레시피와 이 사진의 표본색을 '내 레시피'로 저장합니다(Phase 5, DESIGN_P5 3.7). 저장 폴더가 없으면 숨깁니다 -->
+        <button type="button" class="btn" id="recipe-save-button" hidden>레시피로 저장</button>
+      </div>
+      <div class="recipe-save-box" id="recipe-save-box" hidden>
+        <!-- 무엇을 바탕으로 무엇이 저장되는지(재수정 UI-10. 글은 app.js 의 TEXT.recipeSaveNote) -->
+        <p class="note" id="recipe-save-note"></p>
+        <div class="field-row">
+          <label class="field-label" for="recipe-save-name">레시피 이름</label>
+          <!-- maxlength 를 두지 않습니다: 붙여 넣은 긴 이름이 말없이 잘리지 않고 서버의 '40자까지' 글이 보이게(재수정 UI-10) -->
+          <input class="text-input" id="recipe-save-name" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="레시피 이름(40자까지)">
+        </div>
+        <div class="button-row">
+          <button type="button" class="btn" id="recipe-save-apply">저장</button>
+          <button type="button" class="btn" id="recipe-save-cancel">그만두기</button>
+        </div>
+        <div class="recipe-overwrite" id="recipe-overwrite-box" hidden>
+          <p class="note" id="recipe-overwrite-text">같은 이름의 내 레시피가 있습니다. 덮어쓸까요?</p>
+          <div class="button-row">
+            <button type="button" class="btn" id="recipe-overwrite-button">덮어쓰기</button>
+            <button type="button" class="btn" id="recipe-overwrite-cancel">그만두기</button>
+          </div>
+        </div>
+        <p class="error-text" id="recipe-save-error" role="alert" hidden></p>
       </div>
       <p class="note">ImageJ의 자동 임계값과 값이 같지 않을 수 있습니다.</p>
     </section>
@@ -272,6 +376,9 @@
     <section class="insp-section" id="summary-section" aria-labelledby="summary-head" hidden>
       <h2 class="section-head" id="summary-head">결과 요약</h2>
       <div class="value-row" id="summary-line"></div>
+      <!-- 색 범주 평균 비율(Phase 5, DESIGN_P5 5.5). 범주가 있는 결과에서만 보입니다 -->
+      <div class="value-row" id="summary-category-line" hidden></div>
+      <p class="note is-centered" id="summary-category-note" hidden>사진에서 잰 면적비입니다(무게비가 아닙니다). 물체 안에서 배경으로 분류된 픽셀이 있으면 합이 100보다 작습니다.</p>
       <!-- SG 를 보는 동안 SG 로 잴 수 없는 물체가 있으면 보입니다(SG 화면 재수정 V-FUNC-02·UX-01. 글은 app.js) -->
       <p class="note is-centered" id="summary-sg-note" hidden></p>
     </section>
@@ -290,6 +397,8 @@
       <h2 class="section-head" id="export-head">마지막 내보내기</h2>
       <p class="export-name" id="export-folder-name"></p>
       <p class="note" id="export-file-count"></p>
+      <!-- 레시피가 섞인 내보내기에서만 보입니다: '레시피별: 종자 형태 2장 · 잎 변색·병반 1장'(재수정 UI-02) -->
+      <p class="note" id="export-recipes" hidden></p>
       <!-- SG 를 보며 내보냈을 때만 보입니다(SG 화면 단계 C. 글은 app.js 의 TEXT.exportQaLines) -->
       <p class="note" id="export-qa-lines" hidden></p>
       <p class="note path-text" id="export-folder-path"></p>

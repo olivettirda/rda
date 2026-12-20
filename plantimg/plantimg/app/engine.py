@@ -7,6 +7,9 @@
 - 사진 읽기·쓰기는 여기서도 plantimg.api.read_image / write_image 만 씁니다(CLAUDE.md '함정').
 - 이 파일은 이름을 옮겨 줄 뿐이고 값을 바꾸지 않습니다. 새로 만든 함수는 min_area_preview, thin_preview,
   library_versions 셋이고, 모두 엔진 함수를 그대로 부릅니다(thin_preview 는 SG 화면 단계 A, 2026-12-10).
+- Phase 5(색 범주, 2026-12-20)에 옮긴 이름: sample_color(스포이트, plantimg.segment), list_recipes, RECIPE_DIR,
+  BUILTIN_ORDER, BUILTIN_NAMES, category_name_problem, recipe_name_problem, MAX_CATEGORIES, MAX_POINTS, SAMPLE_DIAMETER,
+  BACKGROUND_NAME(plantimg.recipes).
 """
 
 import importlib.metadata
@@ -18,6 +21,7 @@ from .. import __version__
 from ..api import analyze_image, read_image, write_image
 from ..export import (
     COLUMN_SPECS,
+    MIXED_RECIPES_NAME,
     ExportError,
     column_definitions,
     export_results,
@@ -35,7 +39,23 @@ from ..pipeline import (
     separate_objects,
 )
 from ..qa import EXCLUDED_TAGS
-from ..recipes import DEFINITIONS, SG_DEFINITION, THRESHOLD_METHODS, RecipeError, load_recipe
+from ..recipes import (
+    BACKGROUND_NAME,
+    BUILTIN_NAMES,
+    BUILTIN_ORDER,
+    DEFINITIONS,
+    MAX_CATEGORIES,
+    MAX_POINTS,
+    RECIPE_DIR,
+    SAMPLE_DIAMETER,
+    SG_DEFINITION,
+    THRESHOLD_METHODS,
+    RecipeError,
+    category_name_problem,
+    list_recipes,
+    load_recipe,
+    recipe_name_problem,
+)
 from ..scale import (
     MM_PER_INCH,
     NonSquarePixelError,
@@ -44,6 +64,8 @@ from ..scale import (
     mm_per_px_from_points,
     read_resolution,
 )
+from ..ratio import category_ratios
+from ..segment import classify_by_samples, sample_color
 from ..sg import THIN_DEFAULT_KERNEL, THIN_KERNELS, THIN_MAX_ITERATIONS
 
 __all__ = [
@@ -71,6 +93,9 @@ __all__ = [
     "DEFAULT_MIN_AREA_MM2",
     "outline_polygons",
     "export_results",
+    "MIXED_RECIPES_NAME",
+    "category_ratios",
+    "classify_by_samples",
     "ExportError",
     "sheet1_columns",
     "column_definitions",
@@ -85,6 +110,17 @@ __all__ = [
     "thin_preview",
     "THIN_PREVIEW_KEYS",
     "library_versions",
+    "sample_color",
+    "list_recipes",
+    "RECIPE_DIR",
+    "BUILTIN_ORDER",
+    "BUILTIN_NAMES",
+    "category_name_problem",
+    "recipe_name_problem",
+    "MAX_CATEGORIES",
+    "MAX_POINTS",
+    "SAMPLE_DIAMETER",
+    "BACKGROUND_NAME",
 ]
 
 VERSION = __version__
