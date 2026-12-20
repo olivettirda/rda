@@ -881,7 +881,11 @@ function auditInPage() {
       continue;
     }
     const style = getComputedStyle(node);
-    useColour(style.backgroundColor, node, 'background');
+    // 잰 색(표본색 칩, Phase 5 DESIGN_P5 5장 '잰 색')은 토큰이 아니라 자료입니다. data-measured-color 가 붙은 요소와 그 안
+    // (SVG 칩의 네모)의 바탕색 하나만 토큰 검사에서 뺍니다. 테두리·글자색은 그대로 봅니다.
+    if (!node.closest('[data-measured-color]')) {
+      useColour(style.backgroundColor, node, 'background');
+    }
     if (style.backgroundImage.indexOf('gradient') >= 0) {
       gradients.push(describe(node));
     }
@@ -1181,7 +1185,8 @@ function allowedHues(tokens) {
 
     helper  빈 쪽(about:blank). 그 쪽의 캔버스로 PNG 를 풉니다(바깥 요청 없음)
     png     캡처(Buffer)
-    exclude 빼고 볼 네모 [x0, y0, x1, y1](캡처 픽셀. 사진 칸) 또는 null
+    exclude 빼고 볼 네모 [x0, y0, x1, y1](캡처 픽셀. 사진 칸) 또는 null. 네모 목록 [[x0, y0, x1, y1], …]도 받습니다
+            (Phase 5: 사진 칸과 표본색 칩 네모들, measuredRects)
     hues    허용 색상각(도) 목록(allowedHues)
     돌려주는 값: {width, height, checked, saturated, offHue, bins{30도 칸: 수}, examples[]} */
 async function pixelAudit(helper, png, exclude, hues) {
@@ -1194,12 +1199,13 @@ async function pixelAudit(helper, png, exclude, hues) {
     const width = bitmap.width;
     const height = bitmap.height;
     const data = ctx.getImageData(0, 0, width, height).data;
-    const ex = arg.exclude || [0, 0, 0, 0];
+    const raw = arg.exclude || [];
+    const rects = raw.length && Array.isArray(raw[0]) ? raw : (raw.length ? [raw] : []);
     const out = { width: width, height: height, checked: 0, saturated: 0, offHue: 0, bins: {}, examples: [] };
     for (let y = 0; y < height; y += 1) {
-      const inRows = y >= ex[1] && y < ex[3];
+      const rowRects = rects.filter((ex) => y >= ex[1] && y < ex[3]);
       for (let x = 0; x < width; x += 1) {
-        if (inRows && x >= ex[0] && x < ex[2]) {
+        if (rowRects.length && rowRects.some((ex) => x >= ex[0] && x < ex[2])) {
           continue;
         }
         const i = (y * width + x) * 4;
@@ -1244,6 +1250,24 @@ async function pixelAudit(helper, png, exclude, hues) {
     return out;
   }, { data: png.toString('base64'), exclude: exclude, hues: hues, tolerance: HUE_TOLERANCE,
        chroma: SATURATED_CHROMA, ratio: SATURATED_RATIO });
+}
+
+/** 잰 색 요소(data-measured-color, Phase 5 표본색 칩)의 캡처 픽셀 네모 목록 [[x0, y0, x1, y1], …]. 보이는 것만, 가장자리
+    섞임까지 1 px 넓혀 돌려줍니다. pixelAudit 의 exclude 에 사진 칸 네모와 함께 넘깁니다. 창 캡처(전체 쪽이 아님) 기준입니다. */
+async function measuredRects(page) {
+  return page.evaluate(() => {
+    const ratio = window.devicePixelRatio || 1;
+    const out = [];
+    for (const node of Array.from(document.querySelectorAll('[data-measured-color]'))) {
+      const box = node.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0 || !node.getClientRects().length) {
+        continue;
+      }
+      out.push([Math.floor(box.left * ratio) - 1, Math.floor(box.top * ratio) - 1,
+        Math.ceil(box.right * ratio) + 1, Math.ceil(box.bottom * ratio) + 1]);
+    }
+    return out;
+  });
 }
 
 /** 감사 결과에서 어긋난 것만 글로 모읍니다(없으면 빈 목록). */
@@ -1302,5 +1326,5 @@ module.exports = {
   settle,
   waitTiles, openPage, pastePath, waitStatus, waitRows, objectPoint, snapshot, designAudit, auditProblems,
   waitViewerIdle, canvasInfo, leftEdge, showObject, crossSection, photoTokens, photoExtent,
-  waitCalm, hoverAudit, allowedHues, pixelAudit, SATURATED_CHROMA, SATURATED_RATIO, HUE_TOLERANCE,
+  waitCalm, hoverAudit, allowedHues, pixelAudit, measuredRects, SATURATED_CHROMA, SATURATED_RATIO, HUE_TOLERANCE,
 };

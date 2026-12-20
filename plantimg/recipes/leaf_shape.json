@@ -1,0 +1,14 @@
+{
+  "format": "plantimg.recipe/1",
+  "name": "잎 면적·형태",
+  "engine_recipe": "잎",
+  "definition": "Feret",
+  "segmentation": {
+    "kind": "auto_threshold",
+    "default_method": "otsu",
+    "methods": ["otsu", "triangle", "manual"]
+  },
+  "with_color": true,
+  "settings": {},
+  "note": "자동 임계값으로 잎을 나누고 면적·형태와 평균 색을 냅니다. 색 범주는 없습니다. 기본값(구멍 메우기 끔, 가장자리 물체 제외 끔 등)은 엔진 레시피(plantimg.pipeline.RECIPE_DEFAULTS['잎'])에서 옵니다."
+}

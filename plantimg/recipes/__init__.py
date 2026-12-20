@@ -1,6 +1,8 @@
 """레시피 파일(docs/SPEC.md 9장, docs/PHASE4_PLAN.md 1장 '레시피 기본값').
 
-레시피 파일은 이 폴더의 <이름>.json 입니다. 지금은 seed_shape.json('종자 형태') 하나입니다.
+레시피 파일은 이 폴더의 <이름>.json 입니다. 기본 레시피는 넷입니다(Phase 5, 2026-12-20): seed_shape.json('종자 형태'),
+seed_color.json('종자 색 비율'), leaf_shape.json('잎 면적·형태'), leaf_lesion.json('잎 변색·병반'). 화면의 고르기 상자
+순서는 BUILTIN_ORDER 입니다. 화면의 [레시피로 저장]이 만드는 '내 레시피' 파일도 같은 형식이고 경로로 읽습니다.
 
 레시피 파일에는 화면 쪽 설정만 둡니다.
 - 'name'          : 화면과 결과 폴더 이름에 쓰는 레시피 이름(예: '종자 형태')
@@ -9,8 +11,16 @@
                     'SG' 는 종자 레시피(engine_recipe 가 plantimg.pipeline.SG_RECIPES 의 하나)에서만 받습니다(SG 3단계,
                     사용자 결정 2026-12-10 추천 2). SG 열 여섯은 어느 정의를 고르든 결과표 맨 끝에 있으므로, 'SG' 를
                     골라도 결과표의 열 순서는 'Feret' 과 같습니다(분석 조건에 고른 정의가 남습니다).
-- 'segmentation'  : 물체 분리 방식. Phase 4 는 자동 임계값만 씁니다(결정 P4-2).
-                    {'kind': 'auto_threshold', 'default_method': 'otsu', 'methods': ['otsu', 'triangle', 'manual']}
+- 'segmentation'  : 물체 분리 방식. 'kind' 는 둘입니다.
+                    'auto_threshold'(자동 임계값, 결정 P4-2):
+                        {'kind': 'auto_threshold', 'default_method': 'otsu', 'methods': ['otsu', 'triangle', 'manual']}
+                    'samples'(표본색 분류, docs/SPEC.md 5.1. Phase 5): {'kind': 'samples'}. methods·default_method 를
+                        두지 않고, 대신 맨 위에 'categories' 를 둡니다.
+- 'categories'    : (표본색 레시피만) [{'name': '배경', 'background': true}, {'name': ..., 'background': false}, ...].
+                    범주 순서 = 결과 열 순서. 배경 범주는 정확히 하나이고 이름은 '배경'입니다. '내 레시피' 파일에는
+                    범주마다 'points'([{'rgb': [r, g, b], 'x', 'y', 'image'}], 스포이트로 찍은 표본)가 있을 수 있습니다.
+- 'with_color'    : (선택) 평균 색 열을 낼지(bool). 없으면 쓰는 쪽에서 .get('with_color', False) 로 거짓으로 봅니다.
+- 'based_on', 'saved_at' : (선택, 내 레시피) 바탕 레시피 id 와 저장 시각(문자열).
 - 'settings'      : 엔진 기본값을 덮어쓸 값(pipeline.SETTING_KEYS 의 일부). 보통 빈 dict 입니다.
                     까락·지경 제거의 'thin_iterations'(정수 0~15), 'thin_kernel'('rect'|'disk')는 읽을 때 값도 확인합니다
                     (엔진과 같은 규칙. 2026-12-10 SG 2단계).
@@ -20,11 +30,14 @@
 
 import json
 import os
+import unicodedata
 
 from ..pipeline import RECIPE_DEFAULTS, SETTING_KEYS, SG_RECIPES, _check_thin_iterations, _check_thin_kernel
 
 __all__ = ["DEFINITIONS", "SG_DEFINITION", "THRESHOLD_METHODS", "RECIPE_DIR", "RecipeError", "list_recipes",
-           "load_recipe"]
+           "load_recipe", "BUILTIN_ORDER", "SEGMENTATION_KINDS", "MAX_CATEGORIES", "MAX_POINTS", "CATEGORY_NAME_MAX",
+           "RECIPE_NAME_MAX", "SAMPLE_DIAMETER", "BACKGROUND_NAME", "BUILTIN_NAMES", "category_name_problem",
+           "recipe_name_problem"]
 
 # 길이·폭·장폭비의 네 정의(docs/SPEC.md 4.1). 결과표 열 이름에 쓰는 이름 그대로입니다(장폭비_Feret, 장폭비_SG 등).
 # 처음 셋은 ImageJ 정의 값(rows)으로 재고, 'SG' 는 SmartGrain 논문 정의(plantimg.sg, sg_rows)로 잽니다.
@@ -35,6 +48,79 @@ SG_DEFINITION = "SG"
 THRESHOLD_METHODS = ("otsu", "triangle", "manual")
 RECIPE_DIR = os.path.dirname(os.path.abspath(__file__))
 _FORMAT = "plantimg.recipe/1"
+# 화면 고르기 상자의 기본 레시피 순서(Phase 5). 이 목록에 없는 파일은 그 뒤에 이름순으로 둡니다.
+BUILTIN_ORDER = ("seed_shape", "seed_color", "leaf_shape", "leaf_lesion")
+# 기본 레시피의 이름(내 레시피 이름으로 쓰지 못함). BUILTIN_ORDER 와 같은 순서입니다.
+BUILTIN_NAMES = ("종자 형태", "종자 색 비율", "잎 면적·형태", "잎 변색·병반")
+# 분리 방식. 앞으로 'color_range'(색공간 범위, 후순위)를 더할 자리는 이 튜플 하나입니다.
+SEGMENTATION_KINDS = ("auto_threshold", "samples")
+BACKGROUND_NAME = "배경"
+# 상한(Phase 5 설계 1.3. 12·50 은 어림으로 정함): 범주 수(배경 포함), 범주 하나의 표본 수, 이름 길이
+MAX_CATEGORIES = 12
+MAX_POINTS = 50
+CATEGORY_NAME_MAX = 20
+RECIPE_NAME_MAX = 40
+# 스포이트 지름(px, docs/SPEC.md 5.1 '지름 9 px 원 안의 중앙값')
+SAMPLE_DIAMETER = 9
+# 범주 이름으로 쓰지 못하는 이름(배경 범주가 아닐 때): '배경', 그리고 결과 열 '배경으로분류_px' 와 겹치는 이름
+_RESERVED_CATEGORY_NAMES = (BACKGROUND_NAME, "배경으로분류")
+_FORMULA_STARTS = ("=", "+", "-", "@")
+_FILE_NAME_BAD = '/\\:*?"<>|'
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
+
+
+def _has_control(text):
+    return any(unicodedata.category(ch)[0] == "C" for ch in text)
+
+
+def category_name_problem(name, others=(), background=False):
+    """범주 이름의 문제 code 하나(없으면 None). 이름은 부르는 쪽이 앞뒤 빈칸을 지운 뒤 넘깁니다.
+
+    아래 순서대로 보고 처음 걸린 것 하나만 돌려줍니다(글은 화면 서버 session.TEXT 에 있음).
+    1 'category_name_empty'    : 문자열이 아니거나 빈 글
+    2 'category_name_long'     : CATEGORY_NAME_MAX(20)자 넘음
+    3 'category_name_chars'    : 쉼표, 큰따옴표, 줄바꿈 등 제어 문자
+    4 'category_name_start'    : 첫 글자가 =, +, -, @ (범주 이름이 CSV 머리글 '<이름>_px' 의 맨 앞에 오므로)
+    5 'category_name_reserved' : background 가 거짓인데 '배경' 이나 '배경으로분류'
+    6 'category_name_taken'    : others(다른 범주 이름들)에 같은 이름이 있음(대소문자 그대로 비교)
+    """
+    if not isinstance(name, str) or not name:
+        return "category_name_empty"
+    if len(name) > CATEGORY_NAME_MAX:
+        return "category_name_long"
+    if "," in name or '"' in name or _has_control(name):
+        return "category_name_chars"
+    if name[0] in _FORMULA_STARTS:
+        return "category_name_start"
+    if not background and name in _RESERVED_CATEGORY_NAMES:
+        return "category_name_reserved"
+    if name in tuple(others):
+        return "category_name_taken"
+    return None
+
+
+def recipe_name_problem(name, builtin_names=BUILTIN_NAMES):
+    """'내 레시피' 이름의 문제 code 하나(없으면 None). 순서대로 보고 처음 걸린 것만 돌려줍니다.
+    1 'recipe_name_empty'   : 문자열이 아니거나 빈 글
+    2 'recipe_name_long'    : RECIPE_NAME_MAX(40)자 넘음
+    3 'recipe_name_chars'   : 제어 문자, 파일 이름에 못 쓰는 글자(/ \\ : * ? " < > |), '.' 으로 시작, '.'·빈칸으로 끝남
+    4 'recipe_name_reserved': Windows 예약 이름(CON PRN AUX NUL COM1~9 LPT1~9, 대소문자 무시. 확장자가 붙어도).
+                              글자 문제가 아니므로 따로 알립니다(재수정 UI-10)
+    5 'recipe_name_builtin' : 기본 레시피 이름과 같음
+    """
+    if not isinstance(name, str) or not name:
+        return "recipe_name_empty"
+    if len(name) > RECIPE_NAME_MAX:
+        return "recipe_name_long"
+    stem = name.split(".")[0].strip().upper()
+    if (_has_control(name) or any(ch in _FILE_NAME_BAD for ch in name) or name.startswith(".")
+            or name.endswith(".") or name.endswith(" ")):
+        return "recipe_name_chars"
+    if stem in _WINDOWS_RESERVED:
+        return "recipe_name_reserved"
+    if name in tuple(builtin_names):
+        return "recipe_name_builtin"
+    return None
 
 
 class RecipeError(ValueError):
@@ -93,17 +179,35 @@ def _check(data, path):
                           "받은 engine_recipe: %r" % (path, " 또는 ".join("'%s'" % r for r in SG_RECIPES),
                                                     out["engine_recipe"]))
     seg = out.get("segmentation")
-    if not isinstance(seg, dict) or seg.get("kind") != "auto_threshold":
-        raise RecipeError("레시피 파일 '%s'의 segmentation.kind 는 'auto_threshold' 여야 합니다"
-                          "(Phase 4 는 자동 임계값만 씁니다)." % path)
-    methods = seg.get("methods")
-    if (not isinstance(methods, list) or not methods
-            or any(m not in THRESHOLD_METHODS for m in methods)):
-        raise RecipeError("레시피 파일 '%s'의 segmentation.methods 는 %s 의 일부여야 합니다. 받은 값: %r"
-                          % (path, list(THRESHOLD_METHODS), methods))
-    if seg.get("default_method") not in methods:
-        raise RecipeError("레시피 파일 '%s'의 segmentation.default_method 는 methods 가운데 하나여야 합니다. "
-                          "받은 값: %r" % (path, seg.get("default_method")))
+    kind = seg.get("kind") if isinstance(seg, dict) else None
+    if kind not in SEGMENTATION_KINDS:
+        raise RecipeError("레시피 파일 '%s'의 segmentation.kind 는 %s 여야 합니다. 받은 값: %r"
+                          % (path, " 나 ".join("'%s'" % k for k in SEGMENTATION_KINDS), kind))
+    if kind == "auto_threshold":
+        if "categories" in out:
+            raise RecipeError("레시피 파일 '%s'의 segmentation.kind 가 'auto_threshold' 이면 categories 를 두지 않습니다"
+                              "(자동 임계값 레시피에는 범주가 없습니다)." % path)
+        methods = seg.get("methods")
+        if (not isinstance(methods, list) or not methods
+                or any(m not in THRESHOLD_METHODS for m in methods)):
+            raise RecipeError("레시피 파일 '%s'의 segmentation.methods 는 %s 의 일부여야 합니다. 받은 값: %r"
+                              % (path, list(THRESHOLD_METHODS), methods))
+        if seg.get("default_method") not in methods:
+            raise RecipeError("레시피 파일 '%s'의 segmentation.default_method 는 methods 가운데 하나여야 합니다. "
+                              "받은 값: %r" % (path, seg.get("default_method")))
+        out_seg = dict(seg, methods=list(methods))
+    else:
+        if "methods" in seg or "default_method" in seg:
+            raise RecipeError("레시피 파일 '%s'의 segmentation.kind 가 'samples' 이면 methods·default_method 를 두지 "
+                              "않습니다(표본색 레시피는 임계값 방법을 쓰지 않습니다)." % path)
+        out["categories"] = _check_categories(out.get("categories"), path)
+        out_seg = dict(seg)
+    if "with_color" in out and not isinstance(out["with_color"], bool):
+        raise RecipeError("레시피 파일 '%s'의 with_color 는 true 나 false 여야 합니다. 받은 값: %r"
+                          % (path, out["with_color"]))
+    for key in ("based_on", "saved_at"):
+        if key in out and not isinstance(out[key], str):
+            raise RecipeError("레시피 파일 '%s'의 %s 는 문자열이어야 합니다. 받은 값: %r" % (path, key, out[key]))
     settings = out.get("settings", {})
     if not isinstance(settings, dict) or any(k not in SETTING_KEYS for k in settings):
         raise RecipeError("레시피 파일 '%s'의 settings 키는 %s 가운데에서만 쓸 수 있습니다. 받은 값: %r"
@@ -115,6 +219,68 @@ def _check(data, path):
             except ValueError as e:
                 raise RecipeError("레시피 파일 '%s'의 settings.%s 값이 맞지 않습니다. %s" % (path, key, e)) from None
     out["settings"] = dict(settings)
-    out["segmentation"] = dict(seg, methods=list(methods))
+    out["segmentation"] = out_seg
     out["id"] = os.path.splitext(os.path.basename(path))[0]
+    return out
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _check_categories(cats, path):
+    """표본색 레시피의 categories 를 확인하고 새 dict 의 목록으로 돌려줍니다(부르는 쪽이 고쳐도 파일 값이 바뀌지 않게)."""
+    if not isinstance(cats, list):
+        raise RecipeError("레시피 파일 '%s'의 segmentation.kind 가 'samples' 이면 categories(범주 목록)가 있어야 "
+                          "합니다. 받은 값: %r" % (path, cats))
+    if not 2 <= len(cats) <= MAX_CATEGORIES:
+        raise RecipeError("레시피 파일 '%s'의 categories 는 배경을 포함해 2개 이상 %d개 이하여야 합니다. 받은 수: %d"
+                          % (path, MAX_CATEGORIES, len(cats)))
+    out = []
+    names = []
+    n_bg = 0
+    for i, c in enumerate(cats):
+        if not isinstance(c, dict) or not isinstance(c.get("name"), str) or not isinstance(c.get("background"), bool):
+            raise RecipeError("레시피 파일 '%s'의 categories[%d] 는 name(문자열)과 background(true·false)를 가진 "
+                              "객체여야 합니다. 받은 값: %r" % (path, i, c))
+        name, bg = c["name"], c["background"]
+        if bg:
+            n_bg += 1
+            if name != BACKGROUND_NAME:
+                raise RecipeError("레시피 파일 '%s'의 배경 범주 이름은 '%s' 여야 합니다. 받은 값: %r"
+                                  % (path, BACKGROUND_NAME, name))
+        code = category_name_problem(name.strip(), names, background=bg)
+        if code is not None or name != name.strip():
+            raise RecipeError("레시피 파일 '%s'의 범주 이름 %r 을(를) 쓸 수 없습니다(%s)."
+                              % (path, name, code or "앞뒤 빈칸"))
+        names.append(name)
+        item = dict(c)
+        if "points" in c:
+            item["points"] = _check_points(c["points"], path, name)
+        out.append(item)
+    if n_bg != 1:
+        raise RecipeError("레시피 파일 '%s'의 categories 에는 background 가 true 인 범주('%s')가 정확히 하나 있어야 "
+                          "합니다. 받은 수: %d" % (path, BACKGROUND_NAME, n_bg))
+    if len(out) - n_bg < 1:
+        raise RecipeError("레시피 파일 '%s'의 categories 에 배경이 아닌 범주가 하나 이상 있어야 합니다." % path)
+    return out
+
+
+def _check_points(points, path, name):
+    if not isinstance(points, list) or len(points) > MAX_POINTS:
+        raise RecipeError("레시피 파일 '%s'의 범주 '%s' points 는 %d개 이하의 목록이어야 합니다."
+                          % (path, name, MAX_POINTS))
+    out = []
+    for j, p in enumerate(points):
+        rgb = p.get("rgb") if isinstance(p, dict) else None
+        ok = (isinstance(p, dict) and isinstance(rgb, list) and len(rgb) == 3
+              and all(_is_int(v) and 0 <= v <= 255 for v in rgb)
+              and _is_int(p.get("x")) and p["x"] >= 0 and _is_int(p.get("y")) and p["y"] >= 0
+              and isinstance(p.get("image"), str))
+        if not ok:
+            raise RecipeError("레시피 파일 '%s'의 범주 '%s' points[%d] 는 {'rgb': [r, g, b](0~255 정수), 'x', 'y'(0 이상 "
+                              "정수), 'image'(문자열)} 꼴이어야 합니다. 받은 값: %r" % (path, name, j, p))
+        item = dict(p)
+        item["rgb"] = list(rgb)
+        out.append(item)
     return out

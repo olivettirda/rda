@@ -659,6 +659,10 @@
     var hover = null;
     // measureLines: SG 길이 선·폭 선(SG 화면 단계 C). 길이·폭 정의 SG 를 보는 동안 app.js 가 켭니다. 윤곽을 끄면 함께 꺼집니다.
     var show = { outlines: true, numbers: true, autoExcluded: false, dimmed: false, measureLines: false };
+    // 색 범주 겹쳐 보기(Phase 5, DESIGN_P5 5.4): app.js 가 setOptions 로 넘깁니다. 그림(ImageBitmap·캔버스)은 사진 전체를
+    // 덮는 축소 그림이고, 진하기는 0~1 입니다. 표본 점은 [{x, y, color, active}](원본 정수 좌표, color 는 '#' + 16진 여섯 자리)
+    var category = { image: null, alpha: 0.6 };
+    var samplePoints = [];
     var mode = 'pan';
     var points = [];
     var style = null;
@@ -1048,6 +1052,15 @@
         var d = list[i];
         ctx.drawImage(d.t.img, d.x, d.y, d.w, d.h);
       }
+      // 색 범주 겹쳐 보기: 타일 위, 윤곽·번호(겹침 캔버스) 아래. 그림 전체가 원본 [0, W) × [0, H) 를 덮으므로 타일과 같은
+      // 식(원본 좌표 × a − ox)으로 놓습니다. 범주 경계를 흐리지 않게 가장 가까운 픽셀로 키웁니다. 분석 중에는 윤곽처럼 흐리게.
+      if (category.image && category.alpha > 0) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.globalAlpha = category.alpha * (show.dimmed ? 0.35 : 1);
+        ctx.drawImage(category.image, -ox, -oy, Math.round(image.width * a), Math.round(image.height * a));
+        ctx.restore();
+      }
     }
 
     // -- 번호 알약: 한 번 그려 둔 그림을 찍습니다 ------------------------------------
@@ -1353,6 +1366,9 @@
       // 5) 두 점 축척의 점과 잇는 선
       if (points.length) drawPoints(ctx, a, ox, oy);
 
+      // 6) 표본색 점(Phase 5): 번호 알약 위에 그립니다
+      if (samplePoints.length) drawSamplePoints(ctx, a, ox, oy);
+
       if (atlas.full) resetSprites();
     }
 
@@ -1514,6 +1530,45 @@
       ctx.stroke(rings);
       ctx.fillStyle = style.outline;
       ctx.fill(dots);
+    }
+
+    /* 표본 점: 중심은 원본 픽셀 (x, y) 의 가운데. 반지름은 스포이트 원 지름 9 px 가 확대 때 그대로 보이게 4.5·a, 작아도
+       6 기기 px. 바깥 검은 고리 → 흰 고리 → 안을 잰 색으로 채움. 고른 범주의 점은 검은 고리 바깥에 틸블루
+       (--photo-selected) 고리를 하나 더 그립니다. 색만으로 범주를 가르지 않도록 범주 이름은 범례·표본색 칸에 있습니다. */
+    function drawSamplePoints(ctx, a, ox, oy) {
+      var t = dpr;
+      var r = Math.max(4.5 * a, 6 * t);
+      var white = style.outlinePx * t;
+      var black = (style.outlinePx + 2 * style.outlineOuterPx) * t;
+      ctx.save();
+      ctx.setLineDash([]);
+      for (var i = 0; i < samplePoints.length; i++) {
+        var p = samplePoints[i];
+        var cx = (p.x + 0.5) * a - ox;
+        var cy = (p.y + 0.5) * a - oy;
+        if (cx < -r - 8 * t || cy < -r - 8 * t || cx > overlayCanvas.width + r + 8 * t
+            || cy > overlayCanvas.height + r + 8 * t) continue;
+        if (p.active) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + black / 2 + t, 0, 2 * Math.PI);
+          ctx.strokeStyle = style.selected;
+          ctx.lineWidth = 2 * t;
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+        ctx.strokeStyle = style.outlineOuter;
+        ctx.lineWidth = black;
+        ctx.stroke();
+        ctx.strokeStyle = style.outline;
+        ctx.lineWidth = white;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(0, r - white / 2), 0, 2 * Math.PI);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     function frame(now) {
@@ -1779,6 +1834,8 @@
         clearTiles();
         clearObjects();
         points = [];
+        category.image = null;
+        samplePoints = [];
         invalidate(true);
         return;
       }
@@ -1869,11 +1926,30 @@
 
     function setOptions(o) {
       if (!o) return;
+      var dimmedBefore = show.dimmed;
       ['outlines', 'numbers', 'autoExcluded', 'dimmed', 'measureLines'].forEach(function (k) {
         if (typeof o[k] === 'boolean') show[k] = o[k];
       });
       overlayCanvas.style.opacity = show.dimmed ? DIM_OPACITY : '';
-      invalidate(false);
+      // 색 범주 겹쳐 보기(Phase 5). 그림·진하기가 바뀌면 타일 층을 다시 그립니다(분석 중 흐리게 하기도 타일 층에 그림)
+      var tilesToo = category.image !== null && show.dimmed !== dimmedBefore;
+      if ('categoryImage' in o) {
+        var img = o.categoryImage;
+        category.image = img && img.width > 0 && img.height > 0 ? img : null;
+        tilesToo = true;
+      }
+      if (typeof o.categoryAlpha === 'number' && isFinite(o.categoryAlpha)) {
+        category.alpha = Math.max(0, Math.min(1, o.categoryAlpha));
+        tilesToo = true;
+      }
+      if ('samplePoints' in o) {
+        samplePoints = (o.samplePoints || []).filter(function (p) {
+          return p && isFinite(p.x) && isFinite(p.y) && typeof p.color === 'string' && /^#[0-9a-f]{6}$/.test(p.color);
+        }).map(function (p) {
+          return { x: Number(p.x), y: Number(p.y), color: p.color, active: !!p.active };
+        });
+      }
+      invalidate(tilesToo);
     }
 
     function setMode(next) {

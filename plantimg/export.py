@@ -61,7 +61,9 @@ from scipy import ndimage
 from . import __version__
 from .api import read_image, write_image
 from .qa import draw_qa
-from .recipes import DEFINITIONS, SG_DEFINITION
+from .ratio import category_ratios
+from .recipes import DEFINITIONS, SAMPLE_DIAMETER, SG_DEFINITION
+from .segment import classify_by_samples
 
 __all__ = [
     "ExportError",
@@ -149,6 +151,70 @@ COLUMN_ORDER_NOTE = ("길이·폭·장폭비는 네 정의(Feret, 타원, 사각
                      "정의 열과 값이 다른 것이 정상입니다. 한 묶음 안에서 정의를 섞지 않았습니다.")
 COLUMN_ORDER_NOTE_NO_SG = ("길이·폭·장폭비는 세 정의를 모두 적었습니다. 레시피의 기본 정의를 먼저 두고 나머지 정의는 뒤에 "
                            "두었습니다(docs/SPEC.md 11장). 한 묶음 안에서 정의를 섞지 않았습니다.")
+# ---------------------------------------------------------------------------
+# 색 범주·평균 색 열(Phase 5, DESIGN_P5 4장). 사진 항목의 표지('category_columns'·'color_columns')로만 켭니다.
+# 표지가 없는 내보내기는 아래 글·키를 하나도 쓰지 않아 예전과 같은 파일입니다.
+# ---------------------------------------------------------------------------
+CATEGORY_BG_COLUMN = "배경으로분류_px"
+# 평균색 열: (field, 시트 1 열 이름). field 는 ratio.mean_color 결과의 키입니다.
+COLOR_FIELDS = (("R", "평균색_R"), ("G", "평균색_G"), ("B", "평균색_B"),
+                ("L", "평균색_L*"), ("a", "평균색_a*"), ("b", "평균색_b*"))
+CATEGORY_PX_FORMULA = ("물체 안에서 '%s' 범주로 분류된 픽셀 수입니다. 픽셀마다 CIELAB(D65)에서 가장 가까운 표본색"
+                       "(CIE76 ΔE*ab)의 범주로 나눴습니다(docs/SPEC.md 5.1·6장). 축척과 상관없이 픽셀 수입니다.")
+CATEGORY_PCT_FORMULA = ("%s_px ÷ 물체 면적(px) × 100. 물체 면적은 면적 열을 센 것과 같은 픽셀(구멍 메우기를 켠 사진은 "
+                        "메운 구멍 포함, 끈 사진은 뺌)입니다. 사진에서 잰 2차원 면적비이고 무게비가 아닙니다.")
+CATEGORY_BG_FORMULA = ("물체 안에서 배경 범주로 분류된 픽셀 수입니다. 이 픽셀도 비율의 분모(물체 면적)에 들어가므로 범주 "
+                       "비율의 합이 100보다 작을 수 있습니다.")
+COLOR_RGB_FORMULA = ("물체 픽셀의 sRGB %s 값(0~255)의 산술 평균입니다. 물체 픽셀은 면적 열을 센 것과 같은 픽셀입니다"
+                     "(구멍 메우기를 켠 사진은 메운 구멍 픽셀도 들어감). 보정하지 않은 값입니다.")
+COLOR_LAB_FORMULA = ("물체 픽셀(위와 같은 픽셀)마다 CIE L*a*b*(D65, sRGB 가정, plantimg/color.py rgb_to_lab)로 바꾼 뒤의 "
+                     "평균입니다. 평균 RGB 를 바꾼 값이 아닙니다. 보정하지 않은 값입니다.")
+COLOR_COLUMN_ORDER_NOTE = ("무게중심 다음에 색 범주 열(범주마다 _px 와 _비율_%, 그리고 배경으로분류_px)과 평균색 여섯 열을 "
+                           "두었습니다. 기존 열의 자리·이름·값을 바꾸지 않으려고 docs/SPEC.md 11장의 '충실도, 색 범주 비율' "
+                           "차례와 다르게 두었습니다.")
+RECIPES_COUNT_ROW = "레시피별 사진 수"
+MIXED_RECIPES_NAME = "여러 레시피"
+DEFINITION_MIXED_NOTE = "(레시피마다 기본 정의가 달라 첫 사진의 레시피를 따랐습니다)"
+CATEGORY_COLUMNS_ROW = "색 범주 열"
+CATEGORY_COLUMNS_VALUE = "넣음: %s(배경 범주는 열로 두지 않음)"
+CATEGORY_DENOMINATOR_ROW = "색 범주 비율의 분모"
+CATEGORY_DENOMINATOR_NOTE = ("물체 면적(면적 열을 센 픽셀. 구멍 메우기를 켠 사진은 메운 구멍 포함)입니다. 사진에서 잰 2차원 "
+                             "면적비이고 무게비가 아닙니다.")
+CATEGORY_MIXED_ROW = "색 범주 열 빈칸"
+CATEGORY_MIXED_NOTE = ("이 범주로 분석하지 않은 사진(다른 레시피, 다른 범주 이름, 색 범주 열을 내지 않는 레시피)의 행은 그 "
+                       "범주 칸이 빈칸이고, 영상별 요약에서도 빈칸입니다.")
+CATEGORY_MIXED_IMAGES_ROW = "색 범주 열 빈칸인 사진"
+CATEGORY_PER_IMAGE_ROW = "색 범주 열 값"
+CATEGORY_PER_IMAGE_NO = "없음(이 사진의 행과 영상별 요약의 색 범주 칸은 빈칸)"
+# 범주가 일부만 같은 사진: 그 사진의 범주 칸에는 값이 있으므로 '없음'이라 적지 않습니다(재수정 V5N-02)
+CATEGORY_PER_IMAGE_SOME = "일부: %s(이 사진에 없는 범주의 칸은 빈칸)"
+CATEGORY_MIXED_IMAGES_LONG = "%d장(이름이 길어 줄였습니다. 사진마다 '" + CATEGORY_PER_IMAGE_ROW + "' 줄을 보십시오.)"
+COLOR_NOTE_ROW = "평균 색"
+COLOR_NOTE = "평균 색은 같은 장비·같은 설정으로 찍은 사진끼리만 비교합니다. 색 보정을 하지 않은 잰 값입니다."
+COLOR_PIXELS_ROW = "평균 색 화소"
+COLOR_PIXELS_NOTE = ("물체의 면적을 센 픽셀과 같은 픽셀의 평균입니다. 구멍 메우기를 켠 사진은 메운 구멍 픽셀도 들어가고, 끈 "
+                     "사진은 들어가지 않습니다(사진마다 '구멍 메우기' 줄).")
+COLOR_MIXED_ROW = "평균색 열 빈칸"
+COLOR_MIXED_NOTE = ("평균 색을 내지 않는 레시피로 분석한 사진의 행은 평균색 칸이 빈칸이고, 영상별 요약에서도 "
+                    "빈칸입니다.")
+COLOR_MIXED_IMAGES_ROW = "평균색 열 빈칸인 사진"
+COLOR_PER_IMAGE_ROW = "평균색 열 값"
+COLOR_PER_IMAGE_NO = "없음(이 사진의 행과 영상별 요약의 평균색 칸은 빈칸)"
+COLOR_MIXED_IMAGES_LONG = "%d장(이름이 길어 줄였습니다. 사진마다 '" + COLOR_PER_IMAGE_ROW + "' 줄을 보십시오.)"
+PER_IMAGE_YES = "있음"
+RECIPE_PER_IMAGE_ROW = "레시피"
+SAMPLE_DISTANCE_ROW = "표본색 분류 거리"
+SAMPLE_DIAMETER_ROW = "표본색 지름"
+SAMPLE_DIAMETER_NOTE = "찍은 점 둘레 지름 %d px 원 안의 채널별 중앙값입니다(docs/SPEC.md 5.1)." % SAMPLE_DIAMETER
+SAMPLE_ROW = "표본색: %s"
+SAMPLE_POINT_TEXT = "R, G, B = %d, %d, %d ('%s' x %d, y %d)"
+COLOR_JSON = {"ratio_denominator": "물체 면적(면적 열을 센 픽셀)", "ratio_kind": "2차원 면적비(무게비 아님)",
+              "mean_color": "픽셀별 L*a*b*(D65) 평균, RGB 산술 평균",
+              "mean_color_pixels": "면적 열을 센 픽셀과 같음(구멍 메우기를 켜면 메운 구멍 포함)",
+              "sample_diameter_px": SAMPLE_DIAMETER, "sample_statistic": "채널별 중앙값",
+              "comparison_note": "평균 색은 같은 장비·같은 설정으로 찍은 사진끼리만 비교합니다.", "corrected": False}
+CATEGORY_MISMATCH_TEXT = "'%s' 사진의 색 범주를 다시 셌더니 분석 때와 달라 내보내지 않았습니다."
+CATEGORY_MISMATCH_ADVICE = "이 사진을 다시 분석한 뒤 내보내 주십시오."
 LABEL_FORMULA = ("1부터 매긴 물체 번호(물체의 첫 픽셀을 래스터 순서로 만난 차례). ImageJ 결과표의 행 번호에 해당합니다. "
                  "ImageJ 의 'Label' 열(영상 제목)과는 다릅니다.")
 _FORMAT = "plantimg.export/1"
@@ -314,25 +380,53 @@ def _resolved(spec, unit):
     return out
 
 
-def sheet1_columns(unit="mm", definition="Feret", sg=False):
+def color_column_specs(categories=(), color=False):
+    """색 범주·평균 색 열 정의(DESIGN_P5 4.2). 부를 때마다 새 dict 를 만듭니다.
+    categories : 열로 둘 범주 이름(합집합 순서, 배경 범주 뺌). 하나라도 있으면 끝에 '배경으로분류_px' 를 둡니다.
+    color      : 평균색 여섯 열을 둘지."""
+    out = []
+    base = {"key": None, "imagej": None, "group": None, "source": "color"}
+    for n in categories:
+        out.append(dict(base, id="cat_px:" + n, name=n + "_px", kind="count", summary=False, category=n,
+                        field="px", unit="px"))
+        out.append(dict(base, id="cat_pct:" + n, name=n + "_비율_%", kind="percent", summary=True, category=n,
+                        field="pct", unit="%"))
+    if categories:
+        out.append(dict(base, id="cat_bg_px", name=CATEGORY_BG_COLUMN, kind="count", summary=False, category=None,
+                        field="bg_px", unit="px"))
+    if color:
+        for field, name in COLOR_FIELDS:
+            out.append(dict(base, id="color_" + field, name=name, kind="color", summary=True, category=None,
+                            field=field, unit=None))
+    return out
+
+
+def sheet1_columns(unit="mm", definition="Feret", sg=False, categories=(), color=False):
     """시트 1(개체별 값)과 CSV 의 열 목록. 원소: COLUMN_SPECS 의 dict 에 'name'(단위를 넣은 열 이름)과
     'unit'('mm', 'mm²', 'px', 'px²' 또는 None)을 채운 새 dict 입니다.
 
     unit       : 'mm'(축척 있음) 또는 'px'(축척 없음. _mm → _px, _mm2 → _px2).
     definition : 기본 정의(DEFINITIONS 의 하나). 그 묶음을 먼저 둡니다. 'SG' 는 sg=True 일 때만 받습니다.
     sg         : SG 여섯 열을 맨 끝에 붙일지(종자 레시피의 결과를 내보낼 때 참). 기본 False 이면 예전과 같은 18열입니다.
+    categories, color : 색 범주 열·평균색 열(color_column_specs). 무게중심Y 바로 뒤, SG 열 앞에 둡니다(DESIGN_P5 4.2).
+                 기본값(없음)이면 예전과 같은 열입니다.
     """
     unit = _check_unit(unit)
     definition = _check_definition(definition)
     sg = _check_sg(sg, definition)
-    return [_resolved(s, unit) for s in _ordered_specs(definition, sg)]
+    cols = [_resolved(s, unit) for s in _ordered_specs(definition, sg)]
+    extra = color_column_specs(categories, color)
+    if extra:
+        at = next((i for i, c in enumerate(cols) if c.get("source") == "sg"), len(cols))
+        cols[at:at] = extra
+    return cols
 
 
-def summary_columns(unit="mm", definition="Feret", sg=False):
+def summary_columns(unit="mm", definition="Feret", sg=False, categories=(), color=False):
     """시트 2(영상별 요약)의 열 이름 목록: 영상 이름, 개수, 그리고 요약하는 열마다 '평균_<열 이름>',
     '표준편차_<열 이름>'(시트 1 열 순서, 무게중심 제외. 결정 P4-3). sg 가 참이면 SG 여섯 열의 것이 맨 끝입니다."""
     names = ["영상 이름", "개수"]
-    for col in sheet1_columns(unit, definition, sg):
+    for col in sheet1_columns(unit, definition, sg, categories, color):
         if col["summary"]:
             names.append("평균_" + col["name"])
             names.append("표준편차_" + col["name"])
@@ -340,6 +434,15 @@ def summary_columns(unit="mm", definition="Feret", sg=False):
 
 
 def _formula(col, cols_by_id):
+    if col.get("source") == "color":
+        field = col["field"]
+        if field == "px":
+            return CATEGORY_PX_FORMULA % col["category"]
+        if field == "pct":
+            return CATEGORY_PCT_FORMULA % col["category"]
+        if field == "bg_px":
+            return CATEGORY_BG_FORMULA
+        return COLOR_RGB_FORMULA % field if field in ("R", "G", "B") else COLOR_LAB_FORMULA
     if col.get("source") == "sg":
         return "%s %s" % (SG_FORMULAS[col["id"]], SG_FORMULA_COMMON)
     if col.get("ratio"):
@@ -355,10 +458,10 @@ def _formula(col, cols_by_id):
     return "ImageJ %s" % col["imagej"]
 
 
-def column_definitions(unit="mm", definition="Feret", sg=False):
+def column_definitions(unit="mm", definition="Feret", sg=False, categories=(), color=False):
     """열 정의 목록(분석 조건 기록용): [{'name', 'id', 'imagej', 'engine_key', 'unit', 'formula'}] 시트 1 열 순서.
-    SG 열의 engine_key 는 sg_rows 행의 키(SG_L 등)입니다."""
-    cols = sheet1_columns(unit, definition, sg)
+    SG 열의 engine_key 는 sg_rows 행의 키(SG_L 등)입니다. 색 열(categories, color)의 engine_key 는 None 입니다."""
+    cols = sheet1_columns(unit, definition, sg, categories, color)
     by_id = {c["id"]: c for c in cols}
     return [{"name": c["name"], "id": c["id"], "imagej": c["imagej"], "engine_key": c["key"], "unit": c["unit"],
              "formula": _formula(c, by_id)} for c in cols]
@@ -435,7 +538,28 @@ def _finite(value):
     return v if math.isfinite(v) else None
 
 
-def _row_values(cols, name, row, sg_row=None):
+def _color_value(col, color_row):
+    """색 열 하나의 값(DESIGN_P5 4.2 표). color_row: {'ratio': ratios[번호] 또는 None, 'color': colors[번호] 또는 None}
+    또는 None(그 사진의 표지가 거짓). 값은 엔진 값 그대로이고 다시 세지 않습니다."""
+    if color_row is None:
+        return None
+    field = col["field"]
+    if field in ("px", "pct", "bg_px"):
+        ratio = color_row.get("ratio")
+        if ratio is None:
+            return None
+        if field == "bg_px":
+            return int(ratio["excluded_px"])
+        if field == "px":
+            v = (ratio.get("counts") or {}).get(col["category"])
+            return int(v) if v is not None else None
+        v = (ratio.get("ratios_pct") or {}).get(col["category"])
+        return _finite(v) if v is not None else None
+    colors = color_row.get("color")
+    return _finite(colors.get(field)) if colors is not None else None
+
+
+def _row_values(cols, name, row, sg_row=None, color_row=None):
     """엔진 행 하나(와 같은 번호의 sg_rows 행)를 시트 1 의 값 목록으로 바꿉니다(반올림 없음).
     유한하지 않은 값(NaN 등)은 None(빈 칸)입니다. sg_row 가 None 이면(SG 값이 없는 사진의 행. V-NUM-02) SG 칸도
     None(빈 칸)입니다. 잴 수 없는 물체(NaN)와 같은 표기입니다."""
@@ -446,6 +570,8 @@ def _row_values(cols, name, row, sg_row=None):
             v = name
         elif col.get("source") == "sg":
             v = _finite(sg_row[col["key"]]) if sg_row is not None else None
+        elif col.get("source") == "color":
+            v = _color_value(col, color_row)
         elif col["kind"] == "int":
             v = int(row[col["key"]])
         elif col["key"] is not None:
@@ -610,7 +736,40 @@ def _prepare(images):
             "rgb": rgb,
             "sg": sg,
         })
+        _prepare_color(prepared[-1], img, result, i)
     return prepared
+
+
+def _prepare_color(item, img, result, i):
+    """색 열 표지와 표본색 키(DESIGN_P5 4.1·4.6)를 item 에 더합니다. 표지가 없으면 색 열 값이 없는 사진입니다."""
+    for key in ("category_columns", "color_columns"):
+        v = img.get(key, False)
+        if not isinstance(v, bool):
+            raise ValueError("images[%d] 의 %s 는 true·false 여야 합니다. 받은 값: %r" % (i, key, v))
+        item[key] = v
+    item["ratios"] = result.get("ratios") if item["category_columns"] else None
+    item["colors"] = result.get("colors") if item["color_columns"] else None
+    bg = img.get("category_background")
+    if bg is None:
+        bg = ((result.get("conditions") or {}).get("segmentation") or {}).get("background") or ()
+    bg = {bg} if isinstance(bg, str) else set(bg)
+    names = result.get("category_names") or []
+    item["cat_sig"] = (tuple(n for n in names if n not in bg) if item["ratios"] is not None else None)
+    item["color_sig"] = item["colors"] is not None
+    samples = img.get("category_samples")
+    if samples is not None:
+        if not isinstance(samples, dict) or not samples:
+            raise ValueError("images[%d] 의 category_samples 는 {범주 이름: [(r, g, b), ...]} 여야 합니다." % i)
+        for key in ("category_names", "category_colors", "category_background"):
+            if key not in img:
+                raise ValueError("images[%d] 에 category_samples 를 주면 %s 도 있어야 합니다." % (i, key))
+    item["category_samples"] = samples
+    item["category_names"] = list(img["category_names"]) if samples is not None else None
+    item["category_colors"] = dict(img["category_colors"]) if samples is not None else None
+    item["category_background"] = list(img["category_background"]) if samples is not None else None
+    item["samples"] = img.get("samples")
+    item["recipe_name"] = img.get("recipe_name")
+    item["recipe_id"] = img.get("recipe_id")
 
 
 def _sg_by_label(result, row_labels, i):
@@ -813,11 +972,70 @@ def _check_source(it):
 # 표 만들기
 # ---------------------------------------------------------------------------
 
+def _color_row(it, label):
+    """그 사진·물체의 색 값 자리(_color_value). 표지가 둘 다 거짓이면 None."""
+    if it.get("ratios") is None and it.get("colors") is None:
+        return None
+    ratios, colors = it.get("ratios"), it.get("colors")
+    return {"ratio": _by_label(ratios, label) if ratios is not None else None,
+            "color": _by_label(colors, label) if colors is not None else None}
+
+
+def _by_label(table, label):
+    """{물체 번호: 값} 에서 번호의 값(번호가 글자인 dict 도 받음. JSON 을 거친 결과)."""
+    v = table.get(label)
+    return v if v is not None else table.get(str(label))
+
+
 def _sheet1_rows(it, cols):
     user = set(it["user_excluded"])
     sg = it["sg"] or {}
-    return [_row_values(cols, it["name"], r, sg.get(int(r["Label"])))
+    return [_row_values(cols, it["name"], r, sg.get(int(r["Label"])), _color_row(it, int(r["Label"])))
             for r in it["result"]["rows"] if int(r["Label"]) not in user]
+
+
+def _color_mode(items):
+    """색 열을 넣을지와 섞임(DESIGN_P5 4.1·4.5). 돌려주는 값 dict:
+    'categories' : 색 범주 열의 범주 이름(합집합 순서, 배경 범주 뺌). 넣지 않으면 ()
+    'color'      : 평균색 열을 넣을지
+    'cat_blank'  : 색 범주 열 섞임이면 빈칸인 사진 이름 목록(아니면 [])
+    'color_blank': 평균색 열 섞임이면 빈칸인 사진 이름 목록(아니면 [])"""
+    cats = []
+    for it in items:
+        for n in it.get("cat_sig") or ():
+            if n not in cats:
+                cats.append(n)
+    color = any(it.get("color_sig") for it in items)
+    cat_blank = []
+    if cats:
+        sigs = {it.get("cat_sig") for it in items}
+        if len(sigs) > 1:
+            # 순서만 다르고 범주가 같으면 빈칸이 없습니다(재수정 V5N-02)
+            cat_blank = [it["name"] for it in items if set(it.get("cat_sig") or ()) != set(cats)]
+    color_blank = []
+    if color and len({bool(it.get("color_sig")) for it in items}) > 1:
+        color_blank = [it["name"] for it in items if not it.get("color_sig")]
+    return {"categories": tuple(cats), "color": color, "cat_blank": cat_blank, "color_blank": color_blank}
+
+
+def _category_per_image(sig, cats):
+    """사진마다 '색 범주 열 값' 줄의 글(재수정 V5N-02): 모든 범주 '있음', 하나도 없으면 '없음(...)',
+    일부만 있으면 그 사진의 범주(합집합 순서)를 적습니다."""
+    have = [n for n in cats if n in set(sig or ())]
+    if len(have) == len(cats):
+        return PER_IMAGE_YES
+    if not have:
+        return CATEGORY_PER_IMAGE_NO
+    return CATEGORY_PER_IMAGE_SOME % ", ".join(have)
+
+
+def _recipes_mode(recipes):
+    """레시피 섞임 목록(DESIGN_P5 3.5). recipes 가 둘 이상일 때만 목록, 아니면 None."""
+    if recipes is None:
+        return None
+    if not isinstance(recipes, (list, tuple)) or any(not isinstance(r, dict) for r in recipes):
+        raise ValueError("recipes 는 [{'id', 'name', 'count', 'recipe'}] 목록이어야 합니다.")
+    return list(recipes) if len(recipes) > 1 else None
 
 
 def _summary_row(it, cols, rows):
@@ -943,19 +1161,59 @@ def _no_sg_images_text(no_sg):
     return SG_MIXED_IMAGES_LONG % len(no_sg)
 
 
-def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, n_rows, sg=False, no_sg=()):
+def _names_text(names, long_text):
+    """사진 이름을 ', ' 로 이은 글. 엑셀 한 칸에 들어가지 않으면 long_text % 장수(_no_sg_images_text 와 같은 꼴)."""
+    text = ", ".join(names)
+    return text if _xlsx_length(text) <= XLSX_CELL_MAX else long_text % len(names)
+
+
+def _definition_text(definition, recipes):
+    """공통 줄 '기본 정의(열 순서)' 값. 섞인 레시피의 기본 정의가 서로 다르면 덧붙임 글(DESIGN_P5 4.7)."""
+    if recipes and definition != SG_DEFINITION:
+        defs = {(r.get("recipe") or {}).get("definition") for r in recipes}
+        if len(defs) > 1:
+            return definition + DEFINITION_MIXED_NOTE
+    return definition
+
+
+def _sample_lines(samples):
+    """사진마다 '표본색: <범주>' 줄(범주 순서, 배경 포함). 점마다 'R, G, B = r, g, b ('사진' x, y)' 를 '; ' 로 이음."""
+    out = []
+    for c in samples or []:
+        pts = ["%s" % (SAMPLE_POINT_TEXT % (int(p["rgb"][0]), int(p["rgb"][1]), int(p["rgb"][2]),
+                                            str(p.get("image", "")), int(p["x"]), int(p["y"])))
+               for p in c.get("points") or []]
+        out.append((SAMPLE_ROW % c["name"], "; ".join(pts) if pts else "없음"))
+    return out
+
+
+def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, n_rows, sg=False, no_sg=(),
+                    cmode=None, recipes=None):
     """시트 3(분석 조건): (영상 이름, 항목, 값) 목록. 주의·경고 글은 넣지 않습니다(V-07).
     no_sg: SG 열이 있는 표에서 SG 값이 없는 사진의 이름(_no_sg_names). 있을 때만 그 뜻과 이름을 두 줄로 적고, 사진마다
-    'SG 열 값' 줄(있음·없음)을 더합니다(섞인 내보내기. 섞이지 않은 내보내기의 시트 3 은 예전과 같음)."""
+    'SG 열 값' 줄(있음·없음)을 더합니다(섞인 내보내기. 섞이지 않은 내보내기의 시트 3 은 예전과 같음).
+    cmode: _color_mode 의 값(색 열), recipes: 섞인 레시피 목록(_recipes_mode). 둘 다 None 이면 예전과 같은 줄입니다.
+    ★ 줄의 차례는 DESIGN_P5 4.5 의 고정 목록입니다."""
     common = COMMON_IMAGE_NAME
+    cats = tuple(cmode["categories"]) if cmode else ()
+    color = bool(cmode and cmode["color"])
+    cat_blank = list(cmode["cat_blank"]) if cmode else []
+    color_blank = list(cmode["color_blank"]) if cmode else []
+    order_note = COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG
+    if cats or color:
+        order_note = order_note + " " + COLOR_COLUMN_ORDER_NOTE
     rows = [
         (common, "프로그램", "식물 영상 분석기(plantimg) %s" % __version__),
         (common, "파이썬", platform.python_version()),
         (common, "운영체제", platform.platform()),
         (common, "라이브러리", ", ".join("%s %s" % (k, v) for k, v in libs.items())),
         (common, "레시피", recipe_name),
-        (common, "기본 정의(열 순서)", definition),
-        (common, "열 순서", COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG),
+    ]
+    if recipes:
+        rows.append((common, RECIPES_COUNT_ROW, ", ".join("%s %d장" % (r["name"], int(r["count"])) for r in recipes)))
+    rows += [
+        (common, "기본 정의(열 순서)", _definition_text(definition, recipes)),
+        (common, "열 순서", order_note),
         (common, SG_COLUMNS_ROW, SG_COLUMNS_YES if sg else SG_COLUMNS_NO),
     ]
     if no_sg:
@@ -963,6 +1221,18 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
         rows.append((common, SG_MIXED_IMAGES_ROW, _no_sg_images_text(no_sg)))
     if definition == SG_DEFINITION:
         rows.append((common, QA_LINES_ROW, QA_LINES_NOTE + (" " + QA_LINES_MIXED_NOTE if no_sg else "")))
+    if cats:
+        rows.append((common, CATEGORY_COLUMNS_ROW, CATEGORY_COLUMNS_VALUE % ", ".join(cats)))
+        rows.append((common, CATEGORY_DENOMINATOR_ROW, CATEGORY_DENOMINATOR_NOTE))
+        if cat_blank:
+            rows.append((common, CATEGORY_MIXED_ROW, CATEGORY_MIXED_NOTE))
+            rows.append((common, CATEGORY_MIXED_IMAGES_ROW, _names_text(cat_blank, CATEGORY_MIXED_IMAGES_LONG)))
+    if color:
+        rows.append((common, COLOR_NOTE_ROW, COLOR_NOTE))
+        rows.append((common, COLOR_PIXELS_ROW, COLOR_PIXELS_NOTE))
+        if color_blank:
+            rows.append((common, COLOR_MIXED_ROW, COLOR_MIXED_NOTE))
+            rows.append((common, COLOR_MIXED_IMAGES_ROW, _names_text(color_blank, COLOR_MIXED_IMAGES_LONG)))
     rows += [
         (common, "내보낸 시각", exported_at),
         (common, "사진 수", len(items)),
@@ -975,7 +1245,7 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
     rows += [
         (common, "엑셀 자릿수", XLSX_DIGITS_NOTE),
     ]
-    for d in column_definitions(unit, definition, sg):
+    for d in column_definitions(unit, definition, sg, cats, color):
         rows.append((common, "열 정의: %s" % d["name"], d["formula"]))
     for it, qa_name in zip(items, qa_names):
         res = it["result"]
@@ -1007,8 +1277,18 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
                 lines.append(("배경색 R, G, B(%s)" % _BACKGROUND_SOURCES.get(source, str(source)),
                               ", ".join(repr(v) for v in _json_value(auto["background_rgb"]))))
         lines.append(("엔진 레시피", str(obj.get("recipe", ""))))
+        if recipes:                                     # 레시피가 섞였을 때만(DESIGN_P5 4.5)
+            lines.append((RECIPE_PER_IMAGE_ROW, str(it.get("recipe_name") or "")))
         if no_sg:                                       # 섞인 내보내기에서만(검증 V2-01)
             lines.append((SG_PER_IMAGE_ROW, SG_PER_IMAGE_YES if it["sg"] is not None else SG_PER_IMAGE_NO))
+        if cat_blank:
+            lines.append((CATEGORY_PER_IMAGE_ROW, _category_per_image(it.get("cat_sig"), cats)))
+        if color_blank:
+            lines.append((COLOR_PER_IMAGE_ROW, PER_IMAGE_YES if it.get("color_sig") else COLOR_PER_IMAGE_NO))
+        if it.get("samples") is not None:               # 표본색 레시피 사진
+            lines.append((SAMPLE_DISTANCE_ROW, str(seg.get("color_distance", ""))))
+            lines.append((SAMPLE_DIAMETER_ROW, SAMPLE_DIAMETER_NOTE))
+            lines.extend(_sample_lines(it["samples"]))
         lines.extend(_thin_rows(obj, counts))           # 까락·지경 제거는 다른 후처리보다 먼저 합니다(SG 2단계)
         lines.append(("붙은 물체 분리", _on_off(obj.get("split"))))
         lines.append(("구멍 메우기", _on_off(obj.get("fill"))))
@@ -1119,6 +1399,11 @@ def _qa_image(it, rgb, labels=None, in_place=False):
     result = it["result"]
     if labels is None:
         labels = _labels_of(it)
+    category_args = {}
+    if it.get("category_samples") is not None:
+        # 표본색 레시피 사진(DESIGN_P5 4.6): 범주 지도를 원본에서 다시 세고, 분석 때와 같은지 확인한 뒤 그립니다.
+        # 사용자 제외로 라벨을 지우기 전에 확인합니다. 다르면 값을 고쳐 쓰지 않고 내보내기를 멈춥니다.
+        category_args = _category_qa_args(it, rgb, labels)
     user = it["user_excluded"]
     lab = labels
     extra = []
@@ -1148,11 +1433,41 @@ def _qa_image(it, rgb, labels=None, in_place=False):
         lines = _measure_lines(it, it.get("definition"), gone)
         if lines is not None:
             extra_args["measure_lines"] = lines
+        extra_args.update(category_args)
         return draw_qa(rgb, lab, flags=flags, excluded=excluded, banner=_banner_lines(result), notice_area="below",
                        **extra_args)
     finally:
         for sub, where, k in erased:
             sub[where] = k
+
+
+def _category_qa_args(it, rgb, labels):
+    """표본색 사진의 QA 그림 인자(category_labels 등). 다시 센 범주가 분석 때와 다르면 ExportError('category_mismatch').
+
+    다시 세기는 classify_by_samples(원본, 분석에 쓴 표본색)이고, 확인은 범주 이름 목록과 물체마다 counts·excluded_px
+    (category_ratios(다시 센 지도, 이름, 라벨, 배경 범주))가 결과의 ratios 와 같은지입니다(DESIGN_P5 2.4.1)."""
+    cat, names = classify_by_samples(rgb, it["category_samples"])
+    names = list(names)
+    background = tuple(it["category_background"])
+    same = names == list(it["category_names"])
+    if same:
+        done = it["result"].get("ratios") or {}
+        again = category_ratios(cat, names, labels, exclude=background)
+        same = len(again) == len(done)
+        for label, r in again.items():
+            old = _by_label(done, label)
+            if (old is None or dict(old.get("counts") or {}) != dict(r["counts"])
+                    or int(old.get("excluded_px", -1)) != int(r["excluded_px"])):
+                same = False
+                break
+        del again
+    if not same:
+        del cat
+        raise ExportError("category_mismatch", CATEGORY_MISMATCH_TEXT % it["name"], CATEGORY_MISMATCH_ADVICE,
+                          names=[it["name"]])
+    colors = {str(k): tuple(int(v) for v in rgb_) for k, rgb_ in it["category_colors"].items()}
+    return {"category_labels": cat, "category_names": names, "category_colors": colors,
+            "category_background": background}
 
 
 # OpenCV 가 메모리를 얻지 못했을 때의 오류 표시(cv2.Error.StsNoMem = -4). plantimg.io 는 cv2.error 를 이 글이 든
@@ -1216,7 +1531,7 @@ def _make_folder(out_root, base):
 
 
 def export_results(images, out_root, recipe_name="종자 형태", definition="Feret", app_info=None, now=None,
-                   progress=None, recipe=None):
+                   progress=None, recipe=None, recipes=None):
     """분석한 사진들을 결과 폴더 하나로 내보냅니다(결정 P4-5: 이번에 분석한 사진 모두를 한 폴더로).
 
     매개변수
@@ -1246,6 +1561,17 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             'read_notes'    읽기 알림 글 목록(16비트 축소·투명도 무시 등. 분석 조건에 남깁니다).
             'analyzed_at'   분석 시각(ISO 8601 문자열).
             'rgb'           (선택) 이미 메모리에 있는 원본 (H, W, 3) uint8. 없으면 QA 그림을 그릴 때 다시 읽습니다.
+            색 범주·평균 색(Phase 5, DESIGN_P5 4장. 모두 선택. 없으면 예전과 같은 표입니다):
+            'category_columns' bool. 참이면 이 사진의 result['ratios'] 로 색 범주 열(<범주>_px, <범주>_비율_%,
+                            배경으로분류_px)을 채웁니다. 열은 이 표지가 참이고 ratios 가 있는 사진이 한 장이라도 있을 때만
+                            넣습니다(결과 값으로 짐작하지 않음).
+            'color_columns' bool. 참이면 이 사진의 result['colors'] 로 평균색 여섯 열을 채웁니다(위와 같은 규칙).
+            'category_samples' {범주 이름: [(r, g, b), ...]}(범주 순서). 주면 QA 그림의 범주 지도를 원본에서 다시 세어
+                            분석 때와 같은지 확인한 뒤 칠합니다(다르면 'category_mismatch'). 줄 때 'category_names'(분석
+                            결과의 범주 이름 목록), 'category_colors'({이름: (r, g, b)} 첫 표본색),
+                            'category_background'(배경 범주 이름 목록)도 함께 줍니다.
+            'samples'       표본색 기록(사진 설정의 samples 꼴). 시트 3 의 '표본색: <범주>' 줄과 분석조건.json 에 남깁니다.
+            'recipe_name', 'recipe_id' 레시피가 섞였을 때 사진마다의 레시피(시트 3 '레시피' 줄, json images[].recipe).
         out_root    : 결과 폴더를 만들 상위 폴더(보통 프로젝트의 results). 없으면 만듭니다.
         recipe_name : 레시피 이름. 결과 폴더 이름과 분석 조건에 씁니다(빈칸은 폴더 이름에서 _).
         definition  : 기본 정의(DEFINITIONS: 'Feret', '타원', '사각형', 'SG'). 열 순서를 정합니다. 'SG' 는 SG 값이
@@ -1259,6 +1585,9 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
                       "'현미.png' 사진의 원본을 확인하고 있습니다" 꼴)입니다. 지금 하는 단계의 번호는 done + 1 이고,
                       마지막 알림(done = total)의 글은 '내보내기를 마쳤습니다' 입니다.
         recipe      : load_recipe 가 돌려준 레시피 dict(선택). 분석조건.json 에 그대로 남깁니다.
+        recipes     : 레시피가 섞였을 때 [{'id', 'name', 'count', 'recipe': 순수 레시피 dict}](처음 나온 순서). 둘
+                      이상이면 시트 3 에 '레시피별 사진 수'·사진마다 '레시피' 줄을, json 에 'recipes' 를 둡니다. 이때
+                      recipe_name 은 '여러 레시피', recipe 는 None 으로 부릅니다.
 
     돌려주는 값: dict
         'folder'      : 만든 결과 폴더의 절대 경로
@@ -1298,6 +1627,9 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
     sg = _sg_mode(items)                         # SG 열을 넣을지(한 사진이라도 SG 값이 있으면. V-NUM-02)
     no_sg = _no_sg_names(items, sg)              # SG 값이 없는 사진(섞인 내보내기일 때만. 그 행의 SG 칸은 빈칸)
     sheet1_columns("mm", definition, sg)         # 'SG' 정의를 SG 값이 없는 결과에 주면 파일을 쓰기 전에 ValueError
+    cmode = _color_mode(items)                   # 색 열(표지가 참인 사진이 있을 때만, DESIGN_P5 4.1)
+    cats, color = cmode["categories"], cmode["color"]
+    recipes = _recipes_mode(recipes)
     _check_blocks(items)
     _check_out_root(out_root, items)
     n = len(items)
@@ -1329,17 +1661,22 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
         raise ExportError("source_changed", SOURCE_CHANGED_MANY_TEXT, SOURCE_CHANGED_ADVICE, names=changed)
 
     unit = items[0]["result"]["unit"]
-    cols = sheet1_columns(unit, definition, sg)
+    cols = sheet1_columns(unit, definition, sg, cats, color)
     header1 = [c["name"] for c in cols]
     for it in items:
         it["rows1"] = _sheet1_rows(it, cols)
     rows1 = [r for it in items for r in it["rows1"]]
-    header2 = summary_columns(unit, definition, sg)
+    header2 = summary_columns(unit, definition, sg, cats, color)
     rows2 = [_summary_row(it, cols, it["rows1"]) for it in items]
     qa_names = qa_file_names([it["path"] for it in items])
     exported_at = stamp.astimezone().isoformat(timespec="seconds")
     libs = _versions(items, app_info)
-    rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1), sg, no_sg)
+    if cats or color or recipes:
+        rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1), sg,
+                                no_sg, cmode=cmode, recipes=recipes)
+    else:
+        rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1), sg,
+                                no_sg)
     header3 = ["영상 이름", "항목", "값"]
     sheets = [(SHEET_NAMES[0], header1, rows1), (SHEET_NAMES[1], header2, rows2), (SHEET_NAMES[2], header3, rows3)]
 
@@ -1385,7 +1722,7 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
         current = JSON_FILE
         tell("'%s' 파일을 쓰고 있습니다" % JSON_FILE)
         record = _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
-                              folder_name, written + [JSON_FILE], len(rows1), sg, no_sg)
+                              folder_name, written + [JSON_FILE], len(rows1), sg, no_sg, cmode, recipes)
         written.append(JSON_FILE)
         with open(os.path.join(folder, JSON_FILE), "w", encoding="utf-8", newline="\n") as f:
             json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)
@@ -1427,7 +1764,7 @@ def _cleanup(folder, written, made_dirs):
 
 
 def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
-                 folder_name, files, n_rows, sg=False, no_sg=()):
+                 folder_name, files, n_rows, sg=False, no_sg=(), cmode=None, recipes=None):
     """분석조건.json 의 내용(PHASE4_PLAN 8장 '분석조건.json에 넣는 것' 전부).
 
     SG 3단계(2026-12-10)에 더한 키: images[].settings 의 'thin_iterations', 'thin_kernel', 'thin_removed_width_px',
@@ -1435,7 +1772,11 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
     'sg_columns', 맨 위의 'summary_sg'(SG 열 요약 계산 글. SG 열이 없으면 None, SG 재수정).
     V-NUM-02(2026-12-10)에 더한 키: 맨 위의 'sg_mixed'({'note': SG_MIXED_NOTE, 'images': SG 값이 없는 사진 이름}).
     SG 값이 있는 사진과 없는 사진을 함께 내보낼 때만 있습니다(섞이지 않은 내보내기의 파일은 예전과 같음).
+    Phase 5(DESIGN_P5 4.5)에 더한 키(해당할 때만 만듦): output 의 'category_columns'·'color_columns', 맨 위의 'color',
+    'category_mixed', 'color_mixed', 'recipes', images[] 의 'color_output', 'samples', 'recipe'.
     기존 키는 그대로입니다(형식 이름 'plantimg.export/1' 그대로)."""
+    cats = tuple(cmode["categories"]) if cmode else ()
+    color = bool(cmode and cmode["color"])
     images = []
     for it, qa_name in zip(items, qa_names):
         res = it["result"]
@@ -1481,6 +1822,16 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
             "warnings": cond.get("warnings", []),
             "conditions": cond,
         })
+        if cats or color:
+            images[-1]["color_output"] = {"category_columns": bool(it.get("category_columns")),
+                                          "color_columns": bool(it.get("color_columns"))}
+        if it.get("samples") is not None:
+            images[-1]["samples"] = [
+                {"name": c["name"], "background": bool(c["background"]),
+                 "points": [{k: v for k, v in p.items() if k != "image_id"} for p in c.get("points") or []]}
+                for c in it["samples"]]
+        if recipes:
+            images[-1]["recipe"] = {"id": it.get("recipe_id"), "name": it.get("recipe_name")}
     record = {
         "format": _FORMAT,
         "program": {"name": "식물 영상 분석기(plantimg)", "version": __version__},
@@ -1493,9 +1844,10 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
         "exported_at": exported_at,
         "output": {"folder_name": folder_name, "files": files, "sheets": list(SHEET_NAMES), "unit": unit,
                    "n_rows": n_rows, "sg_columns": sg},
-        "columns": column_definitions(unit, definition, sg),
-        "summary_columns": summary_columns(unit, definition, sg),
-        "column_order": COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG,
+        "columns": column_definitions(unit, definition, sg, cats, color),
+        "summary_columns": summary_columns(unit, definition, sg, cats, color),
+        "column_order": ((COLUMN_ORDER_NOTE if sg else COLUMN_ORDER_NOTE_NO_SG)
+                         + (" " + COLOR_COLUMN_ORDER_NOTE if (cats or color) else "")),
         "summary": SUMMARY_NOTE,
         "summary_sg": SG_SUMMARY_NOTE if sg else None,
         "excluded_note": EXCLUDED_NOTE,
@@ -1504,4 +1856,18 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
     }
     if no_sg:
         record["sg_mixed"] = {"note": SG_MIXED_NOTE, "images": list(no_sg)}
+    if cats:
+        record["output"]["category_columns"] = list(cats)
+    if color:
+        record["output"]["color_columns"] = True
+    if cats or color:
+        record["color"] = dict(COLOR_JSON)
+    if cmode and cmode["cat_blank"]:
+        record["category_mixed"] = {"note": CATEGORY_MIXED_NOTE, "images": list(cmode["cat_blank"])}
+    if cmode and cmode["color_blank"]:
+        record["color_mixed"] = {"note": COLOR_MIXED_NOTE, "images": list(cmode["color_blank"])}
+    if recipes:
+        record["recipe"] = {"name": recipe_name, "definition": definition, "file": None}
+        record["recipes"] = [{"id": r.get("id"), "name": r.get("name"), "count": int(r.get("count", 0)),
+                              "file": r.get("recipe")} for r in recipes]
     return _json_value(record)

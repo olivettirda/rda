@@ -40,6 +40,11 @@ __all__ = [
     "decode_outlines",
     "object_geometry",
     "label_anchor",
+    "OVERLAY_MAX",
+    "overlay_level",
+    "overlay_sample_index",
+    "category_overlay",
+    "encode_png_rgba",
 ]
 
 TILE_SIZE = 512
@@ -352,3 +357,73 @@ def object_geometry(labels):
             "anchor": [sx.start + cx + 0.5, sy.start + cy + 0.5],
         })
     return out
+
+
+# ---------------------------------------------------------------------------
+# 색 범주 겹쳐 보기(Phase 5 설계 2.4.2)
+# ---------------------------------------------------------------------------
+
+# 겹쳐 보기 그림의 가로·세로 상한(px). 피라미드 단계 가운데 가로·세로가 모두 이 값 이하인 첫 단계 크기로 만듭니다.
+OVERLAY_MAX = 2048
+
+
+def overlay_level(height, width, limit=OVERLAY_MAX):
+    """겹쳐 보기 그림의 (단계 L, 세로, 가로): pyramid_shapes 가운데 가로·세로가 모두 limit 이하인 첫 단계.
+    예: 14000×9900 → (3, 1750, 1238), 420×940 → (0, 420, 940)."""
+    for level, (h, w) in enumerate(pyramid_shapes(height, width)):
+        if h <= limit and w <= limit:
+            return level, h, w
+    shapes = pyramid_shapes(height, width)                 # 가장 작은 단계(타일 크기 이하라 여기 오지 않음)
+    return len(shapes) - 1, shapes[-1][0], shapes[-1][1]
+
+
+def overlay_sample_index(height, width, small_h, small_w):
+    """단계 그림의 픽셀 (i, j) 가 고르는 원본 픽셀 한 점: (행 번호 (small_h,), 열 번호 (small_w,)).
+    y = min(floor((i + 0.5)·H / h_L), H − 1), x 도 같은 꼴(가장 가까운 픽셀. 흐리지 않음). 정수 셈으로 구합니다."""
+    i = np.arange(small_h, dtype=np.int64)
+    j = np.arange(small_w, dtype=np.int64)
+    rows = np.minimum(((2 * i + 1) * int(height)) // (2 * int(small_h)), int(height) - 1)
+    cols = np.minimum(((2 * j + 1) * int(width)) // (2 * int(small_w)), int(width) - 1)
+    return rows, cols
+
+
+def category_overlay(category_labels, object_labels, first_rgb, background, limit=OVERLAY_MAX):
+    """색 범주 겹쳐 보기 그림(RGBA uint8)과 단계 정보.
+
+    category_labels : 원본 크기 범주 지도(classify_by_samples 의 labels, 값 = 범주 번호)
+    object_labels   : 원본 크기 최종 물체 라벨(0 = 물체 밖)
+    first_rgb       : 범주 번호마다 그 범주 첫 표본색 [r, g, b](목록. 표본이 없으면 None)
+    background      : 범주 번호마다 배경 범주인지(bool 목록)
+    칠하는 곳: 그 점이 물체 안(최종 라벨 > 0)이고 범주가 배경 범주가 아닐 때 그 범주의 첫 표본색 + 알파 255.
+    그 밖(물체 밖, 배경 범주)은 알파 0(투명). 진하기는 넣지 않습니다(화면이 정함).
+    표본색은 토큰이 아니라 잰 자료라 숫자 자료에서 팔레트를 만듭니다(DESIGN 2.4 '색 범주', 8장 2번).
+    돌려주는 값: (rgba (h_L, w_L, 4) uint8, {'level', 'width', 'height'})
+    """
+    cat = np.asarray(category_labels)
+    obj = np.asarray(object_labels)
+    height, width = int(obj.shape[0]), int(obj.shape[1])
+    level, small_h, small_w = overlay_level(height, width, limit)
+    rows, cols = overlay_sample_index(height, width, small_h, small_w)
+    n = len(first_rgb)
+    pal = np.zeros((n, 4), np.uint8)
+    for i in range(n):
+        if background[i] or first_rgb[i] is None:
+            continue
+        pal[i, :3] = first_rgb[i]
+        pal[i, 3] = 255
+    small_cat = cat[rows[:, None], cols[None, :]]
+    inside = obj[rows[:, None], cols[None, :]] > 0
+    rgba = pal[small_cat]
+    rgba[~inside] = 0
+    return np.ascontiguousarray(rgba), {"level": int(level), "width": int(small_w), "height": int(small_h)}
+
+
+def encode_png_rgba(rgba):
+    """RGBA uint8 배열 → PNG 바이트(메모리 안 인코딩이라 한글 경로 함정과 무관)."""
+    arr = np.asarray(rgba)
+    if arr.ndim != 3 or arr.shape[2] != 4 or arr.dtype != np.uint8:
+        raise ValueError("RGBA 그림은 (세로, 가로, 4) uint8 이어야 합니다. 받은 모양: %s %s" % (arr.shape, arr.dtype))
+    ok, buf = cv2.imencode(".png", cv2.cvtColor(arr, cv2.COLOR_RGBA2BGRA))
+    if not ok:
+        raise ValueError("겹쳐 보기 그림을 PNG 로 만들지 못했습니다.")
+    return buf.tobytes()

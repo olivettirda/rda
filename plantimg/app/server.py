@@ -5,7 +5,13 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
 경로(모두 JSON 은 UTF-8, 값의 무한대·NaN 은 null)
     GET  /                                     첫 화면(static/index.html 에 실행 토큰을 넣음). 쿠키를 심습니다.
     GET  /api/ping                             {'app': 'plantimg', 'name', 'version', 'run_id'} (토큰·쿠키 없이)
-    GET  /api/state                            열린 사진 목록, 지금 사진, 레시피, 마지막 내보내기
+    GET  /api/state                            열린 사진 목록, 지금 사진, 레시피, 마지막 내보내기. Phase 5 에서
+                                               'recipe_id', 'recipes'(레시피 목록), 'my_recipes_dir', 'recipes_skipped'
+                                               를 더했습니다(DESIGN_P5 2.5)
+    PUT  /api/recipe                           {'recipe', 'image_id'(선택), 'base_version'} → 세션 지금 레시피 바꾸기
+                                               (DESIGN_P5 3.1). 그 사진을 다시 분석하면 202
+    POST /api/recipes                          {'name', 'overwrite', 'image_id'(선택)} → 지금 레시피를 '내 레시피'
+                                               폴더에 저장(3.7)
     POST /api/dialog                           {'kind': 'files'|'folder'} → 고른 경로(대화상자)
     POST /api/open                             {'text'} 또는 {'paths'} → {'added', 'skipped', 'images'}. 사진 요약의
                                                상태 키는 'status'('new'·'ready'·'analyzed'·'stale'·'failed')입니다
@@ -23,6 +29,11 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
     GET  /api/images/<id>/outlines?v=          윤곽 2진 꼴(application/octet-stream). 윤곽만 담습니다. 계획 5장 표는
                                                번호 자리·경계 상자도 여기 있다고 적었지만 /result 의 rows 에 둡니다
                                                (검증 V4-09)
+    POST /api/images/<id>/recipe               {'recipe', 'base_version'} → 사진 레시피 바꾸기(3.2). 작업이면 202
+    POST /api/images/<id>/samples              {'action', 'base_version', ...} → 표본색 바꾸기(3.3). 작업을 만들지
+                                               않습니다('job_id' 는 늘 null)
+    GET  /api/images/<id>/category-overlay?analysis=<aid>  색 범주 겹쳐 보기 PNG(image/png, 3.6). 머리글
+                                               X-Plantimg-Version·X-Plantimg-Analysis
     POST /api/images/<id>/edit                 빼기·되살리기
     POST /api/images/<id>/undo, /redo          되돌리기·다시 하기
     POST /api/images/<id>/remove               사진을 목록에서 뺍니다(원본 파일은 그대로). 그 사진의 읽기·분석이 돌고
@@ -433,6 +444,33 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
         resp.headers["X-Plantimg-Version"] = str(version)
         resp.headers["Cache-Control"] = "no-store"
         return resp
+
+    @app.route("/api/images/<image_id>/category-overlay")
+    def category_overlay(image_id):
+        data, version, aid = session.category_overlay(image_id, request.args.get("analysis"))
+        resp = Response(data, status=200, content_type="image/png")
+        resp.headers["X-Plantimg-Version"] = str(version)
+        resp.headers["X-Plantimg-Analysis"] = str(aid)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.route("/api/images/<image_id>/samples", methods=["POST"])
+    def samples(image_id):
+        return ok(session.samples(image_id, body_json()))
+
+    @app.route("/api/images/<image_id>/recipe", methods=["POST"])
+    def image_recipe(image_id):
+        body, status = session.set_image_recipe(image_id, body_json())
+        return ok(body, status)
+
+    @app.route("/api/recipe", methods=["PUT"])
+    def set_recipe():
+        body, status = session.set_recipe(body_json())
+        return ok(body, status)
+
+    @app.route("/api/recipes", methods=["POST"])
+    def save_recipe():
+        return ok(session.save_recipe(body_json()))
 
     @app.route("/api/images/<image_id>/edit", methods=["POST"])
     def edit(image_id):

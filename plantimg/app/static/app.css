@@ -676,8 +676,26 @@ button, input, textarea {
   padding: 0 16px;
   overflow: hidden;
 }
+/* 사진 보기 도구 줄: 가운데 칸이 좁으면(창 폭 1100 px 근처, 결과에 색 범주가 있어 [색 범주] 단추가 붙을 때) 넘치는 단추가
+   아랫줄로 내려갑니다(Phase 5). 줄이 하나일 때 높이는 아래 선까지 48 px 그대로입니다(min-height. 위아래 4 px 는 두 줄일
+   때 단추가 칸 끝에 붙지 않게 하는 여백입니다). */
 .view-tools {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  height: auto;
+  min-height: 48px;
+  padding: 4px 16px;
   border-bottom: 1px solid var(--separator);
+}
+/* 결과에 색 범주가 있어 [색 범주] 단추가 붙는 동안(app.js 가 has-categories 를 붙임)은 사진 보기 도구 줄의 글 단추
+   둘레와 구분선 여백을 줄여 1100 px(가운데 칸 540 px)에서도 한 줄에 들어가게 합니다(재수정 UI-08. 전에는 두 줄로
+   꺾여 사진 칸이 29 px 낮아졌습니다). 단추 높이(32 px)와 글자 크기는 그대로이고, 범주가 없는 결과(종자 형태 등)의
+   도구 줄은 지금과 같습니다. 좁은 창 규칙(@media)은 셋 그대로 둡니다. */
+.view-tools.has-categories .btn:not(.btn-icon) {
+  padding: 0 8px;
+}
+.view-tools.has-categories .tools-line {
+  margin: 0 4px;
 }
 /* 표 도구 줄: 가운데 칸이 좁으면(창 폭 1100 px 근처) 개수와 빼기·되살리기 묶음이 아랫줄로 내려갑니다.
    한 줄에 억지로 넣으면 제목이 여러 줄로 꺾이고 [되살리기]가 잘립니다. 줄이 하나일 때 높이는 48 px 그대로입니다. */
@@ -900,6 +918,56 @@ button, input, textarea {
 }
 .object-table th.col-note {
   width: auto;
+}
+/* 좁은 꼴(색 범주 비율 열이 붙는 표, 재수정 UI-07): 머리글을 두 줄(이름 / 단위)로 쌓고 열을 좁힙니다.
+   머리글 칸 높이는 32 px 그대로입니다(16 px 두 줄). 이름이 길면 말줄임하고 전체 이름은 풍선 글(title)에 있습니다.
+   1440 px 의 가운데 칸(880 px)에 번호(56)·면적·정의 열 셋·둘레·원형도·충실도·범주 셋·주의(남는 폭 76)가 들어갑니다. */
+.object-table.is-compact {
+  min-width: 0;
+  table-layout: auto;
+}
+/* 잰 값은 말줄임으로 자르지 않습니다(재확인 N1). 좁은 꼴은 자동 배치라 위의 열 폭(76·84·64 px)은 가장 좁은 폭이고,
+   숫자가 더 길면(px 단위의 둘레·면적 등) 그 열이 넓어집니다. 다 들어가지 않으면 표 칸이 가로로 굴러갑니다.
+   주의 열만 남는 폭을 차지하고 넘치면 말줄임하며, 전체 글은 풍선 글(title)에 있습니다. */
+.object-table.is-compact td {
+  text-overflow: clip;
+}
+.object-table.is-compact td.col-note {
+  width: 100%;
+  max-width: 0;
+  text-overflow: ellipsis;
+}
+.object-table.is-compact th {
+  width: 76px;
+}
+.object-table.is-compact th.col-wide {
+  width: 84px;
+}
+.object-table.is-compact th.col-cat {
+  width: 64px;
+}
+.object-table.is-compact th.col-note {
+  width: auto;
+}
+.object-table.is-compact .th-button {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 4px;
+  row-gap: 0;
+}
+.object-table.is-compact .th-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.object-table.is-compact .th-unit {
+  flex: 1 0 100%;
+  order: 3;
+  text-align: right;
+}
+.object-table.is-compact th.col-note .th-button,
+.object-table.is-compact th.col-label .th-button {
+  flex-wrap: nowrap;
 }
 .object-table .col-note {
   padding-left: 16px;
@@ -1243,6 +1311,210 @@ body[data-view="photo"] .empty-state {
 body.is-resizing {
   cursor: row-resize;
   user-select: none;
+}
+
+/* ---------------------------------------------------------------------------
+   색 범주(Phase 5, DESIGN_P5 5.1·5.9): 레시피 목록, 표본색 칸, 사진 위 범례
+   색은 토큰만 씁니다. 표본색 칩의 칠은 잰 색 그대로라 CSS 가 아니라 app.js 가 SVG 의 fill 로 넣습니다(DESIGN 2.4 '색 범주').
+   --------------------------------------------------------------------------- */
+/* 레시피 목록: 파일 목록과 같은 꼴의 항목입니다. 사진 목록이 자리를 더 쓰도록 높이를 묶고 넘치면 굴립니다. */
+.recipe-list {
+  flex: none;
+  max-height: 288px;
+  margin: 0 -8px;
+  overflow-y: auto;
+}
+.recipe-list:focus-visible {
+  outline-offset: -2px;
+}
+.recipe-list:focus-visible .recipe-item.is-active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.recipe-group-name {
+  padding: 4px 8px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.recipe-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.recipe-item:hover {
+  background: var(--bg-tertiary);
+}
+.recipe-item[aria-selected="true"] {
+  background: var(--bg);
+  font-weight: 600;
+}
+.recipe-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+.recipe-item[aria-selected="true"] .recipe-dot {
+  background: var(--accent);
+}
+.recipe-item-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 레시피를 바꿀 수 없는 동안(분석·내보내기 중): 비활성 글자(DESIGN 6장 '비활성') */
+.recipe-list[aria-disabled="true"] .recipe-item {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+.recipe-list[aria-disabled="true"] .recipe-item:hover {
+  background: none;
+}
+/* 표본색 칸: 물체 분리 설정 구역의 맨 위 묶음. 아래 임계값 칸과 가는 선으로 나눕니다. */
+.samples-box {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.recipe-mismatch,
+.samples-current,
+.category-add-box,
+.recipe-save-box,
+.recipe-overwrite {
+  margin-top: 8px;
+}
+.recipe-mismatch {
+  margin-bottom: 8px;
+}
+.category-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.category-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+/* 고른 범주: 선택 행과 같은 옅은 틸블루 바탕 + 검은 글자(DESIGN 6장 '표'의 선택 행) */
+.category-row.is-selected {
+  background: var(--accent-tint);
+  color: var(--text);
+}
+/* 범주 줄의 [이름 바꾸기]·[범주 지우기]: 글을 '범주 지우기'로 늘린 뒤에도(재수정 UI-06) 짧은 이름의 범주가 한 줄에
+   들어가게 둘레를 줄입니다(높이 32 px 그대로). */
+.category-row > .btn-quiet {
+  padding: 0 8px;
+}
+.category-pick {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+.category-name {
+  font-weight: 500;
+}
+.category-count {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.sample-points {
+  width: 100%;
+  margin: 0;
+  padding: 0 0 0 20px;
+  list-style: none;
+}
+.sample-point {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.point-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+/* 옅은 틸블루 바탕 위의 회색 글자는 대비가 모자라므로(4.4:1) 고른 범주 줄에서는 검은 글자로 둡니다. */
+.category-row.is-selected .category-count,
+.category-row.is-selected .point-text {
+  color: var(--text);
+}
+/* 표본색 칩: 12 px 네모와 1 px 테두리(흰 바탕 위의 밝은 표본색도 보이게). 표본이 없으면 점선 테두리만. */
+.legend-chip {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--separator);
+}
+.legend-chip.is-empty {
+  border-style: dashed;
+}
+/* 색 범주 범례: 사진 칸 아래쪽에 띠로 둡니다. 띠가 보이는 동안 사진 보기(#photo-view)의 높이를 띠 높이만큼 줄여
+   (app.js syncLegendSpace) 맞춤 보기의 사진과 물체를 가리지 않습니다(재수정 UI-03. 전에는 사진 왼쪽 아래에 떠 있어
+   1100 px 에서 사진의 20 %, 물체 하나의 43 % 를 가렸습니다). 그림자 없이 위 선만 둡니다. */
+.category-legend {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 4px 16px 8px;
+  border-top: 1px solid var(--separator);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 16px;
+}
+.legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.legend-alpha {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.legend-alpha-name {
+  color: var(--text-secondary);
+}
+.legend-note {
+  flex: 1 1 100%;
 }
 
 /* 창 폭이 1100 px 보다 좁으면 인스펙터를 접고 [설정] 버튼으로 엽니다(DESIGN 5장). */
