@@ -27,6 +27,8 @@ __all__ = [
     "threshold_otsu",
     "threshold_triangle",
     "segment_auto",
+    "segment_auto_detail",
+    "auto_threshold_values",
     "remove_small",
     "fill_holes",
     "exclude_edge_objects",
@@ -729,6 +731,21 @@ def segment_auto(rgb, method="otsu", value=None, background=None, border=10):
 
     영상 전체의 색 차이가 같으면(빈 영상 등) 마스크는 전부 False 이고 'threshold' 는 None 입니다.
     """
+    mask, info, _ = segment_auto_detail(rgb, method=method, value=value, background=background, border=border)
+    return mask, info
+
+
+def segment_auto_detail(rgb, method="otsu", value=None, background=None, border=10):
+    """segment_auto 와 같은 일을 하고, 임계값을 정한 256칸 히스토그램도 함께 돌려줍니다(Phase 9 갈래 W).
+
+    돌려주는 값: (mask, info, histogram)
+        mask, info : segment_auto 와 같습니다(같은 계산이고, segment_auto 는 이 함수를 부릅니다).
+        histogram  : 자동 방법('otsu', 'triangle')으로 임계값을 정했으면
+                     {'counts': 256칸 픽셀 수(int64 배열), 'difference_min': 색 차이 최솟값, 'difference_max': 최댓값}.
+                     수동 값이거나 영상 전체의 색 차이가 같아 임계값을 정하지 못했으면 None.
+    다른 자동 방법의 임계값을 같은 히스토그램에서 세려는 것입니다(auto_threshold_values). 계산된 임계값과 마스크는
+    바꾸지 않습니다. info 에도 새 키를 넣지 않습니다(분석 조건 기록이 예전과 같게).
+    """
     arr = _check_rgb_image(rgb)
     if arr.size == 0:
         raise ValueError("빈 영상은 분리할 수 없습니다.")
@@ -771,11 +788,11 @@ def segment_auto(rgb, method="otsu", value=None, background=None, border=10):
 
     if method == "manual":
         info["threshold"] = float(value)
-        return diff >= np.float32(value), info
+        return diff >= np.float32(value), info, None
 
     if dmax == dmin:
         info["note"] = "영상 전체가 배경색과 같은 정도로 달라서 임계값을 정하지 못했습니다. 물체가 없는 것으로 처리했습니다."
-        return np.zeros(diff.shape, dtype=np.bool_), info
+        return np.zeros(diff.shape, dtype=np.bool_), info, None
 
     counts, _, _ = histogram_256(diff)
     t = _ij_get_threshold(method, counts)
@@ -788,7 +805,27 @@ def segment_auto(rgb, method="otsu", value=None, background=None, border=10):
         np.greater(_bin_index(diff[a:b], dmin, dmax), t, out=mask[a:b])
 
     _run_spans(work, _row_spans(diff.shape[0], diff.shape[1]))
-    return mask, info
+    return mask, info, {"counts": counts, "difference_min": dmin, "difference_max": dmax}
+
+
+def auto_threshold_values(histogram, methods=("otsu", "triangle")):
+    """segment_auto_detail 이 돌려준 histogram 으로 자동 방법마다의 임계값을 셉니다(Phase 9 갈래 W).
+
+    segment_auto 와 같은 규칙입니다: 칸 번호 t = ImageJ 의 그 방법(_ij_get_threshold), 값 = (t + 1)번 칸의 아래쪽
+    경계(_bin_to_value). 물체 몫은 칸 번호가 t 보다 큰 칸의 픽셀 수 ÷ 전체 픽셀 수입니다.
+    돌려주는 값: {방법: {'threshold': 값, 'threshold_bin': t, 'object_share': 몫}}. 히스토그램이 None 이면 {}.
+    """
+    if histogram is None:
+        return {}
+    counts = np.asarray(histogram["counts"], dtype=np.int64)
+    dmin, dmax = float(histogram["difference_min"]), float(histogram["difference_max"])
+    total = int(counts.sum())
+    out = {}
+    for m in methods:
+        t = int(_ij_get_threshold(m, counts))
+        out[m] = {"threshold": _bin_to_value(t, dmin, dmax), "threshold_bin": t,
+                  "object_share": float(counts[t + 1:].sum()) / total if total else 0.0}
+    return out
 
 
 # ---------------------------------------------------------------------------

@@ -86,6 +86,13 @@ async function colorView(page) {
         alpha: byId('category-alpha-readout').textContent,
         note: document.querySelector('#category-legend .legend-note').textContent,
         noteShown: shown(document.querySelector('#category-legend .legend-note')),
+        // 둘째 문장은 [자세히] 안에 있습니다(Phase 8 P8-24): 펼침 글, 안의 글, 펼쳤는지
+        more: (() => {
+          const d = document.querySelector('#category-legend details.legend-more');
+          return d ? {summary: d.querySelector('summary').textContent.trim(), open: d.open,
+                      text: Array.from(d.children).filter((n) => n.tagName !== 'SUMMARY')
+                        .map((n) => n.textContent.trim()).join(' ')} : null;
+        })(),
       } : null,
       categoryShown: st.categoryShown,
       categoryAlpha: st.categoryAlpha,

@@ -141,3 +141,28 @@
 | 3.12.3 | `3745 passed, 3 xfailed in 883.96s (0:14:43)` |
 
 - main 54519c3 의 3695 passed 에 Phase 8 새 시험 49개(정적 30 + 흐름 19, NF-01 포함)와, 새 아이콘 때문에 하나 늘어난 기존 시험 `tests/unit/test_app_static_ui.py::test_icon_uses_current_colour_only[chevron.svg]`(아이콘 파일마다 도는 시험)을 더한 수입니다(3695 + 49 + 1 = 3745, `--collect-only` 로 main 과 견줘 확인). xfailed 3개는 예전부터 있던 `test_a05_color_known_limits` 입니다.
+
+## 사용자 확인 답(2026-12-21)
+
+- 사용자 말(그대로): "전부 추천안대로 해"
+- 대상: 위 '사용자 확인' 1~8 과 '재확인 뒤 주 작업자 고침'의 9(P8-15).
+- 반영: Phase 9b(가지 phase9 위) 갈래 U. 고친 파일은 `plantimg/app/static/` 의 index.html·app.js·app.css, 흐름 도구 `tools/phase5_color_e2e.js`·`tools/phase8_fix_e2e.js`, 시험(아래), 문서 `docs/DESIGN.md`(3장)·`docs/PHASE4_PLAN.md`(2.1 주 버튼 표·2.2 '내보낸 뒤'·22장)·이 문서입니다. 계산·내보낸 파일·서버 API 는 고치지 않았습니다.
+- 새 시험은 `tests/unit/test_app_static_p9b.py` 입니다. 기대 글을 함께 고친 기존 시험은 각 줄의 '함께 고침'에 적었습니다.
+
+| id | 답 | 한 일 | 시험 |
+|---|---|---|---|
+| P8-13 | 추천안: 가로 굴림 그대로 | 고칠 것 없음. 결정만 적습니다. | — |
+| P8-14 | 추천안: 지금 꼴 그대로, DESIGN 3장에 예외 한 줄 | `docs/DESIGN.md` 3장 '표 머리글은 한 줄로 둔다.' 아래에 예외 한 줄: 색 범주·부분 영역 열이 있는 표는 머리글을 이름 / 단위 두 줄로 씁니다. 화면은 그대로입니다. | 새 `test_P8_14_DESIGN_3장에_두_줄_머리글_예외가_있다` |
+| P8-24 | 추천안: 둘째 문장은 [자세히] 안 | 범례 아래 `.legend-note` 에는 첫 문장만 둡니다. 둘째 문장('QA 그림에는 사진 전체의 분류를 칠합니다.')은 그 아래 `<details class="more legend-more">`(기존 접는 꼴, 처음에는 접힘)의 [자세히] 안에 둡니다. `.legend-more` 는 띠의 한 줄을 다 쓰고 위 여백 없이 띠의 줄 간격(4 px)만 둡니다. 펼치면 띠가 높아지고 사진 보기가 그만큼 줄어듭니다(기존 `syncLegendSpace`). | 새 `test_P8_24_*` 둘. 함께 고침: `test_app_static_p5.py::test_안내_글이_그대로_있다`, `test_app_color_e2e.py::test_겹쳐_보기_범례와_진하기`(흐름 도구가 [자세히]의 글·펼침을 함께 잼) |
+| P8-25 | 추천안: 사진 수는 '장' | 주의·알림 칸 제목 '내보내지 않은 사진 N장', '축척을 적용하지 못한 사진 N장'(전 'N개'). 알림 아래 목록이 다섯 줄을 넘을 때의 '나머지 N…'도 사진 목록이면 '장'입니다(`itemList` 의 세는 말). '열지 않은 파일 N개'는 파일을 세는 글이라 '개' 그대로 둡니다. 화면에서 사진을 '개'로 세는 곳은 이 둘뿐이었습니다(app.js·index.html·viewer.js 를 찾음). | 새 `test_P8_25_*` 둘. 함께 고침: `test_app_phase8_e2e.py::test_P8_10_*`, `test_app_e2e.py::test_빠진_사진이_있는_내보내기는_*`('…사진 1개' → '…사진 1장') |
+| P8-26 | 추천안: [결과 폴더 열기] | '마지막 내보내기'의 단추를 [결과 폴더 열기]로 바꿨습니다(id `reveal-button`, 하는 일 그대로). 사이드바·빈 화면의 [폴더 열기](사진 폴더 고르기)는 그대로입니다. | 새 `test_P8_26_*`. 함께 고침: `test_app_static_ui.py::test_html_labels_match_plan` |
+| P8-27 | 추천안: 키 이름 뒤 조사를 붙여 씀 | 화면 글 셋: 'Enter를 누르면 닫힙니다', 'Esc를 누르면 그리던 영역을 버립니다', 'Enter로 닫아 주십시오'(전 'Enter 를', 'Esc 를', 'Enter 로'). index.html·app.js·viewer.js 의 화면 글과 속성(aria-label·title·placeholder)을 모두 찾았고, 다른 곳은 이미 붙여 쓰고 있었습니다('Enter를 누르면 이 값으로 다시 분석합니다.', 'Delete로 고른 물체를 뺍니다.'). | 새 `test_P8_27_*` 둘(찾는 틀이 띄어 쓴 조사를 잡는지도 봄). 함께 고침: `test_app_parts_e2e.py` 의 `TEXT_GUIDE_DRAW` |
+| P8-28 | 추천안: 그대로 | 고칠 것 없음. 레시피 이름 '배 면적비'와 측정 이름 '배면적비'는 다른 것으로 둡니다. | — |
+| P8-29 | 추천안: 뒤로 미룸 | 고칠 것 없음. `docs/SPEC.md` 15장 후순위 줄은 Phase 9b 갈래 D 가 씁니다. | — |
+| P8-15 | 추천안: 확인 상자 동안 [분석 시작]을 채운 단추로 | 모두 분석 확인 상자가 열린 동안 채운 단추는 그 상자의 [분석 시작] 하나입니다. `primaryAction` 이 'batch-begin' 을 고르고, `renderBatch` 가 만든 [분석 시작]을 `batchBeginButton` 에 쥐며, `applyPrimary` 가 후보(HTML 의 네 단추 + [분석 시작]) 가운데 하나에만 `is-primary` 를 붙입니다(붙이는 곳은 전처럼 한 곳). 도구 막대 [분석]·[내보내기]는 채우지 않습니다. 분석할 사진이 없어 [닫기]만 있는 상자에는 [분석 시작]이 없으므로 전 규칙대로이고, 상자가 닫히면 전 규칙대로입니다. [분석 시작]은 사이드바 단추(`btn-side`)이며 채움은 기존 주 버튼 규칙 `.btn.is-primary` 로만 냅니다(새 CSS 없음). 요청이 가는 동안 [분석 시작]이 잠기면 채우지 않습니다(꺼진 주 버튼은 채우지 않는 전 규칙). `docs/PHASE4_PLAN.md` 2.1 주 버튼 표의 '확인 상자가 열림' 줄과 22장을 [분석 시작]으로 고쳤습니다. | 새 `test_P8_15_*` 넷(상태마다 고른 단추, 언제나 하나, `renderBatch` 가 쥐고 다시 정함, 계획서 표). 함께 고침: `test_app_static_ui.py::test_primary_button_is_one`·`test_sidebar_rules`, `test_app_static_p7.py::test_단추는_btn_btn_side`, `test_app_static_p8.py::test_P8_15_모두_분석_확인_상자가_*`, `test_app_phase8_e2e.py::test_P8_15_모두_분석_확인_상자가_*`(흐름 도구가 id 없는 단추를 'batch:<열쇠>'로 적고, 확인 상자 걸음에서 계산된 바탕색으로 채운 단추를 잼). `test_app_static_ui.py::test_accent_fill_is_only_for_primary_button_toggle_and_progress` 는 새 CSS 가 없어 기대를 바꾸지 않았습니다. |
+
+확인(2026-12-21, 바탕 8cd60db 와 고친 판을 같은 시험으로 돌림. 화면 시험은 `PLANTIMG_REQUIRE_BROWSER=1` 로, 건너뛴 시험 0)
+
+- 고치기 전 바탕(8cd60db 에 새 시험·함께 고친 시험만 얹음): 화면 정적·디자인 규칙 시험 17 failed, 186 passed. 실패 17은 새 `test_app_static_p9b.py` 13개 가운데 12개(남은 하나 `test_P8_27_찾는_틀이_띄어_쓴_조사를_잡는다` 는 찾는 틀 자체를 보는 시험이라 바탕에서도 통과)와 함께 고친 정적 시험 5개입니다. 흐름 시험 네 파일(색 범주·Phase 8·부분 영역·앱)은 5 failed, 215 passed 로, 실패 5는 모두 함께 고친 흐름 시험입니다.
+- 고친 뒤: 화면 정적·디자인 규칙 시험 203 passed, 흐름 시험 네 파일 220 passed.
+- 확인 캡처는 1100 × 700·1440 × 900, 밝은·어두운 화면, deviceScaleFactor 1 로 찍었습니다(합성 장면만 씀). 저장소 밖 작업 폴더에 두었습니다.

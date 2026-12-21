@@ -327,10 +327,12 @@ def test_P8_15_읽지_못한_사진을_고르고_내보낼_사진이_있으면_�
 
 
 def test_P8_15_모두_분석_확인_상자가_열린_동안은_다른_단추를_채우지_않는다(js):
-    # 검증 재수정: 확인 단계의 할 일은 [분석 시작]이므로 도구 막대 [분석]·[내보내기]를 채우지 않습니다.
-    # [분석 시작]을 채우는 것은 main 의 시험(채운 버튼 후보 넷, 사이드바 단추는 btn-side)이 막습니다.
+    # 확인 단계의 할 일은 [분석 시작]이므로 그 단추('batch-begin')를 채우고 도구 막대 [분석]·[내보내기]는 채우지 않습니다
+    # (사용자 확인 2026-12-21 '전부 추천안대로'. 전에는 확인 상자 동안 null, 곧 채운 단추가 없었음). 분석할 사진이 없어
+    # [닫기]만 있는 상자는 [분석 시작]이 없으므로 전 규칙입니다. 상태마다의 값은 test_app_static_p9b.py 가 돌려 봅니다.
     body = js_function(js, "primaryAction")
-    assert "if (state.batchPlan) {\n      return null;" in body
+    assert "if (state.batchPlan && !batchPlanEmpty(state.batchPlan.plan)) {\n      return 'batch-begin';" in body
+    assert "return null" not in body
     assert body.index("state.batchPlan") < body.index("return 'export-button'")
     assert "applyPrimary();" in js_function(js, "renderBatch")
 

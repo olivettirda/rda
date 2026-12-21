@@ -2,10 +2,16 @@
 Phase 7 설계 4장).
 
     python -m plantimg.batch <사진 폴더> --recipe <레시피 id·이름 또는 .json 경로> [--out <결과 상위 폴더>]
-                             [--dpi <수>] [--part-source color|draw] [--regions <영역 폴더>]
+                             [--dpi <수> | --paper <가로>x<세로> | --paper off]
+                             [--part-source color|draw] [--regions <영역 폴더>]
     python -m plantimg.batch --rerun <분석조건.json> [--out <결과 상위 폴더>] [--photos <사진 폴더>]
 
 화면의 [모두 분석]과 같은 세션 함수(Session._start_batch)를 부릅니다. 그래서 두 길의 결과가 같습니다.
+
+축척(Phase 9 갈래 S): 사진마다 화면과 같은 처음 축척(긴 변/짧은 변 비가 A4 와 1 % 안이면 'A4 용지 가정', 아니면 파일
+dpi, 둘 다 없으면 축척 없음)을 씁니다. --dpi 는 모든 것보다 앞섭니다. --paper <가로>x<세로>(mm)는 모든 사진에 그 용지
+축척을 쓰고(사진마다 자기 짧은 변으로 mm/px 를 셈, 비가 다르면 주의를 적음), --paper off 는 자동 용지를 끕니다
+(파일 dpi → 축척 없음). --dpi 와 --paper 는 함께 쓰지 않습니다.
 이 모듈은 Flask 를 불러오지 않습니다(plantimg.app.session·jobs·paths·__main__ 은 Flask 없이 들여옴, 설계 4.1).
 
 쓰는 곳은 --out 아래 새 결과 폴더 하나뿐입니다. 원본 사진 폴더, --rerun 의 앞 결과 폴더, --regions 폴더에는 쓰지
@@ -89,6 +95,8 @@ GATE_POLL = 0.05
 
 WAIT_STEP = 0.5            # 주 스레드가 일괄을 기다리는 한 번(초). Ctrl+C 를 바로 받기 위함입니다
 DPI_SOURCE_TEXT = "명령줄 --dpi"
+PAPER_SOURCE_SUFFIX = "명령줄 --paper"      # --paper 로 정한 축척의 출처 글 끝('용지 가정(…) · 명령줄 --paper')
+PAPER_OFF = "off"
 REGIONS_IN_SOURCE = ("same", "out_under_source", "out_made_in_source")
 
 # 콘솔 글(설계 4.2·4.4·4.6·4.7). 존댓말, 느낌표 없음.
@@ -97,6 +105,10 @@ TEXT = {
     "need_folder": "사진 폴더나 --rerun 가운데 하나를 주십시오.",
     "need_recipe": "--recipe 로 레시피를 주십시오.",
     "rerun_mixed": "--rerun 은 사진 폴더·--recipe·--dpi·--part-source·--regions 와 함께 쓰지 않습니다.",
+    # --paper(Phase 9 갈래 S)는 위 글을 바꾸지 않고 따로 알립니다(--rerun 은 앞 결과의 축척을 그대로 되살림)
+    "rerun_paper": "--rerun 은 --paper 와 함께 쓰지 않습니다. 앞 결과의 축척을 그대로 씁니다.",
+    "dpi_and_paper": "--dpi 와 --paper 는 함께 쓰지 않습니다. 둘 가운데 하나만 주십시오.",
+    "bad_paper": "--paper 는 '<가로>x<세로>'(mm, 예: 210x297, 한 변 %d~%d) 또는 off 여야 합니다. 받은 값: %s",
     "photos_without_rerun": "--photos 는 --rerun 과만 씁니다.",
     "bad_dpi": "--dpi 는 0보다 큰 수여야 합니다. 받은 값: %s",
     "no_folder": "사진 폴더를 찾지 못했습니다: %s",
@@ -123,6 +135,8 @@ TEXT = {
                      "같은 원본 파일을 찾아 --photos 로 그 폴더를 주십시오."),
     "no_scale_mixed": ("파일에 해상도가 없어 다른 사진과 단위(mm)가 맞지 않습니다.",
                        "--dpi 로 해상도를 주거나 이 사진을 다른 폴더로 옮겨 주십시오."),
+    "photo_warning": "주의 · %s · %s",            # 사진 이름 · 글(--paper 를 적용하지 못함, 비가 다름)
+    "photo_notice": "알림 · %s · %s",             # 사진 이름 · 글(용지 축척과 EXIF dpi 가 다름. 재수정 V1-01)
     "head_folder": "사진 폴더: %s",
     "head_rerun": "다시 돌릴 분석조건: %s",
     "head_recipe": "레시피: %s(%s)",
@@ -218,7 +232,11 @@ def _parse(argv):
     parser.add_argument("folder", nargs="?", default=None, help="분석할 사진이 든 폴더(하위 폴더는 보지 않음)")
     parser.add_argument("--recipe", default=None, help="레시피 id, 레시피 이름 또는 내 레시피 .json 파일 경로")
     parser.add_argument("--out", default=None, help="결과 폴더를 만들 상위 폴더(기본: 저장소의 results)")
-    parser.add_argument("--dpi", default=None, help="모든 사진의 해상도(dpi)")
+    parser.add_argument("--dpi", default=None, help="모든 사진의 해상도(dpi). 다른 축척보다 앞섭니다")
+    parser.add_argument("--paper", default=None,
+                        help="모든 사진에 쓸 용지 크기 '<가로>x<세로>'(mm, 예: 210x297). 사진마다 짧은 변끼리 맞춰 "
+                             "mm/px 를 셉니다. off 면 A4 자동 가정을 끕니다(파일 dpi → 축척 없음). 주지 않으면 사진의 "
+                             "가로세로 비가 A4 와 1 %% 안일 때 A4 를 가정합니다")
     parser.add_argument("--part-source", default=None, choices=("color", "draw"), help="배 재는 법(배 레시피)")
     parser.add_argument("--regions", default=None, help="직접 그린 영역 파일 폴더(읽기만 함)")
     parser.add_argument("--rerun", default=None, help="앞 결과의 분석조건.json")
@@ -231,6 +249,8 @@ def _check_args(args):
     if args.rerun is not None:
         if any(v is not None for v in (args.folder, args.recipe, args.dpi, args.part_source, args.regions)):
             raise _Stop(3, TEXT["rerun_mixed"], TEXT["bad_args_advice"])
+        if args.paper is not None:
+            raise _Stop(3, TEXT["rerun_paper"], TEXT["bad_args_advice"])
         return
     if args.photos is not None:
         raise _Stop(3, TEXT["photos_without_rerun"], TEXT["bad_args_advice"])
@@ -246,8 +266,33 @@ def _check_args(args):
         if dpi is None or not dpi > 0 or dpi != dpi or dpi == float("inf"):
             raise _Stop(3, TEXT["bad_dpi"] % args.dpi, TEXT["bad_args_advice"])
         args.dpi = int(dpi) if dpi == int(dpi) else dpi
+    if args.paper is not None:
+        if args.dpi is not None:
+            raise _Stop(3, TEXT["dpi_and_paper"], TEXT["bad_args_advice"])
+        args.paper = _parse_paper(args.paper)
     if not os.path.isdir(args.folder):
         raise _Stop(3, TEXT["no_folder"] % args.folder, TEXT["no_folder_advice"])
+
+
+def _parse_paper(text):
+    """--paper 의 값 → 'off' 또는 [가로, 세로](mm, float). 맞지 않으면 _Stop(3). 범위는 화면과 같은
+    session.PAPER_MM_MIN~PAPER_MM_MAX 입니다(가로·세로 순서는 따지지 않음: 짧은 변끼리 맞춤)."""
+    import math
+
+    from .app.session import PAPER_MM_MAX, PAPER_MM_MIN
+    value = str(text).strip()
+    if value.lower() == PAPER_OFF:
+        return PAPER_OFF
+    pieces = value.lower().replace("×", "x").replace("*", "x").split("x")
+    try:
+        if len(pieces) != 2:
+            raise ValueError(value)
+        paper = [float(v) for v in pieces]
+    except ValueError:
+        paper = None
+    if paper is None or not all(math.isfinite(v) and PAPER_MM_MIN <= v <= PAPER_MM_MAX for v in paper):
+        raise _Stop(3, TEXT["bad_paper"] % (PAPER_MM_MIN, PAPER_MM_MAX, text), TEXT["bad_args_advice"])
+    return paper
 
 
 def _resolve_recipe(arg, builtins):
@@ -620,6 +665,10 @@ def _folder_mode(args, run):
             except SessionError:
                 continue                      # 읽지 못하는 파일 등. 분석에서 그 까닭으로 실패합니다
             s._restore_scale(iid, dict(res["scale"], source=DPI_SOURCE_TEXT))
+    elif args.paper is not None:
+        _apply_paper(s, ids, args.paper)
+    else:
+        _say_paper_warnings(s, ids)           # 처음 축척이 'A4 용지 가정'인 사진의 주의(파일 dpi 와 다름 등)
     run.set_total(len(ids))
     say(TEXT["head_count"] % len(ids))
     b, _interrupted = _run_batch(run, {iid: template for iid in ids}, ids)
@@ -628,8 +677,46 @@ def _folder_mode(args, run):
         not_done = list(b.not_done)
         stopped = bool(b.stopped)
     record_base = {"mode": "folder", "source": folder, "recipe_arg": args.recipe, "dpi": args.dpi,
+                   **({"paper": args.paper} if args.paper is not None else {}),
                    "part_source": args.part_source, "rerun_of": None}
     return _export_and_finish(run, out, analyzed, _batch_failures(run, b), stopped, not_done, record_base)
+
+
+def _apply_paper(s, ids, paper):
+    """--paper 를 사진마다 적용합니다(Phase 9 갈래 S 설계 6). 'off' 이면 자동 A4 가정을 끈 처음 축척(파일 dpi → 없음)을,
+    [가로, 세로] 이면 그 용지 축척(사진마다 자기 짧은 변으로 셈)을 둡니다. 용지 축척을 셀 수 없는 사진(크기를 못 읽음 등)은
+    처음 축척 그대로 두고 콘솔에 한 줄 적습니다. 비가 용지와 다른 사진은 콘솔에 '주의'를 적고, 그 주의는 결과 폴더의
+    분석 조건(축척 주의)에도 남습니다."""
+    from .app.session import SessionError, initial_scale
+    for iid in ids:
+        img = s.images[iid]
+        if paper == PAPER_OFF:
+            s._restore_scale(iid, initial_scale(img.file_info, auto_paper=False))
+            continue
+        try:
+            res = s.set_scale(iid, {"method": "paper", "paper_mm": list(paper), "base_version": img.version})
+        except SessionError as e:
+            if img.file_info is not None:          # 읽지 못하는 파일은 분석에서 그 까닭으로 실패합니다
+                say(TEXT["photo_warning"] % (img.name, e.message))
+            continue
+        scale = dict(res["scale"], source="%s · %s" % (res["scale"]["source"], PAPER_SOURCE_SUFFIX))
+        s._restore_scale(iid, scale)
+    _say_paper_warnings(s, ids)
+
+
+def _say_paper_warnings(s, ids):
+    """축척이 용지(자동 A4 가정이거나 --paper)인 사진마다 그 '주의'(session.paper_warnings: 파일 dpi 와 1 % 넘게 다름,
+    비가 용지와 1 % 넘게 다름)를 콘솔에 한 줄씩 적습니다. 화면을 보지 않는 명령줄에서도 알 수 있게 합니다. 같은 주의는
+    결과 폴더의 분석 조건(json 의 scale.warnings, 시트 3 의 '축척 주의')에도 남습니다(Phase 9 갈래 S 설계 6).
+    용지 축척과 EXIF dpi 가 1 % 넘게 다른 사진의 '알림'(session.paper_notices, 재수정 V1-01)은 화면과 같이 '알림' 줄로
+    적습니다(분석 조건의 '축척 주의'에는 넣지 않음. EXIF 값은 축척 기록의 file.exif_dpi 에 남습니다)."""
+    from .app.session import paper_notices, paper_warnings
+    for iid in ids:
+        img = s.images[iid]
+        for w in paper_warnings(img.scale):
+            say(TEXT["photo_warning"] % (img.name, w["message"]))
+        for w in paper_notices(img.scale):
+            say(TEXT["photo_notice"] % (img.name, w["message"]))
 
 
 # -- 다시 돌리기(설계 4.4) ---------------------------------------------------------

@@ -19,7 +19,7 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
     POST /api/images/<id>/load                 사진 준비 작업 → {'job_id'}
     GET  /api/images/<id>                      크기, 타일 단계, 축척과 출처, 설정, 판 번호, 읽기 알림
     GET  /api/images/<id>/tiles/<L>/<x>_<y>.jpg?v=  타일 JPEG
-    PUT  /api/images/<id>/scale                축척(dpi·points·none) → 축척, 분석한 뒤라면 다시 분석 작업 번호
+    PUT  /api/images/<id>/scale                축척(dpi·points·paper·none) → 축척, 분석한 뒤라면 다시 분석 작업 번호
     POST /api/images/<id>/scale/apply-folder   {'base_version'} → 같은 폴더의 열린 사진에 축척 적용(판 번호 필수)
     POST /api/images/<id>/analyze              {'method', 'value', 'settings'(보낸 키만 지금 값 위에. 까락·지경 제거
                                                'thin_iterations' 정수 0~15, 'thin_kernel' 'disk'|'rect' 포함),

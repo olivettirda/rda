@@ -37,6 +37,7 @@ import functools
 import json
 import math
 import os
+import re
 import tempfile
 import threading
 import time
@@ -61,6 +62,7 @@ from .viewer import (
     tile_jpeg,
 )
 from .winconsole import available_memory_bytes
+from ..pipeline import _MESSAGE_MAX_LABELS, _number_list
 
 __all__ = [
     "Session",
@@ -87,8 +89,11 @@ __all__ = [
 HISTORY_LIMIT = 100               # 사진마다 되돌리기 기록 단계 수(계획 4장)
 ARCHIVE_LIMIT = 10                # 사진마다 분석 결과 보관본 수(계획 4장)
 # 분석 전 메모리 어림(계획 3장 '메모리'). Phase 3 기록: 9900×14000(1억 3860만 픽셀) 전체 흐름 최대 약 1.7 GB
-# → 픽셀당 약 12.3 바이트. 올려서 13 바이트로 어림합니다. '주의'를 띄울지만 정하고 분석을 막지 않습니다.
-MEMORY_BYTES_PER_PIXEL = 13
+# → 픽셀당 약 12.3 바이트. 올려서 13 바이트로 어림했습니다. '주의'를 띄울지만 정하고 분석을 막지 않습니다.
+# Phase 9b 재수정(V2-9b-01)으로 '붙은 물체 분리'와 '까락·지경 제거'를 함께 켜면 까락 제거 경고를 세려고 세기 0
+# 분석을 한 번 더 하여, 같은 사진의 최대가 1816 MiB(픽셀당 13.74 바이트)가 되었습니다(독립 재확인 R9b-RC-01).
+# 가장 무거운 이 조합을 덮도록 올려서 15 바이트로 어림합니다.
+MEMORY_BYTES_PER_PIXEL = 15
 STATUS_NAMES = ("new", "ready", "analyzed", "stale", "failed")
 
 # 화면 머리글(DESIGN 7장 '화면에는 한국어'). ImageJ 이름은 columns 의 'imagej' 로 따로 보냅니다.
@@ -161,6 +166,8 @@ TEXT = {
     "bad_method": ("모르는 축척 방법입니다.", "화면을 새로 고쳐 주십시오."),
     "no_file_dpi": ("이 사진 파일에는 dpi가 적혀 있지 않습니다.", "스캔한 dpi를 넣거나 자로 축척을 정해 주십시오."),
     "no_exif_dpi": ("이 사진 파일의 EXIF에는 dpi가 없습니다.", "스캔한 dpi를 넣거나 자로 축척을 정해 주십시오."),
+    # 용지 축척(Phase 9 갈래 S): 사진 크기를 모르면 mm/px 를 셀 수 없습니다
+    "paper_no_size": ("사진 크기를 읽지 못해 용지로 축척을 정할 수 없습니다.", "스캔한 dpi를 넣거나 자로 축척을 정해 주십시오."),
     "bad_threshold": ("임계값 방법이나 값이 맞지 않습니다.", "Otsu, Triangle, 수동 값 가운데 하나를 골라 주십시오."),
     "bad_manual_value": ("수동 임계값이 맞지 않습니다.", "0 이상의 숫자를 넣어 주십시오."),
     "bad_settings": ("분리 설정 값이 맞지 않습니다.", "설정을 다시 확인해 주십시오."),
@@ -173,7 +180,8 @@ TEXT = {
     "bad_thin_kernel": ("까락·지경 제거 모양 값이 맞지 않습니다.", "원형이나 정사각형을 골라 주십시오."),
     # 내보내기의 길이·폭 정의(SG 화면 단계 A): 엔진의 네 정의(Feret, 타원, 사각형, SG) 밖의 값
     "bad_definition": ("모르는 길이·폭 정의입니다.", "화면을 새로 고쳐 주십시오."),
-    "unknown_export": ("이 내보내기 기록을 찾지 못했습니다.", "다시 내보낸 뒤 폴더 열기를 눌러 주십시오."),
+    # 할 일 글의 단추 이름은 화면의 [결과 폴더 열기](index.html reveal-button, P8-26)와 같게 씁니다(독립 검증 V1-03).
+    "unknown_export": ("이 내보내기 기록을 찾지 못했습니다.", "다시 내보낸 뒤 [결과 폴더 열기]를 눌러 주십시오."),
     "empty_text": (EMPTY_TEXT_MESSAGE, EMPTY_TEXT_ADVICE),
     "bad_paths": ("경로 목록을 읽지 못했습니다.", "파일이나 폴더 경로를 붙여 넣어 주십시오."),
     "stale_left_out": ("설정이나 축척이 바뀌어 다시 분석해야 합니다.", "이 사진을 다시 분석한 뒤 내보내 주십시오."),
@@ -281,12 +289,119 @@ EXPORT_ADVICE_MORE = {
 }
 RELEASED_NOTICE = "다시 분석해 뺀 물체 %d개가 풀렸습니다. Ctrl+Z로 되돌릴 수 있습니다."
 CHANGED_NOTICE = "'%s'가 연 뒤에 바뀌어 새로 읽었습니다. 다시 분석해 주십시오."
-# 화면에는 QA 그림이 없습니다(QA 그림은 내보낸 결과 폴더에 있습니다). 엔진의 권고 가운데 'QA 그림에서 확인'으로
-# 시작하는 것은 화면에서 따라 할 수 있는 글로 바꿔 보냅니다(검증 D-04). 엔진의 글과 내보낸 파일의 글은 그대로입니다.
+# 화면에는 QA 그림이 없습니다(QA 그림은 내보낸 결과 폴더에 있습니다). 엔진의 권고에 'QA 그림에서 …'가 든 경고는
+# 화면에서 따라 할 수 있는 글로 바꿔 보냅니다(검증 D-04, screen_advice). 엔진의 글과 내보낸 파일의 글은 그대로입니다.
+# SCREEN_ADVICE 는 엔진 권고가 늘 같은 글인 경고의 권고 전체를 바꾸는 글이고, 사진마다 달라지는 경고는 아래
+# SCREEN_SENTENCES 가 'QA 그림' 문장만 바꿉니다.
+# Phase 9b 의 새 경고 셋도 같은 규칙으로 바꿉니다(독립 검증 V2-9b-02). 화면에서 할 수 있는 일만 적습니다.
+# - edge_removed_largest: 테두리로 빠진 물체는 [뺀 물체 보기]를 켜면 '테두리' 표시와 함께 보입니다(viewer.js).
+# - thin_fragments: 번호가 사진 위에 있고, 물체를 눌러 뺄 수 있으므로 '화면에서'를 뺍니다. 어느 번호인지는 message 에만
+#   있고, 화면은 짧은 글(banner)이 있는 경고의 message 를 '자세히' 안에 두므로 그곳을 가리킵니다(검증 VA-02).
+# - thin_removed_objects: 사라진 물체는 결과 물체가 아니어서 사진 위에 윤곽선 없이 남아 보입니다.
 SCREEN_ADVICE = {
     "split_suspect": ("사진에서 번호 옆 ? 물체를 확인해 주십시오. 낟알이 아니면 빼 주십시오. "
                       "값은 보정하지 않고 ImageJ와 같이 한 물체로 두었습니다."),
+    "edge_removed_largest": ("[뺀 물체 보기]를 켜고 '테두리' 표시가 붙은 물체를 확인해 주십시오. "
+                             "낟알의 까락·지경이 사진 테두리에 닿았다면 '가장자리 물체 제외'를 꺼 주십시오. "
+                             "값은 보정하지 않았습니다."),
+    "thin_fragments": ("'자세히'에 적힌 번호의 물체를 사진에서 확인해 주십시오. "
+                       "낟알이 아닌 조각(지경·까락 끝이나 비닐 조각)이면 그 번호를 빼 주십시오. "
+                       "값은 보정하지 않았습니다."),
+    "thin_removed_objects": ("사진에서 윤곽선 없이 남은 물체를 확인해 주십시오. "
+                             "재야 할 물체가 사라졌으면 까락·지경 제거 세기를 낮춰 주십시오. "
+                             "값은 보정하지 않았습니다."),
 }
+# Phase 9b 마무리(MC-6): 엔진 권고에 'QA 그림에서'가 남은 나머지 경고도 같은 규칙으로 바꿉니다. 이 경고들은 엔진 권고가
+# 사진마다 달라집니다(흐린 테두리의 범주 이름과 배경 후보, 큰 물체의 첫 문장은 자동 임계값인지 표본색인지, 배경 두 색은
+# 근거의 유무). 그래서 권고 전체를 고정 글로 바꾸지 않고 'QA 그림'이 든 문장만 화면 글로 바꿉니다. 나머지 문장(할 일,
+# 값을 어떻게 두었는지)과 문장 수는 엔진 글 그대로입니다. 꼴: code → ((엔진 문장, 화면 문장), ...).
+# '{name}' 은 엔진이 넣은 범주 이름(작은따옴표 포함)이고 화면 문장에 그대로 옮깁니다. 화면에서 할 수 있는 일만 적습니다.
+# - large_object: [윤곽]이 처음부터 켜져 있어 사진 위에 큰 물체의 윤곽선이 보입니다.
+# - auto_threshold_disagree: 놓친 물체나 부분은 윤곽선 밖에 남아 보입니다. '[Otsu]로 바꿔' 문장은 엔진 글 그대로입니다.
+# - background_midtone_category: 근거가 있으면 message 에 그 번호가 있고 번호가 사진 위에 보입니다. 근거가 없으면(알림)
+#   두 배경 색의 경계를 따라 잡힌 물체가 있는지 윤곽선으로 봅니다. 빼는 길('화면에서 빼 주십시오')은 엔진 글 그대로입니다.
+#   '주의'에는 짧은 글(banner)이 있어 화면은 message 를 '자세히' 안에 둡니다. 그래서 번호가 있는 곳을 적습니다(검증 VA-02).
+# - edge_midtone_category: 표본색 결과에만 나오고, 그 결과에는 [색 범주] 겹쳐 보기가 있어 물체 안을 범주 색으로 칠합니다
+#   (범례에 범주 이름. QA 그림은 사진 전체를 칠하지만 테두리 픽셀은 물체 안이라 화면에서도 보임). 테두리 띠는 1~2 px 이라
+#   100 %에서는 윤곽선에 가려 거의 보이지 않으므로 '사진을 확대해'를 넣습니다(검증 VA-01. 문장 수는 그대로).
+SCREEN_SENTENCES = {
+    "large_object": (
+        ("QA 그림에서 큰 물체의 윤곽을 확인해 주십시오.",
+         "사진에서 큰 물체의 윤곽선을 확인해 주십시오."),
+    ),
+    "auto_threshold_disagree": (
+        ("QA 그림에서 놓친 물체가 없는지 확인해 주십시오.",
+         "사진에서 윤곽선 밖에 남은 물체나 물체 일부가 없는지 확인해 주십시오."),
+    ),
+    "background_midtone_category": (
+        ("QA 그림에서 그 물체가 재야 할 물체인지 확인해 주십시오.",
+         "'자세히'에 적힌 번호의 물체가 재야 할 물체인지 사진에서 확인해 주십시오."),
+        ("두 배경 색이 맞닿은 사진이면 QA 그림에서 그 경계에 잡힌 물체가 없는지 확인해 주십시오.",
+         "두 배경 색이 맞닿은 사진이면 그 경계를 따라 윤곽선이 그려진 물체가 없는지 확인해 주십시오."),
+    ),
+    "edge_midtone_category": (
+        ("QA 그림에서 테두리에 잡힌 {name} 픽셀을 확인해 주십시오.",
+         "[색 범주]를 켜고 사진을 확대해 물체 테두리가 {name} 범주 색으로 칠해졌는지 확인해 주십시오."),
+    ),
+}
+
+
+def _sentence_rule(engine_text, screen_text):
+    """(엔진 문장, 화면 문장) → (정규식, 바꿀 글을 만드는 함수). '{name}' 자리는 작은따옴표로 싼 가장 짧은 글입니다."""
+    pattern = re.compile("('.*?')".join(re.escape(part) for part in engine_text.split("{name}")))
+
+    def replace(match):
+        return screen_text.replace("{name}", match.group(1)) if match.groups() else screen_text
+    return pattern, replace
+
+
+_SCREEN_SENTENCE_RULES = {code: tuple(_sentence_rule(e, s) for e, s in rules)
+                          for code, rules in SCREEN_SENTENCES.items()}
+
+
+def screen_advice(code, advice):
+    """화면 인스펙터로 보낼 권고(검증 D-04·V2-9b-02, Phase 9b 마무리 MC-6). 엔진의 권고는 바꾸지 않고 새 글을 돌려줍니다.
+
+    SCREEN_ADVICE 에 있는 code 는 예전처럼 권고가 무엇이든 권고 전체를 그 글로 바꿉니다. SCREEN_SENTENCES 에 있는 code 는
+    'QA 그림'이 든 문장만 화면 글로 바꿉니다. 그 밖의 code 와, SCREEN_SENTENCES 쪽의 글이 아닌 권고(None 등)는 그대로
+    돌려줍니다."""
+    if code in SCREEN_ADVICE:
+        return SCREEN_ADVICE[code]
+    if not isinstance(advice, str):
+        return advice
+    for pattern, replace in _SCREEN_SENTENCE_RULES.get(code, ()):
+        advice = pattern.sub(replace, advice)
+    return advice
+
+
+# 화면 '자세히'에는 물체 번호를 모두 적습니다(Phase 9b 마무리 독립 재확인 N-01). 엔진 message 는 번호를 다섯 개까지만
+# 적고 나머지는 '외 n개'로 줄입니다(QA 그림 주의 줄·콘솔용, 그대로 둠). 화면 권고는 "'자세히'에 적힌 번호의 물체"를
+# 보라고 하므로, 여섯 개 이상이면 화면으로 보내는 message 사본에서 줄인 목록을 전체 목록으로 바꿉니다.
+# code → details 안에서 전체 번호 목록이 든 키.
+SCREEN_FULL_LABEL_KEYS = {
+    "split_suspect": "labels",
+    "thin_fragments": "labels",
+    "large_object": "labels",
+    "background_midtone_category": "evidence_labels",
+}
+
+
+def screen_message(code, message, details):
+    """화면 인스펙터로 보낼 message(N-01). 엔진의 message 는 바꾸지 않고 새 글을 돌려줍니다.
+
+    SCREEN_FULL_LABEL_KEYS 의 code 이고 details 의 번호 목록이 _MESSAGE_MAX_LABELS 개보다 많으면, message 안의
+    줄인 목록('1, 2, 3, 4, 5 외 n개')을 번호 전체로 바꿉니다. 그 밖에는 그대로 돌려줍니다."""
+    key = SCREEN_FULL_LABEL_KEYS.get(code)
+    if key is None or not isinstance(message, str) or not isinstance(details, dict):
+        return message
+    labels = details.get(key)
+    if not isinstance(labels, list) or len(labels) <= _MESSAGE_MAX_LABELS:
+        return message
+    short = _number_list(labels)
+    if short not in message:
+        return message
+    return message.replace(short, ", ".join(str(k) for k in labels), 1)
+
 HOLES_ABSORBED_TEXT = "구멍 안 물체 %d개를 바깥 물체에 넣었습니다."
 HOLES_RELEASED_TEXT = "테두리 물체의 구멍 안에 있던 물체 %d개는 따로 셌습니다."
 NO_SCALE_MESSAGE = "축척이 없어 길이·면적을 px 단위로 냅니다."
@@ -307,6 +422,44 @@ SCALE_RANGE_TEXT = {
     "exif": ("EXIF에 적힌 dpi가 쓸 수 있는 범위 밖입니다.", _OTHER_SCALE_ADVICE),
     "points": ("두 점으로 정한 축척이 쓸 수 있는 범위 밖입니다.", "두 점의 자리와 실제 길이(mm)를 다시 확인해 주십시오."),
 }
+# 용지 축척(Phase 9 갈래 S)에서 용지 한 변으로 받는 값(mm)과 범위 밖일 때의 글(코드는 'bad_scale').
+# 'paper': 용지 한 변이 범위 밖이거나 수가 아님, 'paper_px': 용지·사진 크기로 센 mm/px 가 범위(MM_PER_PX_MIN~MAX) 밖.
+# SCALE_RANGE_TEXT 와 따로 둡니다(그 dict 의 키는 축척을 정한 길이고 기존 시험이 그 목록을 고정합니다).
+PAPER_MM_MIN = 10
+PAPER_MM_MAX = 2000
+PAPER_RANGE_TEXT = {
+    "paper": ("용지 크기가 쓸 수 있는 범위 밖입니다.",
+              "가로·세로에 %d~%d mm 사이의 값을 넣어 주십시오." % (PAPER_MM_MIN, PAPER_MM_MAX)),
+    "paper_px": ("용지 크기와 사진 크기로 센 축척이 쓸 수 있는 범위 밖입니다.",
+                 "용지 전체를 스캔한 사진이 아니면 스캔한 dpi를 넣거나 자로 축척을 정해 주십시오."),
+}
+
+# 용지 축척(Phase 9 갈래 S, 사용자 결정 DECISIONS D21): mm/px = 용지 짧은 변 mm ÷ 사진 짧은 변 px(정사각 화소 가정).
+# 사진을 열 때 긴 변/짧은 변 비가 A4(297/210)와 PAPER_RATIO_TOLERANCE 안이면 A4 를 가정해 처음 축척으로 씁니다
+# (그다음 파일 dpi, 그다음 축척 없음). A4·B5 등 ISO 용지는 비가 같으므로(√2) 출처 글에 '가정'을 늘 적습니다.
+PAPER_A4_MM = (210.0, 297.0)
+PAPER_RATIO_TOLERANCE = 0.01        # |비_사진 / 비_용지 − 1| ≤ 1 % 이면 비가 같은 것으로 봅니다
+PAPER_DPI_TOLERANCE = 0.01          # 용지 mm/px 와 파일 dpi 의 mm/px 가 이만큼(상대) 넘게 다르면 '주의'
+PAPER_A4_SOURCE = "A4 용지 가정(%s × %s mm)"
+PAPER_SOURCE = "용지 가정(%s × %s mm)"
+PAPER_DPI_MATCH = "파일 dpi와 맞음"
+PAPER_FROM_FOLDER = "'%s'에서 가져옴"
+PAPER_DPI_TEXT = "용지 가정 축척은 %s mm/px이고 파일의 dpi(%s)로는 %s mm/px입니다."
+PAPER_DPI_ADVICE = "파일의 dpi가 맞으면 [파일 값 쓰기]를 눌러 주십시오."
+PAPER_DPI_DEFAULT_ADVICE = "72·96 dpi는 흔한 기본값이라 스캔한 dpi와 같을 때만 [파일 값 쓰기]를 눌러 주십시오."
+PAPER_RATIO_TEXT = "사진의 긴 변/짧은 변 비(%s)가 용지(%s × %s mm)의 비(%s)와 1 %% 넘게 다릅니다."
+PAPER_RATIO_ADVICE = "용지 전체를 스캔한 사진이 아니면 스캔한 dpi를 넣거나 자로 축척을 정해 주십시오."
+# 재수정 V1-01(독립 검증): 파일 dpi 가 없고 EXIF dpi 만 있는 사진의 용지 축척은 EXIF dpi 와도 같은 1 % 규칙으로 견줍니다.
+# 1 % 안이면 출처 글에 'EXIF dpi와 맞음'을 덧붙이고, 넘게 다르면 '알림'(paper_exif_dpi)으로 두 값을 보입니다. EXIF dpi 는
+# 이 앱에서 '참고 값'이라(자동으로 쓰지 않고 'EXIF 후보'로만 보임) 바탕의 EXIF 알림(exif_dpi)과 같은 '알림'으로 둡니다.
+# 분석 조건의 '축척 주의'와 명령줄의 '주의' 줄(paper_warnings)에는 넣지 않고, 명령줄에는 '알림' 줄로 적습니다.
+PAPER_EXIF_MATCH = "EXIF dpi와 맞음"
+PAPER_EXIF_DPI_TEXT = "용지 가정 축척은 %s mm/px이고 EXIF에 적힌 dpi(%s)로는 %s mm/px입니다."
+PAPER_EXIF_DPI_ADVICE = "EXIF의 dpi가 맞으면 'EXIF 후보' 옆 [이 값 쓰기]를 눌러 주십시오."
+PAPER_EXIF_DPI_DEFAULT_ADVICE = ("72·96 dpi는 흔한 기본값이라 스캔한 dpi와 같을 때만 'EXIF 후보' 옆 [이 값 쓰기]를 "
+                                 "눌러 주십시오.")
+# 두 '주의'에는 짧은 글(banner)을 두지 않습니다. 그래야 화면(app.js warningNode)이 글(두 mm/px 값, 두 비)과 할 일을 접지 않고
+# 함께 보입니다(설계 3 '두 값을 보이고 [파일 값 쓰기] 안내'). 글과 할 일은 합쳐 두 문장입니다.
 # 파일에 적힌 dpi 가 범위 밖이라 쓰지 않았을 때의 '주의'(열 때. 축척 없음으로 둡니다)
 FILE_DPI_RANGE_TEXT = "파일에 적힌 dpi(%s)가 쓸 수 있는 범위(" + _DPI_RANGE_WORDS + ") 밖이라 쓰지 않았습니다."
 FILE_DPI_RANGE_BANNER = "파일의 dpi가 쓸 수 있는 범위 밖입니다"
@@ -314,6 +467,21 @@ FILE_DPI_RANGE_BANNER = "파일의 dpi가 쓸 수 있는 범위 밖입니다"
 EXIF_DPI_TEXT = "EXIF에 적힌 dpi는 %g입니다."
 EXIF_DPI_ADVICE = "스캔한 dpi와 같을 때만 이 값을 써 주십시오."
 EXIF_DPI_DEFAULT_ADVICE = "72·96 dpi는 흔한 기본값이라 스캔한 dpi와 같은지 확인해 주십시오."
+# 카메라 사진의 EXIF dpi(Phase 9b F1, GrainShape 대조 보고서 9장 F1). EXIF 에 카메라 제조사·모델과 촬영 정보가 있으면
+# (file_info['exif_camera'], plantimg.io.read_exif_camera) 그 EXIF dpi 는 카메라가 적은 값이라 실제 크기와 관계없습니다.
+# (가) 축척이 없을 때의 EXIF 후보 '알림'(exif_dpi)은 같은 code 로 글과 할 일만 카메라 글로 바꿉니다.
+# (다) 그 EXIF dpi 를 축척으로 쓴 동안은 '주의'(exif_dpi_camera, 짧은 글 있음: 화면과 QA 그림)를 남깁니다. 72·96 dpi 의
+#      '주의'(dpi_default)는 이 주의가 대신합니다(한 까닭에 주의 하나).
+# 카메라의 EXIF dpi 는 용지 축척과 견주지 않습니다(paper_exif_dpi 알림·'EXIF dpi와 맞음' 없음. _exif_dpi_mm).
+# 스캐너 사진(카메라가 아닌 EXIF)의 글과 규칙은 예전 그대로입니다.
+EXIF_CAMERA_TEXT = "카메라가 적은 dpi는 실제 크기와 관계없습니다."
+# (가) 알림의 글은 한 문장입니다(Phase 9b 합치기). 화면은 짧은 글 없는 글이 할 일까지 세 문장 이상이면 첫 문장만 보이므로
+# (Phase 8 P8-12, app.js warningNode) 'EXIF에 적힌 dpi는 N입니다.' 와 카메라 문장을 두 문장으로 두면 카메라 문장과 할 일이
+# [자세히] 안에 숨습니다. 한 문장으로 합쳐 할 일과 함께 바로 보이게 합니다.
+EXIF_CAMERA_CANDIDATE_TEXT = "EXIF에 적힌 dpi(%g)는 카메라가 적은 값이라 실제 크기와 관계없습니다."
+EXIF_CAMERA_ADVICE = "사진 속 자나 크기를 아는 기준물로 [자로 정하기]를 해 주십시오."
+EXIF_CAMERA_USED_TEXT = "EXIF에 적힌 dpi(%s)로 축척을 정했습니다."
+EXIF_CAMERA_USED_BANNER = "카메라가 적은 dpi를 축척으로 썼습니다"
 DPI_DEFAULT_TEXT = "파일의 dpi가 %d입니다."
 DPI_DEFAULT_ADVICE = "스캔한 dpi가 맞는지 확인해 주십시오."
 # 읽기 알림(화면용 짧은 글). 엔진(plantimg.io)의 글은 details['engine_text'] 와 분석 조건에만 남깁니다(검증 V4-06).
@@ -610,10 +778,25 @@ def _label_text(labels, verb):
 # 축척
 # ---------------------------------------------------------------------------
 
-def _file_info(res):
+def _file_info(res, size_px=None, exif_camera=None):
+    """read_resolution 의 dict → 축척에 함께 적는 '파일에 적힌 값'. size_px 는 파일 머리에서 읽은 사진 크기
+    [가로, 세로](px, 용지 축척에 씀. Phase 9 갈래 S) 또는 None(읽지 못함). exif_camera 는 EXIF 에 적힌 카메라
+    '제조사 모델' 글(plantimg.io.read_exif_camera, Phase 9b F1) 또는 None(카메라 사진이 아님). 'exif_camera' 키는 카메라
+    사진일 때만 둡니다(키가 없으면 카메라가 아님. 카메라가 아닌 사진의 파일 정보·분석 조건 기록을 Phase 9b 전과 같게 둡니다)."""
     if res is None:
         return None
-    return {k: copy.deepcopy(res.get(k)) for k in ("dpi", "format", "source", "raw", "raw_unit", "note", "exif_dpi")}
+    info = {k: copy.deepcopy(res.get(k)) for k in ("dpi", "format", "source", "raw", "raw_unit", "note", "exif_dpi")}
+    info["size_px"] = [int(size_px[0]), int(size_px[1])] if size_px is not None else None
+    if exif_camera:
+        info["exif_camera"] = str(exif_camera)
+    return info
+
+
+def _exif_camera_of(file_info):
+    """file_info 의 카메라 글(EXIF 에 제조사·모델과 촬영 정보가 있는 사진, Phase 9b F1) 또는 None. 이 키가 없는 예전
+    기록(되살린 상태 등)은 카메라가 아닌 것으로 봅니다."""
+    camera = (file_info or {}).get("exif_camera")
+    return camera if isinstance(camera, str) and camera.strip() else None
 
 
 def _base_scale(file_info):
@@ -621,16 +804,129 @@ def _base_scale(file_info):
     raw_unit = file_info.get("raw_unit") if file_info else None
     return {"method": "none", "from": "none", "mm_per_px": None, "dpi": None, "source": "없음",
             "raw": list(raw) if isinstance(raw, (list, tuple)) else raw, "raw_unit": raw_unit,
-            "points": None, "real_length_mm": None, "unit": "px", "file": file_info}
+            "points": None, "real_length_mm": None, "paper_mm": None, "size_px": None, "unit": "px",
+            "file": file_info}
 
 
-def initial_scale(file_info):
-    """파일에 적힌 해상도로 처음 축척을 정합니다(계획 7장: 파일 dpi 를 그대로 쓰고 화면에 보임).
+# -- 용지 축척(Phase 9 갈래 S) ----------------------------------------------------------
 
-    dpi 가 없거나 가로·세로가 다르면 축척 없음(px)으로 둡니다. 가로·세로가 다를 때 평균 내지 않습니다.
-    dpi 가 쓸 수 있는 범위(DPI_MIN~DPI_MAX) 밖이어도 축척 없음으로 두고, scale_warnings 가 '주의'로 알립니다
-    (화면에서 넣는 값과 같은 범위. 검증 R-04).
+def _size_px_of(file_info):
+    """file_info 에 적힌 사진 크기 [가로, 세로](양의 정수 둘) 또는 None."""
+    size = (file_info or {}).get("size_px")
+    if not isinstance(size, (list, tuple)) or len(size) != 2:
+        return None
+    try:
+        w, h = int(size[0]), int(size[1])
+    except (TypeError, ValueError):
+        return None
+    return [w, h] if w > 0 and h > 0 else None
+
+
+def _long_short_ratio(a, b):
+    return max(float(a), float(b)) / min(float(a), float(b))
+
+
+def _ratio_gap(size_px, paper_mm):
+    """|비_사진 / 비_용지 − 1|(비는 긴 변/짧은 변)."""
+    return abs(_long_short_ratio(*size_px) / _long_short_ratio(*paper_mm) - 1.0)
+
+
+def _paper_mm_per_px(paper_mm, size_px):
+    """mm/px = 용지 짧은 변 mm ÷ 사진 짧은 변 px(가로·세로를 바꿔 넣어도 짧은 변끼리 맞춥니다)."""
+    return min(float(paper_mm[0]), float(paper_mm[1])) / min(int(size_px[0]), int(size_px[1]))
+
+
+def _mm_words(v):
+    """용지 크기 글: 210.0 → '210', 182.5 → '182.5'."""
+    return "%g" % float(v)
+
+
+def _paper_words(paper_mm):
+    """출처 글의 용지 부분. 두 변이 A4(210·297, 어느 방향이든)이면 'A4 용지 가정(…)', 아니면 '용지 가정(…)'."""
+    w, h = (float(v) for v in paper_mm)
+    template = PAPER_A4_SOURCE if sorted((w, h)) == sorted(PAPER_A4_MM) else PAPER_SOURCE
+    return template % (_mm_words(w), _mm_words(h))
+
+
+def _file_dpi_mm(file_info):
+    """파일에 적힌 dpi 를 쓸 수 있으면(가로·세로 같고 범위 안) (dpi, mm/px), 아니면 None."""
+    dpi = (file_info or {}).get("dpi")
+    if dpi is None:
+        return None
+    try:
+        mm = engine.mm_per_px_from_dpi(list(dpi) if isinstance(dpi, (list, tuple)) else dpi)
+    except engine.ScaleError:
+        return None
+    if not _mm_in_range(mm):
+        return None
+    return float(dpi[0] if isinstance(dpi, (list, tuple)) else dpi), mm
+
+
+def _exif_dpi_mm(file_info):
+    """파일 dpi 가 없고(바탕의 EXIF 알림과 같은 조건) EXIF 에 적힌 dpi 를 쓸 수 있으면(가로·세로 같고 범위 안)
+    (dpi, mm/px), 아니면 None(재수정 V1-01). 카메라 사진(Phase 9b F1)의 EXIF dpi 는 실제 크기와 관계없으므로 None 입니다
+    (용지 축척과 견주지 않음: 'EXIF dpi와 맞음'도 paper_exif_dpi 알림도 없음)."""
+    info = file_info or {}
+    if info.get("dpi") is not None or _exif_camera_of(info) is not None:
+        return None
+    return _file_dpi_mm({"dpi": info.get("exif_dpi")})
+
+
+def _paper_scale(file_info, paper_mm, origin, size_px=None, applied_from=None):
+    """용지 축척 dict. 사진 크기는 size_px(주면) 또는 file_info['size_px'] 입니다. 크기를 모르거나 mm/px 가 쓸 수 있는
+    범위 밖이면 None 입니다(부르는 쪽이 오류 글을 냅니다).
+
+    origin: 'auto'(열 때 비가 A4 와 맞아 가정함), 'input'(사용자가 넣음), 'folder'(같은 폴더에서 가져옴; applied_from 은
+    그 사진 이름). 출처 글은 'A4 용지 가정(210 × 297 mm)'처럼 '가정'을 늘 적고, 파일 dpi 와 1 % 안이면 '파일 dpi와 맞음'을,
+    파일 dpi 가 없고 EXIF dpi 와 1 % 안이면 'EXIF dpi와 맞음'(재수정 V1-01)을 덧붙입니다. 계산은 _paper_mm_per_px 한 줄뿐이고 결과 수치 계산식은 그대로입니다(축척 출처가 하나 늘 뿐)."""
+    size = _size_px_of({"size_px": size_px}) if size_px is not None else _size_px_of(file_info)
+    if size is None:
+        return None
+    paper = [float(paper_mm[0]), float(paper_mm[1])]
+    mm = _paper_mm_per_px(paper, size)
+    if not _mm_in_range(mm):
+        return None
+    words = [_paper_words(paper)]
+    if origin == "folder" and applied_from:
+        words.append(PAPER_FROM_FOLDER % applied_from)
+    filed = _file_dpi_mm(file_info)
+    if filed is not None and abs(mm / filed[1] - 1.0) <= PAPER_DPI_TOLERANCE:
+        words.append(PAPER_DPI_MATCH)
+    exifed = _exif_dpi_mm(file_info)
+    if exifed is not None and abs(mm / exifed[1] - 1.0) <= PAPER_DPI_TOLERANCE:
+        words.append(PAPER_EXIF_MATCH)              # 재수정 V1-01: EXIF dpi 와 1 % 안
+    scale = _base_scale(file_info)
+    scale.update({"method": "paper", "from": origin, "mm_per_px": mm, "dpi": engine.MM_PER_INCH / mm,
+                  "source": " · ".join(words), "paper_mm": paper, "size_px": size, "unit": "mm"})
+    if origin == "folder" and applied_from:
+        scale["applied_from"] = applied_from
+    return scale
+
+
+def _auto_paper_scale(file_info):
+    """처음 축척 (가): 사진 크기를 알고 긴 변/짧은 변 비가 A4 와 PAPER_RATIO_TOLERANCE(1 %) 안이면 A4 가정 축척,
+    아니면 None. 카메라 4:3·3:2 사진에는 쓰지 않습니다."""
+    size = _size_px_of(file_info)
+    if size is None or _ratio_gap(size, PAPER_A4_MM) > PAPER_RATIO_TOLERANCE:
+        return None
+    return _paper_scale(file_info, PAPER_A4_MM, "auto")
+
+
+def initial_scale(file_info, auto_paper=True):
+    """사진을 열 때의 처음 축척(계획 7장, Phase 9 갈래 S 설계 2).
+
+    (가) auto_paper 이고 사진 크기(파일 머리에서 읽은 file_info['size_px'])의 긴 변/짧은 변 비가 A4(297/210)와
+         1 % 안이면 'A4 용지 가정' 축척(mm/px = 210 ÷ 짧은 변 px). 크기를 못 읽었으면 건너뜁니다.
+    (나) 아니면 파일에 적힌 해상도(파일 dpi 를 그대로 쓰고 화면에 보임).
+    (다) 둘 다 없으면 축척 없음(px).
+    dpi 가 가로·세로가 다르면 (나)를 쓰지 않습니다(평균 내지 않음). dpi 가 쓸 수 있는 범위(DPI_MIN~DPI_MAX) 밖이어도
+    쓰지 않고, scale_warnings 가 '주의'로 알립니다(화면에서 넣는 값과 같은 범위. 검증 R-04).
+    auto_paper=False 는 명령줄 '--paper off'(자동 용지 끔)입니다.
     """
+    if auto_paper:
+        paper = _auto_paper_scale(file_info)
+        if paper is not None:
+            return paper
     scale = _base_scale(file_info)
     if not file_info or file_info.get("dpi") is None:
         return scale
@@ -647,8 +943,99 @@ def initial_scale(file_info):
     return scale
 
 
+def _fmt_mm(mm):
+    """mm/px 글(유효숫자 4자리, 화면의 toPrecision(4) 와 같은 꼴): 0.0846667 → '0.08467'(300 dpi), 0.1 → '0.1000'."""
+    return "%#.4g" % float(mm)
+
+
+def _fmt_dpi(dpi):
+    """dpi 글: 소수 4자리까지, 끝의 0 은 뺌(화면의 '파일에 적힌 값'과 같은 꼴). 300.0 → '300'."""
+    text = "%.4f" % float(dpi)
+    return text.rstrip("0").rstrip(".")
+
+
+def paper_warnings(scale):
+    """용지 축척의 '주의'(Phase 9 갈래 S 설계 3). 용지 축척이 아니면 빈 목록.
+
+    paper_dpi   파일에 쓸 수 있는 dpi 가 있고 두 mm/px 가 PAPER_DPI_TOLERANCE(1 %) 넘게 다름. 두 값을 함께 보이고
+                [파일 값 쓰기]를 안내합니다(어느 쪽인지 사용자가 고름).
+    paper_ratio 사진의 긴 변/짧은 변 비가 용지와 PAPER_RATIO_TOLERANCE(1 %) 넘게 다름(사용자가 넣은 용지·같은 폴더에서
+                가져온 용지. 자동 A4 는 비가 맞을 때만 쓰므로 뜨지 않습니다).
+    """
+    if scale.get("method") != "paper" or scale.get("mm_per_px") is None:
+        return []
+    out = []
+    mm = float(scale["mm_per_px"])
+    filed = _file_dpi_mm(scale.get("file"))
+    if filed is not None and abs(mm / filed[1] - 1.0) > PAPER_DPI_TOLERANCE:
+        dpi, file_mm = filed
+        out.append(_notice("paper_dpi", "warning", PAPER_DPI_TEXT % (_fmt_mm(mm), _fmt_dpi(dpi), _fmt_mm(file_mm)),
+                           PAPER_DPI_DEFAULT_ADVICE if _is_default_dpi(dpi) else PAPER_DPI_ADVICE,
+                           details={"paper_mm_per_px": mm, "file_dpi": dpi, "file_mm_per_px": file_mm,
+                                    "difference": mm / file_mm - 1.0}))
+    size, paper = scale.get("size_px"), scale.get("paper_mm")
+    if size and paper and _ratio_gap(size, paper) > PAPER_RATIO_TOLERANCE:
+        photo_ratio, paper_ratio = _long_short_ratio(*size), _long_short_ratio(*paper)
+        out.append(_notice("paper_ratio", "warning",
+                           PAPER_RATIO_TEXT % ("%.3f" % photo_ratio, _mm_words(paper[0]), _mm_words(paper[1]),
+                                               "%.3f" % paper_ratio),
+                           PAPER_RATIO_ADVICE,
+                           details={"size_px": list(size), "paper_mm": list(paper), "photo_ratio": photo_ratio,
+                                    "paper_ratio": paper_ratio}))
+    return out
+
+
+def paper_notices(scale):
+    """용지 축척의 '알림'(재수정 V1-01). 용지 축척이 아니면 빈 목록.
+
+    paper_exif_dpi 파일 dpi 는 없고 쓸 수 있는 EXIF dpi 가 있으며, 두 mm/px 가 PAPER_DPI_TOLERANCE(1 %) 넘게 다름. 두 값을
+                   함께 보이고 'EXIF 후보' 옆 [이 값 쓰기]를 안내합니다(72·96 dpi 면 기본값 안내). paper_warnings 와 달리
+                   분석 조건의 '축척 주의'에는 넣지 않습니다(EXIF 는 참고 값이고, 값 자체는 축척의 file.exif_dpi 에 남음).
+    """
+    if scale.get("method") != "paper" or scale.get("mm_per_px") is None:
+        return []
+    exifed = _exif_dpi_mm(scale.get("file"))
+    if exifed is None:
+        return []
+    mm = float(scale["mm_per_px"])
+    dpi, exif_mm = exifed
+    if abs(mm / exif_mm - 1.0) <= PAPER_DPI_TOLERANCE:
+        return []
+    return [_notice("paper_exif_dpi", "info", PAPER_EXIF_DPI_TEXT % (_fmt_mm(mm), _fmt_dpi(dpi), _fmt_mm(exif_mm)),
+                    PAPER_EXIF_DPI_DEFAULT_ADVICE if _is_default_dpi(dpi) else PAPER_EXIF_DPI_ADVICE,
+                    details={"paper_mm_per_px": mm, "exif_dpi": dpi, "exif_mm_per_px": exif_mm,
+                             "difference": mm / exif_mm - 1.0})]
+
+
+def camera_warnings(scale):
+    """카메라 사진의 EXIF dpi 를 축척으로 쓴 동안의 '주의'(Phase 9b F1 (다)). 그런 축척이 아니면 빈 목록.
+
+    exif_dpi_camera 축척이 EXIF 후보(from 'exif')이고 파일 정보에 카메라(exif_camera)가 있음. 또는 그런 축척을 같은 폴더에
+                    적용으로 옮겨 받음(from 'folder', 축척의 'exif_camera'). 짧은 글(banner)이 있어 화면과 QA 그림 주의 줄에
+                    나옵니다. 분석 조건에는 용지 축척의 주의와 같이 code·message 를 남깁니다(_scale_record 의 'warnings',
+                    분석 조건의 '축척 주의').
+    """
+    origin = scale.get("from")
+    if origin == "exif":
+        camera = _exif_camera_of(scale.get("file"))
+    elif origin == "folder":
+        # 같은 폴더에 적용으로 옮긴 축척: 옮긴 사진의 축척이 카메라 EXIF dpi 였으면 그 카메라를 'exif_camera' 에 적어 둡니다
+        # (apply_scale_to_folder). 옮겨 받은 사진도 같은 dpi 를 쓰므로 같은 '주의'를 남깁니다.
+        camera = _exif_camera_of({"exif_camera": scale.get("exif_camera")})
+    else:
+        camera = None
+    if scale.get("mm_per_px") is None or camera is None:
+        return []
+    dpi = scale.get("dpi")
+    return [_notice("exif_dpi_camera", "warning", EXIF_CAMERA_USED_TEXT % _fmt_dpi(dpi) + " " + EXIF_CAMERA_TEXT,
+                    EXIF_CAMERA_ADVICE, banner=EXIF_CAMERA_USED_BANNER,
+                    details={"dpi": dpi, "exif_camera": camera})]
+
+
 def scale_warnings(scale):
-    """지금 축척에 대한 '주의'·'알림' 목록(계획 7장)."""
+    """지금 축척에 대한 '주의'·'알림' 목록(계획 7장). 용지 축척이면 paper_warnings 의 '주의'(Phase 9 갈래 S) 다음에
+    paper_notices 의 '알림'(재수정 V1-01). 카메라 사진(Phase 9b F1)의 EXIF 후보 '알림'은 카메라 글이고, 그 EXIF dpi 를
+    축척으로 쓴 동안은 camera_warnings 의 '주의'(72·96 dpi 의 dpi_default 대신)입니다."""
     out = []
     file_info = scale.get("file") or {}
     file_dpi = file_info.get("dpi")
@@ -672,8 +1059,17 @@ def scale_warnings(scale):
         exif = file_info.get("exif_dpi")
         if file_dpi is None and exif is not None:
             value = float(exif[0] if isinstance(exif, (list, tuple)) else exif)
-            advice = EXIF_DPI_DEFAULT_ADVICE if _is_default_dpi(value) else EXIF_DPI_ADVICE
-            out.append(_notice("exif_dpi", "info", EXIF_DPI_TEXT % value, advice, details={"exif_dpi": exif}))
+            camera = _exif_camera_of(file_info)
+            if camera is not None:
+                # Phase 9b F1 (가): 카메라가 적은 EXIF dpi 는 실제 크기와 관계없습니다(72·96 기본값 안내도 이 글이 대신)
+                out.append(_notice("exif_dpi", "info", EXIF_CAMERA_CANDIDATE_TEXT % value,
+                                   EXIF_CAMERA_ADVICE, details={"exif_dpi": exif, "exif_camera": camera}))
+            else:
+                advice = EXIF_DPI_DEFAULT_ADVICE if _is_default_dpi(value) else EXIF_DPI_ADVICE
+                out.append(_notice("exif_dpi", "info", EXIF_DPI_TEXT % value, advice, details={"exif_dpi": exif}))
+    elif camera_warnings(scale):
+        # Phase 9b F1 (다): 카메라 사진의 EXIF dpi 를 축척으로 쓴 동안의 '주의'(72·96 dpi 의 주의를 대신함)
+        out.extend(camera_warnings(scale))
     elif scale.get("from") in ("file", "exif"):
         # 파일에 적힌 dpi(EXIF 후보를 쓴 것 포함)가 72·96 이면 '주의'(계획 7장, 검증 V4-05)
         dpi = scale.get("dpi")
@@ -682,6 +1078,9 @@ def scale_warnings(scale):
             out.append(_notice("dpi_default", "warning", DPI_DEFAULT_TEXT % n, DPI_DEFAULT_ADVICE,
                                banner=(DPI_DEFAULT_TEXT % n).rstrip("."),
                                details={"dpi": dpi, "from": scale.get("from")}))
+    elif scale.get("method") == "paper":
+        out.extend(paper_warnings(scale))
+        out.extend(paper_notices(scale))
     return out
 
 
@@ -728,28 +1127,33 @@ def _file_dpi_out_of_range(file_dpi):
 
 def _check_mm(mm, detail, origin="input"):
     """mm/px 가 쓸 수 있는 범위(_mm_in_range) 안인지 봅니다. 아니면 SessionError(400, 'bad_scale')이고, 글은
-    SCALE_RANGE_TEXT[origin](무엇이 안 됐는지 + 할 일)입니다. 상태를 바꾸기 전에 부릅니다.
+    SCALE_RANGE_TEXT[origin](용지 축척은 PAPER_RANGE_TEXT[origin]. 무엇이 안 됐는지 + 할 일)입니다. 상태를 바꾸기 전에
+    부릅니다.
 
     터무니없이 큰 dpi(예: 1e200)는 1 px 의 넓이가 0 으로 내려가 최소 면적의 px 문턱을 셀 때 0 으로 나누게 되고
     (검증 V4-08), 터무니없이 작은 dpi(예: 1e-152)는 면적의 합이 넘쳐 결과를 만들지 못합니다(검증 R-04).
     범위 안의 값은 1 px 의 넓이(mm²)와 그 역수가 모두 유한한 양수입니다."""
     if not _mm_in_range(mm):
-        message, advice = SCALE_RANGE_TEXT[origin]
+        message, advice = PAPER_RANGE_TEXT[origin] if origin in PAPER_RANGE_TEXT else SCALE_RANGE_TEXT[origin]
         raise SessionError("bad_scale", message, advice, detail="%s: mm/px = %r (쓸 수 있는 범위 %r~%r)"
                            % (detail, mm, MM_PER_PX_MIN, MM_PER_PX_MAX))
     return mm
 
 
-def build_scale(body, file_info):
+def build_scale(body, file_info, size_px=None):
     """PUT 축척 요청 본문 → 새 축척 dict. 잘못된 값은 SessionError(400).
 
     body['method']
         'dpi'    : body['dpi'] 가 숫자(또는 [가로, 세로])이면 그 값('사용자 입력'), null 이면 파일에 적힌 dpi.
                    body['from'] 이 'exif' 이면 EXIF 의 dpi 를 씁니다(사용자가 후보를 눌렀을 때).
         'points' : body['points'] = [[x1, y1], [x2, y2]](원본 픽셀 좌표), body['real_length_mm'] = 실제 길이(mm)
+        'paper'  : body['paper_mm'] = [가로, 세로](mm, Phase 9 갈래 S). mm/px = 용지 짧은 변 ÷ 사진 짧은 변 px.
+                   사진 크기는 size_px([가로, 세로], 읽은 사진의 크기) 또는 file_info['size_px'] 입니다.
+                   가로·세로를 바꿔 넣어도 짧은 변끼리 맞춥니다.
         'none'   : 축척 없음(px)
-    dpi 는 DPI_MIN~DPI_MAX(1~100000), 두 점 축척은 결과 mm/px 가 MM_PER_PX_MIN~MM_PER_PX_MAX(0.000254~25.4)
-    안이어야 합니다. 밖이면 'bad_scale' 이고 글은 SCALE_RANGE_TEXT 의 것입니다(검증 R-04).
+    dpi 는 DPI_MIN~DPI_MAX(1~100000), 두 점·용지 축척은 결과 mm/px 가 MM_PER_PX_MIN~MM_PER_PX_MAX(0.000254~25.4)
+    안이어야 합니다. 용지 한 변은 PAPER_MM_MIN~PAPER_MM_MAX(10~2000) mm 의 유한한 수입니다. 밖이면 'bad_scale' 이고
+    글은 SCALE_RANGE_TEXT(용지는 PAPER_RANGE_TEXT)의 것입니다(검증 R-04). 사진 크기를 모르면 'paper_no_size' 입니다.
     """
     method = body.get("method")
     scale = _base_scale(file_info)
@@ -803,12 +1207,36 @@ def build_scale(body, file_info):
         scale.update({"method": "points", "from": "points", "mm_per_px": mm, "dpi": engine.MM_PER_INCH / mm,
                       "source": "두 점", "points": [p1, p2], "real_length_mm": float(length), "unit": "mm"})
         return scale
+    if method == "paper":
+        paper = _check_paper(body.get("paper_mm"))
+        size = _size_px_of({"size_px": size_px}) if size_px is not None else _size_px_of(file_info)
+        if size is None:
+            raise _err("paper_no_size", detail="paper_mm %r, file_info size %r" % (paper, (file_info or {}).get("size_px")))
+        _check_mm(_paper_mm_per_px(paper, size), "paper %r mm, size %r px" % (paper, size), "paper_px")
+        return _paper_scale(file_info, paper, "input", size_px=size)
     raise _err("bad_method", detail="method: %r" % (method,))
 
 
+def _check_paper(value):
+    """용지 크기 [가로, 세로](mm) → [float, float]. 유한한 수 둘이고 한 변이 PAPER_MM_MIN~PAPER_MM_MAX 안이어야
+    합니다. 아니면 SessionError(400, 'bad_scale', PAPER_RANGE_TEXT['paper'])."""
+    try:
+        if not isinstance(value, (list, tuple)) or len(value) != 2:
+            raise ValueError(value)
+        paper = [_number(v) for v in value]
+    except (TypeError, ValueError):
+        paper = None
+    if paper is None or not all(PAPER_MM_MIN <= v <= PAPER_MM_MAX for v in paper):
+        message, advice = PAPER_RANGE_TEXT["paper"]
+        raise SessionError("bad_scale", message, advice, detail="paper_mm: %r (한 변 %r~%r mm)"
+                           % (value, PAPER_MM_MIN, PAPER_MM_MAX))
+    return paper
+
+
 def _same_scale(a, b):
-    """계측에 쓰는 값(방법, mm/px, 두 점, 실제 길이)이 같으면 True. 출처 글만 다른 것은 같은 축척으로 봅니다."""
-    keys = ("method", "mm_per_px", "points", "real_length_mm")
+    """계측에 쓰는 값(방법, mm/px, 두 점, 실제 길이, 용지 크기·사진 크기)이 같으면 True. 출처 글만 다른 것은 같은
+    축척으로 봅니다. 용지 크기는 mm/px 가 같아도(긴 변만 고침) 기록이 바뀌므로 다른 축척으로 봅니다(Phase 9 갈래 S)."""
+    keys = ("method", "mm_per_px", "points", "real_length_mm", "paper_mm", "size_px")
     return all(a.get(k) == b.get(k) for k in keys)
 
 
@@ -818,18 +1246,53 @@ def _rebase_scale(scale, old_info, new_info):
     파일에서 온 축척(연 때의 처음 축척 그대로이거나, '파일에 적힌 값'을 고른 것)은 새 파일의 값으로 다시 정합니다.
     EXIF 후보를 고른 축척은 새 파일의 EXIF 값으로 다시 정하고, 새 파일에 쓸 수 있는 EXIF 값이 없으면 처음 축척으로
     둡니다. 사용자가 넣은 dpi·두 점·같은 폴더에서 가져온 축척·직접 고른 '축척 없음'은 값을 그대로 두고, 함께 적어 두는
-    파일 정보('파일에 적힌 값')만 새 것으로 바꿉니다. 돌려주는 값: 새 축척 dict(받은 dict 는 고치지 않습니다)."""
-    if scale == initial_scale(old_info) or scale.get("from") == "file":
+    파일 정보('파일에 적힌 값')만 새 것으로 바꿉니다. 돌려주는 값: 새 축척 dict(받은 dict 는 고치지 않습니다).
+    용지 축척(Phase 9 갈래 S): 자동 A4 가정('auto')은 새 파일로 처음 축척을 다시 정합니다. 사용자가 넣은 용지('input')와
+    같은 폴더에서 가져온 용지('folder')는 용지 크기를 두고 새 파일의 사진 크기로 mm/px 를 다시 셉니다. 새 크기를 모르거나
+    mm/px 가 범위 밖이면 처음 축척으로 둡니다(옛 크기의 mm/px 로 내지 않음).
+    재수정 V1-02(독립 검증): 처음 축척과 다른데 '파일에 적힌 값'(from 'file')이나 EXIF 후보(from 'exif')를 고른 축척은
+    사용자가 용지 가정 대신 파일의 값을 고른 것입니다. 그래서 새 파일에서 그 값을 쓸 수 없을 때 되돌아가는 곳은 자동 용지
+    가정을 뺀 처음 축척(파일 dpi → 축척 없음, 바탕과 같음. initial_scale(auto_paper=False))입니다. 명령줄 '--paper off'
+    가 둔 파일 dpi 축척도 같은 길이라 자동 A4 로 바뀌지 않습니다."""
+    if scale == initial_scale(old_info) or scale.get("from") == "auto":
         return initial_scale(new_info)
+    if scale.get("from") == "file":
+        return initial_scale(new_info, auto_paper=False)
     if scale.get("from") == "exif":
         try:
             return build_scale({"method": "dpi", "from": "exif"}, new_info)
         except SessionError:
-            return initial_scale(new_info)
+            return initial_scale(new_info, auto_paper=False)
+    if scale.get("method") == "paper":
+        out = _paper_scale(new_info, scale["paper_mm"], scale.get("from"), applied_from=scale.get("applied_from"))
+        return out if out is not None else initial_scale(new_info)
     own = _base_scale(new_info)
     out = copy.deepcopy(scale)
     out.update({"file": own["file"], "raw": own["raw"], "raw_unit": own["raw_unit"]})
     return out
+
+
+def _scale_record(scale):
+    """내보내기에 넘길 축척 기록(분석조건.json 의 images[].scale, xlsx 분석 조건 시트). 분석에 쓴 축척의 깊은 사본이고,
+    용지 축척이면 그 '주의'(paper_warnings)의 code·message 를 'warnings' 로 덧붙입니다(Phase 9 갈래 S 설계 5. 주의는
+    결과표에 넣지 않고 분석 조건 기록에 남기는 기존 규칙). 카메라 사진의 EXIF dpi 를 쓴 축척(Phase 9b F1 (다))도 같은
+    꼴로 그 '주의'(camera_warnings)를 덧붙입니다(QA 그림 주의 줄은 export.EXIF_QA_BANNERS). 다른 축척의 기록은 예전과
+    같습니다."""
+    out = copy.deepcopy(scale)
+    if isinstance(out, dict) and out.get("method") == "paper":
+        out["warnings"] = [{"code": w["code"], "message": w["message"]} for w in paper_warnings(scale)]
+    elif isinstance(out, dict):
+        camera = camera_warnings(scale)
+        if camera:
+            out["warnings"] = [{"code": w["code"], "message": w["message"]} for w in camera]
+    return out
+
+
+def _shape_size(img):
+    """읽은 사진의 크기 [가로, 세로](px). 아직 읽지 않았으면 None(그때는 file_info 에 적힌 파일 머리의 크기를 씁니다)."""
+    if img.shape is None:
+        return None
+    return [int(img.shape[1]), int(img.shape[0])]
 
 
 # ---------------------------------------------------------------------------
@@ -1456,10 +1919,15 @@ class Session:
 
     @staticmethod
     def _read_resolution(path):
+        """파일에 적힌 해상도와 사진 크기(파일 머리만 읽음) → (file_info, 오류 글). 크기는 용지 축척(Phase 9 갈래 S)에
+        씁니다. 크기를 읽지 못하면 file_info['size_px'] 가 None 이고, 처음 축척은 파일 dpi → 축척 없음 순서입니다."""
         try:
-            return _file_info(engine.read_resolution(path)), ""
+            res = engine.read_resolution(path)
         except (engine.ImageReadError, OSError, ValueError) as e:
             return None, str(e)
+        size = image_io.read_image_size(path)          # (세로, 가로) 또는 None. 예외를 내지 않습니다
+        camera = image_io.read_exif_camera(path)       # Phase 9b F1: '제조사 모델' 또는 None. 예외를 내지 않습니다
+        return _file_info(res, (size[1], size[0]) if size is not None else None, camera), ""
 
     def open_paths(self, text=None, paths=None):
         """POST /api/open: 붙여 넣은 글(text) 또는 경로 목록(paths)의 사진을 목록에 더합니다.
@@ -1768,7 +2236,7 @@ class Session:
             self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, body.get("base_version"))
-            new = build_scale(body, img.file_info)
+            new = build_scale(body, img.file_info, size_px=_shape_size(img))
             pend = img.pending
             settings = copy.deepcopy(pend["settings"] if pend else img.settings)
             self._validate_settings(settings, new["mm_per_px"], overflow_code="bad_scale")
@@ -1799,6 +2267,8 @@ class Session:
         사진마다 기록('축척 바꾸기(같은 폴더에 적용)')에 넣습니다. 이미 분석한 사진은 '다시 분석 필요'(stale)가 됩니다.
         돌려주는 값: {'applied': 적용한 장 수, 'needs_reanalysis': 다시 분석이 필요한 장 수, 'images': [사진 요약],
                      'skipped': [{'id', 'name', 'code', 'reason', 'advice'}]}
+        이 사진의 축척이 용지이면(Phase 9 갈래 S) 'paper_ratio'(적용한 사진 가운데 비가 용지와 1 % 넘게 달라 '주의'가 붙은
+        장 수)를 더합니다. 다른 축척의 답은 예전과 같습니다.
         """
         with self.lock:
             self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
@@ -1809,14 +2279,30 @@ class Session:
                 self._check_idle(i)
             applied, skipped = [], []
             needs = 0
+            ratio = 0
             for t in targets:
-                new = copy.deepcopy(src.scale)
-                own = _base_scale(t.file_info)
-                new.update({"file": own["file"], "raw": own["raw"], "raw_unit": own["raw_unit"],
-                            "from": "folder" if new["method"] != "none" else "none",
-                            "applied_from": src.name})
-                if new["method"] != "none":
-                    new["source"] = "%s · '%s'에서 가져옴" % (src.scale.get("source", ""), src.name)
+                if src.scale.get("method") == "paper":
+                    # 용지 축척은 용지 크기를 옮기고 사진마다 자기 짧은 변으로 mm/px 를 셉니다(Phase 9 갈래 S 설계 4).
+                    # 비가 다른 사진에는 paper_ratio '주의'가 붙습니다(scale_warnings)
+                    new = _paper_scale(t.file_info, src.scale["paper_mm"], "folder", size_px=_shape_size(t),
+                                       applied_from=src.name)
+                    if new is None:
+                        code = "paper_no_size" if (_shape_size(t) or _size_px_of(t.file_info)) is None else "bad_scale"
+                        message, advice = TEXT[code] if code == "paper_no_size" else PAPER_RANGE_TEXT["paper_px"]
+                        skipped.append({"id": t.id, "name": t.name, "code": code, "reason": message, "advice": advice})
+                        continue
+                else:
+                    new = copy.deepcopy(src.scale)
+                    own = _base_scale(t.file_info)
+                    new.update({"file": own["file"], "raw": own["raw"], "raw_unit": own["raw_unit"],
+                                "from": "folder" if new["method"] != "none" else "none",
+                                "applied_from": src.name})
+                    if new["method"] != "none":
+                        new["source"] = "%s · '%s'에서 가져옴" % (src.scale.get("source", ""), src.name)
+                    camera = camera_warnings(src.scale)
+                    if camera:
+                        # Phase 9b F1 (다): 카메라가 적은 EXIF dpi 를 옮긴 축척에도 그 '주의'를 남깁니다(camera_warnings)
+                        new["exif_camera"] = camera[0]["details"]["exif_camera"]
                 try:
                     self._validate_settings(t.settings, new["mm_per_px"])
                 except SessionError as e:
@@ -1832,8 +2318,13 @@ class Session:
                 t.version += 1
                 if t.status() == "stale":
                     needs += 1
+                if any(w["code"] == "paper_ratio" for w in paper_warnings(new)):
+                    ratio += 1
                 applied.append(t.brief(self.current_id))
-            return {"applied": len(applied), "needs_reanalysis": needs, "images": applied, "skipped": skipped}
+            out = {"applied": len(applied), "needs_reanalysis": needs, "images": applied, "skipped": skipped}
+            if src.scale.get("method") == "paper":
+                out["paper_ratio"] = ratio
+            return out
 
     # -- 분석 ----------------------------------------------------------------
 
@@ -3401,8 +3892,8 @@ class Session:
             warnings_out = []
             for w in res.get("warnings") or []:
                 item = {k: copy.deepcopy(w.get(k)) for k in ("code", "level", "banner", "message", "advice", "details")}
-                if item["code"] in SCREEN_ADVICE:
-                    item["advice"] = SCREEN_ADVICE[item["code"]]
+                item["advice"] = screen_advice(item["code"], item["advice"])
+                item["message"] = screen_message(item["code"], item["message"], item["details"])
                 item["kind"] = notice_kind(item)
                 warnings_out.append(item)
             warnings_out += self._hole_notices(res.get("counts") or {})
@@ -3553,7 +4044,7 @@ class Session:
         arch = img.archives[img.analysis]
         return {"id": img.id, "path": img.path, "sha256": img.sha256, "name": img.name, "folder": img.folder,
                 "size_bytes": img.size_bytes, "user_excluded": sorted(img.user_excluded),
-                "scale": copy.deepcopy(arch["scale"]), "read_notes": list(img.read_notes),
+                "scale": _scale_record(arch["scale"]), "read_notes": list(img.read_notes),
                 "analyzed_at": arch["analyzed_at"], "result": dict(arch["result"]), "packed": arch["packed"],
                 "shape": arch["shape"], "folder_key": img.folder_key,
                 "rgb": self._cache["rgb"] if self._is_current(img) else None,

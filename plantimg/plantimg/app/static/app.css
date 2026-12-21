@@ -603,7 +603,8 @@ button, input, textarea {
   font-weight: 500;
 }
 /* 모두 분석(Phase 7, DESIGN_P7 6.1): 사이드바 회색 바탕 위라 틸블루 글자·빨강을 쓰지 않습니다. 진행 막대의 틸블루 채움은
-   기존 .progress-fill 을 다시 써서만 냅니다. 글은 '보조 설명' 13/20 만 씁니다. */
+   기존 .progress-fill 을 다시 써서만 냅니다. 확인 상자가 열린 동안 [분석 시작]의 채움도 기존 주 버튼 규칙
+   (.btn.is-primary, app.js applyPrimary)으로만 냅니다(Phase 8 P8-15). 글은 '보조 설명' 13/20 만 씁니다. */
 .batch-box {
   display: flex;
   flex: none;
@@ -1739,6 +1740,11 @@ body.is-resizing {
 }
 .legend-note {
   flex: 1 1 100%;
+}
+/* 범례 아래 둘째 문장은 [자세히] 안에 둡니다(Phase 8 P8-24). 첫 문장 아래 한 줄을 다 쓰고, 띠의 줄 간격(4 px)만 둡니다. */
+.legend-more {
+  flex: 1 1 100%;
+  margin-top: 0;
 }
 
 /* 창 폭이 1100 px 보다 좁으면 인스펙터를 접고 [설정] 버튼으로 엽니다(DESIGN 5장). */
