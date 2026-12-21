@@ -238,6 +238,11 @@
     // 칸에 보이는 값과 다른 설정으로 모든 사진을 분석하지 않게). 그 분석을 하지 못했을 때만 이 글을 보입니다
     batchUnsentMessage: '지금 사진의 바꾼 설정을 분석하지 못해 모두 분석을 시작하지 않았습니다.',
     batchUnsentAdvice: '설정 칸을 확인하고 [분석]을 누른 뒤 다시 해 주십시오.',
+    // Phase 8 화면 다듬기에서 더한 글(DESIGN 7장: 안내는 지금 상태와 맞게, 무엇이 안 됐는지 + 할 일)
+    leftOutNowAnalyzed: '이제 분석했습니다. 다시 내보내면 들어갑니다.',          // P8-10
+    photoUnreadable: '이 사진을 읽지 못했습니다.',                               // P8-09(가운데 사진 칸)
+    photoUnreadableNext: '목록에서 다른 사진을 골라 주십시오.',
+    batchNeedReadable: '읽을 수 있는 사진을 고르면 모두 분석할 수 있습니다.',     // P8-09([모두 분석] 아래)
     // 모두 분석이 도는 동안 결과가 없는 사진의 표 자리 글([분석]이 잠겨 있으므로 누르라고 하지 않음, 검증 재수정 U4)
     batchTableWait: '모두 분석하는 중입니다. 이 사진을 분석하면 결과가 여기에 나옵니다.',
   };
@@ -755,6 +760,17 @@
     if (active && active !== document.body && canFocus(active)) {
       return;
     }
+    // id 없는 구획 버튼에 있던 초점은 같은 묶음의 고른 단추로 돌려줍니다(Phase 8 P8-06: 배 재는 법을 화살표로 바꾸면
+    // 초점이 사진 칸으로 넘어갔습니다). 내보내기(Ctrl+S)·분석으로 잠겼다 풀린 때도 같아, 전처럼 표로 가지 않고 그 묶음에
+    // 남습니다. 고르지 않은 칸에 있었어도 고른 칸으로 갑니다(라디오 묶음의 규칙, 검증 재수정 VF-01)
+    const group = !keeper.node.id && keeper.node.isConnected ? keeper.node.closest('.segmented') : null;
+    const checked = group ? group.querySelector('.seg[aria-checked="true"]') : null;
+    if (canFocus(checked)) {
+      checked.focus();
+      if (document.activeElement === checked) {
+        return;
+      }
+    }
     const ids = [keeper.node.id].concat(keeper.fallback || [], ['object-table', 'photo-view']).filter(Boolean);
     for (const id of ids) {
       const node = $(id);
@@ -959,6 +975,20 @@
   function warningNode(w) {
     const kind = w.kind || '주의';
     const banner = (w.banner || '').trim();
+    // 짧은 글(banner)이 없고 글이 세 문장 이상이면 첫 문장만 보이고 나머지는 [자세히] 안에 둡니다(Phase 8 P8-12,
+    // DESIGN 7장 '한 문장에 한 뜻·설명은 줄인다'). 서버의 글 자체는 그대로이고, 펼치면 모두 보입니다.
+    const said = sentencesOf(w.message || '');
+    const advised = sentencesOf(w.advice || '');
+    if (!banner && said.length && said.length + advised.length > 2) {
+      return el('div', {class: 'notice' + (kind === '알림' ? ' is-info' : ''), dataset: {kind: kind, code: w.code || ''}},
+        el('div', {class: 'notice-body'},
+          el('span', {class: 'notice-label', text: kind}),
+          ' ',
+          el('span', {class: 'notice-text', text: said[0]}),
+          el('details', {class: 'more'}, el('summary', {text: '자세히'}),
+            said.length > 1 ? el('p', {class: 'note', text: said.slice(1).join(' ')}) : null,
+            w.advice ? el('p', {class: 'note', text: w.advice}) : null)));
+    }
     const body = el('div', {class: 'notice-body'},
       el('span', {class: 'notice-label', text: kind}),
       ' ',
@@ -969,6 +999,11 @@
         : null);
     return el('div', {class: 'notice' + (kind === '알림' ? ' is-info' : ''), dataset: {kind: kind, code: w.code || ''}},
       body);
+  }
+
+  /** 글을 문장으로 나눕니다(마침표 뒤의 빈칸에서. '0.5 px' 처럼 빈칸 없는 마침표에서는 나누지 않습니다). */
+  function sentencesOf(text) {
+    return String(text).trim().split(/(?<=\.)\s+/).filter((part) => part !== '');
   }
 
   function itemList(items) {
@@ -1024,7 +1059,7 @@
       el('span', {class: 'notice-text', text: item.title || item.message}),
       item.title && item.message ? el('span', {class: 'notice-advice', text: item.message}) : null,
       item.advice ? el('span', {class: 'notice-advice', text: item.advice}) : null,
-      itemList(item.items));
+      itemList(item.leftOut ? leftOutItemsNow(item.leftOut) : item.items));
     return el('div', {class: 'notice' + (item.kind === '알림' ? ' is-info' : ''),
                       dataset: {kind: item.kind, source: item.source}}, body);
   }
@@ -1084,29 +1119,38 @@
   }
 
   /** 도구 막대의 '주의 N'(검증 D-03). '주의·알림' 칸에 지금 보이는 항목 수를 글자로만 알립니다. 0이면 숨깁니다.
-      오류는 '오류 N'으로 따로 세어 앞에 적습니다(두 수를 더하면 그 칸의 항목 수입니다). 오류는 저절로 사라지지
-      않으므로, 오류만 보이게 하면 지난 오류 하나가 지금 사진의 주의를 가립니다. 그래서 함께 적습니다.
+      오류는 '오류 N'으로 따로 세어 앞에 적습니다. '알림' 라벨의 항목은 '알림 M'으로 따로 셉니다(Phase 8 P8-11: 전에는
+      '주의 N'에 함께 세어, 칸에 '주의' 항목이 없는데도 '주의 1'로 보였습니다). 적힌 수를 모두 더하면 그 칸의 항목 수입니다.
+      오류는 저절로 사라지지 않으므로, 오류만 보이게 하면 지난 오류 하나가 지금 사진의 주의를 가립니다. 그래서 함께 적습니다.
       축척이 없다는 주의는 그 칸이 아니라 축척 칸과 도구 막대의 축척 글('주의 축척 없음 · px 단위')에 있으므로
       여기에 세지 않습니다(같은 주의를 두 번 세지 않습니다).
       창이 1100 px 보다 좁으면 이 글은 숨고(app.css), 같은 글이 [설정] 버튼에 '설정 · 주의 N'으로 붙습니다.
-      그 버튼에는 한 가지만 보입니다: 오류와 주의가 함께 있으면 '설정 · 오류 N'입니다(app.css 가 주의 쪽을 숨깁니다).
+      그 버튼에는 한 가지만 보입니다: 오류 → 주의 → 알림 순으로 앞의 것 하나입니다(오류가 있으면 '설정 · 오류 N',
+      주의 쪽은 app.css 가 숨깁니다. 오류 없이 알림만 있으면 '설정 · 알림 M').
       버튼이 길어지는 만큼 자리가 모자라면 레시피 이름이 먼저 줄어듭니다(app.css). */
-  function renderNoticeCounter(errors, cautions) {
-    const total = errors + cautions;
+  function renderNoticeCounter(errors, others) {
+    // others 는 오류 밖의 항목 수입니다. 그 가운데 '알림' 라벨인 항목을 따로 셉니다(Phase 8 P8-11)
+    const infos = $('notice-list').querySelectorAll('.notice[data-kind="알림"]').length;
+    const cautions = others - infos;
+    const total = errors + others;
     $('notice-error-count').textContent = String(errors);
     $('notice-caution-count').textContent = String(cautions);
+    $('notice-info-count').textContent = String(infos);
     $('notice-counter-error').hidden = errors === 0;
     $('notice-counter-caution').hidden = cautions === 0;
-    $('notice-counter-dot').hidden = errors === 0 || cautions === 0;
+    $('notice-counter-info').hidden = infos === 0;
+    $('notice-counter-dot').hidden = errors === 0 || others === 0;
+    $('notice-counter-dot-info').hidden = cautions === 0 || infos === 0;
     const counter = $('notice-counter');
     if (total === 0) {
       keepFocus(counter, ['scale-chip']);      // 초점을 가진 채 숨겨지면 옆의 축척 글로 돌려줍니다
     }
     counter.hidden = total === 0;
     $('toggle-error-part').textContent = errors > 0 ? ' · 오류 ' + errors : '';
-    $('toggle-caution-part').textContent = cautions > 0 ? ' · 주의 ' + cautions : '';
+    $('toggle-caution-part').textContent = cautions > 0 ? ' · 주의 ' + cautions : (infos > 0 ? ' · 알림 ' + infos : '');
     $('toggle-error-part').hidden = errors === 0;
-    $('toggle-caution-part').hidden = cautions === 0;
+    // [설정]에는 한 가지만: 오류가 있으면 주의·알림 쪽을 숨깁니다(주의는 app.css 의 has-both 도 숨김)
+    $('toggle-caution-part').hidden = errors > 0 || others === 0;
     $('inspector-toggle').classList.toggle('has-both', errors > 0 && cautions > 0);
     document.body.classList.toggle('has-notices', total > 0);
     document.body.dataset.notices = String(total);
@@ -1455,6 +1499,9 @@
     return state.images.length ? state.images[0].id : null;
   }
 
+  const HEADER_FOCUS_PAD = 8;   // 머리글 버튼을 보이게 굴릴 때 둘 여유(px, P8-03)
+  let fileShownFor = null;     // 목록을 굴려 줄을 보이게 한 지금 사진(P8-08)
+
   function renderFileList() {
     const list = $('file-list');
     // 초점을 가진 [목록에서 빼기] 버튼은 목록을 다시 그리면 사라집니다. 같은 사진의 새 버튼으로 초점을 돌려줍니다.
@@ -1472,6 +1519,7 @@
     const unsentIds = new Set(unsentImages().map((img) => img.id));
     state.unsentShown = Array.from(unsentIds).join(',');
     const tabTarget = removeTabTarget();
+    const failedPick = failedPickId();
     for (const [folder, images] of groups) {
       const group = el('div', {class: 'file-group', role: 'group', 'aria-label': baseName(folder)},
         el('div', {class: 'file-group-name', text: baseName(folder), title: folder}));
@@ -1487,7 +1535,9 @@
         }
         // data-status 는 서버 상태 그대로, data-shown-status 는 목록에 보이는 상태입니다(보내지 않은 설정이 있으면 stale).
         const item = el('div', {
-          class: 'file-item' + (img.id === state.fileCursor ? ' is-active' : ''),
+          // is-failed-pick: 방금 골랐지만 읽지 못한 사진(지금 사진은 아님). 고른 줄과 같은 바탕으로 보입니다(P8-09)
+          class: 'file-item' + (img.id === state.fileCursor ? ' is-active' : '')
+            + (img.id === failedPick ? ' is-failed-pick' : ''),
           role: 'option',
           id: 'file-item-' + img.id,
           'aria-selected': current ? 'true' : 'false',
@@ -1516,6 +1566,19 @@
       list.setAttribute('aria-activedescendant', 'file-item-' + state.fileCursor);
     } else {
       list.removeAttribute('aria-activedescendant');
+    }
+    // 고를 사진이 없으면 Tab 이 목록에 멈추지 않게 합니다(Phase 8 P8-22). 사진이 생기면 전처럼 들어갑니다
+    list.tabIndex = state.images.length ? 0 : -1;
+    // 지금 사진이 바뀌었으면 그 줄이 보이게 굴립니다(Phase 8 P8-08). 읽지 못한 사진을 골랐으면 그 줄을 보이되,
+    // 그 사진을 실패 목록에서 눌렀을 수 있으므로 초점이 있는 조작은 밀어내지 않습니다(검증 재수정 VD-03)
+    if (state.currentId && state.currentId !== fileShownFor) {
+      fileShownFor = state.currentId;
+      keepCurrentFileInView(true);
+    } else if (!state.currentId && failedPick && failedPick !== fileShownFor) {
+      fileShownFor = failedPick;
+      keepCurrentFileInView(false);
+    } else if (!state.currentId && !failedPick) {
+      fileShownFor = null;
     }
     if (focusedRemove) {
       const again = list.querySelector('.file-remove[data-image-id="' + focusedRemove + '"]');
@@ -2394,6 +2457,26 @@
     }
   }
 
+  /** 머리글 버튼에 초점이 가면 그 버튼(과 초점 링)이 보이게 표 칸을 가로로 굴립니다(Phase 8 P8-03). 머리글은 위에
+      붙어 있어(sticky) 브라우저가 스스로 굴려 주지 않으므로, 가로로만 직접 맞춥니다. 8 px 는 초점 링(2 px 띄움 + 2 px)과
+      여유입니다. */
+  function onHeaderFocus(e) {
+    const button = e.target.closest('.th-button');
+    const scroll = $('table-scroll');
+    if (!button || !scroll) {
+      return;
+    }
+    const b = button.getBoundingClientRect();
+    const frame = scroll.getBoundingClientRect();
+    const left = frame.left + scroll.clientLeft;
+    const right = left + scroll.clientWidth;
+    if (b.right + HEADER_FOCUS_PAD > right) {
+      scroll.scrollLeft += b.right + HEADER_FOCUS_PAD - right;
+    } else if (b.left - HEADER_FOCUS_PAD < left) {
+      scroll.scrollLeft -= left - (b.left - HEADER_FOCUS_PAD);
+    }
+  }
+
   /** 머리글을 누르면 오름차순, 다시 누르면 내림차순, 한 번 더 누르면 번호순입니다. */
   function onHeaderClick(e) {
     const button = e.target.closest('.th-button');
@@ -2917,7 +3000,9 @@
     let text = '';
     if (has && !state.currentId) {
       // 목록에 읽지 못한 파일만 있으면 고를 사진이 없습니다. 다시 열라고 알립니다(검증 U-10).
-      text = noOpenablePhoto() ? TEXT.noOpenable : TEXT.pickPhoto;
+      // 방금 고른 사진을 읽지 못했으면 그렇다고 적고 할 일을 붙입니다(Phase 8 P8-09. 까닭은 오른쪽 칸의 오류 글에 있습니다)
+      text = noOpenablePhoto() ? TEXT.noOpenable
+        : (failedPickId() ? TEXT.photoUnreadable + ' ' + TEXT.photoUnreadableNext : TEXT.pickPhoto);
     } else if (shown && !viewer) {
       text = TEXT.noViewer;
     }
@@ -2938,9 +3023,57 @@
     }
   }
 
+  /** 지금 사진 없이, 방금 고른 사진을 읽지 못했을 때 그 사진 번호(읽기 오류 글이 가리키는 목록의 사진). 아니면 null.
+      지금 사진 상태(state.currentId)는 바꾸지 않고 화면 표시에만 씁니다(Phase 8 P8-09). */
+  function failedPickId() {
+    if (state.currentId || state.loadingId) {
+      return null;
+    }
+    const err = state.errors.find((item) => item.source === 'load' && item.imageId && imageBrief(item.imageId));
+    return err ? err.imageId : null;
+  }
+
   /** 목록에 사진이 있지만 모두 읽지 못한 파일일 때 참입니다. */
   function noOpenablePhoto() {
     return state.images.length > 0 && state.images.every((img) => img.status === 'failed');
+  }
+
+  /** 채운 버튼을 정해 붙입니다(updateActions 가 부릅니다). */
+  function applyPrimary() {
+    const primary = primaryAction();
+    for (const id of ['empty-open-files-button', 'open-files-button', 'analyze-button', 'export-button']) {
+      $(id).classList.toggle('is-primary', id === primary);
+    }
+  }
+
+  /** 지금 할 일(채운 버튼). 계획 2.1 과 검증 U-10·R1-01 의 규칙에, Phase 8 P8-15 의 하나를 더했습니다: 지금 사진을
+      분석할 수 없는데(사진을 고르지 않았거나 읽지 못함) 내보낼 사진이 있으면 [내보내기]입니다. 단추가 하는 일은
+      그대로입니다. 모두 분석 확인 상자의 [분석 시작]을 채우는 것은 이전 시험(채운 버튼은 네 후보 가운데 하나,
+      사이드바 단추는 btn-side)과 맞지 않아 하지 않았습니다(PHASE8_LIST 'P8-15' 고친 것 칸). 그 대신 확인 상자가
+      열린 동안에는 지금 할 일이 [분석 시작]이므로 다른 단추(도구 막대 [분석]·[내보내기])를 채우지 않습니다(null,
+      검증 재수정). 누를 수 있는지는 그대로입니다. */
+  function primaryAction() {
+    const info = state.info;
+    const loaded = Boolean(info && info.loaded && !state.loadingId);
+    const running = analysisRunning();
+    const analyzed = loaded && info.status === 'analyzed' && Boolean(state.result);
+    if (!state.images.length) {
+      return 'empty-open-files-button';
+    }
+    if (state.batchPlan) {
+      return null;
+    }
+    if (noOpenablePhoto() && !state.currentId) {
+      return 'open-files-button';
+    }
+    if (analyzed && !running && !settingsWaiting()) {
+      return 'export-button';
+    }
+    if (!state.currentId && !state.loadingId && !running && frozenBy() === ''
+        && state.images.some((img) => img.status === 'analyzed')) {
+      return 'export-button';
+    }
+    return 'analyze-button';
   }
 
   /** 주 버튼(틸블루 채움)은 화면에 하나입니다: 사진이 없으면 [파일 열기], 분석 전·다시 분석 필요면 [분석],
@@ -2951,18 +3084,7 @@
     const loaded = Boolean(info && info.loaded && !state.loadingId);
     const running = analysisRunning();
     const exporting = frozenBy() !== '';      // 내보내는 중이거나 모두 분석하는 중(DESIGN_P7 6.6)
-    const analyzed = loaded && info.status === 'analyzed' && Boolean(state.result);
-    let primary = 'analyze-button';
-    if (!state.images.length) {
-      primary = 'empty-open-files-button';
-    } else if (noOpenablePhoto() && !state.currentId) {
-      primary = 'open-files-button';
-    } else if (analyzed && !running && !settingsWaiting()) {
-      primary = 'export-button';
-    }
-    for (const id of ['empty-open-files-button', 'open-files-button', 'analyze-button', 'export-button']) {
-      $(id).classList.toggle('is-primary', id === primary);
-    }
+    applyPrimary();
     // 내보내는 동안에는 분석·되돌리기·다시 하기를 잠급니다(검증 P-03). 지금 사진을 분석하는 동안에는 내보내기를
     // 잠급니다(그 사진이 말없이 빠진 채 내보내지지 않게, 검증 U-03).
     // 영역 요청이 가는 동안에도 잠급니다. 분석이 옛 판 번호로 나가지 않게 합니다(Phase 6 설계 4.6, C-07)
@@ -3603,11 +3725,13 @@
           colorChip(meanRgb(points)),
           el('span', {class: 'category-name', text: cat.name}),
           el('span', {class: 'category-count', text: TEXT.pointCount(points.length)})),
-        cat.background ? null : el('button', {type: 'button', class: 'btn btn-quiet', dataset: {act: 'rename'},
-                                              'aria-label': cat.name + ' 이름 바꾸기', text: '이름 바꾸기'}),
-        // 범주 지우기와 표본 지우기는 눈으로도 가를 수 있게 글을 다르게 둡니다(재수정 UI-06)
-        cat.background ? null : el('button', {type: 'button', class: 'btn btn-quiet', dataset: {act: 'remove'},
-                                              'aria-label': cat.name + ' 범주 지우기', text: '범주 지우기'}),
+        // [이름 바꾸기]·[범주 지우기]는 이름 아래 한 묶음으로 둡니다(이름 길이와 상관없이 같은 꼴, Phase 8 P8-04)
+        cat.background ? null : el('div', {class: 'category-actions'},
+          el('button', {type: 'button', class: 'btn btn-quiet', dataset: {act: 'rename'},
+                        'aria-label': cat.name + ' 이름 바꾸기', text: '이름 바꾸기'}),
+          // 범주 지우기와 표본 지우기는 눈으로도 가를 수 있게 글을 다르게 둡니다(재수정 UI-06)
+          el('button', {type: 'button', class: 'btn btn-quiet', dataset: {act: 'remove'},
+                        'aria-label': cat.name + ' 범주 지우기', text: '범주 지우기'})),
         selected && points.length ? el('ul', {class: 'sample-points'}, points.map((p, k) => el('li',
           {class: 'sample-point'},
           colorChip(p.rgb),
@@ -5023,6 +5147,13 @@
 
   let batchShown = '';        // 마지막으로 그린 batch-box 의 모습. 같으면 다시 그리지 않습니다(초점·깜빡임을 지킴)
   let batchFocus = '';        // 다음에 그릴 때 초점을 줄 단추의 열쇠(data-batch-key)
+  const FAIL_BOX_MIN = 104;   // 실패 목록 칸의 최소·최대 높이(app.css 와 같음, 둘레 4 px × 2 포함)와 아래 둘레(P8-07)
+  const FAIL_BOX_MAX = 328;
+  const FAIL_BOX_PAD = 4;
+  const KEEP_DOT_MAX = 12;    // 가운뎃점에 붙일 낱말의 가장 긴 글자 수(P8-16)
+  const FILE_VIEW_PAD = 8;     // 지금 사진 줄을 보이게 굴릴 때 사이드바 끝에서 띄우는 거리(초점 링 4 px + 여유, P8-08)
+  let fileListBoxSeen = '';     // 모두 분석 칸을 그릴 때 본 사진 목록 칸의 자리·높이(재확인 NF-01)
+  let batchRetryFocus = [];   // [다시 시도]로 돌린 일괄이 끝났을 때 먼저 초점을 줄 단추 열쇠(남은 항목의 [다시 시도], P8-23)
   let batchPhotoShown = '';   // 오류 칸에 올린 'batch-photo' 오류의 열쇠(사진 번호|일괄 번호|code)
 
   /** 서버가 모두 분석하는 중이라며 거절했을 때(request() 한 곳에서 부름, C-04): 잠깐 알림을 보이고, 이 화면이 그 일괄을
@@ -5089,7 +5220,8 @@
   function batchStartLock() {
     const info = state.info;
     if (!state.currentId || !info || !info.loaded || state.loadingId) {
-      return {locked: true, why: ''};
+      // 읽지 못한 사진을 고른 동안은 잠긴 까닭을 단추 아래에 적습니다(Phase 8 P8-09. 잠그는 조건은 그대로)
+      return {locked: true, why: failedPickId() && !noOpenablePhoto() ? TEXT.batchNeedReadable : ''};
     }
     if (state.draw.points.length) {
       return {locked: true, why: TEXT.batchNeedDraft};
@@ -5210,6 +5342,7 @@
       사진 목록은 밀리지 않습니다(검증 재수정 U1). */
   function renderBatch() {
     closeStaleBatchPlan();
+    applyPrimary();      // 확인 상자가 열리고 닫힐 때 채운 단추를 다시 정합니다(Phase 8 검증 재수정 P8-15)
     const box = $('batch-box');
     const failBox = $('batch-fail-box');
     const model = batchModel();
@@ -5235,7 +5368,7 @@
     }, extra || {}));
     for (const line of model.lines) {
       if (!line.after) {
-        box.append(el('div', {class: line.cls, text: line.text}));
+        box.append(batchLineNode(line));
       }
     }
     if (model.running) {
@@ -5244,7 +5377,7 @@
       box.append(el('div', {class: 'batch-bar', 'aria-hidden': 'true'}, fill));
       for (const line of model.lines) {
         if (line.after) {
-          box.append(el('div', {class: line.cls, text: line.text}));
+          box.append(batchLineNode(line));
         }
       }
       box.append(el('div', {class: 'button-row'},
@@ -5290,6 +5423,7 @@
           f.message ? el('div', {class: 'batch-sub', text: f.message}) : null));
       }
       failBox.append(list);
+      fitFailBox(failBox);
       if (model.more > 0 || state.batchFailOpen) {
         failBox.append(el('div', {class: 'button-row'},
           button(state.batchFailOpen ? TEXT.batchLess : TEXT.batchMore(model.more), 'more', false, () => {
@@ -5299,14 +5433,122 @@
           })));
       }
     }
+    keepCurrentFileInViewIfMoved();   // 위 칸 높이가 바뀌어 지금 사진 줄이 목록 밖으로 밀리지 않게(P8-08, NF-01)
     if (focusKey) {
       const selector = '[data-batch-key="' + focusKey + '"]';
       const again = box.querySelector(selector) || failBox.querySelector(selector);
-      const target = again && !again.disabled ? again
-        : box.querySelector('button:not(:disabled)') || failBox.querySelector('button:not(:disabled)');
+      let target = again && !again.disabled ? again : null;
+      if (!target && focusKey === 'stop' && !model.running) {
+        // [다시 시도]로 돌린 일괄이 끝나 [멈추기]가 사라졌습니다. 그 항목이 실패 목록에 남아 있으면 그 [다시 시도]로
+        // 초점을 돌려줍니다(Phase 8 P8-23). 남지 않았으면 전처럼 [모두 분석]입니다
+        for (const k of batchRetryFocus) {
+          const node = failBox.querySelector('[data-batch-key="' + k + '"]');
+          if (node && !node.disabled) {
+            target = node;
+            break;
+          }
+        }
+        batchRetryFocus = [];
+      }
+      target = target || box.querySelector('button:not(:disabled)') || failBox.querySelector('button:not(:disabled)');
       if (target) {
         target.focus();
       }
+    }
+  }
+
+  /** 모두 분석 칸의 글 한 줄. 글은 그대로 두고, ' · '로 이은 덩어리에서 가운뎃점을 다음 덩어리의 첫 낱말에 붙여(줄바꿈
+      없음) 줄이 '·' 앞에서만 꺾이게 합니다. 줄 끝에 '·'가 남지 않습니다(Phase 8 P8-16). */
+  function batchLineNode(line) {
+    const parts = String(line.text).split(' · ');
+    if (parts.length < 2) {
+      return el('div', {class: line.cls, text: line.text});
+    }
+    const node = el('div', {class: line.cls}, parts[0]);
+    for (const part of parts.slice(1)) {
+      const cut = part.indexOf(' ');
+      const head = cut < 0 ? part : part.slice(0, cut);
+      if (head.length > KEEP_DOT_MAX) {
+        node.append(' · ' + part);      // 긴 낱말(파일 이름 등)은 붙이지 않습니다(한 줄을 넘쳐 잘리지 않게)
+        continue;
+      }
+      node.append(' ', el('span', {class: 'keep-dot', text: '· ' + head}), cut < 0 ? '' : part.slice(cut));
+    }
+    return node;
+  }
+
+  /** 실패 목록 칸이 줄어도 첫 항목(머리 + 이름 + 까닭 + [다시 시도])은 다 보이게, 그 높이를 칸의 최소 높이로 적습니다
+      (Phase 8 P8-07). 값은 data-min-height 에 두고 app.css 가 attr() 로 씁니다(.style 에는 크기 width·height 만 넣는
+      규칙). attr() 를 모르는 브라우저는 전처럼 104 px(안쪽 96 px)입니다. 위는 328 px(칸의 최대 높이)에서 멈춥니다. */
+  function fitFailBox(failBox) {
+    const first = failBox.querySelector('.batch-fail-item');
+    if (!first || failBox.hidden) {
+      delete failBox.dataset.minHeight;
+      return;
+    }
+    const top = failBox.getBoundingClientRect().top - failBox.scrollTop;
+    const need = Math.ceil(first.getBoundingClientRect().bottom - top + FAIL_BOX_PAD);
+    failBox.dataset.minHeight = String(Math.min(FAIL_BOX_MAX, Math.max(FAIL_BOX_MIN, need)));
+  }
+
+  /** 모두 분석 칸을 다시 그린 뒤: 사진 목록 칸의 자리나 높이가 바뀌었을 때만 지금 사진 줄을 보이게 굴립니다(재확인 NF-01).
+      진행 갱신마다 굴리면 사용자가 굴려 둔 목록이 한 장 끝날 때마다 지금 사진 쪽으로 되돌아갑니다. 자리는 레이아웃 값
+      (offsetTop·clientHeight)으로 재므로 사용자가 목록이나 사이드바를 굴린 것만으로는 바뀌지 않습니다. */
+  function keepCurrentFileInViewIfMoved() {
+    const list = $('file-list');
+    if (!list) {
+      return;
+    }
+    if (fileListBox(list) !== fileListBoxSeen) {
+      keepCurrentFileInView(false);
+    }
+  }
+
+  /** 사진 목록 칸의 자리·높이(레이아웃 값. 굴린 자리와 무관합니다, 재확인 NF-01) */
+  function fileListBox(list) {
+    return list.offsetTop + ':' + list.clientHeight;
+  }
+
+  /** 지금 사진 줄이 사진 목록·사이드바 밖에 있으면 보이게 굴립니다(Phase 8 P8-08). 먼저 사진 목록을, 그래도 모자라면
+      사이드바를 굴립니다. force 가 아니면(위 칸의 높이·창 크기만 바뀜) 사이드바의 다른 조작(모두 분석·실패 목록의 단추 등)에
+      초점이 있을 때 그 조작이 사이드바 위로 밀려 나가지 않는 만큼만 굴립니다(초점은 늘 보여야 함, DESIGN 6장). */
+  function keepCurrentFileInView(force) {
+    // 이 칸 자리를 맞춘 때의 목록 칸 자리·높이를 적어 둡니다. 모두 분석 칸을 다시 그릴 때 이것이 그대로면 굴리지 않습니다(NF-01)
+    const listNow = $('file-list');
+    if (listNow) {
+      fileListBoxSeen = fileListBox(listNow);
+    }
+    // 지금 사진이 없고 방금 고른 사진을 읽지 못했으면 그 줄(is-failed-pick)을 보입니다(검증 재수정 VD-03)
+    const shownId = state.currentId || failedPickId();
+    const row = shownId ? $('file-item-' + shownId) : null;
+    if (!row) {
+      return;
+    }
+    const list = $('file-list');
+    const sidebar = row.closest('.sidebar');
+    let r = row.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    if (r.top < box.top - 0.5) {
+      list.scrollTop -= box.top - r.top;
+    } else if (r.bottom > box.bottom + 0.5) {
+      list.scrollTop += Math.min(r.bottom - box.bottom, r.top - box.top);
+    }
+    r = row.getBoundingClientRect();
+    const side = sidebar.getBoundingClientRect();
+    const top = side.top + FILE_VIEW_PAD;
+    const bottom = Math.min(side.bottom, window.innerHeight) - FILE_VIEW_PAD;
+    let delta = 0;
+    if (r.bottom > bottom + 0.5) {
+      delta = Math.min(r.bottom - bottom, r.top - top);
+    } else if (r.top < top - 0.5) {
+      delta = r.top - top;
+    }
+    const active = document.activeElement;
+    if (!force && delta > 0 && active && active !== document.body && sidebar.contains(active) && !list.contains(active)) {
+      delta = Math.min(delta, Math.max(0, active.getBoundingClientRect().top - top));
+    }
+    if (Math.abs(delta) >= 1) {
+      sidebar.scrollTop += delta;
     }
   }
 
@@ -5370,6 +5612,7 @@
     if (!held || isBusy('batch-start') || exportLocked()) {
       return;
     }
+    batchRetryFocus = [];
     const plan = held.plan;
     const ids = (plan.targets || []).concat(plan.cannot || []).map((item) => item.id);
     busyBegin('batch-start');
@@ -5401,6 +5644,8 @@
       return;
     }
     busyBegin('batch-start');
+    batchRetryFocus = imageIds.length === 1 ? ['retry:' + imageIds[0]]
+      : ['retry-all'].concat(imageIds.map((id) => 'retry:' + id));
     renderBatch();
     let answer = null;
     try {
@@ -5695,6 +5940,18 @@
     return (list || []).map((item) => item.name + ': ' + item.reason + (item.advice ? ' ' + item.advice : ''));
   }
 
+  /** 내보내지 않은 사진 알림의 줄(지금 상태로). 내보낼 때 분석하지 않았던 사진을 그 뒤에 분석했으면 그 줄의 할 일 문장만
+      '이제 분석했습니다. 다시 내보내면 들어갑니다.'로 바꿉니다(Phase 8 P8-10). 알림 제목과 생기고 없어지는 때는 그대로입니다. */
+  function leftOutItemsNow(list) {
+    return (list || []).map((item) => {
+      const img = item.id ? imageBrief(item.id) : null;
+      if (img && item.statusThen !== 'analyzed' && img.status === 'analyzed' && !img.batch_error) {
+        return item.name + ': ' + item.reason + ' ' + TEXT.leftOutNowAnalyzed;
+      }
+      return item.name + ': ' + item.reason + (item.advice ? ' ' + item.advice : '');
+    });
+  }
+
   /** 작업이 오류로 끝났을 때: 서버의 글·할 일·파일 이름을 빨강 글로 보입니다.
       이름이 겹쳐 못 내보낸 경우(same_name)에는 폴더마다 [이 폴더만 내보내기]를 붙입니다. */
   function exportFailed(error) {
@@ -5859,7 +6116,10 @@
       toast(text);
       announce(text);
       if (leftOut.length) {
-        setNote('export', {title: '내보내지 않은 사진 ' + leftOut.length + '개', items: leftOutItems(leftOut)});
+        // leftOut 에는 내보낼 때의 사진 상태를 함께 둡니다. 그 뒤 분석한 사진은 그 줄의 할 일만 바꿔 보입니다(P8-10)
+        setNote('export', {title: '내보내지 않은 사진 ' + leftOut.length + '개', items: leftOutItems(leftOut),
+                           leftOut: leftOut.map((item) => Object.assign({}, item,
+                             {statusThen: item.status || (imageBrief(item.id) ? imageBrief(item.id).status : '')}))});
         // 빠진 사진의 까닭이 보이게 합니다: 좁은 화면이면 인스펙터를 열고, 그 글이 보이는 곳까지 올립니다.
         openInspectorForNotice();
         const shown = $('notice-list').querySelector('.notice[data-source="export"]');
@@ -6041,6 +6301,7 @@
   /** 창 크기가 바뀌었을 때: 정해 둔 높이가 없으면 처음 높이를 새 창에 맞춰 다시 셉니다. */
   function onWindowResize() {
     setTableHeight(tableHeightChosen ? currentTableHeight() : defaultTableHeight(), false);
+    keepCurrentFileInView(false);   // 창이 낮아져 지금 사진 줄이 사이드바 밖으로 밀리지 않게(P8-08)
   }
 
   function wireSplitter() {
@@ -7052,6 +7313,7 @@
     // 개체별 표
     wireSegmented($('definition-control'), setDefinition);
     on('object-table-head', 'click', onHeaderClick);
+    on('object-table-head', 'focusin', onHeaderFocus);
     on('object-table-body', 'click', onRowClick);
     on('object-table-body', 'mousedown', (e) => {
       if (e.shiftKey) {
