@@ -807,3 +807,64 @@ RC2-01 고침(648399c)까지를 독립 검증한 결과로 받은 지적 6건(�
 
 **남은 일**
 - Phase 7 일괄 처리, Phase 8 화면 다듬기(1100 px 창에서 표를 옆으로 굴려야 부분 영역 열이 보이는 것 포함), Phase 9 사용법.
+
+### 2026-12-20 Phase 7: 일괄 처리 — 서버·명령줄 쪽 (클라우드 세션, Linux·Python 3.13)
+
+**한 일**
+- 가지 `phase7`(e75043b 에서 땀)에서 Phase 7 설계(설계 → 비판 → 고친 설계)의 서버·명령줄 쪽을 구현했습니다. 화면 쪽([모두 분석] 단추·실패 목록 칸·잠금, 정적 시험·브라우저 흐름)은 다음 구현자가 같은 설계로 합니다.
+- 세션(`plantimg/app/session.py`): 일괄 번호 `b<n>` 아래 사진마다 기존 분석 작업 하나를 차례로 넣는 일괄(계획·시작·멈춤·기다림·보기), 실패해도 다음 사진으로 넘어감, 사진마다 실패 까닭·권고, 실패한 일괄의 틀로 다시 시도, 일괄 중 바꾸는 요청 막기(409 `batch_running`), 지금 사진과 세션 레시피가 다르면 막기(409 `batch_recipe_differs`), 연 적 없는 사진의 크기를 파일 머리에서 읽어 메모리 주의(`plantimg.io.read_image_size`).
+- 서버(`plantimg/app/server.py`): `GET /api/batch/plan`, `POST /api/batch`(202), `POST /api/batch/stop`, `GET /api/jobs/b<n>`. 일괄 중 막는 경로 14개와 받는 경로 5개를 목록으로 둠.
+- 명령줄(`plantimg/batch.py`): `python -m plantimg.batch <사진 폴더> --recipe <레시피 id·이름·json> [--out] [--dpi] [--part-source] [--regions]`, `python -m plantimg.batch --rerun <분석조건.json> [--photos <폴더>] [--out]`. 종료 코드 0·1·2·3·4·5·6·130. Flask 없이 돕니다. 실패가 있으면 결과 폴더에 `실패_목록.csv`(utf-8-sig)를 쓰고, 결과 json 에 `batch` 키, 시트 3 에 '일괄 처리' 줄을 더합니다. 화면 내보내기의 결과 파일은 이 단계 전과 같습니다(지문 시험 그대로 통과).
+- 내보내기(`plantimg/export.py`): `export_results(batch=…)`, `write_failure_csv`. 작업 줄(`plantimg/app/jobs.py`): `describe_error`(실패 까닭 글).
+- 도구: `tools/phase7_scenes.py`(합성 벼 사진 폴더: 한글·공백·괄호 이름, dpi 있음/없음, 깨진 사진·0바이트·물체 없음·메모), `tools/phase7_bench.py`(명령줄 시간·최대 RSS 와 세션 안 단계별 시간).
+- 새 시험(71개): `tests/unit/test_batch_session.py`(25), `test_batch_api.py`(5), `test_batch_cli.py`(19, 100장 무인 처리 포함), `test_batch_rerun.py`(22, 레시피 여섯·손댄 설정·섞임·축척 없음·최소 면적 끔·내 레시피·생성자 레시피·사진 옮김·SHA 다름·다시 돌리기의 다시 돌리기·화면 일괄과 명령줄의 같음). 도움 모듈 `tests/unit/batch_scenes.py`.
+- 기록: `docs/SPEC.md` 11장 표에 `개체별_결과_서식.xlsx`·`영역/`·`실패_목록.csv` 줄, 13장에 시험 이름. `docs/DECISIONS.md` 새 절 '2026-12-20 Phase 7'(D1~D9, Q1~Q16).
+
+**결과**
+- 새 시험과 관련 기존 시험(일괄 넷, `test_app_main`, `test_app_api`, 지문 시험 넷, `test_app_sg_api`, `test_app_regions_api`, `test_app_job_id_race`): `239 passed in 152.92s`.
+- 전체 시험(3.13, `PLANTIMG_REQUIRE_BROWSER=1 python -m pytest -q -p no:cacheprovider -rs`): `3635 passed, 3 xfailed in 724.38s`. 건너뜀 0, 실패 0. e75043b 의 3564개에서 새 시험 71개만큼 늘었습니다. 3.11·3.12 는 돌리지 않았습니다.
+- 시간·메모리(이 컨테이너, `tools/phase7_bench.py`, 명령줄 전체는 따로 띄운 감싸기 프로세스의 RUSAGE_CHILDREN):
+
+| 번호 | 사진 | 레시피 | 종료 코드 | 전체 시간 | 최대 RSS | 분석(세션 안) | 내보내기(세션 안) |
+|---|---|---|---|---|---|---|---|
+| B1 | 240×320 합성 100장 + 물체 없는 사진 1장 + 깨진 사진·0바이트 2장 | seed_shape | 1(실패 2장) | 5.8 초 | 114 MB | 2.12 초(장당 0.021 초) | 1.39 초 |
+| B2 | 1200×1600 합성 100장 | seed_shape | 0 | 25.4 초 | 197 MB | 16.79 초(장당 0.168 초) | 6.85 초 |
+
+  - PROMPTS 완료 기준의 'samples/ 전체 일괄 처리 결과 폴더와 걸린 시간'은 samples/ 가 없어 B1·B2 로 대신했습니다. B1 결과 폴더는 작업 임시 폴더(scratchpad `p7/py/batch100/240x320/결과/`)에 있습니다.
+
+**확인하지 못한 것**
+- 9900×14000 사진의 일괄 측정(설계 8장 B3~B7). 그래서 Q14(일괄로 분석한 사진의 보관본 상한)는 기존 10벌 그대로입니다.
+- Windows 에서의 시간·메모리·Ctrl+C(명령줄 두 번 Ctrl+C 시험은 Windows 에서 건너뜀), 실제 사진.
+
+**남은 일**
+- Phase 7 화면 쪽(다음 구현자), 그 뒤 독립 검증과 커밋. Phase 8 화면 다듬기, Phase 9 사용법.
+
+### 2026-12-21 Phase 7: 일괄 처리 — 화면 쪽·독립 검증·재수정·마무리 (클라우드 세션, Linux)
+
+**한 일**
+- 화면 쪽(`plantimg/app/static/app.js`·`app.css`·`index.html`): 사이드바에 [모두 분석] 칸(확인 상자·진행 줄·[멈추기])과 그 아래 실패 목록 칸(사진마다 까닭·[다시 시도], 2장 이상이면 [모두 다시 시도])을 두었습니다. 도는 동안 바꾸는 조작은 잠그고(새로 고침·다른 탭에서도 잠금이 돌아옴), 실패한 사진을 고르면 인스펙터에 까닭이 나옵니다. 진행 줄은 서버 글('n장 중 k장 분석함 · 실패 m장') 그대로입니다.
+- 독립 검증 둘(값·명령줄 / 화면)이 14건(N1~N5, U1~U9)을 찾았고 재수정이 N1~N3·N5·U1~U7·U9(b)(c) 를 고쳤습니다(`docs/PHASE7_PLAN.md` '검증 재수정' 절). U8·U9(a)(d)는 결정대로 두었습니다(`docs/DECISIONS.md` D11~D13).
+- 재확인이 낸 새 지적 셋 가운데 RV-1(명령줄에서 분석 0장·실패만 있는 채로 Ctrl+C 하면 분석하지 않은 사진 이름이 남지 않음)과 RV-3(일괄 중 부분 영역 안내가 잠긴 [영역 그리기]를 누르라고 함)을 고쳤습니다. 고치기 전에 실패하는 시험을 먼저 넣어 실패를 확인했습니다. RV-2(1100×700 창의 좁은 실패 목록 칸)는 Phase 8 로 넘겼습니다.
+- 기록: `docs/PHASE7_PLAN.md`(설계 문서를 저장소로 옮김, 끝에 화면 쪽 '구현 중 바꾼 것' F-01~F-05 와 '재확인 뒤 주 작업자 고침'), `docs/DECISIONS.md` '2026-12-21 덧붙임'(D10~D16).
+- Phase 7 의 새 시험은 모두 131개입니다(`--collect-only` 로 셈): 일괄 넷 `test_batch_cli.py`(22)·`test_batch_session.py`(26)·`test_batch_api.py`(5)·`test_batch_rerun.py`(23), 정적 `test_app_static_p7.py`(20), 화면 흐름 `test_app_batch_e2e.py`(17)·`test_app_batch_refix_e2e.py`(12), 장면 도구 `test_scene_tools_help.py`(6). e75043b 에 있던 시험의 기대값은 고치지 않았습니다.
+
+**결과**
+- RV-1·RV-3 시험(고치기 전 실패 확인 뒤 고침)과 관련 시험(`test_app_batch_refix_e2e.py`, `test_batch_cli.py`, `test_app_static_p7.py`, `test_design_rules.py`, `test_batch_rerun.py`): `125 passed in 129.13s`.
+- 전체 시험(`PLANTIMG_REQUIRE_BROWSER=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider -rs`), 세 파이썬 모두 건너뜀 0·실패 0:
+
+| 파이썬 | 마지막 줄 |
+|---|---|
+| 3.13.18 | `3695 passed, 3 xfailed in 872.50s (0:14:32)` |
+| 3.11.18 | `3695 passed, 3 xfailed in 897.46s (0:14:57)` |
+| 3.12.3 | `3695 passed, 3 xfailed in 840.49s (0:14:00)` |
+
+  - e75043b 의 3564 passed 에 Phase 7 새 시험 131개를 더한 수와 같습니다. xfailed 3개는 예전부터 있던 `test_a05_color_known_limits` 입니다.
+  - 3.13·3.11 은 다른 작업(사용자 스캔 대조)과 CPU 를 나눠 함께 돌려 평소(약 12 분)보다 오래 걸렸습니다.
+
+**확인하지 못한 것**
+- Windows 에서의 [모두 분석] 화면, 명령줄 Ctrl+C(두 번 Ctrl+C 시험은 Windows 에서 건너뜀), 시간·메모리.
+- 9900×14000 사진의 일괄 측정(설계 8장 B3~B7). Q14(보관본 상한)는 기존 10벌 그대로입니다.
+- 실제 사진으로 한 일괄 처리(samples/ 가 없음. 합성 사진으로만 확인).
+
+**남은 일**
+- Phase 8 화면 다듬기(RV-2 포함), Phase 9 사용법·교차검증.

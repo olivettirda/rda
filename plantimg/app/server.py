@@ -95,7 +95,37 @@ __all__ = [
     "FONTS_DIR",
     "APP_NAME",
     "cookie_name_for",
+    "BATCH_BLOCKED_ROUTES",
+    "BATCH_ALLOWED_ROUTES",
 ]
+
+# 모두 분석(일괄) 중의 바꾸는 요청(DESIGN_P7 2.6, C-21). 이 앱의 POST·PUT·DELETE 경로 규칙은 모두 둘 가운데 정확히
+# 하나에 있어야 합니다(시험 tests/unit/test_batch_api.py 가 app.url_map 과 견줌). 새 경로를 더하면 여기에도 넣습니다.
+# 막음: 일괄 중 409 batch_running(세션 메서드 맨 앞의 _check_no_batch)
+BATCH_BLOCKED_ROUTES = (
+    ("PUT", "/api/recipe"),
+    ("POST", "/api/recipes"),
+    ("PUT", "/api/images/<image_id>/scale"),
+    ("POST", "/api/images/<image_id>/scale/apply-folder"),
+    ("POST", "/api/images/<image_id>/analyze"),
+    ("POST", "/api/images/<image_id>/samples"),
+    ("POST", "/api/images/<image_id>/regions"),
+    ("POST", "/api/images/<image_id>/recipe"),
+    ("POST", "/api/images/<image_id>/edit"),
+    ("POST", "/api/images/<image_id>/undo"),
+    ("POST", "/api/images/<image_id>/redo"),
+    ("POST", "/api/images/<image_id>/remove"),
+    ("POST", "/api/export"),
+    ("POST", "/api/batch"),
+)
+# 받음: 사진 바꾸기(불러오기. 단 {'reload': true} 는 세션이 409, S-01)·사진 더 열기·대화상자·결과 폴더 열어 보기·멈추기
+BATCH_ALLOWED_ROUTES = (
+    ("POST", "/api/dialog"),
+    ("POST", "/api/open"),
+    ("POST", "/api/images/<image_id>/load"),
+    ("POST", "/api/reveal"),
+    ("POST", "/api/batch/stop"),
+)
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(APP_DIR, "static")
@@ -515,5 +545,18 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
     @app.route("/api/jobs/<job_id>")
     def job(job_id):
         return ok(session.job(job_id))
+
+    # Phase 7 모두 분석(DESIGN_P7 2.4). 진행은 위 /api/jobs/<id> 를 'b<n>' 번호로 묻습니다
+    @app.route("/api/batch/plan")
+    def batch_plan():
+        return ok(session.batch_plan(request.args.get("image_id")))
+
+    @app.route("/api/batch", methods=["POST"])
+    def batch_start():
+        return ok(session.start_batch(body_json()), 202)
+
+    @app.route("/api/batch/stop", methods=["POST"])
+    def batch_stop():
+        return ok(session.stop_batch(body_json()))
 
     return app

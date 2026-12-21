@@ -106,6 +106,12 @@ __all__ = [
     "SG_PER_IMAGE_NO",
     "SG_MIXED_IMAGES_LONG",
     "XLSX_CELL_MAX",
+    "FAILURE_CSV_FILE",
+    "FAILURE_CSV_HEADER",
+    "write_failure_csv",
+    "BATCH_ROW",
+    "BATCH_FAILED_ROW",
+    "BATCH_MODE_TEXT",
 ]
 
 XLSX_FILE = "개체별_결과.xlsx"
@@ -113,6 +119,12 @@ XLSX_FORMATTED_FILE = "개체별_결과_서식.xlsx"
 CSV_FILE = "개체별_결과.csv"
 JSON_FILE = "분석조건.json"
 QA_DIR = "QA"
+# Phase 7 명령줄 일괄 처리(DESIGN_P7 4.8): 실패 목록과 시트 3 의 두 줄. export_results(batch=…) 를 줄 때만 씁니다
+FAILURE_CSV_FILE = "실패_목록.csv"
+FAILURE_CSV_HEADER = ("파일 이름", "폴더", "까닭 코드", "까닭", "권고")
+BATCH_ROW = "일괄 처리"
+BATCH_FAILED_ROW = "일괄 처리 실패 사진 수"
+BATCH_MODE_TEXT = {"folder": "폴더 전체(python -m plantimg.batch)", "rerun": "다시 돌리기(--rerun)"}
 SHEET_NAMES = ("개체별 값", "영상별 요약", "분석 조건")
 # '분석 조건' 시트에서 사진 하나가 아니라 내보내기 전체에 대한 줄의 '영상 이름' 칸
 COMMON_IMAGE_NAME = "(공통)"
@@ -1608,6 +1620,23 @@ def _write_csv(path, header, rows):
             w.writerow([_csv_text(v) for v in row])
 
 
+def write_failure_csv(path, rows):
+    """실패_목록.csv 를 씁니다(DESIGN_P7 4.8). 개체별_결과.csv 와 같은 쓰기 설정(utf-8-sig, CRLF)입니다.
+
+    rows: [{'name', 'folder', 'code', 'reason', 'advice'}](사진 목록 순서). 비었으면 머리글만 씁니다.
+    명령줄 일괄 처리(plantimg.batch)가 모두 실패한 때 이 함수를 바로 부르고, 내보내기(export_results(batch=…))도 씁니다."""
+    _write_csv(path, list(FAILURE_CSV_HEADER),
+               [[r.get("name", ""), r.get("folder", ""), r.get("code", ""), r.get("reason", ""), r.get("advice", "")]
+                for r in rows])
+
+
+def _batch_condition_rows(batch):
+    """시트 3 '(공통)' 줄 끝에 더하는 두 줄(DESIGN_P7 4.8)."""
+    mode = batch.get("mode")
+    return [(COMMON_IMAGE_NAME, BATCH_ROW, BATCH_MODE_TEXT.get(mode, str(mode))),
+            (COMMON_IMAGE_NAME, BATCH_FAILED_ROW, len(batch.get("failed") or []))]
+
+
 def _banner_lines(result):
     """QA 그림 아래 여백에 쓸 주의 줄: 경고의 'banner' 를 나온 순서대로, 같은 글은 한 번(빈 글은 건너뜀).
     tools/phase3_qa.py 의 banner_lines 와 같은 규칙입니다."""
@@ -1865,7 +1894,7 @@ def _make_folder(out_root, base):
 
 
 def export_results(images, out_root, recipe_name="종자 형태", definition="Feret", app_info=None, now=None,
-                   progress=None, recipe=None, recipes=None):
+                   progress=None, recipe=None, recipes=None, batch=None):
     """분석한 사진들을 결과 폴더 하나로 내보냅니다(결정 P4-5: 이번에 분석한 사진 모두를 한 폴더로).
 
     매개변수
@@ -1922,6 +1951,10 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
         recipes     : 레시피가 섞였을 때 [{'id', 'name', 'count', 'recipe': 순수 레시피 dict}](처음 나온 순서). 둘
                       이상이면 시트 3 에 '레시피별 사진 수'·사진마다 '레시피' 줄을, json 에 'recipes' 를 둡니다. 이때
                       recipe_name 은 '여러 레시피', recipe 는 None 으로 부릅니다.
+        batch       : 명령줄 일괄 처리(python -m plantimg.batch)의 기록 dict(선택, DESIGN_P7 4.8). 주면 실패_목록.csv
+                      (batch['failed'] 의 {'name','folder','code','reason','advice'}, 분석조건.json 바로 앞)를 쓰고,
+                      json 맨 위에 'batch' 키를, 시트 3 '(공통)' 줄 끝에 '일괄 처리'·'일괄 처리 실패 사진 수' 두 줄을
+                      둡니다. None(기본)이면 예전과 바이트까지 같은 결과입니다(화면 내보내기는 주지 않음).
 
     돌려주는 값: dict
         'folder'      : 만든 결과 폴더의 절대 경로
@@ -2016,6 +2049,12 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
     else:
         rows3 = _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_names, len(rows1), sg,
                                 no_sg)
+    if batch is not None:
+        # 명령줄 일괄 처리(DESIGN_P7 4.8): '(공통)' 줄 끝에 두 줄. batch 가 None 이면 예전과 바이트까지 같습니다
+        k = 0
+        while k < len(rows3) and rows3[k][0] == COMMON_IMAGE_NAME:
+            k += 1
+        rows3[k:k] = _batch_condition_rows(batch)
     header3 = ["영상 이름", "항목", "값"]
     sheets = [(SHEET_NAMES[0], header1, rows1), (SHEET_NAMES[1], header2, rows2), (SHEET_NAMES[2], header3, rows3)]
 
@@ -2072,11 +2111,18 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
                 with open(os.path.join(folder, *current.split("/")), "w", encoding="utf-8", newline="\n") as f:
                     f.write(json.dumps(_json_value(it["parts"]["region_record"]), ensure_ascii=False, indent=1))
                     f.write("\n")
+        if batch is not None:
+            # 실패_목록.csv 는 분석조건.json 바로 앞(DESIGN_P7 4.8). 실패가 없으면 머리글만
+            current = FAILURE_CSV_FILE
+            written.append(FAILURE_CSV_FILE)
+            write_failure_csv(os.path.join(folder, FAILURE_CSV_FILE), batch.get("failed") or [])
         current = JSON_FILE
         tell("'%s' 파일을 쓰고 있습니다" % JSON_FILE)
         record = _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_names, app_info, recipe,
                               folder_name, written + [JSON_FILE], len(rows1), sg, no_sg, cmode, recipes,
                               pmode=pmode if kinds else None)
+        if batch is not None:
+            record["batch"] = _json_value(batch)
         written.append(JSON_FILE)
         with open(os.path.join(folder, JSON_FILE), "w", encoding="utf-8", newline="\n") as f:
             json.dump(record, f, ensure_ascii=False, indent=2, allow_nan=False)

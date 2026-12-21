@@ -70,6 +70,13 @@
     </div>
     <div class="recipe-list" id="recipe-list" role="listbox" tabindex="0" aria-labelledby="recipe-head"></div>
     <p class="note recipe-skipped" id="recipe-skipped-note" hidden></p>
+    <!-- 모두 분석(Phase 7, DESIGN_P7 6.1): 단추·확인 상자·진행·실패 목록은 app.js 가 이 칸 안에 만듭니다(정적 단추를 두지
+         않음. 사이드바 단추는 열기 둘뿐이라는 시험 test_sidebar_rules). 진행 글이 자주 바뀌므로 aria-live 를 두지 않고,
+         끝남·멈춤·실패 수 바뀜만 live-status 로 알립니다 -->
+    <div class="batch-box" id="batch-box" hidden></div>
+    <!-- 모두 분석의 실패 목록(검증 재수정 U1): batch-box 와 따로 둡니다. 실패가 많고 창이 낮으면 이 칸만 줄어 그 안에서
+         구르고, 진행 줄·[모두 분석]·사진 목록은 밀려 사라지지 않습니다. 안의 머리 줄·목록·단추도 app.js 가 만듭니다 -->
+    <div class="batch-fail-box" id="batch-fail-box" hidden></div>
     <div class="small-head" id="file-list-head">사진</div>
     <div class="file-list" id="file-list" role="listbox" tabindex="0" aria-labelledby="file-list-head"></div>
   </aside>
