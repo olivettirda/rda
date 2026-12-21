@@ -265,10 +265,14 @@ async function part1(page, watch, report, config, log) {
     [p0, p1] = [p1, p0];
   }
   const span = [[p0[0], p0[1] - 4], [p1[0], p1[1] - 4], [p1[0], p1[1] + 4], [p0[0], p0[1] + 4]];
+  // 요청 셈은 꼭짓점을 찍기 전부터 합니다(Phase 8 재확인). 넷째 점은 첫 점과 사진 좌표로 8 px 떨어져 있어, 보기 배율에 따라
+  // 첫 꼭짓점 가까이(CLOSE_FIRST_PX, 화면 8 px)로 잡혀 그 자리에서 영역이 닫히고 요청이 Enter 보다 먼저 갑니다.
+  // 부하가 걸린 전체 시험에서 이 순서로 요청이 셈에서 빠져 regions 0 으로 가끔 실패했습니다(main 54519c3 에서도 같음).
+  // 어느 쪽으로 닫혀도 이 걸음이 보내는 영역 요청은 하나입니다.
+  mark = log.mark();
   for (const p of span) {
     await clickImage(page, p[0], p[1]);
   }
-  mark = log.mark();
   await page.keyboard.press('Enter');
   await waitRegions(page, watch, 2);
   report.steps.r3_span = { after: await state(page), requests: log.since(mark), points: span };

@@ -21,13 +21,17 @@
     <span class="chip-value" id="scale-chip-value"></span>
   </button>
   <!-- '주의·알림' 칸에 지금 보이는 항목 수를 글자로만 알립니다(검증 D-03). 누르면 그 칸으로 갑니다.
-       창이 1100 px 보다 좁으면 이 글은 숨기고 [설정] 버튼이 '설정 · 주의 N'으로 바뀝니다 -->
+       '주의'와 '알림'은 칸의 라벨대로 따로 셉니다(Phase 8 P8-11).
+       창이 1100 px 보다 좁으면 이 글은 숨기고 [설정] 버튼이 '설정 · 주의 N'(알림만 있으면 '설정 · 알림 M')으로 바뀝니다 -->
   <button type="button" class="notice-counter" id="notice-counter" title="주의·알림을 봅니다." hidden>
     <span class="counter-part counter-error" id="notice-counter-error" hidden><span class="counter-label">오류</span>
       <span id="notice-error-count"></span></span>
     <span class="counter-dot" id="notice-counter-dot" aria-hidden="true" hidden>·</span>
     <span class="counter-part" id="notice-counter-caution" hidden><span class="counter-label">주의</span>
       <span id="notice-caution-count"></span></span>
+    <span class="counter-dot" id="notice-counter-dot-info" aria-hidden="true" hidden>·</span>
+    <span class="counter-part" id="notice-counter-info" hidden><span class="counter-label">알림</span>
+      <span id="notice-info-count"></span></span>
   </button>
   <span class="toolbar-space"></span>
   <button type="button" class="btn" id="undo-button" title="되돌리기" aria-keyshortcuts="Control+Z" disabled>
