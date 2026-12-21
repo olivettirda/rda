@@ -601,7 +601,7 @@
   var PICK_SLOP_MOUSE = 3;    // 윤곽에서 이만큼(px) 벗어나 눌러도 그 물체로 봅니다
   var PICK_SLOP_TOUCH = 8;
   var KEY_PAN = 64;           // 화살표 한 번에 옮기는 거리(px)
-  var DIM_OPACITY = '0.35';   // 분석 중 앞 결과를 흐리게
+  var DIM_ALPHA = 0.35;      // 분석 중·다시 분석 필요일 때 앞 결과를 흐리게(번호 알약은 흐리지 않음, Phase 8 P8-21)
   var REGION_VERTEX_MAX = 300000;   // 부분 영역 꼭짓점 합의 상한(서버 MAX_PART_OUTLINE_VERTICES 와 같음, Phase 6 설계 6.4)
   var TILE_RETRY_MS = 2000;   // 받지 못한 타일은 이만큼 지나야 다시 받아 봅니다
   var TILE_RETRY_MAX = 3;     // 저절로 다시 받아 보는 횟수(서버가 꺼졌을 때 끝없이 묻지 않게)
@@ -1362,7 +1362,23 @@
       // 3b) 부분 영역(Phase 6): 물체 윤곽 다음, 번호 알약 앞. 윤곽 숨기기와 상관없이 그립니다
       if (regionPaths.length) drawRegions(ctx, a, ox, oy, x0, y0, x1, y1);
 
-      // 4) 번호. 물체보다 알약이 크면 숨깁니다. 고른 물체와 마우스를 올린 물체는 언제나 보이고 맨 위에 그립니다.
+      // 4) 표본색 점(Phase 5). 번호 알약 아래에 그립니다(DESIGN 2.4 그리는 순서 '… → 번호 알약', Phase 8 P8-01).
+      //    알약이 점을 거의 다 가리면 알약을 점 옆으로 비킵니다(drawLabel).
+      var rings = samplePoints.length ? drawSamplePoints(ctx, a, ox, oy) : [];
+
+      // 5) 분석 중·다시 분석 필요(dimmed): 여기까지 그린 앞 결과(윤곽·영역·표본 점)만 흐리게 합니다. 번호 알약은 흐리지
+      //    않습니다(DESIGN 2.4 '흰 사진 위에서도 5.7:1', Phase 8 P8-21). 전에는 캔버스 전체를 CSS 투명도로 흐렸습니다.
+      if (show.dimmed) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.globalAlpha = DIM_ALPHA;
+        ctx.fillStyle = style.labelBg;                    // 색과 상관없이 불투명하기만 하면 됩니다
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+
+      // 6) 번호. 물체보다 알약이 크면 숨깁니다. 고른 물체와 마우스를 올린 물체는 언제나 보이고 맨 위에 그립니다.
       var top = [];
       for (k = 0; k < seen.length; k++) {
         o = objects[seen[k]];
@@ -1372,34 +1388,53 @@
         if (always) {
           top.push(o);
         } else if (labelFits(sp.w, sp.h, o.inset, o.x1 - o.x0, o.y1 - o.y0, zoom)) {
-          drawLabel(ctx, o, sp, a, ox, oy);
+          drawLabel(ctx, o, sp, a, ox, oy, rings);
         }
       }
-      for (k = 0; k < top.length; k++) drawLabel(ctx, top[k], labelSprite(top[k]), a, ox, oy);
+      for (k = 0; k < top.length; k++) drawLabel(ctx, top[k], labelSprite(top[k]), a, ox, oy, rings);
 
-      // 5) 두 점 축척의 점과 잇는 선
+      // 7) 두 점 축척의 점과 잇는 선
       if (points.length) drawPoints(ctx, a, ox, oy);
 
-      // 6) 표본색 점(Phase 5): 번호 알약 위에 그립니다
-      if (samplePoints.length) drawSamplePoints(ctx, a, ox, oy);
-
-      // 7) 그리는 중인 다각형(Phase 6): 맨 위
+      // 8) 그리는 중인 다각형(Phase 6): 맨 위
       if (regionDraft) drawRegionDraft(ctx, a, ox, oy);
 
       if (atlas.full) resetSprites();
     }
 
-    function drawLabel(ctx, o, sp, a, ox, oy) {
+    /* 번호 알약(과 분리 의심 '?' 알약)을 물체 번호 자리에 찍습니다. rings 는 표본색 점의 기기 px 자리
+       [{x, y, r}](drawSamplePoints 가 돌려줌)입니다. 알약이 점을 거의 다 가리면(점을 감싼 네모의 절반 넘게 덮으면)
+       알약을 점 위로, 위에 자리가 없으면 아래로 비켜 둘 다 보이게 합니다(Phase 8 P8-01). */
+    function drawLabel(ctx, o, sp, a, ox, oy, rings) {
       var cx = o.ax * a - ox;
       var cy = o.ay * a - oy;
       var dx = Math.round(cx - sp.sw / 2);
       var dy = Math.round(cy - sp.sh / 2);
+      var ring = ringUnder(rings, dx, dy, sp.sw, sp.sh);
+      if (ring) {
+        var gap = Math.round(PILL_GAP * dpr);
+        var up = Math.floor(ring.y - ring.r - gap - sp.sh);
+        dy = up >= 0 ? up : Math.ceil(ring.y + ring.r + gap);
+        cy = dy + sp.sh / 2;
+      }
       stamp(ctx, sp, dx, dy);
       if (o.mark === '?' && !o.userExcluded) {            // 분리 의심: 번호 옆 작은 '?' 알약(지시선 없음)
         var q = sprite('mark', '?');
         stamp(ctx, q, dx + sp.sw + Math.round(PILL_GAP * dpr), Math.round(cy - q.sh / 2));
       }
       stats.labelsDrawn++;
+    }
+
+    /* 알약 네모(기기 px)가 절반 넘게 덮는 표본색 점. 없으면 null. */
+    function ringUnder(rings, x, y, w, h) {
+      if (!rings || !rings.length) return null;
+      for (var i = 0; i < rings.length; i++) {
+        var g = rings[i];
+        var ix = Math.min(x + w, g.x + g.r) - Math.max(x, g.x - g.r);
+        var iy = Math.min(y + h, g.y + g.r) - Math.max(y, g.y - g.r);
+        if (ix > 0 && iy > 0 && ix * iy > 0.5 * (2 * g.r) * (2 * g.r)) return g;
+      }
+      return null;
     }
 
     function drawAutoExcluded(ctx, a, ox, oy, x0, y0, x1, y1) {
@@ -1557,6 +1592,7 @@
       var r = Math.max(4.5 * a, 6 * t);
       var white = style.outlinePx * t;
       var black = (style.outlinePx + 2 * style.outlineOuterPx) * t;
+      var placed = [];
       ctx.save();
       ctx.setLineDash([]);
       for (var i = 0; i < samplePoints.length; i++) {
@@ -1584,8 +1620,10 @@
         ctx.arc(cx, cy, Math.max(0, r - white / 2), 0, 2 * Math.PI);
         ctx.fillStyle = p.color;
         ctx.fill();
+        placed.push({ x: cx, y: cy, r: r + black / 2 + (p.active ? 3 * t : 0) });
       }
       ctx.restore();
+      return placed;
     }
 
     /* 부분 영역 다각형을 사진 좌표 그대로(변환 a) 채우고 긋습니다. 채움은 regionFillAlpha 로 짝홀 규칙, 선은 알파 1 의
@@ -2044,7 +2082,6 @@
       ['outlines', 'numbers', 'autoExcluded', 'dimmed', 'measureLines'].forEach(function (k) {
         if (typeof o[k] === 'boolean') show[k] = o[k];
       });
-      overlayCanvas.style.opacity = show.dimmed ? DIM_OPACITY : '';
       // 색 범주 겹쳐 보기(Phase 5). 그림·진하기가 바뀌면 타일 층을 다시 그립니다(분석 중 흐리게 하기도 타일 층에 그림)
       var tilesToo = category.image !== null && show.dimmed !== dimmedBefore;
       if ('categoryImage' in o) {

@@ -93,6 +93,22 @@ button, input, textarea {
 .splitter:focus-visible {
   outline-offset: -2px;
 }
+/* 굴리는 칸 끝에 붙는 단추도 링을 안쪽으로 그립니다(Phase 8 P8-05): 사진 목록의 [목록에서 빼기](오른쪽 끝).
+   표 머리글 단추는 안쪽 여백이 없어 안쪽 링이 글자를 덮으므로 바깥(2 px 띄움) 그대로 두고, 링이 표 틀 위 끝에서
+   잘리던 좁은 꼴(두 줄) 머리글은 칸 위에 4 px 를 둡니다(아래 '.object-table.is-compact th', 검증 재수정 VD-01). */
+.file-remove:focus-visible {
+  outline-offset: -2px;
+}
+/* 굴리는 칸은 초점이 간 조작을 보이게 굴릴 때 링(2 px 띄움 + 2 px)까지 보이도록 8 px 를 더 둡니다(Phase 8 P8-05). */
+.sidebar,
+.inspector,
+.file-list,
+.recipe-list {
+  scroll-padding-block: 8px;
+}
+.table-scroll {
+  scroll-padding-inline: 8px;
+}
 /* 표는 굴리는 틀보다 크므로, 표에 초점이 있으면 링을 틀에 그립니다. 키보드가 가리키는 행도 함께 보입니다. */
 .object-table:focus-visible {
   outline: none;
@@ -301,13 +317,13 @@ button, input, textarea {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-/* 경로 입력칸은 여러 줄을 붙여 넣을 수 있게 textarea 입니다. 한 줄일 때 높이가 32 px 가 되도록 위아래 여백을 5 px 로 둡니다
-   (32 = 줄 높이 20 + 여백 5 × 2 + 테두리 1 × 2). */
+/* 경로 입력칸은 여러 줄을 붙여 넣을 수 있게 textarea 입니다. 위아래 여백은 4 px(DESIGN 4장 간격 목록, Phase 8 P8-18)이고,
+   한 줄일 때 높이 32 px 는 최소 높이로 지킵니다(줄 높이 20 + 여백 4 × 2 + 테두리 1 × 2 = 30 → 32). */
 .path-input {
   display: block;
   width: 100%;
   min-height: 32px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   resize: none;
   white-space: pre;
   overflow-x: hidden;
@@ -338,6 +354,26 @@ button, input, textarea {
 .seg[aria-checked="true"] {
   background: var(--bg-raised);
   font-weight: 600;
+}
+/* 잠긴 구획 버튼·입력 칸·토글(모두 분석하는 동안 등): 글자만 --text-tertiary, 바탕은 그대로(DESIGN 6장 '비활성',
+   Phase 8 P8-02). 켜진 토글의 틸블루 바탕도 그대로 둡니다. 잠그는 동작은 app.js 그대로입니다. */
+.seg:disabled,
+.text-input:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+/* 잠긴 구획 버튼의 고른 칸은 --bg 위에 둡니다(Phase 8 검증 재수정 VD-02). 어두운 화면에서 --bg-raised 위
+   --text-tertiary 는 1.84:1 이라 지금 고른 값이 읽히지 않았습니다(DESIGN 1장 '어느 상태든 읽힌다'). --bg 위에서는
+   5.22:1 이고 묶음 바탕(--bg-tertiary)과도 구별됩니다. 밝은 화면은 --bg 와 --bg-raised 가 같은 흰색이라 그대로입니다. */
+.seg[aria-checked="true"]:disabled {
+  background: var(--bg);
+}
+.toggle:disabled {
+  cursor: default;
+}
+.toggle-row:has(.toggle:disabled) .toggle-name,
+.toggle-row:has(.toggle:disabled) .toggle-state {
+  color: var(--text-tertiary);
 }
 .toggle-row {
   display: flex;
@@ -584,9 +620,18 @@ button, input, textarea {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  min-height: 96px;
-  max-height: 320px;
+  /* 칸 안 단추의 초점 링(4 px)이 굴리는 칸 끝에서 잘리지 않게 둘레 4 px 를 두고 바깥 여백으로 되돌립니다(P8-05).
+     높이는 둘레를 더해 전과 같은 안쪽 96~320 px 입니다(104 = 96 + 4 × 2). 첫 항목(이름 + 까닭 + [다시 시도])이
+     그보다 크면 app.js 가 이 칸의 최소 높이를 그만큼 올립니다(P8-07) */
+  min-height: 104px;
+  max-height: 328px;
+  margin: -4px;
+  padding: 4px;
   overflow-y: auto;
+  scroll-padding-block: 8px;
+}
+.batch-fail-box[data-min-height] {
+  min-height: attr(data-min-height px, 104px);
 }
 .batch-line {
   font-size: 13px;
@@ -594,8 +639,16 @@ button, input, textarea {
   color: var(--text);
   overflow-wrap: anywhere;
 }
+/* 칸 머리('모두 분석하는 중' 등)는 3장 표의 '작은 머리글'(12/16, 500, 자간 0.06em)입니다(Phase 8 P8-17). */
 .batch-head {
-  font-weight: 600;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+/* 가운뎃점과 다음 낱말은 한 덩어리로 둡니다(줄이 '·' 앞에서만 꺾임, Phase 8 P8-16) */
+.keep-dot {
+  white-space: nowrap;
 }
 .batch-sub {
   font-size: 13px;
@@ -622,9 +675,10 @@ button, input, textarea {
   justify-content: space-between;
   gap: 8px;
   margin-top: 4px;
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 600;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
   color: var(--text);
 }
 .batch-fail-list {
@@ -647,14 +701,16 @@ button, input, textarea {
   color: var(--text);
   font-size: 13px;
   line-height: 20px;
-  font-weight: 500;
+  font-weight: 400;
   text-align: left;
   /* 이름은 줄을 바꿔 다 보입니다. 뒤쪽에서만 갈리는 이름(예: '… 1번', '… 2번')도 구별됩니다(검증 재수정 U9) */
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+/* 호버는 색만 바꿉니다(DESIGN 4장, Phase 8 P8-20). 다른 글자 단추(요약 펼침 등)와 같은 꼴: 평소 --text 라
+   호버 때 한 단계 옅은 --text-secondary 로 바뀝니다. */
 .batch-fail-name:hover {
-  text-decoration-line: underline;
+  color: var(--text-secondary);
 }
 .batch-box .btn,
 .batch-fail-box .btn {
@@ -705,7 +761,8 @@ button, input, textarea {
 .file-item:hover {
   background: var(--bg-tertiary);
 }
-.file-item[aria-selected="true"] {
+.file-item[aria-selected="true"],
+.file-item.is-failed-pick {
   background: var(--bg);
   font-weight: 600;
 }
@@ -1034,7 +1091,7 @@ button, input, textarea {
   width: auto;
 }
 /* 좁은 꼴(색 범주 비율 열이 붙는 표, 재수정 UI-07): 머리글을 두 줄(이름 / 단위)로 쌓고 열을 좁힙니다.
-   머리글 칸 높이는 32 px 그대로입니다(16 px 두 줄). 이름이 길면 말줄임하고 전체 이름은 풍선 글(title)에 있습니다.
+   머리글 칸 높이는 16 px 두 줄에 초점 링 자리 4 px 를 더한 36 px 입니다(Phase 8 검증 재수정 VD-01, 전에는 32 px). 이름이 길면 말줄임하고 전체 이름은 풍선 글(title)에 있습니다.
    1440 px 의 가운데 칸(880 px)에 번호(56)·면적·정의 열 셋·둘레·원형도·충실도·범주 셋·주의(남는 폭 76)가 들어갑니다. */
 .object-table.is-compact {
   min-width: 0;
@@ -1053,6 +1110,9 @@ button, input, textarea {
 }
 .object-table.is-compact th {
   width: 76px;
+  /* 두 줄 머리글 단추(16 px × 2)는 칸 높이 32 px 를 다 채워 초점 링(2 px 띄움 + 2 px)의 윗변이 표 틀 밖으로
+     나갔습니다. 칸 위에 4 px 를 두어 링이 보이게 합니다(칸 높이 36 px, 검증 재수정 VD-01). */
+  padding-top: 4px;
 }
 .object-table.is-compact th.col-wide {
   width: 84px;
@@ -1228,6 +1288,28 @@ button, input, textarea {
   line-height: 20px;
   color: var(--text-secondary);
   cursor: pointer;
+}
+/* 펼침 글: 브라우저 기본의 채운 삼각형(▶ ▼) 대신 프로젝트의 선 아이콘(꺾쇠, 1.5 px, 글자색)을 씁니다. 펼치면 아래를
+   향합니다(DESIGN 6장 아이콘, Phase 8 P8-19). 여닫는 동작은 브라우저 그대로입니다. */
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+details > summary::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  vertical-align: -3px;
+  background-color: currentColor;
+  -webkit-mask: url("/static/icons/chevron.svg") center / 16px 16px no-repeat;
+  mask: url("/static/icons/chevron.svg") center / 16px 16px no-repeat;
+}
+details[open] > summary::before {
+  transform: rotate(90deg);
 }
 .more > summary:hover {
   color: var(--text);
@@ -1449,6 +1531,8 @@ body.is-resizing {
   padding: 4px 8px 0;
   font-size: 12px;
   line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
   color: var(--text-secondary);
 }
 .recipe-item {
@@ -1538,14 +1622,23 @@ body.is-resizing {
   background: var(--accent-tint);
   color: var(--text);
 }
-/* 범주 줄의 [이름 바꾸기]·[범주 지우기]: 글을 '범주 지우기'로 늘린 뒤에도(재수정 UI-06) 짧은 이름의 범주가 한 줄에
-   들어가게 둘레를 줄입니다(높이 32 px 그대로). */
-.category-row > .btn-quiet {
+/* 범주 줄: 이름(+표본 수)이 한 줄을 다 쓰고, [이름 바꾸기]·[범주 지우기]는 그 아래 한 묶음으로 둡니다. 이름 길이와
+   상관없이 줄마다 같은 꼴입니다(Phase 8 P8-04. 전에는 이름이 세 글자 이상이면 두 단추가 갈라졌습니다).
+   묶음은 12 px 들여 써서 단추 글이 범주 이름(칩 12 + 사이 8 = 20 px)과 같은 자리에서 시작합니다. */
+.category-actions {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-width: 0;
+  margin-left: 12px;
+}
+.category-actions > .btn-quiet {
   padding: 0 8px;
 }
 .category-pick {
   display: inline-flex;
-  flex: 1 1 auto;
+  flex: 1 1 100%;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -1563,14 +1656,16 @@ body.is-resizing {
   font-weight: 500;
 }
 .category-count {
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
   color: var(--text-secondary);
 }
+/* 표본 점 목록 들여쓰기 16 px(DESIGN 4장 간격 목록, Phase 8 P8-18) */
 .sample-points {
   width: 100%;
   margin: 0;
-  padding: 0 0 0 20px;
+  padding: 0 0 0 16px;
   list-style: none;
 }
 .sample-point {
@@ -1581,8 +1676,9 @@ body.is-resizing {
 .point-text {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -1617,8 +1713,10 @@ body.is-resizing {
   border-top: 1px solid var(--separator);
   background: var(--bg);
   color: var(--text);
-  font-size: 12px;
-  line-height: 16px;
+  /* 범주 이름·'진하기'는 3장 표의 '보조 설명' 13/20 400 입니다(Phase 8 P8-17) */
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
 }
 .legend-items {
   display: flex;

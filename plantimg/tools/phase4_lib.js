@@ -962,9 +962,11 @@ function auditInPage() {
       if (size < 11) {
         smallFonts.push(describe(node) + ' ' + size);
       }
-      // 비활성 글자(DESIGN 6장 '비활성': --text-tertiary)는 대비 기준에서 뺍니다: 못 쓰는 버튼과, 표에서 뺀 물체의 행
+      // 비활성 글자(DESIGN 6장 '비활성': --text-tertiary)는 대비 기준에서 뺍니다: 못 쓰는 버튼과, 표에서 뺀 물체의 행,
+      // 잠긴 토글의 이름·'켬/끔' 글자(토글 단추 옆에 있는 글. Phase 8 P8-02)
       const disabled = node.matches(':disabled, [aria-disabled="true"]')
-        || Boolean(node.closest(':disabled, [aria-disabled="true"], tr.is-excluded'));
+        || Boolean(node.closest(':disabled, [aria-disabled="true"], tr.is-excluded'))
+        || node.matches('.toggle-row:has(.toggle:disabled) :is(.toggle-name, .toggle-state)');
       if (hasOwnText(node)) {
         const back = backdrop(node);
         const fore = numbers(style.color);
