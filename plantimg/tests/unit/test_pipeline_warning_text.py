@@ -133,9 +133,13 @@ SPLIT = {"split": True, "exclude_edges": False}
 def test_세_경고가_모두_나오면_축척_색_분리_순서이고_banner_는_정해진_글자다():
     rgb, samples = cluster_scene(1, rim="배")      # 근거가 있는 판(V-D1-01)
     r = analyze_image(rgb, samples, settings=SPLIT)                       # 축척 없음
-    assert tuple(w["code"] for w in r["warnings"]) == WARNING_ORDER == (
-        "no_scale", "edge_midtone_category", "split_suspect")
-    assert [c["code"] for c in r["conditions"]["warnings"]] == list(WARNING_ORDER)
+    # Phase 9(2026-12-21): WARNING_ORDER 에 실제 스캔 경고 code 다섯이 더해졌습니다. 예전에는 이 장면의 code 가
+    # WARNING_ORDER 전체와 같다고 보았습니다(== WARNING_ORDER == 세 code). 이제는 이 장면의 세 code 가 예전 그대로이고,
+    # WARNING_ORDER 안에서도 같은 순서인지 봅니다(새 code 는 이 장면에서 나오지 않습니다).
+    three = ("no_scale", "edge_midtone_category", "split_suspect")
+    assert tuple(w["code"] for w in r["warnings"]) == three
+    assert tuple(c for c in WARNING_ORDER if c in three) == three
+    assert [c["code"] for c in r["conditions"]["warnings"]] == list(three)
     no_scale, midtone, suspect = r["warnings"]
     assert no_scale["banner"] == NO_SCALE_BANNER == "축척 없음: 길이·면적이 px 단위입니다"
     assert midtone["banner"] == "흐린 테두리가 '배' 범주로 잡힐 수 있습니다"

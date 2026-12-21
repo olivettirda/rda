@@ -158,14 +158,14 @@
     // 아래는 Phase 6(부분 영역, 설계 6.8)에서 더한 글입니다. '배 비율' 대신 '배면적비'(2차원 면적비)라고 적습니다.
     partsGuideColor: "배는 '배' 범주의 표본색으로 찾습니다. 표본을 찍고 분석하면 낟알마다 배면적비가 나옵니다.",
     partsGuideDraw: '[영역 그리기]를 누른 뒤 낟알의 배 둘레를 차례로 눌러 주십시오. 첫 점을 다시 누르거나, 마지막 점을 두 번'
-      + ' 누르거나, Enter 를 누르면 닫힙니다.',
+      + ' 누르거나, Enter를 누르면 닫힙니다.',
     partsGuideDrawNotAnalyzed: '영역은 분석한 뒤에 그릴 수 있습니다. 먼저 [분석]을 눌러 주십시오.',
     // 모두 분석하는 동안([영역 그리기]가 잠김)의 안내(Phase 7 검증 재수정 RV-3)
     partsGuideBatch: '모두 분석하는 동안에는 영역을 그릴 수 없습니다. 끝난 뒤에 [영역 그리기]를 눌러 주십시오.',
     partsGuideLumen: '강(가운데 빈 곳)은 단면 안의 가장 큰 구멍으로 자동으로 찾습니다.',
-    drawStarted: '영역 그리기를 켰습니다. 사진을 눌러 꼭짓점을 찍어 주십시오. Esc 를 누르면 그리던 영역을 버립니다.',
+    drawStarted: '영역 그리기를 켰습니다. 사진을 눌러 꼭짓점을 찍어 주십시오. Esc를 누르면 그리던 영역을 버립니다.',
     drawEnded: '영역 그리기를 껐습니다.',
-    draftPoints: (n) => '꼭짓점 ' + n + '개를 찍었습니다. 첫 점을 다시 누르거나 Enter 로 닫아 주십시오.',
+    draftPoints: (n) => '꼭짓점 ' + n + '개를 찍었습니다. 첫 점을 다시 누르거나 Enter로 닫아 주십시오.',
     regionTooFew: '꼭짓점을 3개 이상 찍은 뒤 닫아 주십시오.',
     regionDiscarded: '그리던 영역을 버렸습니다.',
     regionQueued: (n) => '앞 영역을 저장하는 중입니다. 닫은 영역 ' + n + '개가 기다립니다.',
@@ -329,6 +329,8 @@
     progress: new Map(),    // 열쇠 → {text, fraction, since}
     seq: {load: 0, info: 0, result: 0},
     dpiShown: '',
+    paperShown: '',         // 용지 칸에 마지막으로 맞춘 값('가로×세로' 글, Phase 9 갈래 S)
+    paperSync: false,       // 방금 적용한 용지 값은 칸에 초점이 있어도 서버가 받은 값으로 맞춥니다(dpiSync 와 같음)
     focusTableAfterAnalysis: false,
     tilesFailed: null,      // 타일을 끝내 받지 못한 사진 번호(다른 창이 다른 사진을 골랐을 때 등, 검증 P-04)
     restarted: false,       // 다시 뜬 프로그램에 붙어 새로 연 화면(목록이 비었다고 한 번 알립니다, 검증 U-11)
@@ -496,6 +498,10 @@
   function fmtMmPerPx(mm) {
     return isNumber(mm) ? mm.toPrecision(4) : '–';
   }
+
+  // 용지 축척(Phase 9 갈래 S): 지금 축척이 용지가 아니면 용지 칸에 채워 두는 값(A4, mm). 서버의 session.PAPER_A4_MM 과
+  // 같은 값입니다(tests/unit/test_app_static_paper.py 가 견줍니다).
+  const PAPER_DEFAULT_MM = [210, 297];
 
   function scaleText(scale) {
     if (!scale || !isNumber(scale.mm_per_px)) {
@@ -1006,7 +1012,9 @@
     return String(text).trim().split(/(?<=\.)\s+/).filter((part) => part !== '');
   }
 
-  function itemList(items) {
+  /** 알림 아래 목록. SKIPPED_SHOWN 개만 바로 보이고 나머지는 펼쳐 봅니다. unit 은 나머지를 세는 말입니다: 사진이면 '장',
+      파일·그 밖이면 '개'(기본). 사진 수는 '장'으로 셉니다(Phase 8 P8-25, 사용자 확인 2026-12-21). */
+  function itemList(items, unit) {
     if (!items || !items.length) {
       return null;
     }
@@ -1017,7 +1025,7 @@
     }
     const rest = items.slice(SKIPPED_SHOWN).map((text) => el('li', {text: text}));
     return el('div', null, list,
-      el('details', {class: 'more'}, el('summary', {text: '나머지 ' + rest.length + '개'}), el('ul', null, rest)));
+      el('details', {class: 'more'}, el('summary', {text: '나머지 ' + rest.length + (unit || '개')}), el('ul', null, rest)));
   }
 
   function errorNode(item) {
@@ -1059,7 +1067,7 @@
       el('span', {class: 'notice-text', text: item.title || item.message}),
       item.title && item.message ? el('span', {class: 'notice-advice', text: item.message}) : null,
       item.advice ? el('span', {class: 'notice-advice', text: item.advice}) : null,
-      itemList(item.leftOut ? leftOutItemsNow(item.leftOut) : item.items));
+      itemList(item.leftOut ? leftOutItemsNow(item.leftOut) : item.items, item.unit));
     return el('div', {class: 'notice' + (item.kind === '알림' ? ' is-info' : ''),
                       dataset: {kind: item.kind, source: item.source}}, body);
   }
@@ -3038,20 +3046,25 @@
     return state.images.length > 0 && state.images.every((img) => img.status === 'failed');
   }
 
-  /** 채운 버튼을 정해 붙입니다(updateActions 가 부릅니다). */
+  /** 채운 버튼을 정해 붙입니다(updateActions·renderBatch 가 부릅니다). 붙이는 곳은 여기 한 곳이고, 후보 가운데 하나에만
+      붙습니다. 후보는 HTML 의 네 단추와, 모두 분석 확인 상자가 열린 동안 renderBatch 가 만들어 쥐는 [분석 시작]
+      (batchBeginButton, 'batch-begin')입니다(Phase 8 P8-15, 사용자 확인 2026-12-21). */
   function applyPrimary() {
     const primary = primaryAction();
-    for (const id of ['empty-open-files-button', 'open-files-button', 'analyze-button', 'export-button']) {
-      $(id).classList.toggle('is-primary', id === primary);
+    const candidates = ['empty-open-files-button', 'open-files-button', 'analyze-button', 'export-button']
+      .map((id) => [id, $(id)]).concat([['batch-begin', batchBeginButton]]);
+    for (const [name, node] of candidates) {
+      if (node) {
+        node.classList.toggle('is-primary', name === primary);
+      }
     }
   }
 
-  /** 지금 할 일(채운 버튼). 계획 2.1 과 검증 U-10·R1-01 의 규칙에, Phase 8 P8-15 의 하나를 더했습니다: 지금 사진을
-      분석할 수 없는데(사진을 고르지 않았거나 읽지 못함) 내보낼 사진이 있으면 [내보내기]입니다. 단추가 하는 일은
-      그대로입니다. 모두 분석 확인 상자의 [분석 시작]을 채우는 것은 이전 시험(채운 버튼은 네 후보 가운데 하나,
-      사이드바 단추는 btn-side)과 맞지 않아 하지 않았습니다(PHASE8_LIST 'P8-15' 고친 것 칸). 그 대신 확인 상자가
-      열린 동안에는 지금 할 일이 [분석 시작]이므로 다른 단추(도구 막대 [분석]·[내보내기])를 채우지 않습니다(null,
-      검증 재수정). 누를 수 있는지는 그대로입니다. */
+  /** 지금 할 일(채운 버튼). 계획 2.1 과 검증 U-10·R1-01 의 규칙에, Phase 8 P8-15 의 둘을 더했습니다. (1) 지금 사진을
+      분석할 수 없는데(사진을 고르지 않았거나 읽지 못함) 내보낼 사진이 있으면 [내보내기]입니다. (2) 모두 분석 확인 상자가
+      열린 동안에는 그 상자의 [분석 시작]('batch-begin')입니다. 도구 막대 [분석]·[내보내기]는 채우지 않습니다(사용자 확인
+      2026-12-21. 그 전에는 채운 단추가 없었음). 분석할 사진이 없어 [닫기]만 있는 상자에서는 [분석 시작]이 없으므로 아래
+      규칙 그대로입니다. 단추가 하는 일과 누를 수 있는지는 그대로입니다. */
   function primaryAction() {
     const info = state.info;
     const loaded = Boolean(info && info.loaded && !state.loadingId);
@@ -3060,8 +3073,8 @@
     if (!state.images.length) {
       return 'empty-open-files-button';
     }
-    if (state.batchPlan) {
-      return null;
+    if (state.batchPlan && !batchPlanEmpty(state.batchPlan.plan)) {
+      return 'batch-begin';
     }
     if (noOpenablePhoto() && !state.currentId) {
       return 'open-files-button';
@@ -3161,6 +3174,12 @@
     return fmtDpiFile(dpi) + ' dpi';
   }
 
+  /** 출처 줄의 글. 용지 축척은 서버의 글을 그대로 둡니다('A4 용지 가정(210 × 297 mm)': 괄호 안이 가정한 용지 크기라
+      빼지 않습니다. Phase 9 갈래 S). 다른 축척은 shortSource 로 줄입니다. */
+  function sourceText(scale) {
+    return scale.method === 'paper' ? String(scale.source || '') : shortSource(scale.source);
+  }
+
   /** 축척 출처의 짧은 글: 서버가 준 글에서 괄호 안의 덧붙임('파일(PNG pHYs 청크)'의 괄호)을 뺍니다. */
   function shortSource(source) {
     const text = String(source || '없음');
@@ -3187,7 +3206,7 @@
     const waiting = Boolean(pendingScaleOf(info));
     // 출처는 '파일'처럼 짧게 적습니다. 파일 안의 어느 자리에서 읽었는지(PNG pHYs 청크 등)는 펼쳐 보는 칸에
     // 서버의 글 그대로 둡니다(검증 D-09).
-    $('scale-source').textContent = '출처: ' + shortSource(scale.source)
+    $('scale-source').textContent = '출처: ' + sourceText(scale)
       + (waiting ? ' · 다시 분석이 끝나면 쓰입니다.' : '');
 
     const file = scale.file || {};
@@ -3211,10 +3230,8 @@
 
     const exif = file.exif_dpi;
     const hasExif = exif !== null && exif !== undefined;
-    $('scale-exif-box').hidden = !hasExif || scale.from === 'exif';
-    if (hasExif) {
-      $('scale-exif-line').textContent = 'EXIF 후보: ' + fileDpiText(exif);
-    }
+    renderExifCandidate(info, hasExif && scale.from !== 'exif', hasExif ? fileDpiText(exif) : '',
+      typeof file.exif_camera === 'string' ? file.exif_camera.trim() : '');
 
     const warnings = clear($('scale-warnings'));
     for (const w of shownScaleWarnings()) {
@@ -3229,6 +3246,7 @@
       state.dpiSync = false;
     }
     updateDpiApply();
+    renderPaper(scale);
     // 누르면 스스로 잠기는 버튼들입니다([파일 값 쓰기]는 파일 값을 쓰는 동안, [축척 없이 쓰기(px)]는 축척이 없는 동안).
     // 초점을 가진 채 잠기면 dpi 칸으로 돌려줍니다(검증 U-05).
     setDisabled($('scale-file-button'), !hasFile || scale.from === 'file', ['dpi-input']);
@@ -3251,9 +3269,81 @@
     }
   }
 
+  /** 'EXIF 후보 … [이 값 쓰기]' 줄(Phase 9b F1). 카메라 사진(서버의 file.exif_camera: EXIF에 제조사·모델과 촬영 정보가
+      있음)이면 그 줄을 접는 칸(scale-exif-camera-box) 안으로 옮겨 뒤로 뺍니다. 접힌 줄에는 '카메라 값'을 적고, 펼치면 까닭과
+      [이 값 쓰기]가 보입니다. 단추는 하나이고 하는 일은 같습니다. 카메라가 아니면 줄을 본디 자리(접는 칸 앞)에 둡니다.
+      다른 사진으로 바뀌면 접는 칸을 닫습니다. show: 후보를 보일지(EXIF dpi 가 있고 지금 쓰고 있지 않음). */
+  let exifFoldImage = null;        // 카메라 EXIF 후보 접는 칸을 마지막으로 그린 사진(바뀌면 닫음)
+
+  function renderExifCandidate(info, show, dpiText, camera) {
+    const row = $('scale-exif-box');
+    const fold = $('scale-exif-camera-box');
+    if (exifFoldImage !== info.id) {
+      exifFoldImage = info.id;
+      fold.open = false;
+    }
+    if (camera) {
+      if (row.parentElement !== fold) {
+        fold.append(row);
+      }
+      row.hidden = false;
+      fold.hidden = !show;
+    } else {
+      if (row.parentElement === fold) {
+        fold.before(row);
+      }
+      row.hidden = !show;
+      fold.hidden = true;
+      fold.open = false;
+    }
+    $('scale-exif-line').hidden = Boolean(camera);
+    $('scale-exif-line').textContent = dpiText ? 'EXIF 후보: ' + dpiText : '';
+    $('scale-exif-camera-line').textContent = camera && dpiText ? 'EXIF 후보: ' + dpiText + ' · 카메라 값' : '';
+    $('scale-exif-camera-note').textContent = camera ? '카메라(' + camera + ')가 적은 dpi는 실제 크기와 관계없습니다.' : '';
+  }
+
   function updateDpiApply() {
     const value = $('dpi-input').value.trim();
     setDisabled($('dpi-apply-button'), value === '' || value === state.dpiShown, ['dpi-input']);
+  }
+
+  /** 용지 칸(Phase 9 갈래 S): 지금 축척이 용지이면 그 크기, 아니면 A4(PAPER_DEFAULT_MM)를 채웁니다. 칸에 초점이 있으면
+      쓰는 중인 글을 덮지 않습니다(dpi 칸과 같은 규칙). */
+  function renderPaper(scale) {
+    const width = $('paper-width-input');
+    const height = $('paper-height-input');
+    const paper = scale && scale.method === 'paper' && Array.isArray(scale.paper_mm) ? scale.paper_mm : PAPER_DEFAULT_MM;
+    const focused = document.activeElement === width || document.activeElement === height;
+    if (!focused || state.paperSync) {
+      width.value = trimZeros(String(paper[0]));
+      height.value = trimZeros(String(paper[1]));
+      state.paperSync = false;
+    }
+    // 지금 축척이 용지이면 같은 값은 다시 보내지 않습니다. 용지가 아니면 채워 둔 A4 그대로도 적용할 수 있습니다
+    state.paperShown = scale && scale.method === 'paper' && Array.isArray(scale.paper_mm)
+      ? paperKey(trimZeros(String(scale.paper_mm[0])), trimZeros(String(scale.paper_mm[1]))) : '';
+    updatePaperApply();
+  }
+
+  function paperKey(width, height) {
+    return String(width).trim() + '×' + String(height).trim();
+  }
+
+  function updatePaperApply() {
+    const width = $('paper-width-input').value.trim();
+    const height = $('paper-height-input').value.trim();
+    setDisabled($('paper-apply-button'), width === '' || height === '' || paperKey(width, height) === state.paperShown,
+      ['paper-width-input']);
+  }
+
+  /** [적용](용지): PUT 축척 {method: 'paper', paper_mm: [가로, 세로]}. 숫자가 아닌 글은 그대로 보내 서버의 글로 거절합니다. */
+  function applyPaper() {
+    const width = parseNumber($('paper-width-input').value);
+    const height = parseNumber($('paper-height-input').value);
+    if (width === null || height === null) {
+      return;
+    }
+    putScale({method: 'paper', paper_mm: [width, height]});
   }
 
   /** 축척 오류 글을 지웁니다(상황이 바뀌었을 때: 자를 다시 잼, 점을 찍음, dpi 를 고쳐 씀. 검증 D-02). */
@@ -3289,7 +3379,8 @@
   }
 
   // 내보내는 동안 잠그는 칸(축척·분리 설정). 표의 빼기·되살리기와 도구 막대의 버튼은 따로 잠급니다.
-  const EXPORT_LOCK_IDS = ['dpi-input', 'scale-ruler-button', 'scale-file-button', 'scale-none-button',
+  const EXPORT_LOCK_IDS = ['dpi-input', 'paper-width-input', 'paper-height-input', 'paper-apply-button',
+                           'scale-ruler-button', 'scale-file-button', 'scale-none-button',
                            'scale-folder-button', 'scale-exif-button', 'manual-input', 'split-toggle', 'fill-toggle',
                            'edges-toggle', 'min-area-input', 'thin-input', 'settings-reset-button'];
   // 위 칸 말고 함께 잠그는 구획 버튼 묶음(임계값 방법, 까락·지경 제거 모양)
@@ -3366,7 +3457,7 @@
     setScaleError({message: TEXT.fallbackMessage, advice: TEXT.fallbackAdvice});
   }
 
-  /** PUT /api/images/<id>/scale. body: {method: 'dpi'|'points'|'none', ...}. 분석한 사진이면 서버가 다시 분석하는
+  /** PUT /api/images/<id>/scale. body: {method: 'dpi'|'points'|'paper'|'none', ...}. 분석한 사진이면 서버가 다시 분석하는
       작업(job_id)을 넣으므로 그 작업을 따라갑니다. 돌려주는 값: 서버가 받았으면 true */
   async function putScale(body) {
     const id = state.currentId;
@@ -3390,6 +3481,7 @@
       return true;
     }
     state.dpiSync = true;
+    state.paperSync = true;       // 용지 칸도 서버가 받은 값으로 맞춥니다(Phase 9 갈래 S)
     state.version = Math.max(state.version, answer.version);
     state.history = answer.history || state.history;
     if (answer.job_id) {
@@ -3448,11 +3540,16 @@
     if (answer.needs_reanalysis > 0) {
       text += ' 다시 분석해야 하는 사진은 ' + answer.needs_reanalysis + '장입니다.';
     }
+    if (answer.paper_ratio > 0) {
+      // 용지 축척(Phase 9 갈래 S): 비가 용지와 다른 사진에는 서버가 '주의'를 붙입니다(그 사진의 축척 칸에 보임)
+      text += ' 사진의 비가 용지와 다른 ' + answer.paper_ratio + '장은 축척 칸에 주의가 보입니다.';
+    }
     toast(text);
     announce(text);
     const skipped = answer.skipped || [];
     if (skipped.length) {
-      setNote('scale-folder', {title: '축척을 적용하지 못한 사진 ' + skipped.length + '개', items: skippedItems(skipped)});
+      setNote('scale-folder', {title: '축척을 적용하지 못한 사진 ' + skipped.length + '장', items: skippedItems(skipped),
+                               unit: '장'});
     } else {
       clearNote('scale-folder');
     }
@@ -5147,6 +5244,7 @@
 
   let batchShown = '';        // 마지막으로 그린 batch-box 의 모습. 같으면 다시 그리지 않습니다(초점·깜빡임을 지킴)
   let batchFocus = '';        // 다음에 그릴 때 초점을 줄 단추의 열쇠(data-batch-key)
+  let batchBeginButton = null;  // 확인 상자의 [분석 시작](renderBatch 가 만들어 쥠). 채운 단추 후보입니다(applyPrimary, P8-15)
   const FAIL_BOX_MIN = 104;   // 실패 목록 칸의 최소·최대 높이(app.css 와 같음, 둘레 4 px × 2 포함)와 아래 둘레(P8-07)
   const FAIL_BOX_MAX = 328;
   const FAIL_BOX_PAD = 4;
@@ -5248,13 +5346,18 @@
     }
   }
 
+  /** 계획에 분석할 사진도 분석할 수 없는 사진도 없는지. 그런 확인 상자에는 [분석 시작] 없이 [닫기]만 있습니다. */
+  function batchPlanEmpty(p) {
+    return !(p.targets || []).length && !(p.cannot || []).length;
+  }
+
   /** 확인 상자의 글 줄(DESIGN_P7 6.3 의 3). */
   function batchPlanLines(p) {
     const lines = [];
     const img = imageBrief(p.image_id);
     const name = img ? img.name : '';
     const targets = (p.targets || []).length;
-    if (!targets && !(p.cannot || []).length) {
+    if (batchPlanEmpty(p)) {
       return {none: true, lines: [{text: TEXT.batchPlanNone}]};
     }
     // 첫 줄의 장수는 실제로 분석할 사진(targets)만 셉니다. 분석할 수 없는 사진은 아래 줄이 따로 셉니다(검증 재수정 U7).
@@ -5342,7 +5445,7 @@
       사진 목록은 밀리지 않습니다(검증 재수정 U1). */
   function renderBatch() {
     closeStaleBatchPlan();
-    applyPrimary();      // 확인 상자가 열리고 닫힐 때 채운 단추를 다시 정합니다(Phase 8 검증 재수정 P8-15)
+    applyPrimary();      // 확인 상자가 열리고 닫힐 때 채운 단추를 다시 정합니다(Phase 8 P8-15)
     const box = $('batch-box');
     const failBox = $('batch-fail-box');
     const model = batchModel();
@@ -5357,6 +5460,7 @@
     batchFocus = '';
     clear(box);
     clear(failBox);
+    batchBeginButton = null;
     box.hidden = model.hidden;
     failBox.hidden = model.hidden || !model.failures.length;
     if (model.hidden) {
@@ -5394,11 +5498,13 @@
       if (model.plan.none) {
         row.append(button(TEXT.batchCloseButton, 'close', false, closeBatchPlan));
       } else {
-        row.append(button(TEXT.batchStartButton, 'begin', model.plan.busy, startBatch),
-                   button(TEXT.batchCancelButton, 'cancel', model.plan.busy, closeBatchPlan));
+        // [분석 시작]은 확인 상자가 열린 동안 채운 단추입니다. 채움은 applyPrimary 가 붙입니다(아래, P8-15)
+        batchBeginButton = button(TEXT.batchStartButton, 'begin', model.plan.busy, startBatch);
+        row.append(batchBeginButton, button(TEXT.batchCancelButton, 'cancel', model.plan.busy, closeBatchPlan));
       }
       plan.append(row);
       box.append(plan);
+      applyPrimary();
     }
     if (model.start) {
       box.append(el('div', {class: 'button-row'},
@@ -6117,7 +6223,8 @@
       announce(text);
       if (leftOut.length) {
         // leftOut 에는 내보낼 때의 사진 상태를 함께 둡니다. 그 뒤 분석한 사진은 그 줄의 할 일만 바꿔 보입니다(P8-10)
-        setNote('export', {title: '내보내지 않은 사진 ' + leftOut.length + '개', items: leftOutItems(leftOut),
+        // 사진 수는 '장'으로 셉니다(잠깐 알림의 'N장은 빠졌습니다.'와 같게, Phase 8 P8-25)
+        setNote('export', {title: '내보내지 않은 사진 ' + leftOut.length + '장', items: leftOutItems(leftOut), unit: '장',
                            leftOut: leftOut.map((item) => Object.assign({}, item,
                              {statusThen: item.status || (imageBrief(item.id) ? imageBrief(item.id).status : '')}))});
         // 빠진 사진의 까닭이 보이게 합니다: 좁은 화면이면 인스펙터를 열고, 그 글이 보이는 곳까지 올립니다.
@@ -6133,7 +6240,7 @@
     } finally {
       busyEnd('export');
       if (exported) {
-        // 다음 할 일은 결과 폴더를 여는 것입니다. 초점이 [내보내기]에 있거나 없으면 [폴더 열기]로 옮깁니다(U-05).
+        // 다음 할 일은 결과 폴더를 여는 것입니다. 초점이 [내보내기]에 있거나 없으면 [결과 폴더 열기]로 옮깁니다(U-05).
         const active = document.activeElement;
         const reveal = $('reveal-button');
         if ((!active || active === document.body || active === $('export-button')) && reveal.offsetParent !== null) {
@@ -6143,7 +6250,7 @@
     }
   }
 
-  /** 마지막 내보내기의 [폴더 열기]: 서버가 만든 결과 폴더만 엽니다(번호로 가리킴). */
+  /** 마지막 내보내기의 [결과 폴더 열기]: 서버가 만든 결과 폴더만 엽니다(번호로 가리킴). */
   async function revealExport() {
     const last = state.lastExport;
     if (!last || isBusy('reveal')) {
@@ -7340,6 +7447,14 @@
     });
     onEnter('dpi-input', applyDpi);
     on('dpi-apply-button', 'click', applyDpi);
+    for (const id of ['paper-width-input', 'paper-height-input']) {
+      on(id, 'input', () => {
+        clearScaleError();
+        updatePaperApply();
+      });
+      onEnter(id, applyPaper);
+    }
+    on('paper-apply-button', 'click', applyPaper);
     on('scale-ruler-button', 'click', enterRuler);
     on('scale-file-button', 'click', () => putScale({method: 'dpi', dpi: null}));
     on('scale-none-button', 'click', () => putScale({method: 'none'}));

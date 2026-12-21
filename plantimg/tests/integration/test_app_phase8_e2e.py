@@ -143,11 +143,14 @@ def test_P8_15_읽지_못한_사진을_고른_동안_내보낼_사진이_있으�
 
 
 def test_P8_15_모두_분석_확인_상자가_열린_동안은_도구_막대_단추를_채우지_않는다(run):
-    # 검증 재수정: 확인 단계의 할 일은 [분석 시작]입니다. [분석 시작]을 채우는 것은 main 의 시험이 막으므로,
-    # 다른 일을 하는 도구 막대 [분석]·[내보내기]를 채우지 않습니다. 확인 상자를 닫거나 끝나면 전처럼 채웁니다.
+    # 확인 단계의 할 일은 [분석 시작]입니다. 확인 상자가 열린 동안 채운 단추는 그 [분석 시작] 하나이고(사용자 확인
+    # 2026-12-21. 전에는 채운 단추 없음), 다른 일을 하는 도구 막대 [분석]·[내보내기]는 채우지 않습니다.
+    # 확인 상자를 닫거나 끝나면 전처럼 채웁니다.
     plan = step(run, "s7_plan")
     assert "분석 시작" in plan["batchText"], plan["batchText"]
-    assert plan["primary"] == [], plan["primary"]
+    assert plan["primary"] == ["batch:begin"], plan["primary"]
+    # 실제로 틸블루로 채워 그려진 단추도 [분석 시작] 하나입니다(계산된 바탕색으로 잼)
+    assert len(plan["filledButtons"]) == 1 and "is-primary" in plan["filledButtons"][0], plan["filledButtons"]
     assert step(run, "s8_done_1440")["primary"] == ["export-button"]
 
 
@@ -175,12 +178,13 @@ def _left_out_note(view):
 
 def test_P8_10_내보낸_뒤_다시_시도로_분석한_사진은_알림에서_이제_분석했다고_적는다(run):
     before = _left_out_note(step(run, "s13_exported"))
-    assert before.startswith("알림 내보내지 않은 사진 %d개" % N_FAIL), before
+    # 사진 수는 '장'으로 셉니다(Phase 8 P8-25, 사용자 확인 2026-12-21. 전에는 '…사진 N개')
+    assert before.startswith("알림 내보내지 않은 사진 %d장" % N_FAIL), before
     assert (BROKEN[0] + ": ") in before and NOW_ANALYZED not in before, before
     after_view = step(run, "s14_fixed_retried")
     after = _left_out_note(after_view)
     # 알림 제목은 그대로, 고친 사진의 줄만 할 일이 바뀝니다. 아직 실패인 사진은 전 글 그대로입니다
-    assert after.startswith("알림 내보내지 않은 사진 %d개" % N_FAIL), after
+    assert after.startswith("알림 내보내지 않은 사진 %d장" % N_FAIL), after
     assert (BROKEN[0] + ": ") in after and after.count(NOW_ANALYZED) == 1, after
     tail = after.split(BROKEN[0] + ": ", 1)[1]
     assert NOW_ANALYZED in tail.split("현미 (", 1)[0], after

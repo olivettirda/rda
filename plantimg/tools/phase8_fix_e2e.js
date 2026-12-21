@@ -119,7 +119,9 @@ async function look(page) {
           visible: r.top >= Math.max(listRect.top, sideRect.top) - 0.5
             && r.bottom <= Math.min(listRect.bottom, sideRect.bottom, vh) + 0.5 };
       })(),
-      primary: Array.from(document.querySelectorAll('.is-primary')).filter(shown).map((n) => n.id),
+      // 채운 단추 후보(is-primary). id 가 없는 모두 분석 칸의 단추는 'batch:<열쇠>'로 적습니다(P8-15 의 [분석 시작] = batch:begin)
+      primary: Array.from(document.querySelectorAll('.is-primary')).filter(shown)
+        .map((n) => n.id || (n.dataset.batchKey ? 'batch:' + n.dataset.batchKey : n.className)),
       exportDisabled: byId('export-button').disabled,
       fileListTabIndex: list.tabIndex,
       noticeCounter: shown(byId('notice-counter')) ? byId('notice-counter').innerText.replace(/\s+/g, ' ').trim() : '',
@@ -454,6 +456,8 @@ async function main() {
     await page.waitForFunction(() => window.PlantimgApp.getState().batchPlan === true, null, { timeout: 30000 });
     await lib.settle(page, watch);
     report.steps.s7_plan = await look(page);
+    // 실제로 틸블루로 채워 그려진 단추(계산된 바탕색, 켜진 토글 제외. 화면 감사 tools/phase4_lib.js 와 같은 잣대, P8-15)
+    report.steps.s7_plan.filledButtons = (await lib.designAudit(page)).filledButtons;
     await page.click('#batch-box button[data-batch-key="begin"]');
     await waitGate(gate, 1);
     // 재확인 NF-01: 모두 분석이 도는 동안 사용자가 굴린 사진 목록이 진행 갱신마다 지금 사진 쪽으로 되돌아가지 않습니다.

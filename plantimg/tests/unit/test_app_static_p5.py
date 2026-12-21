@@ -23,8 +23,9 @@ STATIC = os.path.join(ROOT, "plantimg", "app", "static")
 LIB_JS = os.path.join(ROOT, "tools", "phase4_lib.js")
 
 SPEC6_NOTE = "평균 색은 같은 장비·같은 설정으로 찍은 사진끼리만 비교합니다."
-LEGEND_NOTE = ("분석한 물체 안만 칠합니다(내가 뺀 물체는 칠하고, 프로그램이 뺀 가장자리·작은 물체는 칠하지 않습니다). "
-               "QA 그림에는 사진 전체의 분류를 칠합니다.")
+# 범례 아래 글: 첫 문장만 보이고 둘째 문장은 [자세히] 안에 둡니다(Phase 8 P8-24, 사용자 확인 2026-12-21)
+LEGEND_NOTE = "분석한 물체 안만 칠합니다(내가 뺀 물체는 칠하고, 프로그램이 뺀 가장자리·작은 물체는 칠하지 않습니다)."
+LEGEND_MORE = "QA 그림에는 사진 전체의 분류를 칠합니다."
 AREA_NOTE = "사진에서 잰 면적비입니다(무게비가 아닙니다)."
 REANALYZE = "지금 레시피로 다시 분석"
 
@@ -78,7 +79,9 @@ def test_색_범주_칸이_모두_있다(html, js_text):
 
 def test_안내_글이_그대로_있다(html, js_text):
     assert SPEC6_NOTE in html and SPEC6_NOTE in js_text
-    assert LEGEND_NOTE in html
+    assert '<p class="note legend-note">%s</p>' % LEGEND_NOTE in html
+    assert ('<details class="more legend-more">\n          <summary>자세히</summary>\n'
+            '          <p class="note">%s</p>\n        </details>' % LEGEND_MORE) in html
     assert AREA_NOTE in html
     assert REANALYZE in html
 

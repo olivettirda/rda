@@ -1429,7 +1429,8 @@ def test_빠진_사진이_있는_내보내기는_알림과_마지막_내보내�
     assert s["exportCount"] == "사진 1장 · 물체 %d개 · 파일 5개 · 빠진 사진 1장" % n
     notes = [item for item in s["notices"] if item["source"] == "export"]
     assert len(notes) == 1 and notes[0]["error"] is False
-    assert notes[0]["text"].startswith("알림 내보내지 않은 사진 1개 가.png: ") and errors(s) == []
+    # 사진 수는 '장'으로 셉니다(Phase 8 P8-25, 사용자 확인 2026-12-21. 전에는 '…사진 1개')
+    assert notes[0]["text"].startswith("알림 내보내지 않은 사진 1장 가.png: ") and errors(s) == []
     folder = s["exportPath"]
     assert os.path.dirname(folder) == run["results_batch"]
     with open(os.path.join(folder, "개체별_결과.csv"), encoding="utf-8-sig", newline="") as f:

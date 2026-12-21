@@ -669,7 +669,7 @@ def test_남은_메모리가_모자라_보이면_주의(tmp_path, scene):
     r = client.post("/api/images/%s/analyze" % pid, {"base_version": client.version(pid)})
     (w,) = r.get_json()["warnings"]
     assert w["code"] == "memory_low" and w["kind"] == "주의"
-    assert w["details"]["need_bytes"] == 1600 * 1100 * 13
+    assert w["details"]["need_bytes"] == 1600 * 1100 * 15     # 픽셀당 15 바이트(Phase 9b R9b-RC-01)
     assert client.job(r.get_json()["job_id"])["status"] == "done"     # 막지 않습니다
     client.session.close()
 
