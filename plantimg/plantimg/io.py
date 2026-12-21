@@ -46,6 +46,7 @@ import numpy as np
 __all__ = [
     "read_image",
     "read_image_with_info",
+    "read_image_size",
     "write_image",
     "ImageReadError",
     "ImageNotFoundError",
@@ -344,6 +345,47 @@ def _tiff_scan(fp, wanted, count_pages=True):
                 break
             n_pages += 1
     return {"byteorder": bo, "bigtiff": big, "n_pages": n_pages, "tags": tags}
+
+
+def read_image_size(path):
+    """파일 머리만 읽어 영상의 (세로, 가로)를 돌려줍니다. 픽셀은 풀지 않습니다(DESIGN_P7 2.4 (가), C-09).
+
+    PNG 는 IHDR, JPEG 는 프레임 머리(SOF), TIFF 는 첫 IFD 의 태그 256·257, BMP 는 머리의 가로·세로를 봅니다.
+    파일이 없거나, 형식을 모르거나, 머리가 깨졌거나, 크기가 0 이하면 None 입니다. 예외를 내지 않습니다.
+    EXIF 방향은 돌리지 않습니다(read_image 도 돌리지 않음). 메모리 주의를 셀 때만 씁니다.
+    """
+    try:
+        with open(os.fspath(path), "rb") as fp:
+            head = fp.read(32)
+            fmt = _sniff_format(head)
+            if fmt == "PNG":
+                scan = _png_scan(fp, stop_at_idat=True)
+                h, w = scan["height"], scan["width"]
+            elif fmt == "JPEG":
+                scan = _jpeg_scan(fp)
+                h, w = scan["height"], scan["width"]
+            elif fmt == "TIFF":
+                tags = _tiff_scan(fp, {256, 257}, count_pages=False)["tags"]
+                w = tags[256]["values"][0] if 256 in tags else None
+                h = tags[257]["values"][0] if 257 in tags else None
+            elif fmt == "BMP":
+                (header_size,) = struct.unpack("<I", head[14:18])
+                if header_size == 12:
+                    if len(head) < 22:
+                        return None
+                    w, h = struct.unpack("<HH", head[18:22])
+                else:
+                    if len(head) < 26:
+                        return None
+                    w, h = struct.unpack("<ii", head[18:26])
+                    h = abs(h)      # 음수면 위에서 아래로 적힌 BMP 입니다
+            else:
+                return None
+    except (OSError, ValueError, struct.error, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(h, int) or not isinstance(w, int) or h <= 0 or w <= 0:
+        return None
+    return (int(h), int(w))
 
 
 def _exif_orientation(exif_bytes):

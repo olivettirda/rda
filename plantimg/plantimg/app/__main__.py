@@ -159,11 +159,14 @@ def broken_packages(import_module=None, modules=None):
     return broken
 
 
-def missing_packages(find_spec=None):
-    """설치되지 않은 꾸러미의 설치 이름 목록(없으면 빈 목록). find_spec 은 시험용입니다."""
+def missing_packages(find_spec=None, modules=None):
+    """설치되지 않은 꾸러미의 설치 이름 목록(없으면 빈 목록). find_spec 은 시험용입니다.
+
+    modules 를 주면 REQUIRED_MODULES 대신 그 (모듈, 설치 이름) 목록을 봅니다(명령줄 일괄 처리는 Flask 를 빼고 봄,
+    DESIGN_P7 4.1, C-24). 주지 않으면 지금처럼 REQUIRED_MODULES 를 봅니다."""
     find = find_spec if find_spec is not None else importlib.util.find_spec
     missing = []
-    for module, dist in REQUIRED_MODULES:
+    for module, dist in (REQUIRED_MODULES if modules is None else modules):
         try:
             found = find(module)
         except (ImportError, ValueError):
@@ -392,6 +395,11 @@ def main(argv=None, find_spec=None, open_browser=None, version_info=None, ready=
     # Phase 6(설계 1.3): 실행한 앱은 부분 영역 레시피 둘을 보이고 영역 파일을 씁니다
     session = Session(results_dir=results_dir, my_recipes_dir=my_recipes_dir, part_recipes=True,
                       regions_dir=regions_dir)
+    # Phase 7 시험 관문(DESIGN_P7 7.6, C-03·C-15): 환경 변수가 있을 때만 둡니다. 없으면 None 이고 동작은 그대로입니다
+    gate_folder = os.environ.get("PLANTIMG_BATCH_TEST_GATE", "")
+    if gate_folder:
+        from ..batch import make_test_gate
+        session.batch_before_photo = make_test_gate(gate_folder)
     app = create_app(port=port, session=session)
     try:
         server = make_server(HOST, port, app, threaded=True, request_handler=QuietRequestHandler, fd=sock.fileno())

@@ -540,7 +540,10 @@ button, input, textarea {
   gap: 8px;
   min-height: 0;
   padding: 16px;
-  overflow: hidden;
+  /* 창이 낮아 모두 분석 칸과 사진 목록(아래 min-height)이 다 들어가지 않으면 사이드바가 구릅니다(검증 재수정 U1).
+     자리가 넉넉하면 사진 목록이 남은 높이를 채우므로 구르지 않습니다. */
+  overflow-x: hidden;
+  overflow-y: auto;
   border-right: 1px solid var(--separator);
   background: var(--bg-secondary);
 }
@@ -563,9 +566,120 @@ button, input, textarea {
 .sidebar-recipe-name {
   font-weight: 500;
 }
+/* 모두 분석(Phase 7, DESIGN_P7 6.1): 사이드바 회색 바탕 위라 틸블루 글자·빨강을 쓰지 않습니다. 진행 막대의 틸블루 채움은
+   기존 .progress-fill 을 다시 써서만 냅니다. 글은 '보조 설명' 13/20 만 씁니다. */
+.batch-box {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 8px;
+}
+/* 실패 목록은 batch-box 아래 따로 둔 칸입니다(검증 재수정 U1). 자리가 모자라면 이 칸만 줄고 그 안에서 구릅니다.
+   진행 줄·[모두 분석]·확인 상자(batch-box)와 사진 목록(아래 min-height)은 줄지 않으며, 그래도 모자라면 사이드바가 구릅니다. */
+.batch-fail-box {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 96px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.batch-line {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.batch-head {
+  font-weight: 600;
+}
+.batch-sub {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.batch-bar {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  margin: 4px 0;
+  border-radius: 999px;
+  background: var(--separator);
+}
+.batch-box .button-row,
+.batch-fail-box .button-row {
+  margin-top: 4px;
+}
+.batch-fail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+.batch-fail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.batch-fail-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.batch-fail-name {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  text-align: left;
+  /* 이름은 줄을 바꿔 다 보입니다. 뒤쪽에서만 갈리는 이름(예: '… 1번', '… 2번')도 구별됩니다(검증 재수정 U9) */
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.batch-fail-name:hover {
+  text-decoration-line: underline;
+}
+.batch-box .btn,
+.batch-fail-box .btn {
+  flex: none;
+  padding: 0 12px;
+}
+.batch-fail-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.batch-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.batch-caution {
+  font-weight: 600;
+  color: var(--text);
+}
 .file-list {
   flex: 1 1 0;
-  min-height: 0;
+  /* 폴더 이름 한 줄과 사진 줄 넷(32 px × 4), 아래 여백 8 px 은 늘 남깁니다.
+     실패 목록이 길어도 목록이 밀려 사라지지 않게(검증 재수정 U1) */
+  min-height: 176px;
   margin: 0 -8px;
   padding: 0 0 8px;
   overflow-y: auto;

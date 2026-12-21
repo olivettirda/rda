@@ -30,6 +30,7 @@
     열면 그 상태 그대로 목록에 되살립니다. 그 사진의 읽기·분석 작업이 돌고 있으면 빼지 않습니다(409).
 """
 
+import collections
 import copy
 import datetime
 import functools
@@ -38,11 +39,13 @@ import math
 import os
 import tempfile
 import threading
+import time
 import warnings
 
 from . import engine
 from . import regions as region_files
-from .jobs import JobError, JobQueue, Superseded, is_memory_error
+from .. import io as image_io
+from .jobs import JobError, JobQueue, Superseded, describe_error, is_memory_error
 from .paths import DEFAULT_RESULTS_DIR, EMPTY_TEXT_ADVICE, EMPTY_TEXT_MESSAGE, HOLDS_RESULTS_ADVICE, \
     collect_images, open_pasted, same_file_key, sha256_file
 from .store import pack_labels, unpack_labels, unpack_rows
@@ -234,7 +237,35 @@ TEXT = {
     "too_many_regions": ("이 사진의 영역이 2000개입니다. 더 그릴 수 없습니다.", "필요 없는 영역을 지운 뒤 그려 주십시오."),
     "unknown_region": ("그 영역을 찾지 못했습니다.", "화면을 새로 고친 뒤 다시 해 주십시오."),
     "part_category_fixed": ("'%s' 범주는 배 면적비에 쓰므로 이름을 바꾸거나 지울 수 없습니다.", "다른 범주를 고쳐 주십시오."),
+    # Phase 7 모두 분석(DESIGN_P7 2.1·2.4·2.6·2.7)
+    "batch_running": ("모두 분석하는 중이라 받지 않았습니다.", "[멈추기]를 누르거나 모두 분석이 끝난 뒤 다시 해 주십시오."),
+    "batch_recipe_differs": ("지금 사진의 레시피('%s')가 지금 레시피('%s')와 달라 모두 분석을 시작하지 않았습니다.",
+                             "레시피 목록에서 레시피를 고르거나 [지금 레시피로 다시 분석]을 누른 뒤 다시 해 주십시오."),
+    "batch_failed_left_out": ("모두 분석에서 실패한 사진이라 넣지 않았습니다.",
+                              "실패 목록에서 [다시 시도]를 누르거나 이 사진을 따로 분석해 주십시오."),
+    "bad_batch_body": ("모두 분석 요청을 읽지 못했습니다.", "화면을 새로 고쳐 주십시오."),
+    "batch_no_images": ("분석할 사진이 없습니다.", "모두 지금 설정으로 분석했습니다."),
+    "unknown_job": ("이 작업 번호를 찾지 못했습니다.", "화면을 새로 고쳐 주십시오."),
 }
+# Phase 7 모두 분석(DESIGN_P7 2.4 (라)). 진행 글은 서버가 만들고 화면은 그대로 한 줄로 보입니다(C-14).
+BATCH_PROGRESS_TEXT = "%d장 중 %d장 분석함"
+BATCH_FAILED_TEXT = " · 실패 %d장"
+BATCH_TAIL_TEXT = {"stopping": " · 멈추는 중", "done": " · 마쳤습니다", "stopped": " · 멈췄습니다", "error": " · 끊겼습니다"}
+BATCH_HISTORY_TEXT = "모두 분석"           # 기록 kind 'batch'(2.5)
+BATCH_NOW_TEXT = "%s 를 분석하고 있습니다"
+BATCH_WAIT_TEXT = "다음 사진을 준비하고 있습니다"
+BATCH_END_TEXT = "끝났습니다"
+# 파일 자체를 읽지 못한 실패의 code(검증 재수정 U2). 이 까닭으로 실패한 사진은 설정 때문에 '못 함'이 되어도 이 까닭을 보입니다
+BATCH_FILE_FAILURE_CODES = ("unreadable", "not_found", "file_locked")
+# 대상에서 뺀 까닭(2.3·2.4 (나)): code → 글
+BATCH_SKIP_TEXT = {
+    "busy": "분석이 끝나지 않은 사진이라 넣지 않았습니다.",
+    "already": "이미 같은 설정으로 분석한 사진이라 건너뛰었습니다.",
+    "not_failed": "실패한 사진이 아니라 넣지 않았습니다.",
+    "removed": "목록에서 빠진 사진이라 분석하지 않았습니다.",
+}
+# 계획의 임계값 방법 글(2.4 (가) method_text)
+BATCH_METHOD_TEXT = {"otsu": "Otsu 자동", "triangle": "Triangle 자동", "manual": "수동 %s", "samples": "표본색"}
 # 내보내기 오류 가운데 화면에서 할 수 있는 일로 권고를 바꾸는 것(plantimg.export 의 권고는 일괄 처리에도 쓰는 글입니다).
 # 'out_in_source': 화면에는 결과 폴더를 고르는 방법이 없으므로 사진을 새 폴더에 넣게 합니다(검증 V4-03·R-01).
 # 열 때의 'holds_results' 권고(plantimg.app.paths.HOLDS_RESULTS_ADVICE)와 같은 글입니다.
@@ -842,6 +873,9 @@ class ImageState:
         self.region_file_owned = False     # 이 세션이 그 파일을 읽었거나 썼는지(덮어쓰기 막기)
         self.region_file_backup = False    # loaded_some 파일을 처음 덮어쓰기 전에 .bak 를 만들었는지
         self.parts_cache = None            # 직접 그림의 주인·값 캐시(설계 3.5)
+        # Phase 7(DESIGN_P7 2.2): 모두 분석에서 실패했으면 {'batch_id', 'code', 'message', 'advice', ('detail')}.
+        # 이 사진의 분석이 끝나 보관본이 새로 생기면 _analysis_steps 가 지웁니다.
+        self.batch_failed = None
 
     def snapshot(self):
         return {"scale": copy.deepcopy(self.scale), "settings": copy.deepcopy(self.settings),
@@ -862,13 +896,64 @@ class ImageState:
         return "ready" if self.sha256 else "new"
 
     def brief(self, current_id):
-        return {"id": self.id, "name": self.name, "folder": self.folder, "status": self.status(),
-                "version": self.version, "busy": self.pending is not None, "current": self.id == current_id,
-                "error": dict(self.error) if self.error else None}
+        out = {"id": self.id, "name": self.name, "folder": self.folder, "status": self.status(),
+               "version": self.version, "busy": self.pending is not None, "current": self.id == current_id,
+               "error": dict(self.error) if self.error else None}
+        if self.batch_failed is not None:
+            out["batch_error"] = self.batch_error()          # 모두 분석에서 실패한 사진만(DESIGN_P7 2.4 (마))
+        return out
+
+    def batch_error(self):
+        """화면에 보낼 모두 분석 실패 꼴 {'batch_id','code','message','advice'}(DESIGN_P7 2.4 (마))."""
+        return {k: self.batch_failed.get(k) for k in ("batch_id", "code", "message", "advice")}
 
     def history(self):
         return {"can_undo": bool(self.undo), "undo_text": self.undo[-1]["text"] if self.undo else "",
                 "can_redo": bool(self.redo), "redo_text": self.redo[-1]["text"] if self.redo else ""}
+
+
+class _Batch:
+    """모두 분석(일괄) 하나의 기록(DESIGN_P7 2.2). Session 의 잠금 안에서만 고칩니다.
+
+    실제 분석은 사진마다 기존 분석 작업 하나를 작업 줄에 차례로 넣어 돌립니다(D1). 이 객체는 그 작업들을 묶는 기록입니다.
+    """
+
+    __slots__ = ("id", "template", "templates", "template_from", "retry_from", "before_photo", "targets", "remaining",
+                 "analyzed", "failed", "skipped", "current", "stop_requested", "stopped", "status", "error",
+                 "warnings", "started", "finished", "cond", "total", "seq", "not_done", "done_order", "photo_info")
+
+    def __init__(self, batch_id, templates, targets, lock):
+        self.id = batch_id
+        self.templates = dict(templates)               # 사진 번호 → 틀(틀이 하나면 모두 같은 dict)
+        firsts = list({id(t): t for t in self.templates.values()}.values())
+        self.template = firsts[0] if len(firsts) == 1 else None
+        self.template_from = None
+        self.retry_from = []
+        self.before_photo = None
+        self.targets = list(targets)
+        self.remaining = collections.deque(self.targets)
+        self.analyzed = []
+        self.failed = []
+        self.skipped = []
+        self.current = None
+        self.stop_requested = False
+        self.stopped = False
+        self.status = "running"
+        self.error = None
+        self.warnings = []
+        self.started = time.monotonic()
+        self.finished = None
+        self.cond = threading.Condition(lock)
+        self.total = len(self.targets)
+        self.seq = 0                                    # 분석 작업을 넣은 사진 수(관문의 k)
+        self.not_done = []
+        # 명령줄 콘솔 줄(4.7)에만 씁니다(화면 응답에는 넣지 않음): 끝난 차례의 사진 번호, 사진마다 {'seconds', 'n_rows'}
+        self.done_order = []
+        self.photo_info = {}
+
+    def add_warning(self, text):
+        if text and text not in self.warnings:
+            self.warnings.append(text)
 
 
 # ---------------------------------------------------------------------------
@@ -928,9 +1013,33 @@ class Session:
         self.last_export = None
         # 목록에서 뺀 사진: 파일 열쇠(ImageState.key) → ImageState. 같은 경로를 다시 열면 되살립니다(검증 U-09)
         self._removed = {}
+        # Phase 7 모두 분석(DESIGN_P7 2.2): 일괄 번호 'b<n>' → _Batch, 돌고 있는 일괄 번호(없으면 None)
+        self._batch_serial = 0
+        self.batches = {}
+        self.batch_active = None
+        self._batch_last = None
+        # 시험 관문(4.6·7.6, C-15). 앱이 환경 변수 PLANTIMG_BATCH_TEST_GATE 를 받았을 때만 함수를 둡니다
+        self.batch_before_photo = None
 
     def close(self):
         self.jobs.close()
+        with self.lock:
+            # 작업 줄을 닫았으므로 아직 시작하지 않은 사진 작업은 돌지 않습니다. 그 일괄을 여기서 끝내야 wait_batch 가
+            # 돌아옵니다(2.9). 사진 작업이 도는 중이면 그 작업이 끝날 때 _batch_next 가 끝냅니다.
+            b = self.batches.get(self.batch_active) if self.batch_active else None
+            if b is not None and b.status == "running":
+                b.stop_requested = True
+                if b.current is not None:
+                    view = self.jobs.get(b.current["job_id"])
+                    if view is not None and view["status"] == "queued":
+                        b.remaining.appendleft(b.current["id"])
+                        b.current = None
+                        img = self.images.get(b.remaining[0])
+                        if img is not None and img.pending is not None and img.pending.get("batch_id") == b.id:
+                            img.pending = None
+                        self._batch_finish(b)
+                else:
+                    self._batch_finish(b)
 
     # -- 공통 ----------------------------------------------------------------
 
@@ -1296,6 +1405,9 @@ class Session:
             "history": img.history(), "analyzed": img.analysis is not None,
             "error": dict(img.error) if img.error else None, "resolution_error": img.resolution_error,
             **self._info_parts(img),
+            # Phase 7(DESIGN_P7 2.4 (마)): 해당할 때만 키를 둡니다(엄격 키 시험 보호)
+            **({"batch_error": img.batch_error()} if img.batch_failed is not None else {}),
+            **({"pending_batch": pend["batch_id"]} if pend is not None and pend.get("kind") == "batch" else {}),
         }
 
     # -- 상태 보기 -------------------------------------------------------------
@@ -1318,6 +1430,8 @@ class Session:
                 "busy": self.jobs.busy(),
                 # Phase 6(설계 3.10): 부분 영역 레시피를 켠 세션에만
                 **({"regions_dir": self.regions_dir} if self.part_recipes else {}),
+                # Phase 7(DESIGN_P7 2.4 (마)): 이 세션에서 모두 분석을 한 번이라도 시작했을 때만
+                **({"batch": self._batch_state()} if self._batch_last is not None else {}),
             }
 
     def info(self, image_id):
@@ -1326,9 +1440,16 @@ class Session:
             return self._info(self._img(image_id))
 
     def job(self, job_id):
+        if isinstance(job_id, str) and job_id.startswith("b"):
+            # 모두 분석의 일괄 번호(DESIGN_P7 2.4 (라)). 작업 번호('j<n>')와 겹치지 않습니다
+            with self.lock:
+                b = self.batches.get(job_id)
+                if b is None:
+                    raise _err("unknown_job", 404)
+                return self._batch_view(b)
         view = self.jobs.get(job_id)
         if view is None:
-            raise SessionError("unknown_job", "이 작업 번호를 찾지 못했습니다.", "화면을 새로 고쳐 주십시오.", 404)
+            raise _err("unknown_job", 404)
         return view
 
     # -- 열기 ----------------------------------------------------------------
@@ -1420,6 +1541,7 @@ class Session:
                      가까운 사진, 그것도 없으면 None)}
         """
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_idle(img)
             if self.jobs.active_for(image_id):
@@ -1504,6 +1626,8 @@ class Session:
         with self.lock:
             img = self._img(image_id)
             if reload:
+                # [다시 읽기]는 파일이 바뀌었으면 분석·기록을 지우므로 모두 분석 중에는 받지 않습니다(DESIGN_P7 2.6, S-01)
+                self._check_no_batch()
                 self._check_idle(img)
             job_id = self.jobs.submit("load", lambda report: self._load_work(image_id, report, reload=reload),
                                       image_id=image_id, steps=3)
@@ -1641,6 +1765,7 @@ class Session:
                      'history', 'min_area', 'thin'(새 축척으로 본 까락·지경 제거 보기, _thin_view. SG 화면 단계 A)}
         """
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, body.get("base_version"))
             new = build_scale(body, img.file_info)
@@ -1676,6 +1801,7 @@ class Session:
                      'skipped': [{'id', 'name', 'code', 'reason', 'advice'}]}
         """
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             src = self._img(image_id)
             self._check_version(src, base_version)
             targets = [i for i in self.images.values() if i.id != src.id and i.folder_key == src.folder_key]
@@ -1785,9 +1911,13 @@ class Session:
         return given
 
     def _memory_warnings(self, img):
-        if img.shape is None:
+        return self._memory_warnings_for(img.shape)
+
+    def _memory_warnings_for(self, shape):
+        """사진 크기 (세로, 가로, …) 로 셈한 메모리 주의 목록(DESIGN_P7 2.4 (가)·2.5, C-09). shape 가 None 이면 빈 목록."""
+        if shape is None:
             return []
-        need = int(img.shape[0]) * int(img.shape[1]) * MEMORY_BYTES_PER_PIXEL
+        need = int(shape[0]) * int(shape[1]) * MEMORY_BYTES_PER_PIXEL
         try:
             avail = self.memory_probe()
         except Exception:                    # 메모리를 재지 못해도 분석은 막지 않습니다
@@ -1812,6 +1942,7 @@ class Session:
         돌려주는 값: {'job_id', 'image_id', 'version', 'warnings'(남은 메모리가 모자라 보이면 '주의' 하나)}
         """
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, body.get("base_version"))
             pend = img.pending
@@ -2010,10 +2141,13 @@ class Session:
             img.scale = copy.deepcopy(pend["scale"])
             img.settings = copy.deepcopy(settings)
             img.pending = None
+            img.batch_failed = None              # 새 보관본이 생겼으므로 모두 분석 실패 표시를 지웁니다(DESIGN_P7 2.2)
             if pend["kind"] == "scale":
                 text = "축척 바꾸기"
             elif pend["kind"] == "recipe":
                 text = HISTORY_TEXT_RECIPE
+            elif pend["kind"] == "batch":
+                text = BATCH_HISTORY_TEXT        # 모두 분석이 넣은 사진 작업(DESIGN_P7 2.5)
             else:
                 text = "다시 분석" if before["analysis"] is not None else "분석"
             self._push(img, {"kind": pend["kind"], "text": text, "before": before, "after": img.snapshot()})
@@ -2088,6 +2222,7 @@ class Session:
         if not isinstance(body, dict):
             body = {}
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             rid = body.get("recipe")
             if not isinstance(rid, str) or rid not in self.recipes:
                 raise _err("unknown_recipe", detail="recipe: %r" % (rid,))
@@ -2125,6 +2260,7 @@ class Session:
         if not isinstance(body, dict):
             body = {}
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, body.get("base_version"))
             rid = body.get("recipe")
@@ -2146,6 +2282,7 @@ class Session:
         if not isinstance(body, dict):
             body = {}
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, body.get("base_version"))
             self._check_idle(img)
@@ -2273,6 +2410,7 @@ class Session:
         if not isinstance(body, dict):
             body = {}
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             if self.my_recipes_dir is None:
                 raise _err("recipe_save_unavailable", 409)
             name = body.get("name")
@@ -2752,6 +2890,7 @@ class Session:
         if not isinstance(body, dict):
             body = {}
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, body.get("base_version"))
             self._check_idle(img)
@@ -2985,6 +3124,7 @@ class Session:
                 or any(isinstance(k, bool) or not isinstance(k, int) for k in labels)):
             raise _err("bad_labels", detail="labels: %r" % (labels,))
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, body.get("base_version"))
             self._check_idle(img)
@@ -3009,6 +3149,7 @@ class Session:
     def undo(self, image_id, base_version):
         """POST /api/images/<id>/undo. 돌려주는 값은 edit 과 같습니다(done_text 는 되돌린 동작의 글)."""
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, base_version)
             self._check_idle(img)
@@ -3024,6 +3165,7 @@ class Session:
     def redo(self, image_id, base_version):
         """POST /api/images/<id>/redo. 돌려주는 값은 edit 과 같습니다."""
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             img = self._img(image_id)
             self._check_version(img, base_version)
             self._check_idle(img)
@@ -3323,7 +3465,7 @@ class Session:
 
     # -- 내보내기 --------------------------------------------------------------
 
-    def request_export(self, image_ids=None, definition=None):
+    def request_export(self, image_ids=None, definition=None, batch_record=None):
         """POST /api/export: 분석한 사진 모두(또는 image_ids)를 결과 폴더 하나로 내보내는 작업(결정 P4-5).
 
         '다시 분석 필요'(stale)·분석 중인 사진은 넣지 않고 left_out 에 적습니다. image_ids 를 주면 그 가운데 분석하지
@@ -3341,9 +3483,13 @@ class Session:
         있는 다른 길이 있으면 EXPORT_ADVICE_MORE 의 한 문장을 권고 뒤에 덧붙입니다('unit_mixed': 목록에서 빼기).
         'same_name' 이면 작업 오류에 'folders': [{'folder', 'image_ids', 'names'}](내보내려던 사진의 폴더별 묶음)를
         더합니다. 화면은 이것으로 폴더마다 image_ids 를 보내 한 폴더씩 내보낼 수 있습니다.
+        Phase 7(DESIGN_P7 2.7·4.8): 모두 분석에서 실패한 사진(batch_failed)은 앞선 보관본이 있어도 넣지 않고 left_out
+        ('batch_failed_left_out')에 적습니다. batch_record 는 명령줄 일괄 처리만 주는 dict 이고, 주면 export_results 에
+        batch= 로 넘겨 실패_목록.csv·json 'batch' 키·시트 3 의 두 줄을 씁니다(화면은 주지 않음).
         """
         self._check_definition(definition)
         with self.lock:
+            self._check_no_batch()            # 모두 분석 중에는 받지 않음(DESIGN_P7 2.6)
             if image_ids is None:
                 candidates = list(self.images.values())
             else:
@@ -3353,6 +3499,12 @@ class Session:
             chosen, left_out = [], []
             for img in candidates:
                 status = img.status()
+                if img.batch_failed is not None:
+                    # 이번 설정으로 분석하지 못한 사진을 예전 값으로 섞지 않습니다(DESIGN_P7 2.7)
+                    message, advice = TEXT["batch_failed_left_out"]
+                    left_out.append({"id": img.id, "name": img.name, "status": status, "code": "batch_failed_left_out",
+                                     "reason": message, "advice": advice})
+                    continue
                 if status == "analyzed" and img.pending is None:
                     chosen.append(img)
                     continue
@@ -3369,7 +3521,8 @@ class Session:
                 raise _err("no_images", extra={"left_out": left_out})
             items = [self._export_item(img) for img in chosen]
             used = self._export_definition(definition, items)
-            job_id = self.jobs.submit("export", lambda report: self._export_work(items, left_out, report, used),
+            job_id = self.jobs.submit("export", lambda report: self._export_work(items, left_out, report, used,
+                                                                                 batch_record=batch_record),
                                       steps=2 * len(items) + 4)
             return {"job_id": job_id, "image_ids": [img.id for img in chosen], "left_out": left_out,
                     "definition": used}
@@ -3489,7 +3642,7 @@ class Session:
                 "lumen_missing": [k for k in labels if rows[k].get("lumen_px") is None] if kind == "lumen" else []},
         }
 
-    def _export_work(self, items, left_out, report, definition=None):
+    def _export_work(self, items, left_out, report, definition=None, batch_record=None):
         report(0, "내보낼 준비를 하고 있습니다")
         images = []
         for it in items:
@@ -3524,6 +3677,9 @@ class Session:
             kwargs = {"recipe_name": items[0]["recipe"]["name"], "recipe": items[0]["recipe"]}
         else:
             kwargs = {"recipe_name": engine.MIXED_RECIPES_NAME, "recipe": None, "recipes": recipes}
+        if batch_record is not None:
+            # 명령줄 일괄 처리만(DESIGN_P7 4.8). 화면 내보내기는 이 키워드를 넘기지 않습니다(엄격 키 시험 BASE_EXPORT_KWARGS)
+            kwargs["batch"] = copy.deepcopy(batch_record)
         try:
             out = engine.export_results(images, self.results_dir, definition=definition, app_info=self.app_info,
                                         progress=progress, **kwargs)
@@ -3613,3 +3769,450 @@ class Session:
             if record is None:
                 raise _err("unknown_export", 404)
             return record["folder"]
+
+    # -- 모두 분석(일괄, DESIGN_P7 2·3장) ------------------------------------------
+
+    def _check_no_batch(self):
+        """잠금 안. 모두 분석이 돌고 있으면 409 batch_running(2.6). 판 번호 확인보다 먼저 부릅니다."""
+        if self.batch_active is not None:
+            raise _err("batch_running", 409, extra={"batch_id": self.batch_active})
+
+    def _batch_template(self, img):
+        """잠금 안. 지금 사진의 설정으로 틀을 만듭니다(2.1). 레시피가 세션의 지금 레시피와 다르면 409, 분석할 수 없는
+        틀이면 한 장 분석과 같은 400(no_category·samples_missing)."""
+        self._check_idle(img)
+        settings = copy.deepcopy(img.settings)
+        rid_now = self._recipe_id(self.recipe)
+        if settings.get("recipe") != rid_now:
+            mine = self._recipe_of(settings)
+            raise _err("batch_recipe_differs", 409, args=(mine.get("name", ""), self.recipe.get("name", "")),
+                       extra={"state": self._info(img)})
+        source = self._img_source(img, settings)
+        template = {"settings": settings, "part_source": source}
+        self._check_template(template)
+        return template
+
+    def _check_template(self, template):
+        settings, source = template["settings"], template["part_source"]
+        recipe = self._recipe_of(settings)
+        if _is_samples_recipe(recipe) and not self._can_analyze(settings, source):
+            missing = self._missing_for(recipe, settings, source)
+            if _no_category(settings.get("samples") or []):
+                raise _err("no_category", extra={"missing": missing})
+            raise _err("samples_missing", args=(", ".join(missing),), extra={"missing": missing})
+
+    def batch_template_for(self, recipe_id, samples=None, part_source=None):
+        """명령줄용 틀(3장): 그 레시피의 기본 설정(default_settings)에 표본(samples, 사진 설정 꼴)을 넣은 것.
+        표본을 주지 않으면 레시피의 지금 표본색(내 레시피 파일의 표본)을 씁니다. part_source 를 주지 않으면 레시피의
+        default_source(배 레시피가 아니면 None). 분석할 수 없는 틀이면 SessionError(400)."""
+        with self.lock:
+            recipe = self._recipe_by_id(recipe_id)
+            if recipe is None:
+                raise _err("unknown_recipe", detail="recipe: %r" % (recipe_id,))
+            settings = self.default_settings(recipe)
+            if samples is not None and "samples" in settings:
+                settings["samples"] = copy.deepcopy(samples)
+            parts = _parts_of(recipe)
+            if parts is None or parts.get("kind") != "embryo":
+                part_source = None
+            elif part_source is None:
+                part_source = parts.get("default_source") or "color"
+            template = {"settings": settings, "part_source": part_source}
+            self._check_template(template)
+            return template
+
+    def _judge(self, img, template):
+        """대상 고르기(2.3) 한 장: ('busy'|'already'|'cannot'|'target', SessionError 또는 None). 상태를 바꾸지 않습니다."""
+        if img.pending is not None:
+            return "busy", None
+        if img.analysis is not None and img.status() == "analyzed":
+            arch = img.archives[img.analysis]
+            if arch.get("settings") == template["settings"] and (
+                    template["part_source"] is None or self._img_source(img) == template["part_source"]):
+                return "already", None
+        try:
+            self._validate_settings(template["settings"], img.scale.get("mm_per_px"))
+        except SessionError as e:
+            return "cannot", e
+        return "target", None
+
+    def _batch_order(self, image_ids):
+        """사진 목록 순서로 고른 사진들과 목록에 없는 번호."""
+        wanted = set(image_ids) if image_ids is not None else None
+        imgs = [img for img in self.images.values() if wanted is None or img.id in wanted]
+        missing = [] if wanted is None else [i for i in dict.fromkeys(image_ids) if i not in self.images]
+        return imgs, missing
+
+    def _size_of(self, img):
+        """메모리 주의에 쓸 (세로, 가로): 연 사진이면 img.shape, 아니면 파일 머리에서(픽셀은 읽지 않음, C-09)."""
+        if img.shape is not None:
+            return img.shape
+        return image_io.read_image_size(img.path)
+
+    @staticmethod
+    def _memory_text(warns):
+        return ["%s %s" % (w["message"], w["advice"]) for w in warns]
+
+    @staticmethod
+    def _file_failure(img):
+        """잠금 안. 이 사진 파일을 읽지 못했다고 이미 아는 까닭 {'code','message','advice'} 또는 None(검증 재수정 U2).
+        사진을 고를 때의 읽기 오류(img.error)를 먼저 보고, 없으면 앞 모두 분석의 실패(batch_failed)를 봅니다."""
+        for known in (img.error, img.batch_failed):
+            if known and known.get("code") in BATCH_FILE_FAILURE_CODES:
+                return known
+        return None
+
+    def _batch_plan(self, templates_by_id, image_ids=None, memory=True):
+        """2.3 의 판정을 사진마다 합니다. 상태를 바꾸지 않습니다."""
+        imgs, missing = self._batch_order(image_ids)
+        out = {"targets": [], "already": [], "cannot": [], "busy": [], "recipe_change": [], "removed": missing}
+        units, no_scale, warnings = set(), 0, []
+        for img in imgs:
+            template = templates_by_id.get(img.id)
+            if template is None:
+                continue
+            verdict, err = self._judge(img, template)
+            entry = {"id": img.id, "name": img.name}
+            known_bad = img.error is not None or bool(img.resolution_error)
+            if verdict == "busy":
+                out["busy"].append(entry)
+                continue
+            if verdict == "already":
+                out["already"].append(entry)
+                if not known_bad:
+                    units.add(img.scale.get("mm_per_px") is None)
+                continue
+            if verdict == "cannot":
+                known = self._file_failure(img)
+                if known is not None:
+                    # 읽지 못한 파일은 설정(최소 면적 mm² 등)을 고쳐도 분석할 수 없으므로 파일의 까닭을 보입니다(검증 재수정 U2)
+                    out["cannot"].append(dict(entry, code=known["code"], reason=known["message"],
+                                              advice=known.get("advice", "")))
+                    continue
+                out["cannot"].append(dict(entry, code=err.code, reason=err.message, advice=err.advice))
+                continue
+            out["targets"].append(entry)
+            mine = self._recipe_of(self._photo_settings(img))
+            if self._recipe_id(mine) != template["settings"].get("recipe"):
+                out["recipe_change"].append(dict(entry, recipe_name=mine.get("name", "")))
+            if not known_bad:
+                units.add(img.scale.get("mm_per_px") is None)
+                if img.scale.get("mm_per_px") is None:
+                    no_scale += 1
+            if memory and not warnings:
+                warnings = self._memory_text(self._memory_warnings_for(self._size_of(img)))
+        out["no_scale"] = no_scale
+        out["unit_mixed"] = len(units) > 1
+        out["warnings"] = warnings
+        return out
+
+    @staticmethod
+    def _method_text(settings):
+        method = settings.get("method")
+        text = BATCH_METHOD_TEXT.get(method, str(method))
+        return text % (settings.get("value"),) if method == "manual" else text
+
+    def batch_plan(self, image_id):
+        """GET /api/batch/plan?image_id=…(2.4 (가)). 지금 사진의 설정을 틀로 모든 사진을 판정합니다. 상태를 바꾸지 않습니다."""
+        with self.lock:
+            self._check_no_batch()
+            img = self._img(image_id)
+            template = self._batch_template(img)
+            plan = self._batch_plan({i: template for i in self.images}, None)
+            recipe = self._recipe_of(template["settings"])
+            return {"image_id": img.id, "version": img.version,
+                    "recipe_id": template["settings"].get("recipe"), "recipe_name": recipe.get("name", ""),
+                    "method_text": self._method_text(template["settings"]), "part_source": template["part_source"],
+                    "targets": plan["targets"], "already": plan["already"], "cannot": plan["cannot"],
+                    "busy": plan["busy"], "recipe_change": plan["recipe_change"], "no_scale": plan["no_scale"],
+                    "unit_mixed": plan["unit_mixed"], "warnings": plan["warnings"]}
+
+    def start_batch(self, body):
+        """POST /api/batch(2.4 (나)). 새 일괄 {'image_id','base_version','image_ids'} 또는 다시 시도 {'retry': true,
+        'image_ids'}. 돌려주는 값: {'job_id','batch_id','total','targets','skipped','failed_now','warnings'}(202)."""
+        if not isinstance(body, dict):
+            body = {}
+        with self.lock:
+            self._check_no_batch()
+            ids = body.get("image_ids")
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                raise _err("bad_batch_body", detail="image_ids: %r" % (ids,))
+            if "retry" in body:
+                if body.get("retry") is not True:
+                    raise _err("bad_batch_body", detail="retry: %r" % (body.get("retry"),))
+                # 사진마다 그 사진이 실패한 일괄에서 그 사진에 쓴 틀(D9, C-16)
+                templates, used, pre = {}, set(), []
+                for iid in dict.fromkeys(ids):
+                    img = self.images.get(iid)
+                    if img is None:
+                        continue
+                    failed = img.batch_failed
+                    b = self.batches.get(failed["batch_id"]) if failed is not None else None
+                    t = b.templates.get(iid) if b is not None else None
+                    if t is None:
+                        pre.append({"id": img.id, "name": img.name, "code": "not_failed",
+                                    "reason": BATCH_SKIP_TEXT["not_failed"]})
+                        continue
+                    templates[iid] = t
+                    used.add(b.id)
+                return self._start_batch(templates, [i for i in ids if i in templates or i not in self.images],
+                                         retry_from=sorted(used, key=lambda x: int(x[1:])), pre_skipped=pre)
+            img = self._img(body.get("image_id"))
+            self._check_version(img, body.get("base_version"))
+            template = self._batch_template(img)
+            return self._start_batch({i: template for i in ids}, ids,
+                                     template_from={"id": img.id, "name": img.name})
+
+    def _start_batch(self, templates_by_id, image_ids, retry_from=(), template_from=None, before_photo=None,
+                     pre_skipped=()):
+        """일괄을 만들고 첫 사진 작업을 넣습니다(2.5). 명령줄은 이 함수를 바로 부릅니다(틀을 직접 줌)."""
+        with self.lock:
+            self._check_no_batch()
+            plan = self._batch_plan(templates_by_id, image_ids)
+            skipped = list(pre_skipped)
+            for code in ("busy", "already"):
+                skipped += [dict(e, code=code, reason=BATCH_SKIP_TEXT[code]) for e in plan[code]]
+            skipped += [{"id": i, "name": "", "code": "removed", "reason": BATCH_SKIP_TEXT["removed"]}
+                        for i in plan["removed"]]
+            failed_now = [{"id": e["id"], "name": e["name"], "code": e["code"], "message": e["reason"],
+                           "advice": e["advice"]} for e in plan["cannot"]]
+            targets = plan["targets"]
+            if not targets and not failed_now:
+                # code 는 내보내기와 같은 'no_images', 글은 모두 분석의 것(2.4 (나))
+                message, advice = TEXT["batch_no_images"]
+                raise SessionError("no_images", message, advice, 400, extra={"skipped": skipped})
+            self._batch_serial += 1
+            bid = "b%d" % self._batch_serial
+            used = {e["id"]: templates_by_id[e["id"]] for e in targets + failed_now}
+            b = _Batch(bid, used, [e["id"] for e in targets], self.lock)
+            b.total = len(targets) + len(failed_now)
+            b.template_from = dict(template_from) if template_from else None
+            b.retry_from = list(retry_from)
+            b.before_photo = before_photo if before_photo is not None else self.batch_before_photo
+            for w in plan["warnings"]:
+                b.add_warning(w)
+            for f in failed_now:
+                b.failed.append(dict(f))
+                b.done_order.append(f["id"])
+                self.images[f["id"]].batch_failed = {"batch_id": bid, "code": f["code"], "message": f["message"],
+                                                     "advice": f["advice"]}
+            self.batches[bid] = b
+            self.batch_active = bid
+            self._batch_last = bid
+            self._batch_next(b)
+            return {"job_id": bid, "batch_id": bid, "total": b.total, "targets": targets, "skipped": skipped,
+                    "failed_now": failed_now, "warnings": list(plan["warnings"])}
+
+    @staticmethod
+    def _batch_err(err):
+        """작업 오류 dict 에서 실패 목록에 둘 키만(code, message, advice, detail)."""
+        return {k: err[k] for k in ("code", "message", "advice", "detail") if k in err}
+
+    def _batch_fail(self, b, img, err):
+        """잠금 안. 사진 하나를 실패로 적습니다."""
+        err = self._batch_err(err)
+        b.failed.append({"id": img.id, "name": img.name, **err})
+        b.done_order.append(img.id)
+        img.batch_failed = {"batch_id": b.id, **err}
+
+    def _batch_next(self, b):
+        """잠금 안. 다음 사진의 분석 작업을 넣거나 일괄을 끝냅니다(2.5)."""
+        if b.status != "running":
+            return
+        while True:
+            if b.stop_requested or not b.remaining:
+                self._batch_finish(b)
+                return
+            iid = b.remaining.popleft()
+            img = self.images.get(iid)
+            if img is None:
+                b.skipped.append({"id": iid, "name": "", "code": "removed", "reason": BATCH_SKIP_TEXT["removed"]})
+                b.done_order.append(iid)
+                continue
+            if img.pending is not None:
+                b.skipped.append({"id": iid, "name": img.name, "code": "busy", "reason": BATCH_SKIP_TEXT["busy"]})
+                b.done_order.append(iid)
+                continue
+            t = b.templates[iid]
+            try:
+                self._validate_settings(t["settings"], img.scale.get("mm_per_px"))
+            except SessionError as e:
+                self._batch_fail(b, img, {"code": e.code, "message": e.message, "advice": e.advice})
+                continue
+            try:
+                job_id = self._submit_batch_analysis(b, img, copy.deepcopy(img.scale), copy.deepcopy(t["settings"]))
+            except RuntimeError:                       # 작업 줄이 닫힘(세션 닫기, 2.9)
+                b.remaining.appendleft(iid)
+                b.stop_requested = True
+                self._batch_finish(b)
+                return
+            b.current = {"id": img.id, "name": img.name, "job_id": job_id}
+            return
+
+    def _submit_batch_analysis(self, b, img, scale, settings):
+        """잠금 안. _submit_analysis 와 같되 기다리는 분석의 kind 가 'batch' 이고 작업 함수가 _batch_photo_work 입니다."""
+        b.seq += 1
+        holder = {"seq": b.seq}
+        bid, iid = b.id, img.id
+        job_id = self.jobs.submit("analyze", lambda report: self._batch_photo_work(bid, iid, holder, report),
+                                  image_id=img.id, steps=3)
+        holder["id"] = job_id
+        img.pending = {"job_id": job_id, "kind": "batch", "batch_id": bid, "scale": copy.deepcopy(scale),
+                       "settings": copy.deepcopy(settings)}
+        return job_id
+
+    def _batch_photo_work(self, bid, iid, holder, report):
+        """일괄의 사진 하나(일꾼 스레드, 2.5): 메모리 주의 → 시험 관문 → 기존 분석 → 배 재는 법 맞추기."""
+        with self.lock:
+            b = self.batches[bid]
+            img = self.images.get(iid)
+            shape = img.shape if img is not None else None
+            path = img.path if img is not None else None
+            gate = b.before_photo
+        try:
+            try:
+                size = shape if shape is not None else (image_io.read_image_size(path) if path else None)
+                warns = self._memory_text(self._memory_warnings_for(size))
+                if warns:
+                    with self.lock:
+                        for w in warns:
+                            b.add_warning(w)
+                if gate is not None:
+                    gate(holder["seq"])
+                t0 = time.monotonic()
+                out = self._analysis_work(iid, holder, report)
+                seconds = time.monotonic() - t0
+            except Exception as exc:
+                err = describe_error("analyze", exc)
+                with self.lock:
+                    img = self.images.get(iid)
+                    if img is not None:
+                        # 분석 작업에 닿기 전(관문 등)에 끊겼으면 기다리는 분석 표시를 여기서 지웁니다
+                        if img.pending is not None and img.pending.get("job_id") == holder.get("id"):
+                            img.pending = None
+                        self._batch_fail(b, img, err)
+                    else:
+                        b.failed.append({"id": iid, "name": "", **self._batch_err(err)})
+                        b.done_order.append(iid)
+                raise
+            with self.lock:
+                b.analyzed.append(iid)
+                b.done_order.append(iid)
+                b.photo_info[iid] = {"seconds": seconds, "n_rows": (out or {}).get("n_rows")}
+                img = self.images.get(iid)
+                t = b.templates.get(iid) or {}
+                want = t.get("part_source")
+                if img is not None and want is not None and self._img_source(img) != want:
+                    # 분석과 영역 파일 붙이기가 모두 끝난 뒤 배 재는 법을 틀로 맞춥니다(C-01). 기록에 남아 되돌릴 수 있습니다
+                    entry = {"kind": "part_source", "text": PART_SOURCE_TEXT[want], "source_before": img.part_source,
+                             "source_after": want}
+                    self._accept_regions(img, entry)
+            return out
+        finally:
+            with self.lock:
+                b.current = None
+                try:
+                    self._batch_next(b)
+                except Exception as exc:                # 일괄 구동 자체의 뜻밖의 오류(2.4 (라) 'error')
+                    b.status = "error"
+                    b.error = describe_error("batch", exc)
+                    self._batch_finish(b)
+
+    def _batch_finish(self, b):
+        """잠금 안. 일괄을 끝냅니다(2.5)."""
+        if b.status == "running":
+            b.status = "done"
+        b.stopped = bool(b.stop_requested and b.remaining)
+        b.not_done = []
+        for iid in b.remaining:
+            img = self.images.get(iid)
+            b.not_done.append({"id": iid, "name": img.name if img is not None else ""})
+        b.finished = time.monotonic()
+        if self.batch_active == b.id:
+            self.batch_active = None
+        b.cond.notify_all()
+
+    def stop_batch(self, body):
+        """POST /api/batch/stop(2.4 (다)). 지금 사진까지 분석하고 멈춥니다."""
+        bid = body.get("batch_id") if isinstance(body, dict) else None
+        with self.lock:
+            b = self.batches.get(bid) if isinstance(bid, str) else None
+            if b is None:
+                raise _err("unknown_job", 404)
+            if b.status != "running":
+                return {"batch_id": b.id, "stopping": False}
+            b.stop_requested = True
+            return {"batch_id": b.id, "stopping": True}
+
+    def wait_batch(self, batch_id, timeout=None):
+        """끝날 때까지(또는 timeout 초) 기다렸다가 2.4 (라)의 꼴을 돌려줍니다(명령줄과 시험용)."""
+        end = None if timeout is None else time.monotonic() + timeout
+        with self.lock:
+            b = self.batches.get(batch_id)
+            if b is None:
+                raise _err("unknown_job", 404)
+            while b.status == "running":
+                left = None if end is None else end - time.monotonic()
+                if left is not None and left <= 0:
+                    break
+                b.cond.wait(left if left is not None else 1.0)
+            return self._batch_view(b)
+
+    def _batch_counts(self, b):
+        return len(b.analyzed), len(b.failed), len(b.skipped)
+
+    def _batch_progress_text(self, b):
+        analyzed, failed, _ = self._batch_counts(b)
+        text = BATCH_PROGRESS_TEXT % (b.total, analyzed)
+        if failed:
+            text += BATCH_FAILED_TEXT % failed
+        if b.status == "error":
+            text += BATCH_TAIL_TEXT["error"]
+        elif b.status == "done":
+            text += BATCH_TAIL_TEXT["stopped" if b.stopped else "done"]
+        elif b.stop_requested:
+            text += BATCH_TAIL_TEXT["stopping"]
+        return text
+
+    def _batch_dict(self, b):
+        """2.4 (라)의 'batch' dict."""
+        analyzed, failed, skipped = self._batch_counts(b)
+        return {"total": b.total, "analyzed": analyzed, "failed": failed, "skipped": skipped,
+                "done": analyzed + failed + skipped,
+                "current": {"id": b.current["id"], "name": b.current["name"]} if b.current else None,
+                "analyzed_ids": list(b.analyzed), "failures": copy.deepcopy(b.failed),
+                "not_done": copy.deepcopy(b.not_done),
+                "stop_requested": b.stop_requested, "stopped": b.stopped,
+                "warnings": list(b.warnings), "retry_from": list(b.retry_from)}
+
+    def _batch_view(self, b):
+        """GET /api/jobs/b<n>(2.4 (라)). 기존 작업 꼴의 키를 모두 가집니다."""
+        d = self._batch_dict(b)
+        end = b.finished if b.finished is not None else time.monotonic()
+        if b.status == "running":
+            text = BATCH_NOW_TEXT % b.current["name"] if b.current else BATCH_WAIT_TEXT
+        else:
+            text = BATCH_END_TEXT
+        out = {"id": b.id, "kind": "batch", "image_id": None, "status": b.status, "step": d["done"],
+               "steps": b.total, "text": text, "progress_text": self._batch_progress_text(b),
+               "elapsed_s": round(end - b.started, 3), "batch": d}
+        if b.status == "done":
+            out["result"] = copy.deepcopy(d)
+        elif b.status == "error":
+            out["error"] = dict(b.error or {})
+        return out
+
+    def _batch_state(self):
+        """GET /api/state 의 'batch'(2.4 (마)): 마지막 일괄의 dict 에 id·status 를 더한 것."""
+        b = self.batches[self._batch_last]
+        return dict(self._batch_dict(b), id=b.id, status=b.status)
+
+    def _restore_scale(self, image_id, scale):
+        """명령줄 일괄 처리용(DESIGN_P7 4.4): 사진의 축척을 주어진 dict 의 깊은 사본으로 둡니다. 기록에 넣지 않습니다.
+        --rerun 이 앞 결과 분석조건.json 의 축척(기록 글까지)을 그대로 되살리고, --dpi 가 출처 글을 적을 때 씁니다.
+        분석 전에만 부릅니다."""
+        with self.lock:
+            img = self._img(image_id)
+            img.scale = copy.deepcopy(scale)
+            img.version += 1
+            return {"image_id": img.id, "version": img.version}
