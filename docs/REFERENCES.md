@@ -98,6 +98,18 @@ G1 에서 이 프로젝트가 쓰는 내용(본문 PDF 10쪽 전문에서 확인
 
 P1 과 P2 는 법률 자문이 아니다. 프로그램을 기관 밖에 배포하거나 공개하기 전에 기관의 지식재산 담당에게 확인한다.
 
+## X. 검증에 쓴 공개 자료
+
+2026-12-21(Phase 9b) 더함. 대조 결과는 `docs/검증기록.md` 1장에 있다.
+
+| 번호 | 출처 | 확인 범위 | 쓰인 곳 |
+|---|---|---|---|
+| X1 | Xu J (2025) GrainShape: A landmark-annotated image dataset of japonica rice grains for geometric morphometric analysis. Data in Brief 61:111781. https://doi.org/10.1016/j.dib.2025.111781 | 서지(제목, 저자, 권, 논문 번호, doi)와 초록을 OpenAlex 기록(W4411196884)에서 확인(2026-12-21). 본문은 읽지 않았다 | 검증기록 1장, 사용법 17장, SPEC 15장 |
+| X2 | Xu J (2025) GrainShape(자료, Zenodo 판 v2, 2025-05-26). https://doi.org/10.5281/zenodo.15515366. 이용 허락 CC BY 4.0 | Zenodo 기록과 내려받은 자료(사진 231장, 표점 표, 원저자 표)를 대조 작업(2026-12-21)에서 읽었다. 자료에 든 원저자 스크립트는 글로만 읽고 실행하지 않았다 | 검증기록 1장(그림 `docs/img/thin_strength.png` 포함), 사용법 17장, SPEC 15장 |
+
+- 초록은 장면마다 30 mm 자와 인쇄한 기준표가 있다고 적었지만, 내려받은 사진 231장에서는 보이지 않았다(검증기록 1.1).
+- 저장소 문서에 옮긴 숫자는 이 자료를 이 프로그램으로 잰 값이다. 옮길 때는 X1·X2 를 함께 적는다(CC BY 4.0 의 출처 표시).
+
 ## 디자인 관련 출처
 
 `docs/DESIGN.md` 부록 A 에 따로 있다(Apple HIG, Pretendard, WCAG 2.2). 여기에 옮기지 않는다.

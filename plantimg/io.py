@@ -47,6 +47,7 @@ __all__ = [
     "read_image",
     "read_image_with_info",
     "read_image_size",
+    "read_exif_camera",
     "write_image",
     "ImageReadError",
     "ImageNotFoundError",
@@ -402,6 +403,96 @@ def _exif_orientation(exif_bytes):
     return int(entry["values"][0])
 
 
+# EXIF 의 카메라(Phase 9b F1, GrainShape 대조 보고서 9장). IFD0 의 제조사(Make 271)·모델(Model 272)과, Exif IFD(34665 가
+# 가리키는 태그 목록)의 촬영 정보 태그 노출 시간(33434)·조리개(33437)·ISO(34855)·초점 거리(37386)를 봅니다.
+# 제조사·모델 글이 있고 촬영 정보 태그가 하나라도 있으면 카메라 사진으로 봅니다. 촬영 정보까지 보는 까닭: 스캐너 프로그램도
+# EXIF 에 제조사·모델(스캐너 이름)과 dpi 를 적을 수 있는데, 그 dpi 는 실제 스캔 해상도입니다. 스캐너는 노출 시간·조리개·
+# 초점 거리를 적지 않으므로 이것으로 가릅니다.
+_EXIF_MAKE = 271
+_EXIF_MODEL = 272
+_EXIF_IFD_POINTER = 34665
+_EXIF_CAPTURE_TAGS = frozenset({33434, 33437, 34855, 37386})
+_EXIF_IFD_MAX_ENTRIES = 1000     # Exif IFD 의 태그 수가 이보다 많으면 깨진 것으로 봅니다
+EXIF_CAMERA_MAX_CHARS = 80       # 카메라 이름 글의 최대 길이(화면·기록에 그대로 쓰므로 길이를 막습니다)
+
+
+def _exif_text(entry):
+    """EXIF 글 태그(자료형 2) → 한 줄 글(NUL 뒤는 버림, 탭·줄바꿈은 빈칸, 다른 제어 글자는 뺌, 빈칸은 하나로, 앞뒤 빈칸 뺌).
+    없거나 글이 아니면 ''."""
+    if not entry or entry["type"] != 2 or not entry["values"]:
+        return ""
+    raw = entry["values"][0].split(b"\x00", 1)[0]
+    text = raw.decode("utf-8", errors="replace")
+    text = "".join(ch if ch.isprintable() else (" " if ch.isspace() else "") for ch in text)
+    return " ".join(text.split())
+
+
+def _exif_ifd_tag_numbers(fp, byteorder, offset):
+    """EXIF(TIFF 구조) 안 offset 에 놓인 태그 목록(IFD)의 태그 번호 집합. 읽지 못하면 빈 집합."""
+    fp.seek(offset)
+    raw = fp.read(2)
+    if len(raw) < 2:
+        return frozenset()
+    (n,) = struct.unpack(byteorder + "H", raw)
+    if n > _EXIF_IFD_MAX_ENTRIES:
+        return frozenset()
+    entries = fp.read(12 * n)
+    if len(entries) < 12 * n:
+        return frozenset()
+    return frozenset(struct.unpack(byteorder + "H", entries[12 * i:12 * i + 2])[0] for i in range(n))
+
+
+def _exif_camera(exif_bytes):
+    """EXIF 바이트(TIFF 구조)에서 카메라 '제조사 모델' 글을 꺼냅니다(Phase 9b F1). 카메라가 아니거나 읽지 못하면 None.
+
+    카메라 = 제조사·모델 글이 하나라도 있고 Exif IFD 에 촬영 정보 태그(노출 시간·조리개·ISO·초점 거리)가 하나라도 있음.
+    모델 글이 제조사 글로 시작하면(예: 'Canon' + 'Canon EOS R5') 모델 글만 씁니다. 글은 EXIF_CAMERA_MAX_CHARS 자에서 자릅니다.
+    """
+    if not exif_bytes:
+        return None
+    fp = BytesIO(exif_bytes)
+    try:
+        scan = _tiff_scan(fp, {_EXIF_MAKE, _EXIF_MODEL, _EXIF_IFD_POINTER}, count_pages=False)
+        make = _exif_text(scan["tags"].get(_EXIF_MAKE))
+        model = _exif_text(scan["tags"].get(_EXIF_MODEL))
+        if not (make or model):
+            return None
+        pointer = scan["tags"].get(_EXIF_IFD_POINTER)
+        if not pointer or pointer["type"] not in (4, 13) or not pointer["values"]:
+            return None
+        tags = _exif_ifd_tag_numbers(fp, scan["byteorder"], int(pointer["values"][0]))
+    except (ValueError, struct.error):
+        return None
+    if not tags & _EXIF_CAPTURE_TAGS:
+        return None
+    if make and model.lower().startswith(make.lower()):
+        name = model
+    else:
+        name = " ".join(part for part in (make, model) if part)
+    return name[:EXIF_CAMERA_MAX_CHARS].rstrip()
+
+
+def read_exif_camera(path):
+    """파일 머리의 EXIF 에서 카메라 '제조사 모델' 글을 읽습니다(Phase 9b F1). 카메라 사진이 아니면 None 입니다.
+
+    JPEG(APP1 Exif 조각)와 PNG(eXIf 청크)의 EXIF 를 봅니다. TIFF·BMP 는 None 입니다(TIFF 의 해상도는 '파일에 적힌 dpi'
+    로 따로 다룹니다). 픽셀은 풀지 않고, 파일은 읽기만 합니다. 파일이 없거나 깨졌어도 예외를 내지 않고 None 입니다.
+    카메라로 보는 조건은 _exif_camera 의 설명에 있습니다.
+    """
+    try:
+        with open(os.fspath(path), "rb") as fp:
+            fmt = _sniff_format(fp.read(32))
+            if fmt == "JPEG":
+                exif = _jpeg_scan(fp)["exif"]
+            elif fmt == "PNG":
+                exif = _png_scan(fp)["exif"]
+            else:
+                return None
+    except (OSError, ValueError, struct.error, TypeError):
+        return None
+    return _exif_camera(exif)
+
+
 # ---------------------------------------------------------------------------
 # 읽기
 # ---------------------------------------------------------------------------
@@ -473,7 +564,7 @@ _TIFF_PHOTOMETRIC_OK = (0, 1, 2, 3, 6)
 def _inspect(fmt, data, p):
     """풀기 전에 파일 구조를 확인합니다. (디코더에 넘길 바이트, 알아낸 정보)를 돌려줍니다."""
     meta = {"orientation": None, "n_pages": 1, "palette": False, "one_bit": False,
-            "white_is_zero": False, "tiff_samples": None, "width": None, "height": None}
+            "white_is_zero": False, "tiff_samples": None, "width": None, "height": None, "exif_camera": None}
     buf = data
     if fmt == "PNG":
         scan = _png_scan(BytesIO(data))
@@ -482,6 +573,7 @@ def _inspect(fmt, data, p):
         if not scan["has_iend"]:
             raise ImageReadError(f"PNG 파일이 중간에 끊겼습니다(끝 표시 IEND 가 없습니다): {p}")
         meta["orientation"] = _exif_orientation(scan["exif"])
+        meta["exif_camera"] = _exif_camera(scan["exif"])
         meta["width"], meta["height"] = scan["width"], scan["height"]
         meta["palette"] = scan["color_type"] == 3
         meta["one_bit"] = scan["bit_depth"] == 1
@@ -496,6 +588,7 @@ def _inspect(fmt, data, p):
         if data.find(b"\xff\xd9", scan["sos_offset"]) < 0:
             raise ImageReadError(f"JPEG 파일이 중간에 끊겼습니다(끝 표시 EOI 가 없습니다): {p}")
         meta["orientation"] = _exif_orientation(scan["exif"])
+        meta["exif_camera"] = _exif_camera(scan["exif"])
         meta["width"], meta["height"] = scan["width"], scan["height"]
     elif fmt == "TIFF":
         try:
@@ -555,6 +648,8 @@ def read_image_with_info(path):
         source_value_range  16비트 영상일 때 원본 색 값의 (최솟값, 최댓값). 8비트면 None
         n_pages         TIFF 의 쪽 수(다른 형식은 1). 첫 쪽만 읽습니다
         orientation_tag 파일에 적힌 방향 태그 값(EXIF 또는 TIFF 274). 없으면 None. 적용하지 않습니다
+        exif_camera     EXIF 에 적힌 카메라 '제조사 모델' 글(JPEG·PNG 의 EXIF 에 제조사·모델과 촬영 정보가 있을 때,
+                        Phase 9b F1). 카메라 사진이 아니거나 EXIF 가 없으면 None. read_exif_camera 와 같은 값입니다
         conversions     (H, W, 3) uint8 로 맞추려고 한 변환 전부(한국어 문장 목록)
         value_changes   그중 픽셀 값이 달라지거나 정보가 줄어든 변환(16비트 축소, 투명도 무시)
         notes           값은 그대로지만 알아 둘 점(방향 태그를 적용하지 않음, 여러 쪽 중 첫 쪽 등)
@@ -663,6 +758,7 @@ def read_image_with_info(path):
         "source_value_range": value_range,
         "n_pages": int(meta["n_pages"]),
         "orientation_tag": ori,
+        "exif_camera": meta["exif_camera"],
         "conversions": conversions,
         "value_changes": value_changes,
         "notes": notes,

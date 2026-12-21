@@ -46,6 +46,21 @@ def _sha_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# Phase 9 갈래 S(용지 축척)가 세션의 축척 기록에 더한 키. 용지 축척이 아니면 paper_mm·size_px 는 None 이고, file.size_px 는
+# 파일 머리에서 읽은 사진 크기입니다. 바탕(1bf70fc·23108ed)에는 없는 키라 지문에서 뺍니다. 용지 축척(method 'paper')인
+# 기록은 빼지 않습니다(그러면 지문이 달라져 시험이 알립니다. 이 장면들은 A4 비가 아니라 용지 축척이 되지 않습니다).
+PAPER_SCALE_KEYS = ("paper_mm", "size_px")
+
+
+def _scale_without_paper_keys(scale):
+    if not isinstance(scale, dict) or scale.get("method") == "paper":
+        return scale
+    out = {k: v for k, v in scale.items() if not (k in PAPER_SCALE_KEYS and v is None)}
+    if isinstance(out.get("file"), dict):
+        out["file"] = {k: v for k, v in out["file"].items() if k != "size_px"}
+    return out
+
+
 def full_fingerprint(folder, session=False):
     """결과 폴더의 지문(새 열·줄·키를 빼지 않음). 돌려주는 값: JSON 으로 쓸 수 있는 dict."""
     E = _sg()
@@ -69,6 +84,7 @@ def full_fingerprint(folder, session=False):
         cond = dict(im["conditions"])
         cond.pop("versions", None)
         im["conditions"] = cond
+        im["scale"] = _scale_without_paper_keys(im.get("scale"))
         images.append(im)
     out["images"] = images
     return {

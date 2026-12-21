@@ -1310,6 +1310,17 @@ def _scale_rows(scale, unit, mm_per_px):
             rows.append(("축척 두 점(px)", "; ".join(", ".join(repr(float(c)) for c in p) for p in points)))
         if scale.get("real_length_mm") is not None:
             rows.append(("축척 두 점 사이 실제 길이(mm)", float(scale["real_length_mm"])))
+        # 용지 축척(Phase 9 갈래 S): 용지 크기와 mm/px 를 셀 때 쓴 사진 크기, 그 축척의 주의. 다른 축척에는 없는 줄입니다
+        paper = scale.get("paper_mm")
+        if paper:
+            rows.append(("축척 용지 크기(가로×세로 mm)", " × ".join("%g" % float(v) for v in paper)))
+        size = scale.get("size_px")
+        if size:
+            rows.append(("축척 사진 크기(가로×세로 px)", " × ".join("%d" % int(v) for v in size)))
+        # 축척의 주의: 용지 축척(Phase 9 갈래 S)과 카메라 EXIF dpi 를 쓴 축척(Phase 9b F1)에만 있습니다
+        notes = scale.get("warnings")
+        if isinstance(notes, list) and notes:
+            rows.append(("축척 주의", " ".join(str(n.get("message", "")) for n in notes if isinstance(n, dict))))
     return rows
 
 
@@ -1651,15 +1662,50 @@ def _banner_lines(result):
     return out or None
 
 
+# 용지 축척의 '주의'(Phase 9 갈래 S 의 paper_dpi·paper_ratio)를 QA 그림 주의 줄에 적는 짧은 글(재수정 V1-03,
+# CLAUDE.md '주의·경고는 화면과 QA 그림에'). 화면의 두 주의는 글(두 값)과 할 일을 접지 않고 보이려고 짧은 글(banner)을
+# 두지 않았습니다(DECISIONS S7). 그래서 QA 그림에만 쓰는 짧은 글을 여기 둡니다(40자 이하, cp949, 느낌표 없음).
+# 축척 기록(it['scale']['warnings'], 분석 조건의 '축척 주의')의 code 로 찾고, 모르는 code 는 건너뜁니다.
+SCALE_QA_BANNERS = {
+    "paper_dpi": "용지 가정 축척이 파일 dpi와 1 % 넘게 다릅니다",
+    "paper_ratio": "사진의 비가 용지와 달라 용지 축척이 맞지 않을 수 있습니다",
+}
+# 카메라 사진의 EXIF dpi 를 축척으로 쓴 '주의'(Phase 9b F1, plantimg.app.session.camera_warnings)의 QA 그림 주의 줄 글.
+# 화면 주의의 짧은 글(EXIF_CAMERA_USED_BANNER)과 같습니다(40자 이하, cp949, 느낌표 없음). SCALE_QA_BANNERS 와 따로 둡니다
+# (그 dict 의 키는 용지 주의 둘이고 기존 시험이 그 목록을 고정합니다).
+EXIF_QA_BANNERS = {
+    "exif_dpi_camera": "카메라가 적은 dpi를 축척으로 썼습니다",
+}
+
+
+def _scale_banner_lines(scale):
+    """축척 기록의 주의(용지 축척과 카메라 EXIF dpi 를 쓴 축척만 'warnings' 가 있음)를 QA 그림 주의 줄의 짧은 글로
+    (나온 순서, 같은 글 한 번)."""
+    out = []
+    notes = scale.get("warnings") if isinstance(scale, dict) else None
+    for w in notes if isinstance(notes, list) else ():
+        code = w.get("code") if isinstance(w, dict) else None
+        text = SCALE_QA_BANNERS.get(code) or EXIF_QA_BANNERS.get(code)
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
 def _qa_banner(it):
     """QA 그림의 주의 줄(Phase 6 설계 5.10): 결과 경고 banner 다음에 그 사진 parts.warnings 의 banner 를 같은 규칙
-    (빈 글 건너뜀, 같은 글 한 번)으로 잇습니다. 부분 영역 사진이 아니면 _banner_lines(result) 그대로입니다."""
+    (빈 글 건너뜀, 같은 글 한 번)으로 잇습니다. 부분 영역 사진이 아니면 _banner_lines(result) 그대로입니다.
+    용지 축척의 주의(재수정 V1-03)는 맨 앞에 둡니다(축척에 관한 주의를 먼저 적는 결과 경고의 규칙과 같음). 그 주의가
+    없는 사진은 예전과 같은 줄입니다."""
     lines = _banner_lines(it["result"])
+    scale_lines = _scale_banner_lines(it.get("scale"))
     parts = it.get("parts")
-    if parts is None:
+    if parts is None and not scale_lines:
         return lines
-    out = list(lines or [])
-    for w in parts.get("warnings") or ():
+    out = list(scale_lines)
+    for text in lines or ():
+        if text not in out:
+            out.append(text)
+    for w in (parts or {}).get("warnings") or ():
         text = w.get("banner") if isinstance(w, dict) else None
         if isinstance(text, str) and text.strip() and text.strip() not in out:
             out.append(text.strip())
@@ -1919,7 +1965,9 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
             'scale'         축척 기록 dict 또는 None(축척 없음). 키(모두 선택): 'mm_per_px'(분석에 쓴 값과 같아야
                             함), 'source'(출처 글. 예: '파일(PNG pHYs 청크)', '사용자 입력', '두 점'), 'method'
                             ('dpi'·'points'·'none' 등), 'dpi'(수 또는 (가로, 세로)), 'raw'·'raw_unit'(파일에 적힌 원값과
-                            단위, scale.read_resolution 그대로), 'points'([(x, y), (x, y)]), 'real_length_mm'.
+                            단위, scale.read_resolution 그대로), 'points'([(x, y), (x, y)]), 'real_length_mm',
+                            용지 축척(method 'paper')이면 'paper_mm'([가로, 세로] mm), 'size_px'([가로, 세로] px),
+                            'warnings'([{code, message}]; 분석 조건 시트의 '축척 주의' 줄).
                             JSON 으로 쓸 수 있는 다른 키도 분석조건.json 에 그대로 남깁니다.
             'read_notes'    읽기 알림 글 목록(16비트 축소·투명도 무시 등. 분석 조건에 남깁니다).
             'analyzed_at'   분석 시각(ISO 8601 문자열).

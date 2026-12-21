@@ -147,10 +147,19 @@ SUMMARY_TABLE_NOTE = "이 표는 QA 점검 기록입니다. 개체별 결과표�
 
 # analyze_image 경고 code 의 한국어 짧은 이름(화면의 표와 사진별 설명 줄에 씁니다). 순서는
 # plantimg.pipeline.WARNING_ORDER 와 같습니다. 여기에 없는 code 는 code 그대로 적습니다.
+# Phase 9(실제 스캔 경고 다섯 가지)에서 code 다섯을 WARNING_ORDER 의 자리대로 더했습니다. 예전 세 이름은 그대로입니다.
+# Phase 9b(GrainShape 대조 F5·F3)에서 둘을 같은 방법으로 더했습니다. 앞의 여덟 이름은 그대로입니다.
 WARNING_NAMES = {
     "no_scale": "축척 없음",
+    "auto_threshold_disagree": "임계값 차이",
+    "large_object": "큰 물체",
     "edge_midtone_category": "흐린 테두리",
+    "background_midtone_category": "배경 두 색",
+    "thin_removed_objects": "까락 제거로 사라짐",
+    "thin_fragments": "까락 제거로 잘린 조각",
+    "many_small_objects": "작은 물체 많음",
     "split_suspect": "분리 의심",
+    "edge_removed_largest": "가장자리로 빠진 큰 물체",
 }
 
 # '알림'(사용자 결정 V-D1-01): 표본색 구성만으로 경고 조건이 맞지만 이 사진에서는 근거가 0 인 경고입니다. 코어

@@ -48,8 +48,9 @@ SEED_COLOR_NAME = "종자 색 비율"
 SEED_SHAPE_NAME = "종자 형태"
 TEXT_DROPPED = "레시피를 바꿔 보내지 않은 설정은 버렸습니다."
 TEXT_MEAN_NOTE = "평균 색은 같은 장비·같은 설정으로 찍은 사진끼리만 비교합니다."
-TEXT_LEGEND_NOTE = ("분석한 물체 안만 칠합니다(내가 뺀 물체는 칠하고, 프로그램이 뺀 가장자리·작은 물체는 칠하지 않습니다). "
-                    "QA 그림에는 사진 전체의 분류를 칠합니다.")
+# 범례 아래 글: 첫 문장만 보이고 둘째 문장은 [자세히] 안(Phase 8 P8-24, 사용자 확인 2026-12-21)
+TEXT_LEGEND_NOTE = "분석한 물체 안만 칠합니다(내가 뺀 물체는 칠하고, 프로그램이 뺀 가장자리·작은 물체는 칠하지 않습니다)."
+TEXT_LEGEND_MORE = "QA 그림에는 사진 전체의 분류를 칠합니다."
 TEXT_SUMMARY_NOTE = ("사진에서 잰 면적비입니다(무게비가 아닙니다). 물체 안에서 배경으로 분류된 픽셀이 있으면 합이 100보다 "
                      "작습니다.")
 TEXT_MISMATCH = "이 사진은 '%s'으로 분석했습니다. 지금 레시피는 '%s'입니다." % (LEAF_NAME, SEED_SHAPE_NAME)
@@ -311,7 +312,8 @@ def test_겹쳐_보기_범례와_진하기(run):
     assert legend["items"] == run["truth"]["leaf"]["categories"][1:]
     assert legend["chips"] == len(legend["items"])
     assert legend["alpha"] == "60 %"
-    assert legend["note"] == TEXT_LEGEND_NOTE
+    assert legend["note"] == TEXT_LEGEND_NOTE and legend["noteShown"] is True
+    assert legend["more"] == {"summary": "자세히", "open": False, "text": TEXT_LEGEND_MORE}, legend["more"]
     assert s["color"]["categoryButton"]["pressed"] == "true"
     assert s["problems"] == [], s["problems"]
     assert s["pixelAudit"]["offHue"] == 0, s["pixelAudit"]

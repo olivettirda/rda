@@ -136,7 +136,13 @@
           <button type="button" class="btn btn-quiet btn-icon" id="category-alpha-up" aria-label="색 범주 진하게"
                   title="진하게"><span class="icon icon-plus" aria-hidden="true"></span></button>
         </div>
-        <p class="note legend-note">분석한 물체 안만 칠합니다(내가 뺀 물체는 칠하고, 프로그램이 뺀 가장자리·작은 물체는 칠하지 않습니다). QA 그림에는 사진 전체의 분류를 칠합니다.</p>
+        <!-- 첫 문장만 보이고 둘째 문장은 [자세히] 안에 둡니다(DESIGN 7장 '도움말은 한 줄만', Phase 8 P8-24, 사용자 확인 2026-12-21).
+             펼치면 띠가 높아지고, app.js syncLegendSpace 가 사진 보기를 그만큼 줄입니다 -->
+        <p class="note legend-note">분석한 물체 안만 칠합니다(내가 뺀 물체는 칠하고, 프로그램이 뺀 가장자리·작은 물체는 칠하지 않습니다).</p>
+        <details class="more legend-more">
+          <summary>자세히</summary>
+          <p class="note">QA 그림에는 사진 전체의 분류를 칠합니다.</p>
+        </details>
       </div>
 
       <p class="stage-message" id="stage-message" hidden></p>
@@ -191,6 +197,12 @@
         <span class="note" id="scale-exif-line"></span>
         <button type="button" class="btn" id="scale-exif-button">이 값 쓰기</button>
       </div>
+      <!-- 카메라 사진(EXIF에 제조사·모델과 촬영 정보가 있음, Phase 9b F1)의 EXIF 후보는 접어서 뒤로 뺍니다. 접힌 줄에
+           '카메라 값'을 적고, 펼치면 까닭과 위의 줄([이 값 쓰기] 단추 하나. app.js 가 이 안으로 옮김)이 보입니다 -->
+      <details class="more" id="scale-exif-camera-box" hidden>
+        <summary id="scale-exif-camera-line"></summary>
+        <p class="note" id="scale-exif-camera-note"></p>
+      </details>
       <div class="notice-list scale-warnings" id="scale-warnings"></div>
 
       <div class="field-row">
@@ -198,6 +210,18 @@
         <input class="text-input" id="dpi-input" type="text" inputmode="decimal" autocomplete="off"
                spellcheck="false">
         <button type="button" class="btn" id="dpi-apply-button">적용</button>
+      </div>
+      <!-- 용지 축척(Phase 9 갈래 S): 용지 짧은 변 mm ÷ 사진 짧은 변 px. 지금 축척이 용지이면 그 크기, 아니면 A4.
+           '가로'·'세로'는 칸의 이름(화면 읽기·풍선 글)과 빈 칸의 안내 글로 둡니다(보이는 글로 두면 인스펙터 288 px 에서 칸이 약 38 px 로 좁아짐) -->
+      <div class="field-row" role="group" aria-labelledby="paper-label">
+        <span class="field-label" id="paper-label">용지</span>
+        <input class="text-input" id="paper-width-input" type="text" inputmode="decimal" autocomplete="off"
+               spellcheck="false" aria-label="용지 가로(mm)" title="용지 가로(mm)" placeholder="가로">
+        <span class="unit" aria-hidden="true">×</span>
+        <input class="text-input" id="paper-height-input" type="text" inputmode="decimal" autocomplete="off"
+               spellcheck="false" aria-label="용지 세로(mm)" title="용지 세로(mm)" placeholder="세로">
+        <span class="unit">mm</span>
+        <button type="button" class="btn" id="paper-apply-button" aria-label="용지 크기 적용">적용</button>
       </div>
       <div class="button-row">
         <button type="button" class="btn" id="scale-ruler-button" aria-pressed="false">자로 정하기</button>
@@ -445,8 +469,9 @@
       <!-- SG 를 보며 내보냈을 때만 보입니다(SG 화면 단계 C. 글은 app.js 의 TEXT.exportQaLines) -->
       <p class="note" id="export-qa-lines" hidden></p>
       <p class="note path-text" id="export-folder-path"></p>
+      <!-- 사이드바의 [폴더 열기](사진 폴더 고르기)와 다른 일이라 이름을 달리 씁니다(Phase 8 P8-26, 사용자 확인 2026-12-21) -->
       <div class="button-row">
-        <button type="button" class="btn" id="reveal-button">폴더 열기</button>
+        <button type="button" class="btn" id="reveal-button">결과 폴더 열기</button>
       </div>
     </section>
   </aside>

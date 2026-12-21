@@ -68,7 +68,9 @@ SG 값(SG 3단계. 사용자 결정 2026-12-10)
        ImageJ 와 다른 곳은 하나뿐입니다(아래 'ImageJ 와 일부러 다르게 한 곳').
     D5 analyze_image 는 plantimg.api 의 여섯 번째 공개 함수입니다.
     축척이 없으면 analyze_image 의 'warnings' 에 'no_scale'(banner NO_SCALE_BANNER)을 넣습니다.
-    경고의 순서는 WARNING_ORDER(no_scale → edge_midtone_category → split_suspect)입니다. banner 는 QA 그림에
+    경고의 순서는 WARNING_ORDER(no_scale → auto_threshold_disagree → large_object → edge_midtone_category →
+    background_midtone_category → thin_removed_objects → many_small_objects → split_suspect)입니다. 가운데 다섯은
+    Phase 9(2026-12-21) 실제 스캔 대조에서 더한 경고입니다(docs/SPEC.md 5.5). banner 는 QA 그림에
     '주의' 라벨 뒤에 붙일 한국어 이유 한 줄(BANNER_MAX_CHARS 자 이하, cp949 로 인코딩되는 글자, 느낌표 없음)입니다
     (docs/DESIGN.md 2.2, 6장 '주의', 7장 문구). message 와 advice 는 각각 WARNING_MAX_SENTENCES(3) 문장 이하이고,
     한 문장에 한 뜻만 적습니다(쉼표로 두 뜻을 잇는 '~되어,', '~므로,', '~하고,' 꼴을 쓰지 않음. DESIGN 7장).
@@ -175,7 +177,7 @@ from . import __version__
 from .colors import BACKDROP_EXAMPLE_COLORS
 from .measure import measure_labels
 from .ratio import category_ratios, mean_color
-from .segment import classify_by_samples, mask_from_labels, segment_auto
+from .segment import auto_threshold_values, classify_by_samples, mask_from_labels, segment_auto, segment_auto_detail
 from .sg import THIN_DEFAULT_KERNEL, THIN_KERNELS, THIN_MAX_ITERATIONS, measure_objects_sg, remove_thin_parts
 from .split import split_touching_info
 
@@ -197,6 +199,22 @@ __all__ = [
     "BACKDROP_EXAMPLES",
     "WARNING_MAX_SENTENCES",
     "THIN_ORDER_DESCRIPTION",
+    "MANY_SMALL_REF_RANK",
+    "MANY_SMALL_RATIO",
+    "MANY_SMALL_MIN_COUNT",
+    "MANY_SMALL_SHARE",
+    "LARGE_OBJECT_SHARE",
+    "LARGE_OBJECT_MIN_MM2",
+    "LARGE_OBJECT_MIN_PX",
+    "LARGE_OBJECT_RECIPES",
+    "AUTO_DISAGREE_RATIO",
+    "AUTO_DISAGREE_MIN_LOST",
+    "BG_MIX_BETWEEN_SHARE",
+    "THIN_LOST_REF_RANK",
+    "THIN_LOST_SMALL_RATIO",
+    "THIN_FRAGMENT_RATIO",
+    "EDGE_REMOVED_CONTACT_RATIO",
+    "EDGE_REMOVED_SPAN_RATIO",
     "resolve_settings",
     "separate_objects",
     "analyze_image",
@@ -232,8 +250,16 @@ SPLIT_SUSPECT_SHARE = 0.15
 #   붙임) 뒤에 쓸 이유 한 줄입니다.
 #   '주의' 라벨은 넣지 않습니다. BANNER_MAX_CHARS 자 이하, 줄바꿈 없음, cp949 로 인코딩되는 글자만, 느낌표 없음.
 # - 순서: WARNING_ORDER. 단위가 바뀌는 '축척 없음'을 맨 앞에 둡니다(QA 그림에서 줄이 접혀도 먼저 보이게).
+#   그 뒤는 처리 단계 순서입니다: 분리(자동 임계값·배경) → 색(흐린 테두리·배경 표본 사이) → 까락·지경 제거 → 최소 면적
+#   → 붙은 물체 분리. Phase 9(2026-12-21, 실제 스캔 대조 보고서 9.1 의 (1)~(5))에서 다섯 code 를 더했습니다. 예전 세
+#   code(no_scale, edge_midtone_category, split_suspect)의 서로 간 순서는 그대로입니다.
+#   Phase 9b(GrainShape 대조 F5·F3)에서 둘을 더했습니다: 까락·지경 제거로 잘린 조각(thin_fragments)은 같은 단계의
+#   thin_removed_objects 바로 뒤, 가장자리 물체 제외(4 단계)로 빠진 큰 물체(edge_removed_largest)는 분리(2 단계) 뒤인
+#   맨 끝입니다. 앞의 여덟 code 의 서로 간 순서는 그대로입니다.
 BANNER_MAX_CHARS = 40
-WARNING_ORDER = ("no_scale", "edge_midtone_category", "split_suspect")
+WARNING_ORDER = ("no_scale", "auto_threshold_disagree", "large_object", "edge_midtone_category",
+                 "background_midtone_category", "thin_removed_objects", "thin_fragments", "many_small_objects",
+                 "split_suspect", "edge_removed_largest")
 # 경고 dict 의 'level' 이 가질 수 있는 값(사용자 결정 V-D1-01, 2026-12-08 '추천안대로'). 다른 값은 내지 않습니다.
 # - 'warning': split_suspect 와, 이 사진의 근거(details[EDGE_EVIDENCE_KEY])가 1 이상인 edge_midtone_category.
 #              banner 가 언제나 있습니다.
@@ -260,6 +286,111 @@ WARNING_MAX_SENTENCES = 3
 # 축척이 없을 때의 banner(이 글자 그대로. 2026-12-08 디자인 기준에 맞춰 한국어로 바꿨습니다.
 # 예전 값은 영문 ASCII 'NO SCALE - values in px' 였습니다)
 NO_SCALE_BANNER = "축척 없음: 길이·면적이 px 단위입니다"
+
+# ---------------------------------------------------------------------------
+# Phase 9(2026-12-21) 실제 스캔 대조에서 나온 경고 다섯 가지의 문턱(docs/SPEC.md 5.5)
+# ---------------------------------------------------------------------------
+# 문턱은 사용자가 준 실제 스캔 사진(저장소에 넣지 않음)과 합성 장면으로 '뜰 곳에서 뜨고, 뜨지 말 곳에서 안 뜸'을
+# 확인해 정했습니다. 사진에서 나온 수는 저장소에 적지 않습니다(사용자 허락 전). 경고는 값을 바꾸지 않습니다.
+#
+# (1) many_small_objects(모든 레시피): 물체가 아주 많고 대부분이 작을 때 '최소 면적을 올려 보십시오'.
+#     기준 넓이 = 넓이 순으로 MANY_SMALL_REF_RANK 번째 물체의 넓이(물체가 그보다 적으면 판정하지 않음).
+#     '작은 물체' = 넓이가 기준 넓이 × MANY_SMALL_RATIO 보다 작은 물체.
+#     작은 물체가 MANY_SMALL_MIN_COUNT 개 이상이고 전체 물체의 MANY_SMALL_SHARE 이상이면 냅니다.
+#     기준을 최소 면적에 두지 않은 까닭: 최소 면적을 낟알 크기 가까이 올린 사진(낟알 수백 알)에서도 낟알이 모두
+#     '최소 면적의 몇 배 안'이 되어 뜨기 때문입니다. 넓이 가중 중앙값을 쓰지 않은 까닭: 봉투 조각 같은 큰 물체 하나가
+#     넓이를 차지하면 낟알까지 모두 '작은 물체'가 되기 때문입니다. 10번째 물체는 큰 물체 몇 개에 흔들리지 않습니다.
+#     물체가 모두 작은 빈 사진(낟알 없음)에서는 기준도 작아 뜨지 않습니다(알려진 한계).
+MANY_SMALL_REF_RANK = 10
+MANY_SMALL_RATIO = 0.1
+MANY_SMALL_MIN_COUNT = 100
+MANY_SMALL_SHARE = 0.5
+# (2) large_object(LARGE_OBJECT_RECIPES 만): 남은 물체 하나가 사진 넓이의 LARGE_OBJECT_SHARE 이상이고 넓이가
+#     LARGE_OBJECT_MIN_MM2 이상이면 '배경을 잘못 잡았을 수 있음'. 낟알을 세는 종자 레시피에서만 냅니다. 잎·줄기 단면은
+#     물체 하나가 사진의 큰 몫을 차지하는 것이 정상이라 내지 않습니다. 가장자리 제외로 빠진 물체(스캐너 여백 틀 등)는
+#     보지 않습니다. 넓이 하한을 둔 까닭: 낟알 몇 알만 담은 작은 사진(잘라 낸 사진, 시험용 합성 장면)에서는 낟알 하나도
+#     사진의 20 % 를 넘을 수 있습니다. 10 cm²(1000 mm²)는 종자 하나로는 나올 수 없는 넓이(콩·옥수수 낟알도 1 cm² 안팎)이고
+#     종이 한 장(A6 도 약 155 cm²)보다는 훨씬 작습니다. 축척이 없으면 최소 면적 기본값(DEFAULT_MIN_AREA_MM2)처럼 600 dpi 로
+#     보고 px 로 바꾼 LARGE_OBJECT_MIN_PX 를 씁니다.
+LARGE_OBJECT_SHARE = 0.20
+LARGE_OBJECT_MIN_MM2 = 1000.0
+LARGE_OBJECT_MIN_PX = LARGE_OBJECT_MIN_MM2 / (25.4 / 600) ** 2
+LARGE_OBJECT_RECIPES = ("종자",)
+# (3) auto_threshold_disagree(모든 레시피, 자동 임계값 Triangle 일 때): 같은 히스토그램에서 Otsu 임계값도 세어
+#     Triangle 임계값이 Otsu 의 AUTO_DISAGREE_RATIO 배 이상이면 냅니다. 배경이 대부분인 사진에서 Triangle 은 배경
+#     봉우리 가까이에 잡혀 Otsu 보다 낮은 것이 보통입니다. Triangle 이 Otsu 보다 크게 높으면 물체를 잃을 수 있습니다
+#     (실제 스캔에서 낟알을 모두 잃은 사진이 이 경우였음). Otsu 를 쓸 때는 내지 않습니다: Otsu 는 보통 Triangle 보다
+#     높아 둘의 비로는 정상 사진과 가를 수 없고, Triangle 이 Otsu 보다 높았던 사진에서도 Otsu 결과는 낟알을 모두
+#     찾았습니다. 계산된 임계값과 분리 결과는 바꾸지 않고 Otsu 값은 경고의 details 에만 남깁니다.
+#     함께 보는 조건(AUTO_DISAGREE_MIN_LOST): Otsu 가 물체로 본 픽셀 가운데 Triangle 이 배경으로 본 몫이 이 값 이상일 때만
+#     냅니다. 잡음 없는 합성 영상(배경이 한 색)에서는 두 임계값이 모두 0 가까이여서 비가 1.5 를 넘어도 두 방법이 같은
+#     픽셀을 물체로 봅니다(놓친 것이 없음). 낟알을 잃은 실제 스캔에서는 이 몫이 0.05 보다 훨씬 컸습니다.
+AUTO_DISAGREE_RATIO = 1.5
+AUTO_DISAGREE_MIN_LOST = 0.05
+# (4) background_midtone_category(표본색 분류에서 배경 표본색이 둘 이상일 때): 배경 표본 두 색을 섞은 색이 물체
+#     범주로 분류되면 냅니다(흐린 테두리 경고와 같은 방식: EDGE_MIX_STEPS 단계, 두 섞는 모형, classify_by_samples).
+#     이 사진의 근거 = 물체 안에서 섞은 색이 가는 범주의 픽셀 가운데 EDGE_BAND_PX 안에 짝의 두 배경 표본색 각각에
+#     가장 가까운 배경 범주 픽셀(메운 구멍 안 포함)이 함께 있는 픽셀의 몫이 BG_MIX_BETWEEN_SHARE 이상인 물체(두 배경
+#     색 사이에 얇게 낀 물체). 근거가 있으면 level 'warning', 없으면 'info'·banner ''(흐린 테두리와 같음).
+#     처음에는 '둘레 배경 가운데 두 색이 각각 5 % 이상'으로 셌는데, 실제 스캔(검은 종이 + 흰 여백 표본)에서 낟알의
+#     반사광(흰 표본에 가까움)과 검은 종이가 함께 둘레에 잡혀 진짜 낟알 다수가 근거로 셌습니다. 그래서 물체 픽셀 몫으로
+#     바꿨습니다. 두 색 사이의 띠 조각은 거의 모든 픽셀이 두 색 사이에 끼고, 낟알은 둘레 일부만 그렇습니다.
+#     사진마다 경고 하나입니다. 배경 표본색이 하나이면 계산하지 않습니다(흐린 테두리 판정의 캐시와 호출 수는 그대로).
+BG_MIX_BETWEEN_SHARE = 0.5
+# (5) thin_removed_objects(모든 레시피, 까락·지경 제거를 켰을 때): 제거 전 8-연결 조각 가운데 최소 면적 이상이던
+#     것(잡티 제거와 같은 판정: 구멍 메우기를 켰으면 구멍까지 친 넓이)이 제거 때문에 결과에서 사라졌으면 그 수를 셉니다.
+#     사라짐 = 제거 뒤 픽셀이 하나도 남지 않음(통째로, details 'lost_whole') 또는 남은 픽셀의 8-연결 조각이 모두 1) 잡티
+#     제거(최소 면적)에서 빠짐(details 'lost_below_min_area'. 재수정 V2-01: 처음에는 통째로 사라진 것만 세어, 작은 핵이
+#     남았다가 최소 면적에 걸려 빠진 낟알을 세지 않았습니다). 지우는 폭(2N + 1 px, 축척이 있으면 mm)과 남은 물체 폭
+#     (MinFeret)의 중앙값을 나란히 적습니다. 기존 counts 의 'thin_removed_pieces'(통째로 사라진 모든 조각)는 그대로 둡니다.
+#     Phase 9b 에서 두 가지를 더 뺍니다(값·분리 결과는 그대로이고, 세는 수만 바뀝니다).
+#     - 재확인 R-01: 제거하지 않았어도 결과 물체가 아니었을 조각은 세지 않습니다. 가장자리 제외를 켰으면 경계 상자가
+#       영상 테두리에 닿은 조각(details 'not_result_edge'), 구멍 메우기를 켰으면 다른 조각 A 의 자기 구멍 H(A) 안에 든
+#       조각(3) 에서 A 에 흡수됨. 가장자리 제외로 안쪽을 풀어 주는 테두리 조각 A 는 빼고 봄. details 'not_result_in_hole').
+#       분리를 끈 경우 이 판정은 '제거하지 않은 분석의 결과 물체'와 똑같습니다(시험이 견줌).
+#     - W(5) 먼지: 기준 넓이 = '제거하지 않았으면 결과 물체였을 조각'(위 R-01 과 최소 면적을 거친 조각)의 넓이(구멍 메우기를
+#       켰으면 구멍까지 친 넓이) 가운데 THIN_LOST_REF_RANK 번째로 큰 것. 사라진 조각 가운데 넓이가 기준 넓이 ×
+#       THIN_LOST_SMALL_RATIO 보다 작은 것은 세지 않고 수만 details 'lost_small_excluded' 에 남깁니다. 그런 조각이
+#       THIN_LOST_REF_RANK 개보다 적으면 기준이 없으므로 빼지 않습니다(낟알 몇 알만 찍은 사진에서 낟알을 먼지로 보지 않게).
+#       기준과 비는 (1) many_small_objects 와 같은 값입니다(먼지와 물체를 가르는 같은 약속).
+#     - 분리를 켠 경우(2026-12-21 재수정, 독립 검증 V2-9b-01): 위 조각 단위 판정을 쓰지 않습니다. 분리를 켜면 제거 전 조각
+#       하나가 여러 물체가 되고, 테두리 띠에 붙은 가는 낟알처럼 분리로 갈라져야 결과 물체가 되는 것도 있어 조각 단위로는
+#       사라진 수가 양쪽(덜 셈·더 셈)으로 어긋났습니다(처음 9b 판은 이를 '드문 경우'라 적었으나 독립 검증 V2 의 분리 켬
+#       무작위 장면 434개 가운데 261개가 어긋났음). 그래서 같은 마스크를 같은 설정에서 세기만 0 으로 한 번 더
+#       분석해(separate_objects) 그 결과 물체를 '제거하지 않은 분석의 결과 물체'로 삼고, 물체마다 제 픽셀(그 물체의 첫 픽셀이 든 제거 전 8-연결 조각에 든
+#       픽셀. 구멍 메우기로 들어간 다른 조각과 메운 구멍은 뺌) 가운데 제거 뒤에 남은 것이 제거한 결과의 물체에 하나도
+#       들지 않으면 사라진 것으로 셉니다(제거로 지워진 픽셀이 다른 결과 물체의 메운 구멍에 들어간 것은 남은 것이 아님).
+#       제 픽셀이 제거 뒤 하나도 남지 않았으면 'lost_whole', 남았지만 결과 물체에 들지 못했으면
+#       'lost_below_min_area' 입니다. 먼지 기준 넓이는 그 결과 물체 넓이의 THIN_LOST_REF_RANK 번째입니다(정확한 값).
+#       값·분리 결과는 그대로이고 경고의 수만 바뀝니다. 분석을 한 번 더 하므로 분리와 제거를 함께 켜면 시간이 더 듭니다
+#       (9900 × 14000 합성 사진에서 잰 값은 docs/SPEC.md 5.5). 제거로 지운 픽셀이 없으면 다시 분석하지 않습니다.
+THIN_LOST_REF_RANK = MANY_SMALL_REF_RANK
+THIN_LOST_SMALL_RATIO = MANY_SMALL_RATIO
+# (6) thin_fragments(모든 레시피, 까락·지경 제거를 켰을 때. Phase 9b, GrainShape 대조 F5): 제거 전 한 조각이 제거로
+#     둘 이상의 부분(8-연결)으로 갈렸을 때, 가장 큰 부분(픽셀 수)을 몸통으로 보고 몸통의 THIN_FRAGMENT_RATIO 배보다 작은
+#     나머지 부분에서 결과 물체(최소 면적 이상, 가장자리 제외 뒤에 남은 물체)가 나왔으면 그 물체 수를 셉니다.
+#     thin_removed_objects(결과에서 사라진 물체)와 반대쪽 일입니다: 이쪽은 잘려 나온 조각이 따로 물체로 남아 물체 수가
+#     늘어난 경우입니다. 비를 둔 까닭: 까락으로만 이어진 비슷한 크기의 두 알이 제거로 갈리는 것은 바라는 동작이라 뜨면
+#     안 됩니다(두 부분의 넓이 비가 1 가까이). GrainShape 공개 사진(Xu 2025, doi:10.5281/zenodo.15515366, CC BY 4.0)
+#     231장을 표본색·가장자리 제외 끔·최소 면적 1000 px 로 분석하고 세기 15 로 잘랐을 때, 잘려 나와 결과 물체로 남은
+#     조각의 넓이는 몸통의 0.35배(정사각형 요소)·0.21배(원형 요소) 이하였습니다(그런 사진 71장·30장에서 모두 뜸).
+#     0.5 는 그것과 비슷한 크기의 두 알(1 가까이) 사이에서 고른 값입니다.
+THIN_FRAGMENT_RATIO = 0.5
+# (7) edge_removed_largest(모든 레시피, 가장자리 제외를 켰을 때. Phase 9b, GrainShape 대조 F3): 가장자리 제외로 빠진
+#     물체 가운데, 넓이가 최소 면적 이상이고 남은 물체 어느 것보다 크며(남은 물체가 없어도 해당) 띠 모양이 아닌 것이
+#     있으면 냅니다. 낟알의 까락·지경 끝만 사진 테두리에 닿아 사진의 주인공 낟알이 통째로 빠진 경우입니다.
+#     띠 모양 = 영상 테두리 위에 놓인 픽셀 수가 EDGE_REMOVED_CONTACT_RATIO × √넓이 보다 많은 물체(스캐너 여백 띠·종이
+#     가장자리처럼 테두리를 따라 길게 닿은 것. 빠지는 것이 맞으므로 세지 않음). 까락 끝만 닿은 낟알은 닿은 길이가 낟알
+#     크기(√넓이)보다 훨씬 짧습니다: GrainShape 공개 사진에서 테두리에 닿아 빠진 낟알 22장은 √넓이의 0.026~0.132배였고,
+#     실제 스캔의 여백 띠는 이보다 훨씬 컸습니다(수는 작업 보고에만). 1.0 은 '같은 넓이 정사각형의 한 변보다 길게 닿음'입니다.
+#     남은 물체를 둘러싼 틀 모양도 세지 않습니다: (가) 자기 구멍 안에 결과 물체가 있음(닫힌 틀), (나) 결과 물체가 있고
+#     경계 상자가 영상의 너비와 높이를 함께 EDGE_REMOVED_SPAN_RATIO 이상 덮음(스캐너 여백이 두 변 이상을 두른 ㄱ·ㄷ 자 틀).
+#     여백 틀은 까락·지경 제거를 세게 켜면 테두리에 닿은 부분이 깎여 테두리에 조금만 닿은 채 남으므로 띠 모양 판정을
+#     빠져나갑니다(실제 스캔에서 확인. 수는 작업 보고에만). 낟알 한 알은 사진을 가로세로로 함께 거의 다 걸치지 않습니다:
+#     GrainShape 에서 빠진 낟알 22장의 경계 상자는 너비의 0.58~1.00배였지만 높이는 0.25배 이하였습니다(0.9 는 그
+#     사이에서 고른 값).
+EDGE_REMOVED_CONTACT_RATIO = 1.0
+EDGE_REMOVED_SPAN_RATIO = 0.9
 
 # 분석 조건(conditions['objects']['min_area_used']['source'])에 적는 말
 MIN_AREA_SOURCE_MM2 = "기본값(mm²)"
@@ -555,7 +686,7 @@ def _as_mask(mask):
 # 0) 까락·지경 제거(SG 2단계, 사용자 결정 2026-12-10 '추천안대로' 추천 1)
 # ---------------------------------------------------------------------------
 
-def _remove_thin_by_piece(binary, iterations, kernel):
+def _remove_thin_by_piece(binary, iterations, kernel, judge=None, fades=None, judge_all=None, remnant=None):
     """까락·지경 제거. 8-연결 조각 c 마다 c ∩ 열기(F(c)) 만 남깁니다. binary 는 바꾸지 않고 새 bool 영상을 돌려줍니다.
 
     F(c) 는 c 혼자를 벽으로 본 자기 구멍을 메운 모양입니다(첫머리 '낱말'의 F 와 같은 정의, 4-연결 구멍).
@@ -573,7 +704,22 @@ def _remove_thin_by_piece(binary, iterations, kernel):
     - 서로 다른 조각은 8-이웃으로 맞닿지 않으므로 조각마다 따로 열어도 서로 영향이 없습니다. 다른 조각의 구멍 안에
       든 조각(반사광 구멍 안의 먼지 등)도 자기 F 로 따로 판정합니다.
 
-    돌려주는 값: (새 bool 영상, {'removed_px': 지운 픽셀 수, 'removed_pieces': 통째로 사라진 조각 수})
+    돌려주는 값: (새 bool 영상, {'removed_px': 지운 픽셀 수, 'removed_pieces': 통째로 사라진 조각 수,
+        'n_pieces': 입력의 8-연결 조각 수(2026-12-21 재수정. 분리를 켰을 때 _thin_lost_split_prepare 가 조각 번호 영상의
+        자료형을 고를 때 씀)})
+    judge(Phase 9 갈래 W): 주면 judge(cc, stats, ids) 를 한 번 부르고 그 값을 dict 의 'lost_objects' 에 넣습니다.
+        cc·stats 는 입력의 8-연결 조각 번호 영상과 cv2 통계, ids 는 통째로 사라진 조각 번호(오름차순 int 배열)입니다.
+        separate_objects 가 '최소 면적 이상이던 조각이 사라진 수'(thin_removed_objects 경고)를 셀 때 씁니다.
+        주지 않으면(기본) 예전과 같은 dict 입니다.
+    fades(재수정 V2-01): judge 와 함께 주면, 일부만 지워진 조각마다 남은 픽셀(그 조각의 경계 상자 크기 bool 영상)로
+        fades(남은 픽셀) 을 부르고, 참이면(남은 조각이 모두 1) 잡티 제거에서 빠짐) 그 조각 번호를 모아 judge 로 한 번 더
+        센 값을 dict 의 'lost_faded' 에 넣습니다. 제거 뒤의 8-연결 조각은 늘 제거 전 한 조각의 부분이므로(픽셀을 지우기만
+        하고, 서로 다른 조각은 8-이웃으로 맞닿지 않음) 조각마다 따로 판정해도 영상 전체의 1) 과 같습니다.
+    remnant(Phase 9b): 주면 fades 대신, 일부만 지워진 조각마다 remnant(조각 번호, 상자 x, 상자 y, 남은 픽셀) 을 부르고
+        참이면 그 조각을 '남은 부분이 모두 잡티 제거에서 빠진 조각'으로 모읍니다. 남은 부분이 여럿으로 갈렸는지도 그
+        함수가 봅니다(thin_fragments 경고).
+    judge_all(Phase 9b): 주면 judge 대신 judge_all(cc, stats, 통째로 사라진 조각 번호, remnant 가 모은 조각 번호) 를 한 번
+        부르고, 돌려준 dict 를 돌려주는 dict 에 더합니다(R-01·W(5) 판정이 두 묶음을 함께 보아야 하므로).
     """
     size = 2 * iterations + 1
     n_cc, cc, stats, _ = cv2.connectedComponentsWithStats(binary.view(np.uint8), connectivity=8, ltype=cv2.CV_32S)
@@ -586,6 +732,8 @@ def _remove_thin_by_piece(binary, iterations, kernel):
     removed_px = int(stats[small, cv2.CC_STAT_AREA].sum())
     removed_pieces = int(np.count_nonzero(small))
     out = _lut_to_bool(cc, big) if removed_pieces else binary.copy()
+    gone = [np.flatnonzero(small)] if judge is not None or judge_all is not None else None
+    faded = [] if (judge is not None and fades is not None) or remnant is not None else None
     for k in np.flatnonzero(big):
         x, y, w, h = (int(v) for v in stats[k, :4])
         is_c = cc[y:y + h, x:x + w] == k
@@ -600,7 +748,23 @@ def _remove_thin_by_piece(binary, iterations, kernel):
             removed_px += n_drop
             if n_drop == int(stats[k, cv2.CC_STAT_AREA]):
                 removed_pieces += 1
-    return out, {"removed_px": removed_px, "removed_pieces": removed_pieces}
+                if gone is not None:
+                    gone.append(np.array([k]))
+            elif remnant is not None:
+                if remnant(int(k), x, y, is_c & opened):
+                    faded.append(int(k))
+            elif faded is not None and fades(is_c & opened):
+                faded.append(int(k))
+    info = {"removed_px": removed_px, "removed_pieces": removed_pieces, "n_pieces": int(n_cc - 1)}
+    if judge_all is not None:
+        ids = np.sort(np.concatenate(gone)).astype(np.int64) if gone else np.zeros(0, dtype=np.int64)
+        info.update(judge_all(cc, stats, ids, np.array(sorted(faded or []), dtype=np.int64)))
+    elif judge is not None:
+        ids = np.sort(np.concatenate(gone)).astype(np.int64) if gone else np.zeros(0, dtype=np.int64)
+        info["lost_objects"] = int(judge(cc, stats, ids))
+        if faded is not None:
+            info["lost_faded"] = int(judge(cc, stats, np.array(sorted(faded), dtype=np.int64)))
+    return out, info
 
 
 # ---------------------------------------------------------------------------
@@ -1003,6 +1167,663 @@ def _split_suspect_warning(suspects):
     }
 
 
+def _num(value, digits=4):
+    """경고 글에 적는 수. 정수이면 정수로, 아니면 유효숫자 digits 자리로 적습니다(예: 4, 12.5, 0.08961)."""
+    value = float(value)
+    if value.is_integer():
+        return "%d" % int(value)
+    return "%.*g" % (digits, value)
+
+
+def _thin_lost_count(cc, stats, ids, cfg, scale):
+    """까락·지경 제거로 사라진 조각(ids: 통째로 사라진 것, 또는 남은 부분이 모두 최소 면적에 걸린 것) 가운데 제거 전에
+    최소 면적 이상이던 것의 수(Phase 9 (5), 재수정 V2-01).
+
+    판정은 1) 잡티 제거와 같습니다: 픽셀 수가 문턱 이상이면 최소 면적 이상이고, 구멍 메우기를 켰으면 픽셀 수가
+    문턱 미만인 조각만 |F(c)|(자기 구멍까지 친 넓이)로 다시 봅니다(_keep_by_outline). 최소 면적을 쓰지 않으면
+    사라진 조각을 모두 셉니다(모든 조각이 물체가 될 수 있었으므로).
+    """
+    if ids.size == 0:
+        return 0
+    if not _min_area_on(cfg):
+        return int(ids.size)
+    keep = np.ones(stats.shape[0], dtype=bool)          # 사라진 조각만 다시 판정하도록 나머지는 True 로 둡니다
+    keep[ids] = _area_ok(stats[ids, cv2.CC_STAT_AREA], cfg, scale)
+    if cfg["fill"]:
+        _keep_by_outline(keep, cc, stats, cfg, scale)
+    return int(np.count_nonzero(keep[ids]))
+
+
+def _thin_remnant_fades(rem, cfg, scale):
+    """까락·지경 제거 뒤 한 조각에 남은 픽셀(rem: 그 조각의 경계 상자 크기 bool 영상, 남은 픽셀이 하나 이상)의 8-연결
+    조각이 모두 1) 잡티 제거에서 빠지면 True(재수정 V2-01). 판정은 1) 과 같습니다: 픽셀 수가 문턱 이상이면 남고, 구멍
+    메우기를 켰으면 문턱 미만인 조각만 자기 구멍까지 친 넓이로 다시 봅니다. 최소 면적을 쓰지 않으면 늘 False 입니다."""
+    if not _min_area_on(cfg):
+        return False
+    thr = _px_threshold(cfg, scale)
+    if not cfg["fill"] and int(np.count_nonzero(rem)) < thr:
+        return True                                         # 남은 픽셀을 다 합쳐도 문턱 미만(구멍 판정 없음)
+    rem = np.ascontiguousarray(rem)
+    n, sub, st, _ = cv2.connectedComponentsWithStats(rem.view(np.uint8), connectivity=8, ltype=cv2.CV_32S)
+    keep = _area_ok(st[:, cv2.CC_STAT_AREA], cfg, scale)
+    keep[0] = False
+    if cfg["fill"]:
+        _keep_by_outline(keep, sub, st, cfg, scale)
+    return not bool(keep[1:].any())
+
+
+def _piece_touches(stats, ids, height, width):
+    """조각(ids)의 경계 상자가 영상 테두리에 닿는지(bool 배열). 4) 가장자리 제외와 같은 기준입니다."""
+    x = stats[ids, cv2.CC_STAT_LEFT].astype(np.int64)
+    y = stats[ids, cv2.CC_STAT_TOP].astype(np.int64)
+    return (x == 0) | (y == 0) | (x + stats[ids, cv2.CC_STAT_WIDTH] == width) | (y + stats[ids, cv2.CC_STAT_HEIGHT] == height)
+
+
+def _piece_first_pixels(cc, stats, ids):
+    """조각마다 래스터 순서로 처음 만나는 픽셀 (x 배열, y 배열). 맨 윗줄에서 가장 왼쪽 픽셀입니다."""
+    fx = np.zeros(len(ids), dtype=np.int64)
+    fy = np.zeros(len(ids), dtype=np.int64)
+    for i, k in enumerate(ids):
+        x, y, w = int(stats[k, cv2.CC_STAT_LEFT]), int(stats[k, cv2.CC_STAT_TOP]), int(stats[k, cv2.CC_STAT_WIDTH])
+        fx[i] = x + int(np.argmax(cc[y, x:x + w] == k))
+        fy[i] = y
+    return fx, fy
+
+
+def _pieces_in_own_hole(cc, stats, ids, allowed, cache):
+    """조각(ids)마다 다른 조각 A(allowed[A] 가 참)의 자기 구멍 H(A) 안에 드는지(bool 배열). 3) 구멍 처리에서 A 에
+    흡수될 조각입니다(재확인 R-01).
+
+    H(A) 는 A 의 경계 상자 안쪽에만 있으므로 상자가 그 조각의 상자를 네 쪽 모두 넘어서는 A 만 봅니다. 서로 다른 조각은
+    8-이웃으로 맞닿지 않으므로 조각의 픽셀 하나(첫 픽셀)가 H(A) 에 있으면 조각 전체가 H(A) 에 있습니다. cache 는 A 마다
+    H(A) 의 bool 영상(A 의 상자 크기)을 한 번만 셉니다(같은 호출 묶음 안에서 씁니다).
+    """
+    out = np.zeros(len(ids), dtype=bool)
+    if len(ids) == 0:
+        return out
+    left = stats[:, cv2.CC_STAT_LEFT].astype(np.int64)
+    top = stats[:, cv2.CC_STAT_TOP].astype(np.int64)
+    right = left + stats[:, cv2.CC_STAT_WIDTH]
+    bottom = top + stats[:, cv2.CC_STAT_HEIGHT]
+    walls = np.flatnonzero(allowed & (stats[:, cv2.CC_STAT_WIDTH] >= 3) & (stats[:, cv2.CC_STAT_HEIGHT] >= 3))
+    walls = walls[walls > 0]
+    if walls.size == 0:
+        return out
+    fx, fy = _piece_first_pixels(cc, stats, ids)
+    by_wall = {}
+    for i, k in enumerate(ids):
+        k = int(k)
+        around = walls[(left[walls] < left[k]) & (top[walls] < top[k]) & (right[walls] > right[k])
+                       & (bottom[walls] > bottom[k])]
+        for a in around:
+            by_wall.setdefault(int(a), []).append(i)
+    for a in sorted(by_wall):
+        ax, ay, aw, ah = (int(v) for v in stats[a, :4])
+        hole = cache.get(a)
+        if hole is None:
+            _, comp, _, is_hole = _own_holes(cc[ay:ay + ah, ax:ax + aw] == a)
+            hole = is_hole[comp]
+            cache[a] = hole
+        for i in by_wall[a]:
+            if not out[i] and hole[fy[i] - ay, fx[i] - ax]:
+                out[i] = True
+    return out
+
+
+def _piece_areas(cc, stats, ids, fill):
+    """조각마다 제거하지 않은 분석에서의 넓이: 구멍 메우기를 켰으면 자기 구멍까지 친 넓이 |F(c)|, 끄면 픽셀 수 |c|."""
+    area = stats[ids, cv2.CC_STAT_AREA].astype(np.int64)
+    if not fill:
+        return area
+    for i, k in enumerate(ids):
+        x, y, w, h = (int(v) for v in stats[k, :4])
+        if w < 3 or h < 3:
+            continue
+        _, _, st, is_hole = _own_holes(cc[y:y + h, x:x + w] == k)
+        if is_hole.any():
+            area[i] += int(st[is_hole, cv2.CC_STAT_AREA].sum())
+    return area
+
+
+def _thin_reference_area(cc, stats, cfg, scale, allowed, cache):
+    """W(5) 의 기준 넓이: 제거하지 않았으면 결과 물체였을 조각(가장자리 제외·구멍 흡수·최소 면적을 거친 조각)의 넓이
+    (_piece_areas) 가운데 THIN_LOST_REF_RANK 번째로 큰 값. 그런 조각이 그보다 적으면 None.
+
+    구멍 메우기를 켰을 때는 넓이의 위 한계(경계 상자 넓이)가 큰 조각부터 묶음으로 정확한 넓이를 세고, 다음 조각의 위
+    한계가 지금까지의 THIN_LOST_REF_RANK 번째 값 이하가 되면 멈춥니다(남은 조각은 그 값을 바꿀 수 없음).
+    """
+    height, width = cc.shape
+    rank = THIN_LOST_REF_RANK
+    ids = np.arange(1, stats.shape[0], dtype=np.int64)
+    if cfg["exclude_edges"]:
+        ids = ids[~_piece_touches(stats, ids, height, width)]
+    if cfg["fill"]:
+        upper = stats[ids, cv2.CC_STAT_WIDTH].astype(np.int64) * stats[ids, cv2.CC_STAT_HEIGHT]
+    else:
+        upper = stats[ids, cv2.CC_STAT_AREA].astype(np.int64)
+    if _min_area_on(cfg):
+        ok = _area_ok(upper, cfg, scale)
+        ids, upper = ids[ok], upper[ok]
+    if ids.size < rank:
+        return None
+    if not cfg["fill"]:
+        return float(np.sort(upper)[::-1][rank - 1])       # 구멍 메우기를 끄면 흡수가 없고 넓이 = 픽셀 수
+    order = np.argsort(-upper, kind="stable")
+    ids, upper = ids[order], upper[order]
+    found = []
+    pos = 0
+    step = rank
+    while pos < ids.size:
+        if len(found) >= rank and upper[pos] <= sorted(found, reverse=True)[rank - 1]:
+            break
+        part = ids[pos:pos + step]
+        pos += step
+        step = min(step * 2, 1024)
+        area = _piece_areas(cc, stats, part, True)
+        if _min_area_on(cfg):
+            ok = _area_ok(area, cfg, scale)
+            part, area = part[ok], area[ok]
+        if part.size:
+            inside = _pieces_in_own_hole(cc, stats, part, allowed, cache)
+            found.extend(int(a) for a in area[~inside])
+    if len(found) < rank:
+        return None
+    return float(sorted(found, reverse=True)[rank - 1])
+
+
+def _thin_lost_info(cc, stats, gone, faded, cfg, scale):
+    """까락·지경 제거로 결과에서 사라진 물체 수(thin_removed_objects. Phase 9 (5), 재수정 V2-01, Phase 9b R-01·W(5)).
+
+    gone 은 제거 뒤 픽셀이 하나도 남지 않은 조각 번호, faded 는 남은 부분이 모두 1) 잡티 제거에서 빠진 조각 번호입니다.
+    차례대로 거릅니다.
+    1) 1) 잡티 제거와 같은 판정으로 최소 면적 이상이던 것만(예전 _thin_lost_count).
+    2) R-01: 가장자리 제외를 켰으면 경계 상자가 영상 테두리에 닿은 조각을 뺍니다('not_result_edge').
+    3) R-01: 구멍 메우기를 켰으면 다른 조각의 자기 구멍 안에 든 조각을 뺍니다('not_result_in_hole'). 가장자리 제외를
+       켰을 때 테두리에 닿은 조각은 안쪽을 풀어 주므로(3) 의 예외) 벽으로 보지 않습니다.
+    4) W(5) 먼지는 _thin_lost_finish 가 뺍니다. 여기서는 남은 후보의 넓이(_piece_areas)와 '통째로'인지, 기준 넓이
+       (_thin_reference_area, 제거 전 조각으로 정확히 셈)를 넘깁니다.
+    분리를 끈 경우에만 씁니다. 분리를 켜면 separate_objects 가 _thin_lost_split_prepare·_thin_lost_split_list 로 셉니다
+    (2026-12-21 재수정, 독립 검증 V2-9b-01. 첫머리 주석 (5)).
+    돌려주는 값: dict('not_result_edge', 'not_result_in_hole', 'reference_area_px'(기준이 없으면 None),
+        'candidate_area'(int 배열), 'candidate_whole'(bool 배열))
+    """
+    height, width = cc.shape
+    info = {"not_result_edge": 0, "not_result_in_hole": 0, "reference_area_px": None,
+            "candidate_area": np.zeros(0, dtype=np.int64), "candidate_whole": np.zeros(0, dtype=bool)}
+    ids = np.concatenate([np.asarray(gone, dtype=np.int64), np.asarray(faded, dtype=np.int64)])
+    whole = np.concatenate([np.ones(len(gone), dtype=bool), np.zeros(len(faded), dtype=bool)])
+    if ids.size == 0:
+        return info
+    if _min_area_on(cfg):
+        keep = np.ones(stats.shape[0], dtype=bool)          # 사라진 조각만 다시 판정하도록 나머지는 True 로 둡니다
+        keep[ids] = _area_ok(stats[ids, cv2.CC_STAT_AREA], cfg, scale)
+        if cfg["fill"]:
+            _keep_by_outline(keep, cc, stats, cfg, scale)
+        ok = keep[ids]
+        ids, whole = ids[ok], whole[ok]
+    if cfg["exclude_edges"] and ids.size:
+        edge = _piece_touches(stats, ids, height, width)
+        info["not_result_edge"] = int(np.count_nonzero(edge))
+        ids, whole = ids[~edge], whole[~edge]
+    allowed = None
+    cache = {}
+    if cfg["fill"]:
+        allowed = np.ones(stats.shape[0], dtype=bool)
+        allowed[0] = False
+        if cfg["exclude_edges"]:
+            allowed &= ~_piece_touches(stats, np.arange(stats.shape[0]), height, width)
+        if ids.size:
+            inside = _pieces_in_own_hole(cc, stats, ids, allowed, cache)
+            info["not_result_in_hole"] = int(np.count_nonzero(inside))
+            ids, whole = ids[~inside], whole[~inside]
+    if ids.size:
+        info["candidate_area"] = _piece_areas(cc, stats, ids, cfg["fill"])
+        info["candidate_whole"] = whole
+        info["reference_area_px"] = _thin_reference_area(cc, stats, cfg, scale, allowed, cache)
+    return info
+
+
+def _thin_lost_finish(info):
+    """_thin_lost_info 의 후보에서 W(5) 먼지를 빼고 thin_removed_objects 의 수를 정합니다(분리를 끈 경우).
+
+    기준 넓이는 _thin_lost_info 가 제거 전 조각으로 정확히 센 값입니다. 예전(처음 9b 판)에는 분리를 켜면 '이 결과의 물체
+    넓이 + 사라진 후보의 넓이' 목록으로 근사했는데, 분리를 켠 경우는 이제 _thin_lost_split_list 가 셉니다(V2-9b-01).
+    돌려주는 값: dict('lost_whole', 'lost_faded', 'lost_small_excluded', 'reference_area_px', 'small_limit_px')
+    """
+    area = info["candidate_area"]
+    whole = info["candidate_whole"]
+    ref = info["reference_area_px"]
+    out = {"lost_small_excluded": 0, "reference_area_px": None, "small_limit_px": None}
+    if ref is not None and area.size:
+        limit = float(ref) * THIN_LOST_SMALL_RATIO
+        out["reference_area_px"] = float(ref)
+        out["small_limit_px"] = float(limit)
+        dust = area < limit
+        out["lost_small_excluded"] = int(np.count_nonzero(dust))
+        whole = whole[~dust]
+    out["lost_whole"] = int(np.count_nonzero(whole))
+    out["lost_faded"] = int(np.count_nonzero(~whole))
+    return out
+
+
+def _thin_remnant_parts(rem, cfg, scale):
+    """까락·지경 제거 뒤 한 조각에 남은 픽셀(rem: 그 조각의 경계 상자 크기 bool 영상)의 8-연결 부분과, 부분마다 1) 잡티
+    제거에서 남는지(_thin_remnant_fades 와 같은 판정. 최소 면적을 쓰지 않으면 모두 남음).
+    돌려주는 값: (부분 번호 영상, 부분마다 픽셀 수(0 번 = 배경), 부분마다 남는지 bool(0 번 = False))"""
+    rem = np.ascontiguousarray(rem)
+    n, sub, st, _ = cv2.connectedComponentsWithStats(rem.view(np.uint8), connectivity=8, ltype=cv2.CV_32S)
+    if _min_area_on(cfg):
+        keep = _area_ok(st[:, cv2.CC_STAT_AREA], cfg, scale)
+        keep[0] = False
+        if cfg["fill"]:
+            _keep_by_outline(keep, sub, st, cfg, scale)
+    else:
+        keep = np.ones(n, dtype=bool)
+    keep[0] = False
+    return sub, st[:, cv2.CC_STAT_AREA].astype(np.int64), keep
+
+
+def _thin_cut_piece(rem, cfg, scale):
+    """remnant 콜백의 몸체: (사라졌는지, 잘린 조각 기록 또는 None).
+
+    사라짐 = 남은 부분이 모두 1) 에서 빠짐(V2-01). 잘린 조각 기록 = 남는 부분이 둘 이상이고, 가장 큰 남는 부분(몸통)의
+    THIN_FRAGMENT_RATIO 배보다 작은 남는 부분이 있을 때 (부분 번호 영상, 부분마다 잘려 나온 조각인지 bool, 몸통 픽셀 수).
+    """
+    if _min_area_on(cfg) and not cfg["fill"] and int(np.count_nonzero(rem)) < _px_threshold(cfg, scale):
+        return True, None                                   # 남은 픽셀을 다 합쳐도 문턱 미만(구멍 판정 없음)
+    sub, part_area, keep = _thin_remnant_parts(rem, cfg, scale)
+    kept = np.flatnonzero(keep)
+    if kept.size == 0:
+        return True, None
+    if kept.size < 2:
+        return False, None
+    body = int(kept[np.argmax(part_area[kept])])
+    frag = keep & (part_area < THIN_FRAGMENT_RATIO * part_area[body])
+    frag[body] = False
+    if not frag.any():
+        return False, None
+    return False, (sub, frag, int(part_area[body]))
+
+
+def _thin_fragment_objects(cuts, final, top, first_x):
+    """잘려 나온 조각에서 나온 결과 물체(thin_fragments, Phase 9b F5).
+
+    cuts : [(상자 x, 상자 y, 부분 번호 영상, 부분마다 잘려 나온 조각인지, 몸통 픽셀 수)] (_thin_cut_piece 의 기록)
+    final, top, first_x : separate_objects 의 2) 직후 라벨 번호로 센 '결과 물체인지'와 첫 픽셀.
+    결과 물체의 첫 픽셀은 2) 직후 그 라벨의 픽셀이고, 2) 직후 라벨은 제거 뒤 한 부분 안에 있으므로 첫 픽셀이 든 부분이
+    그 물체가 나온 부분입니다(3) 의 흡수는 첫 픽셀을 바꾸지 않음).
+    돌려주는 값: [(2) 직후 라벨 번호, 몸통 픽셀 수, 잘린 조각의 순번)]
+    """
+    ids = np.flatnonzero(final)
+    out = []
+    if not cuts or ids.size == 0:
+        return out
+    fx, fy = first_x[ids], top[ids]
+    for j, (x, y, sub, frag, body_area) in enumerate(cuts):
+        h, w = sub.shape
+        sel = (fx >= x) & (fx < x + w) & (fy >= y) & (fy < y + h)
+        if not sel.any():
+            continue
+        hit = frag[sub[fy[sel] - y, fx[sel] - x]]
+        for old in ids[sel][hit]:
+            out.append((int(old), int(body_area), j))
+    return out
+
+
+def _edge_encloses_result(labels, slices, k, final, top, first_x):
+    """라벨 k 의 자기 구멍 H(k) 안에 결과 물체(final)의 첫 픽셀이 있는지(edge_removed_largest 의 '틀 모양' 가).
+
+    스캐너 여백·종이 둘레처럼 사진을 두른 틀은 안쪽의 낟알을 둘러쌉니다. 까락·지경 제거로 틀이 테두리에 닿은 부분이
+    깎이면 테두리 위 픽셀이 줄어 띠 모양 판정(EDGE_REMOVED_CONTACT_RATIO)만으로는 가를 수 없습니다. 낟알은 다른 결과
+    물체를 둘러싸지 않습니다. 3) 에서 가장자리 제외로 빠질 테두리 물체는 다른 물체가 든 구멍을 메우지 않으므로(예외 가)
+    그 구멍은 그대로 남아 있습니다. labels 는 4) 의 라벨 영상(6) 의 번호 붙이기 전)입니다.
+    """
+    sy, sx = slices[k - 1]
+    ids = np.flatnonzero(final)
+    fx, fy = first_x[ids], top[ids]
+    inside = (fx > sx.start) & (fx < sx.stop - 1) & (fy > sy.start) & (fy < sy.stop - 1)
+    if not inside.any():
+        return False
+    _, comp, _, is_hole = _own_holes(labels[sy, sx] == k)
+    return bool(is_hole[comp[fy[inside] - sy.start, fx[inside] - sx.start]].any())
+
+
+def _edge_spans_image(bbox_slices, height, width):
+    """경계 상자가 영상의 너비와 높이를 함께 EDGE_REMOVED_SPAN_RATIO 이상 덮는지(edge_removed_largest 의 '틀 모양' 나).
+
+    스캐너 여백이 사진의 두 변 이상을 두른 ㄱ·ㄷ 자 틀은 닫혀 있지 않아 자기 구멍이 없지만, 경계 상자가 사진 거의
+    전체입니다. 결과 물체가 있을 때만 이 판정을 씁니다(틀이 남은 물체를 둘러쌈).
+    """
+    sy, sx = bbox_slices
+    return (sy.stop - sy.start) >= EDGE_REMOVED_SPAN_RATIO * height and \
+        (sx.stop - sx.start) >= EDGE_REMOVED_SPAN_RATIO * width
+
+
+def _border_contact(labels, n_labels):
+    """라벨마다 영상 테두리(맨 윗줄·맨 아랫줄·맨 왼쪽 열·맨 오른쪽 열) 위에 놓인 픽셀 수(길이 n_labels + 1)."""
+    h, w = labels.shape
+    parts = [labels[0, :]]
+    if h > 1:
+        parts.append(labels[h - 1, :])
+    if h > 2:
+        parts.append(labels[1:h - 1, 0])
+        if w > 1:
+            parts.append(labels[1:h - 1, w - 1])
+    return np.bincount(np.concatenate(parts).ravel(), minlength=n_labels + 1)[:n_labels + 1]
+
+
+def _thin_width_text(cfg, scale):
+    width_px = 2 * cfg["thin_iterations"] + 1
+    if scale is None:
+        return "%d px" % width_px
+    return "%d px(%.2f mm)" % (width_px, width_px * scale)
+
+
+# Phase 9b(R-01·W(5))에서 뒤 두 문장을 더했습니다. 앞 문장은 예전 글 그대로입니다.
+THIN_LOST_DEFINITION = (
+    "까락·지경 제거 전의 8-연결 조각 가운데 최소 면적 이상이던 것(잡티 제거와 같은 판정. 구멍 메우기를 켰으면 "
+    "자기 구멍까지 친 넓이)이 제거 뒤 픽셀이 하나도 남지 않았거나(lost_whole), 남은 픽셀의 8-연결 조각이 모두 "
+    "잡티 제거(최소 면적)에서 빠진(lost_below_min_area) 수. lost_objects 는 둘의 합. "
+    "제거하지 않았어도 결과 물체가 아니었을 조각은 세지 않음: 가장자리 제외를 켰으면 경계 상자가 영상 테두리에 닿은 "
+    "조각(not_result_edge), 구멍 메우기를 켰으면 다른 조각(가장자리 제외로 안쪽을 풀어 주는 테두리 조각은 뺌)의 자기 "
+    "구멍 안에 든 조각(not_result_in_hole). "
+    "먼지도 세지 않음: 제거하지 않았으면 결과 물체였을 조각이 %d개 이상이면 그 넓이 가운데 %d번째 값(reference_area_px)의 "
+    "%s배(small_limit_px)보다 넓이가 작은 조각(lost_small_excluded)"
+    % (THIN_LOST_REF_RANK, THIN_LOST_REF_RANK, THIN_LOST_SMALL_RATIO))
+
+
+# 분리를 켰을 때의 정의(2026-12-21 재수정, 독립 검증 V2-9b-01). 첫머리 주석 (5) 의 마지막 항목과 같은 뜻입니다.
+THIN_LOST_DEFINITION_SPLIT = (
+    "붙은 물체 분리를 켰을 때: 같은 마스크를 같은 설정에서 까락·지경 제거만 끄고(세기 0) 분석한 결과 물체(plain_objects 개) "
+    "가운데, 제 픽셀(그 물체의 첫 픽셀이 든 제거 전 8-연결 조각에 든 픽셀. 구멍 메우기로 들어간 다른 조각과 메운 구멍은 "
+    "뺌) 가운데 제거 뒤에 남은 픽셀이 제거한 결과의 물체에 하나도 들지 않은 수. 제거 뒤 제 픽셀이 하나도 남지 않은 것이 "
+    "lost_whole, 남았지만 결과 물체에 들지 못한 것이 lost_below_min_area 이고 lost_objects 는 둘의 합. "
+    "먼지는 세지 않음: 그 결과 물체가 %d개 이상이면 넓이(구멍 메우기를 켰으면 구멍까지 친 넓이) 가운데 %d번째 값"
+    "(reference_area_px)의 %s배(small_limit_px)보다 넓이가 작은 물체(lost_small_excluded). "
+    "not_result_edge·not_result_in_hole 은 분리를 끈 경우에만 셈(여기서는 null)"
+    % (THIN_LOST_REF_RANK, THIN_LOST_REF_RANK, THIN_LOST_SMALL_RATIO))
+
+
+def _thin_removed_warning(n_whole, n_faded, cfg, scale, extra=None, split=False):
+    """까락·지경 제거로 최소 면적 이상이던 조각이 결과에서 사라졌을 때의 경고(Phase 9 (5), 재수정 V2-01). 값은 바꾸지
+    않습니다. n_whole 은 제거 뒤 픽셀이 하나도 남지 않은 수, n_faded 는 남은 부분이 모두 최소 면적에 걸려 빠진 수입니다.
+
+    message 는 (1) 사라진 수(n_faded 가 있으면 괄호 안에 그 수) (2) 지우는 폭 두 문장입니다. analyze_image 가 계측 뒤
+    (3) 남은 물체 폭(MinFeret)의 중앙값 문장을 더합니다(_thin_add_widths). advice 는 (1) 볼 곳 (2) 할 일 (3) 값을 어떻게
+    두었는지 세 문장입니다.
+    extra(Phase 9b): _thin_lost_info 가 센 R-01·W(5) 의 수. 주면 details 의 맨 뒤에 그대로 더합니다(앞 키는 그대로).
+    split(2026-12-21 재수정, V2-9b-01): 분리를 켜고 센 수이면 True. 세는 단위가 결과 물체이므로 첫 문장의 '조각'을
+        '물체'로, 괄호 안을 '남은 부분이 결과 물체에 들지 못한'으로 쓰고 정의 글을 THIN_LOST_DEFINITION_SPLIT 으로 둡니다.
+        banner·advice 와 details 의 키 차례는 같습니다.
+    """
+    width_px = 2 * cfg["thin_iterations"] + 1
+    n_lost = int(n_whole) + int(n_faded)
+    if split:
+        unit = "물체"
+        faded_words = "(남은 부분이 결과 물체에 들지 못한 %d개 포함)" % n_faded if n_faded else ""
+    else:
+        unit = "조각"
+        faded_words = "(남은 부분이 최소 면적보다 작아 빠진 %d개 포함)" % n_faded if n_faded else ""
+    return {
+        "code": "thin_removed_objects",
+        "level": "warning",
+        "message": ("까락·지경 제거로 최소 면적 이상이던 %s %d개가 결과에서 사라졌습니다%s. "
+                    "이 세기는 폭이 %s보다 좁은 부분을 지웁니다."
+                    % (unit, n_lost, faded_words, _thin_width_text(cfg, scale))),
+        "advice": ("QA 그림에서 윤곽선 없이 남은 물체를 확인해 주십시오. "
+                   "재야 할 물체가 사라졌으면 까락·지경 제거 세기를 낮춰 주십시오. "
+                   "값은 보정하지 않았습니다."),
+        "banner": _shorten("까락·지경 제거로 물체 %d개가 결과에서 사라졌습니다" % n_lost, BANNER_MAX_CHARS),
+        "details": {
+            "lost_objects": int(n_lost),
+            "lost_whole": int(n_whole),
+            "lost_below_min_area": int(n_faded),
+            "thin_iterations": int(cfg["thin_iterations"]),
+            "thin_kernel": cfg["thin_kernel"],
+            "removed_width_px": int(width_px),
+            "removed_width_mm": float(width_px * scale) if scale is not None else None,
+            "remaining_minferet_median": None,
+            "remaining_minferet_unit": None,
+            "remaining_objects": None,
+            "definition": THIN_LOST_DEFINITION_SPLIT if split else THIN_LOST_DEFINITION,
+            **(extra or {}),
+        },
+    }
+
+
+def _thin_add_widths(warning, rows, scale):
+    """thin_removed_objects 경고에 남은 물체 폭(MinFeret, 결과표와 같은 정의·단위)의 중앙값 문장을 더합니다.
+
+    결과 값은 바꾸지 않습니다. 남은 물체가 없으면 그렇다고 적습니다. 새 dict 를 돌려줍니다.
+    """
+    out = dict(warning)
+    details = dict(warning["details"])
+    widths = np.array([float(r["MinFeret"]) for r in rows if np.isfinite(float(r["MinFeret"]))], dtype=np.float64)
+    details["remaining_objects"] = int(len(rows))
+    if widths.size:
+        med = float(np.median(widths))
+        unit = "mm" if scale is not None else "px"
+        details["remaining_minferet_median"] = med
+        details["remaining_minferet_unit"] = unit
+        if scale is not None:
+            text = "%.2f mm(%.1f px)" % (med, med / scale)
+        else:
+            text = "%.1f px" % med
+        out["message"] = warning["message"] + " 남은 물체 폭(MinFeret)의 중앙값은 %s입니다." % text
+    else:
+        out["message"] = warning["message"] + " 남은 물체가 없습니다."
+    out["details"] = details
+    return out
+
+
+def _thin_removed_list(thin, cfg, scale):
+    """thin_removed_objects 경고(있으면 하나)를 담은 목록(분리를 끈 경우). thin 은 _remove_thin_by_piece 가 돌려준
+    dict(_thin_lost_info 를 더한 것)입니다. 분리를 켠 경우는 _thin_lost_split_list 입니다."""
+    if thin is None or "candidate_area" not in thin:
+        return []
+    done = _thin_lost_finish(thin)
+    if not (done["lost_whole"] or done["lost_faded"]):
+        return []
+    extra = {
+        "not_result_edge": int(thin["not_result_edge"]),
+        "not_result_in_hole": int(thin["not_result_in_hole"]),
+        "lost_small_excluded": done["lost_small_excluded"],
+        "reference_area_px": done["reference_area_px"],
+        "small_limit_px": done["small_limit_px"],
+        "reference_rank": THIN_LOST_REF_RANK,
+        "small_ratio": THIN_LOST_SMALL_RATIO,
+    }
+    return [_thin_removed_warning(done["lost_whole"], done["lost_faded"], cfg, scale, extra)]
+
+
+def _thin_lost_split_prepare(mask0, thinned, n_pieces, recipe, settings, mm_per_px):
+    """분리를 켰을 때 thin_removed_objects 를 셀 준비(2026-12-21 재수정, 독립 검증 V2-9b-01. 첫머리 주석 (5)).
+
+    mask0 은 까락·지경 제거 전 마스크, thinned 는 제거 뒤 마스크, n_pieces 는 mask0 의 8-연결 조각 수입니다. 같은 마스크를
+    같은 레시피·설정에서 세기만 0 으로 분석해(separate_objects) '제거하지 않은 분석의 결과 물체'를 얻고, 물체마다 제 픽셀(그 물체의 첫 픽셀(래스터 순서)이 든
+    mask0 의 8-연결 조각에 든 픽셀. 구멍 메우기로 들어간 다른 조각과 메운 구멍은 뺌) 가운데 제거 뒤(thinned)에 남은 것만
+    남긴 번호 영상을 만듭니다. 제거로 지워진 픽셀은 제거한 결과에서 다른 물체의 메운 구멍에 들어가도 그 물체의 픽셀이
+    아니므로 처음부터 뺍니다(독립 검증 V2 의 무작위 장면 대조에서 이 차이로 14 장면이 덜 세었음).
+    제거한 결과의 라벨이 나오기 전에 부르므로, 두 분석의 라벨 영상을 함께 들고 있지 않습니다. 메모리를 줄이려고 제 픽셀
+    영상은 세기 0 결과의 라벨 영상을 그 자리에서 고쳐 만들고, 물체가 65535개 이하이면 uint16 으로 바꿉니다. 조각 번호
+    영상도 조각이 65535개 이하이면 uint16 입니다(값은 같음).
+    돌려주는 값: dict('core'(제거 뒤 남은 제 픽셀의 번호 영상), 'n'(물체 수), 'area'(물체 넓이 px, 0 번 칸 포함 int64),
+        'left'(물체마다 제 픽셀이 제거 뒤 하나라도 남았는지 bool))
+    """
+    settings0 = dict(settings or {})
+    settings0["thin_iterations"] = 0
+    plain = separate_objects(mask0, recipe, settings0, mm_per_px)
+    lab0 = plain["labels"]
+    n0 = int(plain["n_objects"])
+    area0 = np.zeros(n0 + 1, dtype=np.int64)
+    if n0:
+        area0[1:] = [int(o["area_px"]) for o in plain["objects"]]
+    del plain
+    height, width = lab0.shape
+    left = np.zeros(n0 + 1, dtype=bool)
+    if n0 == 0:
+        return {"core": None, "n": 0, "area": area0, "left": left}
+    if n0:
+        first_y = np.zeros(n0 + 1, dtype=np.int64)
+        first_x = np.zeros(n0 + 1, dtype=np.int64)
+        for k, sl in enumerate(ndimage.find_objects(lab0, max_label=n0), start=1):
+            sy, sx = sl
+            first_y[k] = sy.start
+            first_x[k] = sx.start + int(np.argmax(lab0[sy.start, sx.start:sx.stop] == k))
+        small_ids = n_pieces <= np.iinfo(np.uint16).max
+        _, cc0 = cv2.connectedComponents(mask0.view(np.uint8), connectivity=8,
+                                         ltype=cv2.CV_16U if small_ids else cv2.CV_32S)
+        piece_of = np.zeros(n0 + 1, dtype=np.int64)
+        piece_of[1:] = cc0[first_y[1:], first_x[1:]]
+        step = _rows_per_chunk(width)
+        for a in range(0, height, step):
+            l0 = lab0[a:a + step]
+            own = (l0 > 0) & (cc0[a:a + step] == piece_of[l0]) & thinned[a:a + step]
+            left[l0[own]] = True
+            l0[~own] = 0                                   # 제거 뒤 남은 제 픽셀만 둡니다(세기 0 결과의 라벨은 여기서만 씀)
+        del cc0
+    core = lab0.astype(np.uint16) if n0 <= np.iinfo(np.uint16).max else lab0
+    del lab0
+    return {"core": core, "n": n0, "area": area0, "left": left}
+
+
+def _thin_lost_split_list(prep, final_labels, cfg, scale):
+    """thin_removed_objects 경고(있으면 하나)를 담은 목록(분리를 켠 경우. _thin_lost_split_prepare 의 준비 prep 과
+    제거한 결과의 최종 라벨 final_labels(결과 물체가 없으면 None)). 사라짐 = 제거 뒤 남은 제 픽셀이 결과 물체에 하나도
+    들지 않음.
+    W(5) 먼지 기준은 '제거하지 않은 분석의 결과 물체' 넓이의 THIN_LOST_REF_RANK 번째입니다."""
+    if prep is None or prep["n"] == 0:
+        return []
+    n0 = prep["n"]
+    core = prep["core"]
+    hit = np.zeros(n0 + 1, dtype=bool)
+    if final_labels is not None:
+        step = _rows_per_chunk(core.shape[1])
+        for a in range(0, core.shape[0], step):
+            c = core[a:a + step]
+            hit[c[(c > 0) & (final_labels[a:a + step] > 0)]] = True
+    lost = ~hit
+    lost[0] = False
+    area = prep["area"]
+    ref = None
+    dust = np.zeros(n0 + 1, dtype=bool)
+    if n0 >= THIN_LOST_REF_RANK:
+        ref = float(np.sort(area[1:])[::-1][THIN_LOST_REF_RANK - 1])
+        dust = area < ref * THIN_LOST_SMALL_RATIO
+    counted = lost & ~dust
+    n_whole = int(np.count_nonzero(counted & ~prep["left"]))
+    n_faded = int(np.count_nonzero(counted & prep["left"]))
+    if not (n_whole or n_faded):
+        return []
+    has_ref = ref is not None
+    extra = {
+        "not_result_edge": None,
+        "not_result_in_hole": None,
+        "lost_small_excluded": int(np.count_nonzero(lost & dust)),
+        "reference_area_px": ref,
+        "small_limit_px": float(ref * THIN_LOST_SMALL_RATIO) if has_ref else None,
+        "reference_rank": THIN_LOST_REF_RANK,
+        "small_ratio": THIN_LOST_SMALL_RATIO,
+        "plain_objects": int(n0),
+    }
+    return [_thin_removed_warning(n_whole, n_faded, cfg, scale, extra, split=True)]
+
+
+def _area_text(px, scale):
+    """경고 글의 넓이: 축척이 있으면 'mm²(px)', 없으면 'px'."""
+    if scale is None:
+        return "%d px" % int(px)
+    return "%s mm²(%d px)" % (_num((px * scale) * scale), int(px))
+
+
+THIN_FRAGMENT_DEFINITION = (
+    "까락·지경 제거 전의 8-연결 조각 하나가 제거 뒤 둘 이상의 8-연결 부분으로 갈렸고 그 가운데 잡티 제거(최소 면적)를 "
+    "거치는 부분이 둘 이상일 때, 가장 큰 부분(픽셀 수)을 몸통으로 보고 몸통 픽셀 수의 %s배보다 작은 나머지 부분에서 나온 "
+    "결과 물체(가장자리 제외·최소 면적을 거쳐 번호가 붙은 물체. 첫 픽셀이 그 부분에 있음)의 수(n_fragments)와 번호(labels). "
+    "n_cut_objects 는 그런 물체가 나온 제거 전 조각 수" % THIN_FRAGMENT_RATIO)
+
+
+def _thin_fragments_warning(found, lut, area, cfg, scale):
+    """까락·지경 제거로 잘려 나온 조각이 따로 결과 물체로 남았을 때의 경고(Phase 9b, GrainShape 대조 F5). 없으면 None.
+
+    found 는 _thin_fragment_objects 의 [(2) 직후 라벨, 몸통 픽셀 수, 잘린 조각 순번)], lut 는 6) 의 새 번호, area 는
+    라벨마다 최종 넓이(px)입니다. thin_removed_objects(결과에서 사라짐)와 헷갈리지 않게 '따로 남았습니다'로 적습니다.
+    message 는 (1) 몇 물체에서 잘려 나온 조각 몇 개(번호)가 따로 남았는지 (2) 지우는 폭 두 문장, advice 는 (1) 볼 곳
+    (2) 할 일 (3) 값을 어떻게 두었는지 세 문장입니다.
+    """
+    if not found:
+        return None
+    items = sorted((int(lut[old]), int(area[old]), body, j) for old, body, j in found)
+    labels = [k for k, _, _, _ in items]
+    n_cut = len({j for _, _, _, j in items})
+    width_px = 2 * cfg["thin_iterations"] + 1
+    return {
+        "code": "thin_fragments",
+        "level": "warning",
+        "message": ("까락·지경 제거로 물체 %d개에서 잘려 나온 조각 %d개(번호 %s)가 따로 물체로 남았습니다. "
+                    "이 세기는 폭이 %s보다 좁은 부분을 지웁니다."
+                    % (n_cut, len(labels), _number_list(labels), _thin_width_text(cfg, scale))),
+        "advice": ("QA 그림에서 그 번호의 물체를 확인해 주십시오. "
+                   "낟알이 아닌 조각(지경·까락 끝이나 비닐 조각)이면 화면에서 그 번호를 빼 주십시오. "
+                   "값은 보정하지 않았습니다."),
+        "banner": _shorten("까락·지경 제거로 잘린 조각 %d개가 따로 남았습니다" % len(labels), BANNER_MAX_CHARS),
+        "details": {
+            "labels": labels,
+            "n_fragments": len(labels),
+            "n_cut_objects": n_cut,
+            "fragment_area_px": [a for _, a, _, _ in items],
+            "body_area_px": [b for _, _, b, _ in items],
+            "ratio_limit": THIN_FRAGMENT_RATIO,
+            "thin_iterations": int(cfg["thin_iterations"]),
+            "thin_kernel": cfg["thin_kernel"],
+            "removed_width_px": int(width_px),
+            "removed_width_mm": float(width_px * scale) if scale is not None else None,
+            "definition": THIN_FRAGMENT_DEFINITION,
+        },
+    }
+
+
+EDGE_REMOVED_DEFINITION = (
+    "가장자리 제외(최종 물체의 경계 상자가 영상 테두리에 닿음)로 빠진 물체 가운데 넓이가 최소 면적 이상이고, 남은 물체 "
+    "어느 것보다 넓으며(남은 물체가 없어도 해당), 영상 테두리 위에 놓인 픽셀 수(border_contact_px)가 %s × √넓이 이하인 "
+    "것(띠 모양이 아닌 것). 스캐너 여백 띠처럼 테두리를 따라 길게 닿은 물체와, 남은 물체를 둘러싼 틀 모양 물체(자기 구멍 "
+    "안에 결과 물체가 있거나, 결과 물체가 있고 경계 상자가 영상의 너비와 높이를 함께 %s배 이상 덮는 물체)는 세지 않음"
+    % (_num(EDGE_REMOVED_CONTACT_RATIO), _num(EDGE_REMOVED_SPAN_RATIO)))
+
+
+def _edge_removed_warning(removed, kept_max, scale):
+    """가장자리 제외로 남은 물체보다 큰 물체가 빠졌을 때의 경고(Phase 9b, GrainShape 대조 F3). 값은 바꾸지 않습니다.
+
+    removed 는 [dict(area_px, bbox, first_pixel, border_contact_px)](첫 픽셀의 래스터 순서), kept_max 는 남은 물체의
+    가장 큰 넓이(px, 남은 물체가 없으면 None)입니다. message 는 (1) 몇 개가 빠졌는지 (2) 빠진 가장 큰 물체의 넓이
+    (3) 남은 가장 큰 물체의 넓이(없으면 없다고) 세 문장, advice 는 (1) 볼 곳 (2) 할 일 (3) 값을 어떻게 두었는지 세
+    문장입니다.
+    """
+    top = max(r["area_px"] for r in removed)
+    if kept_max is None:
+        last = "남은 물체가 없습니다."
+    else:
+        last = "남은 가장 큰 물체의 넓이는 %s입니다." % _area_text(kept_max, scale)
+    return {
+        "code": "edge_removed_largest",
+        "level": "warning",
+        "message": ("가장자리 물체 제외로 남은 물체보다 큰 물체 %d개가 결과에서 빠졌습니다. "
+                    "빠진 가장 큰 물체의 넓이는 %s입니다. %s" % (len(removed), _area_text(top, scale), last)),
+        "advice": ("QA 그림에서 '테두리' 표시가 붙은 물체를 확인해 주십시오. "
+                   "낟알의 까락·지경이 사진 테두리에 닿았다면 '가장자리 물체 제외'를 꺼 주십시오. "
+                   "값은 보정하지 않았습니다."),
+        "banner": _shorten("가장자리 제외로 남은 물체보다 큰 물체가 빠졌습니다", BANNER_MAX_CHARS),
+        "details": {
+            "n_removed": len(removed),
+            "removed": removed,
+            "removed_max_area_px": int(top),
+            "kept_max_area_px": int(kept_max) if kept_max is not None else None,
+            "contact_ratio_limit": EDGE_REMOVED_CONTACT_RATIO,
+            "definition": EDGE_REMOVED_DEFINITION,
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # 공개 함수: 물체 마스크 → 최종 물체
 # ---------------------------------------------------------------------------
@@ -1161,8 +1982,15 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
                       'min_area_used' = {'value', 'unit'('mm2'|'px'), 'px_equivalent'(이 영상의 px 문턱),
                       'source'('기본값(mm²)'|'기본값(px, 축척 없음)'|'사용자 설정')} 에 실제로 쓴 최소 면적을 남깁니다.
         'timings_s' : 단계별 걸린 시간(초). 결과 값이 아니며 실행마다 달라집니다.
-        'warnings'  : 경고 dict 의 목록(없으면 빈 목록). 이 함수는 'split_suspect'(분리 의심 물체가 하나라도
-                      있을 때 하나)만 넣습니다. 모양은 analyze_image 의 'warnings' 와 같습니다.
+        'warnings'  : 경고 dict 의 목록(없으면 빈 목록). 이 함수는 'thin_removed_objects'(까락·지경 제거로 최소 면적
+                      이상이던 조각이 결과에서 사라졌을 때 하나. Phase 9, 재수정 V2-01. Phase 9b 부터 제거하지 않았어도
+                      결과 물체가 아니었을 조각과 먼지는 세지 않음), 'thin_fragments'(까락·지경 제거로 잘려 나온 조각이
+                      따로 결과 물체로 남았을 때 하나. Phase 9b), 'split_suspect'(분리 의심 물체가 하나라도 있을 때 하나),
+                      'edge_removed_largest'(가장자리 제외로 남은 물체보다 큰 물체가 빠졌을 때 하나. Phase 9b)만 이
+                      순서로 넣습니다. 모양은 analyze_image 의 'warnings' 와 같습니다.
+                      thin_removed_objects 의 '남은 물체 폭' 문장은 계측(MinFeret) 뒤에 analyze_image 가 채웁니다.
+                      붙은 물체 분리를 켜면 thin_removed_objects 는 세기 0 으로 한 번 더 분석한 결과 물체와 견주어 셉니다
+                      (2026-12-21 재수정 V2-9b-01. 그 시간은 'timings_s' 의 'thin_lost_split', 지운 픽셀이 없으면 하지 않음).
     """
     scale = _check_scale(mm_per_px)
     cfg, source = _resolve(recipe, settings, scale)
@@ -1174,12 +2002,45 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         return _empty_result(binary.shape, cfg, scale, recipe, source)
 
     # 0) 까락·지경 제거(세기 1 이상일 때만). 세기 0 이면 부르지 않으므로 결과가 예전과 비트 단위로 같습니다.
+    # 최소 면적 이상이던 조각이 결과에서 사라졌으면(통째로, 또는 남은 부분이 모두 1) 의 최소 면적에 걸림) 'thin_removed_objects'
+    # 경고를 냅니다(Phase 9 (5), 재수정 V2-01. 값은 그대로).
+    # Phase 9b: 제거하지 않았어도 결과 물체가 아니었을 조각과 먼지는 세지 않습니다(R-01·W(5), _thin_lost_info).
+    # 분리를 켰으면 조각 단위가 아니라 세기 0 으로 한 번 더 분석한 결과 물체와 견주어 셉니다(2026-12-21 재수정, 독립 검증
+    # V2-9b-01, _thin_lost_split_prepare). 제거로 지운 픽셀이 없으면 두 결과가 같으므로 다시 분석하지 않습니다.
+    # 제거로 갈린 조각에서 잘려 나온 작은 부분은 기록해 두었다가 6) 의 번호로 'thin_fragments' 를 냅니다(F5).
     thin = None
+    thin_split = None
+    thin_warnings = []
+    thin_cuts = []
     if cfg["thin_iterations"] > 0:
-        binary, thin = _remove_thin_by_piece(binary, cfg["thin_iterations"], cfg["thin_kernel"])
+        def _remnant(k, x, y, rem):
+            gone_all, cut = _thin_cut_piece(rem, cfg, scale)
+            if cut is not None:
+                thin_cuts.append((x, y) + cut)
+            return gone_all
+
+        def _judge_all(cc0, st0, gone0, faded0):
+            return _thin_lost_info(cc0, st0, gone0, faded0, cfg, scale)
+
+        mask0 = binary
+        binary, thin = _remove_thin_by_piece(
+            mask0, cfg["thin_iterations"], cfg["thin_kernel"],
+            judge_all=None if cfg["split"] else _judge_all, remnant=_remnant)
         clock = _tick(timings, "thin", clock)
+        if cfg["split"] and thin["removed_px"]:
+            thin_split = _thin_lost_split_prepare(mask0, binary, thin["n_pieces"], recipe, settings, mm_per_px)
+            clock = _tick(timings, "thin_lost_split", clock)
+        del mask0
+
+        def _thin_lost(final_labels):
+            if cfg["split"]:
+                return _thin_lost_split_list(thin_split, final_labels, cfg, scale)
+            return _thin_removed_list(thin, cfg, scale)
+
         if not binary.any():
-            return _empty_result(binary.shape, cfg, scale, recipe, source, thin)
+            out = _empty_result(binary.shape, cfg, scale, recipe, source, thin)
+            out["warnings"] = _thin_lost(None)
+            return out
 
     # 1) 잡티 제거(분리 전 8-연결 조각). 구멍 메우기를 켰으면 |c| < 문턱인 조각만 |F(c)| 로 다시 판정합니다.
     n_cc, cc, stats, _ = cv2.connectedComponentsWithStats(
@@ -1202,6 +2063,8 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         out = _empty_result(binary.shape, cfg, scale, recipe, source, thin)
         out["counts"]["specks_removed"] = n_specks
         out["counts"]["speck_px"] = speck_px
+        if thin is not None:
+            out["warnings"] = _thin_lost(None)
         return out
 
     # 2) 분리 또는 번호 붙이기
@@ -1277,6 +2140,34 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
     drop_small = small & ~drop_edge
     final = present & ~drop_edge & ~drop_small
 
+    # 가장자리 제외로 남은 물체보다 큰 물체가 빠졌는지(Phase 9b F3. 값은 그대로). 띠 모양(테두리 위 픽셀이 많음)과
+    # 남은 물체를 둘러싼 틀 모양(사진 가로세로를 함께 거의 다 덮거나, 자기 구멍 안에 결과 물체가 있음)은 뺍니다.
+    edge_removed = []
+    kept_max = int(area[final].max()) if final.any() else None
+    if cfg["exclude_edges"] and drop_edge.any():
+        big_edge = np.flatnonzero(drop_edge)
+        if _min_area_on(cfg):
+            big_edge = big_edge[_area_ok(area[big_edge], cfg, scale)]
+        big_edge = big_edge[area[big_edge] > (kept_max or 0)]
+        if big_edge.size:
+            contact = _border_contact(labels, n_labels)
+            big_edge = big_edge[contact[big_edge] <= EDGE_REMOVED_CONTACT_RATIO * np.sqrt(area[big_edge])]
+        if big_edge.size and final.any():
+            big_edge = np.array([k for k in big_edge if not _edge_spans_image(slices[int(k) - 1], height, width)
+                                 and not _edge_encloses_result(labels, slices, int(k), final, top, first_x)],
+                                dtype=np.int64)
+        if big_edge.size:
+            for k in big_edge[np.lexsort((first_x[big_edge], top[big_edge]))]:
+                k = int(k)
+                sy, sx = slices[k - 1]
+                edge_removed.append({
+                    "area_px": int(area[k]),
+                    "area_mm2": (int(area[k]) * scale) * scale if scale is not None else None,
+                    "bbox": [int(sx.start), int(sy.start), int(sx.stop - sx.start), int(sy.stop - sy.start)],
+                    "first_pixel": [int(first_x[k]), int(top[k])],
+                    "border_contact_px": int(contact[k]),
+                })
+
     is_split = info["is_split"] if info is not None else np.zeros(n_labels + 1, dtype=bool)
     excluded = []
     dropped = np.flatnonzero(drop_edge | drop_small)
@@ -1339,6 +2230,18 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
             "outer_boundary_share": outer_share,
         })
 
+    # 까락·지경 제거로 결과에서 사라진 물체(분리를 켰으면 세기 0 으로 분석한 결과 물체와 6) 의 라벨을 견줍니다)
+    if thin is not None:
+        thin_warnings.extend(_thin_lost(labels))
+        thin_split = None
+    # 까락·지경 제거로 잘려 나온 조각에서 나온 결과 물체(Phase 9b F5). final 과 2) 직후의 첫 픽셀로 찾고 6) 의 번호로 적습니다.
+    if thin_cuts:
+        frag_warning = _thin_fragments_warning(_thin_fragment_objects(thin_cuts, final, top, first_x), lut, area,
+                                               cfg, scale)
+        if frag_warning is not None:
+            thin_warnings.append(frag_warning)
+        del thin_cuts[:]
+
     # 풀어 준 물체 가운데 6) 까지 남은 수(결정 P4-11). final 은 흡수(픽셀 없음)·가장자리·최소 면적으로 빠진 라벨이 거짓입니다.
     released_kept = int(np.count_nonzero(released_labels & final)) if released_labels is not None else 0
     counts = _counts(
@@ -1360,7 +2263,8 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
         "counts": counts,
         "conditions": _conditions(recipe, cfg, scale, source),
         "timings_s": timings,
-        "warnings": [_split_suspect_warning(suspects)] if suspects else [],
+        "warnings": thin_warnings + ([_split_suspect_warning(suspects)] if suspects else [])
+        + ([_edge_removed_warning(edge_removed, kept_max, scale)] if edge_removed else []),
     }
 
 
@@ -2120,6 +3024,418 @@ def _no_scale_warning():
 
 
 # ---------------------------------------------------------------------------
+# Phase 9 실제 스캔 경고 (1)~(4)(문턱과 근거는 이 파일 앞쪽 'Phase 9' 상수 묶음, docs/SPEC.md 5.5)
+# ---------------------------------------------------------------------------
+
+def _min_area_text(min_used):
+    """분석 조건의 min_area_used 로 '0.08961 mm²(12.5 px)'(300 dpi 의 기본값) 나 '50 px' 꼴의 글을 만듭니다(꺼져 있으면 None)."""
+    px = min_used.get("px_equivalent")
+    if px is None or px <= 0:
+        return None
+    if min_used.get("unit") == "mm2":
+        return "%s mm²(%s px)" % (_num(min_used["value"]), _num(px))
+    return "%s px" % _num(px)
+
+
+MANY_SMALL_DEFINITION = (
+    "기준 넓이 = 남은 물체를 넓이(픽셀 수) 순으로 늘어놓은 %d번째 물체의 넓이. 작은 물체 = 넓이가 기준 넓이 × %g "
+    "보다 작은 물체. 작은 물체가 %d개 이상이고 남은 물체의 %g 이상이면 냄"
+    % (MANY_SMALL_REF_RANK, MANY_SMALL_RATIO, MANY_SMALL_MIN_COUNT, MANY_SMALL_SHARE))
+
+
+def _many_small_warning(objects, min_used):
+    """(1) 물체가 아주 많고 대부분이 작을 때의 경고. 조건이 맞지 않으면 None. 값은 바꾸지 않습니다.
+
+    message 는 (1) 몇 개가 작은지 (2) 무엇일 수 있는지 두 문장, advice 는 (1) 지금 최소 면적 (2) 할 일 (3) 값을
+    어떻게 두었는지 세 문장입니다. 축척이 없으면 최소 면적을 px 로만 적습니다.
+    """
+    areas = np.array([o["area_px"] for o in objects], dtype=np.int64)
+    n = int(areas.size)
+    if n < MANY_SMALL_REF_RANK:
+        return None
+    ref = int(np.sort(areas)[::-1][MANY_SMALL_REF_RANK - 1])
+    limit = ref * MANY_SMALL_RATIO
+    n_small = int(np.count_nonzero(areas < limit))
+    if n_small < MANY_SMALL_MIN_COUNT or n_small < MANY_SMALL_SHARE * n:
+        return None
+    share = n_small / n
+    current = _min_area_text(min_used)
+    if current is None:
+        advice = ("지금은 최소 면적을 쓰지 않습니다. 최소 면적을 정해 작은 물체를 빼 보십시오. "
+                  "값은 보정하지 않았습니다.")
+    else:
+        advice = ("지금 최소 면적은 %s입니다. 최소 면적을 올려 보십시오. 값은 보정하지 않았습니다." % current)
+    return {
+        "code": "many_small_objects",
+        "level": "warning",
+        "message": ("물체 %d개 가운데 %d개(%.0f %%)는 넓이가 %d번째로 큰 물체의 %s보다 작습니다. "
+                    "먼지나 얼룩이 물체로 잡혔을 수 있습니다."
+                    % (n, n_small, 100.0 * share, MANY_SMALL_REF_RANK, "10분의 1" if MANY_SMALL_RATIO == 0.1
+                       else "%g배" % MANY_SMALL_RATIO)),
+        "advice": advice,
+        "banner": "작은 물체가 많습니다: 최소 면적을 올려 보십시오",
+        "details": {
+            "n_objects": n,
+            "n_small": n_small,
+            "small_share": float(share),
+            "reference_rank": MANY_SMALL_REF_RANK,
+            "reference_area_px": ref,
+            "small_ratio": MANY_SMALL_RATIO,
+            "small_limit_px": float(limit),
+            "min_count": MANY_SMALL_MIN_COUNT,
+            "min_share": MANY_SMALL_SHARE,
+            "min_area_used": dict(min_used),
+            "definition": MANY_SMALL_DEFINITION,
+        },
+    }
+
+
+LARGE_OBJECT_DEFINITION = (
+    "남은 물체(가장자리 제외로 빠진 물체는 보지 않음)의 넓이(픽셀 수, 메운 구멍 포함) ÷ 사진 넓이(가로 × 세로 px)가 "
+    "%g 이상이고, 넓이가 %g mm² 이상(축척이 없으면 600 dpi 로 보아 %.0f px 이상)인 물체. 레시피 %s 에서만 냄"
+    % (LARGE_OBJECT_SHARE, LARGE_OBJECT_MIN_MM2, LARGE_OBJECT_MIN_PX, "·".join(LARGE_OBJECT_RECIPES)))
+
+
+def _large_object_warning(objects, shape, recipe, by_samples, scale):
+    """(2) 남은 물체 하나가 사진 넓이의 LARGE_OBJECT_SHARE 이상이고 LARGE_OBJECT_MIN_MM2 이상일 때의 경고(종자
+    레시피만). 없으면 None.
+
+    message 는 (1) 어느 물체가 얼마나 큰지 (2) 무엇일 수 있는지 두 문장, advice 는 (1) 할 일 (2) 볼 곳 (3) 값을
+    어떻게 두었는지 세 문장입니다. 할 일은 분리 방법에 따라 다릅니다(자동 임계값이면 표본색 방법으로 배경 한 점,
+    표본색이면 배경 표본을 다시 확인).
+    """
+    if recipe not in LARGE_OBJECT_RECIPES or not objects:
+        return None
+    total = float(shape[0]) * float(shape[1])
+    if total <= 0:
+        return None
+    if scale is not None:
+        min_px = LARGE_OBJECT_MIN_MM2 / (scale * scale)
+    else:
+        min_px = LARGE_OBJECT_MIN_PX
+    big = [(int(o["label"]), o["area_px"] / total) for o in objects
+           if o["area_px"] / total >= LARGE_OBJECT_SHARE and o["area_px"] >= min_px]
+    if not big:
+        return None
+    labels = [k for k, _ in big]
+    top = max(s for _, s in big)
+    if len(labels) == 1:
+        first_msg = "번호 %d 물체가 사진 넓이의 %.0f %%를 차지합니다." % (labels[0], 100.0 * top)
+    else:
+        first_msg = ("번호 %s 물체가 각각 사진 넓이의 %.0f %% 이상을 차지합니다."
+                     % (_number_list(labels), 100.0 * LARGE_OBJECT_SHARE))
+    if by_samples:
+        first = "배경 표본에 물체 둘레의 종이 색을 찍었는지 확인해 주십시오. "
+    else:
+        first = "표본색 방법으로 바꿔 배경 표본에 물체 둘레의 종이 한 점을 찍어 보십시오. "
+    return {
+        "code": "large_object",
+        "level": "warning",
+        "message": first_msg + " 배경을 물체로 잘못 잡았을 수 있습니다.",
+        "advice": first + "QA 그림에서 큰 물체의 윤곽을 확인해 주십시오. 값은 보정하지 않았습니다.",
+        "banner": _shorten("큰 물체(사진의 %.0f %%): 배경을 잘못 잡았을 수 있습니다" % (100.0 * top),
+                           BANNER_MAX_CHARS),
+        "details": {
+            "labels": labels,
+            "area_share": [float(s) for _, s in big],
+            "area_px": [int(s * total + 0.5) for _, s in big],
+            "threshold": LARGE_OBJECT_SHARE,
+            "min_area_mm2": LARGE_OBJECT_MIN_MM2,
+            "min_area_px": float(min_px),
+            "image_area_px": int(total),
+            "recipes": list(LARGE_OBJECT_RECIPES),
+            "definition": LARGE_OBJECT_DEFINITION,
+        },
+    }
+
+
+AUTO_DISAGREE_DEFINITION = (
+    "자동 임계값 Triangle 을 쓸 때, 같은 색 차이 256칸 히스토그램에서 ImageJ Otsu 로 센 임계값 대비 Triangle 임계값의 "
+    "비가 %g 이상이고, Otsu 가 물체로 본 픽셀 가운데 Triangle 이 배경으로 본 몫이 %g 이상이면 냄(임계값은 segment_auto "
+    "와 같은 규칙의 색 차이 값, 물체 몫은 히스토그램에서 셈)" % (AUTO_DISAGREE_RATIO, AUTO_DISAGREE_MIN_LOST))
+
+
+def _auto_disagree_warning(auto_info, histogram):
+    """(3) Triangle 임계값이 같은 히스토그램의 Otsu 임계값보다 크게 높을 때의 경고. 없으면 None.
+
+    계산된 임계값과 분리 결과는 바꾸지 않습니다. Otsu 값은 details 에만 남깁니다(분석 조건의 segmentation 은
+    예전 그대로). message 는 (1) 두 값의 비 (2) 놓친 몫 (3) 무엇일 수 있는지 세 문장, advice 는 (1) 할 일 (2) 볼 곳
+    (3) 값을 어떻게 두었는지 세 문장입니다.
+    """
+    if auto_info is None or histogram is None or auto_info.get("method") != "triangle":
+        return None
+    tri = auto_info.get("threshold")
+    values = auto_threshold_values(histogram, methods=("otsu", "triangle"))
+    other, mine = values.get("otsu"), values.get("triangle")
+    if tri is None or other is None or mine is None:
+        return None
+    otsu = float(other["threshold"])
+    tri = float(tri)
+    if otsu <= 0.0 or other["object_share"] <= 0.0:
+        return None
+    ratio = tri / otsu
+    lost = max(0.0, (other["object_share"] - mine["object_share"]) / other["object_share"])
+    if ratio < AUTO_DISAGREE_RATIO or lost < AUTO_DISAGREE_MIN_LOST:
+        return None
+    return {
+        "code": "auto_threshold_disagree",
+        "level": "warning",
+        "message": ("Triangle 임계값(색 차이 %.1f)이 같은 사진의 Otsu 임계값(%.1f)의 %.1f배입니다. "
+                    "Otsu가 물체로 본 픽셀의 %.0f %%를 Triangle은 배경으로 봤습니다. "
+                    "물체의 일부나 전부를 놓쳤을 수 있습니다." % (tri, otsu, ratio, 100.0 * lost)),
+        "advice": ("Otsu로 바꿔 분석해 보십시오. QA 그림에서 놓친 물체가 없는지 확인해 주십시오. "
+                   "임계값과 결과는 바꾸지 않았습니다."),
+        "banner": _shorten("Triangle 임계값이 Otsu의 %s배: 물체를 놓칠 수 있습니다"
+                           % ("%.1f" % ratio if ratio < 10 else "%.0f" % ratio), BANNER_MAX_CHARS),
+        "details": {
+            "method": "triangle",
+            "threshold": tri,
+            "threshold_bin": auto_info.get("threshold_bin"),
+            "otsu_threshold": otsu,
+            "otsu_threshold_bin": int(other["threshold_bin"]),
+            "otsu_object_share": float(other["object_share"]),
+            "triangle_object_share": float(mine["object_share"]),
+            "lost_share_of_otsu_objects": float(lost),
+            "ratio": float(ratio),
+            "limit_ratio": AUTO_DISAGREE_RATIO,
+            "limit_lost_share": AUTO_DISAGREE_MIN_LOST,
+            "definition": AUTO_DISAGREE_DEFINITION,
+        },
+    }
+
+
+# (4) 배경 표본 두 색 사이의 중간색. 결과는 표본색에만 달려 일괄 처리에서 다시 계산하지 않도록 기억합니다.
+# 흐린 테두리 판정의 캐시(_MIDTONE_CACHE)와 따로 둡니다(그 캐시의 크기·적중 수는 예전 그대로).
+_BG_PAIR_CACHE_MAX = 16
+_BG_PAIR_CACHE = OrderedDict()
+_BG_PAIR_CACHE_LOCK = threading.Lock()
+
+BG_MIX_DEFINITION = (
+    "배경 범주의 서로 다른 표본색 두 개를 섞은 색(sRGB 그대로와 선형광, %d 단계)을 같은 표본으로 분류해 배경이 아닌 "
+    "범주로 가는 섞는 비가 있으면 냄. 이 사진의 근거 = 물체 안에서 섞은 색이 가는 범주의 픽셀 가운데, %g px 안에 "
+    "그 범주로 섞이는 두 배경 표본색 각각에 가장 가까운 배경 범주 픽셀(메운 구멍 안 포함)이 함께 있는 픽셀(두 배경 "
+    "색 사이에 낀 픽셀)이 %g 이상인 물체(두 배경 색 사이에 얇게 낀 물체)의 수"
+    % (EDGE_MIX_STEPS, EDGE_BAND_PX, BG_MIX_BETWEEN_SHARE))
+
+
+def _background_colors(samples, bg_names):
+    """배경 범주들의 표본색을 (범주 이름, 표본 번호, [R, G, B]) 목록으로 풉니다. 색이 같은 표본은 처음 것만 둡니다."""
+    out, seen = [], set()
+    for bg in bg_names:
+        for i, row in enumerate(_sample_rows(samples, bg)):
+            key = tuple(float(v) for v in row)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append((bg, i, [float(v) for v in row]))
+    return out
+
+
+def _background_pair_spans(samples, names, bg_names):
+    """배경 표본 두 색 사이의 중간색이 배경이 아닌 범주로 가는 범위(표본색만으로 하는 판정, 캐시를 거침).
+
+    배경 표본색이 둘 미만이면 계산하지 않고 빈 목록입니다. 돌려주는 목록은 늘 새 복사본입니다.
+    """
+    if len(_background_colors(samples, bg_names)) < 2:
+        return []
+    key = _midtone_cache_key("bg_pairs", samples, names, bg_names)
+    if key is not None:
+        with _BG_PAIR_CACHE_LOCK:
+            stored = _BG_PAIR_CACHE.get(key)
+            if stored is not None:
+                _BG_PAIR_CACHE.move_to_end(key)
+                return _clone_spans(stored)
+    value = _background_pair_spans_compute(samples, names, bg_names)
+    if key is not None:
+        with _BG_PAIR_CACHE_LOCK:
+            _BG_PAIR_CACHE[key] = _clone_spans(value)
+            _BG_PAIR_CACHE.move_to_end(key)
+            while len(_BG_PAIR_CACHE) > _BG_PAIR_CACHE_MAX:
+                _BG_PAIR_CACHE.popitem(last=False)
+    return value
+
+
+def _background_pair_spans_compute(samples, names, bg_names):
+    """_midtone_spans_compute 와 같은 방법으로 배경 표본색 두 개 Bg1, Bg2 를 섞은 색 c(t) = (1 - t)·Bg1 + t·Bg2 를
+    두 모형으로 만들어 classify_by_samples(같은 samples)로 분류하고, 배경이 아닌 범주 B 로 가는 t 의 범위를 셉니다.
+
+    돌려주는 값: [{'background_a', 'sample_a', 'color_a', 'background_b', 'sample_b', 'color_b', 'to', 'model',
+                  't_min', 't_max', 'n_steps'}] (t 는 Bg2 쪽 비율, 색은 [R, G, B])
+    """
+    bg_set = set(bg_names)
+    objects = [n for n in names if n not in bg_set]
+    colors = _background_colors(samples, [n for n in names if n in bg_set])
+    if not objects or len(colors) < 2:
+        return []
+    t = np.linspace(0.0, 1.0, EDGE_MIX_STEPS)
+    w0, w1 = (1.0 - t)[:, None], t[:, None]
+    blocks, meta = [], []
+    for p in range(len(colors)):
+        for q in range(p + 1, len(colors)):
+            ca, cb = np.array(colors[p][2]), np.array(colors[q][2])
+            mixes = {
+                "srgb": w0 * ca + w1 * cb,
+                "linear": _linear_to_srgb(w0 * _srgb_to_linear(ca) + w1 * _srgb_to_linear(cb)),
+            }
+            for model in _MIX_MODELS:
+                blocks.append(np.clip(np.rint(mixes[model]), 0, 255).astype(np.uint8))
+                meta.append((p, q, model))
+    img = np.ascontiguousarray(np.concatenate(blocks)[:, None, :])
+    cat, cat_names = classify_by_samples(img, samples)
+    rows = cat[:, 0].reshape(len(blocks), EDGE_MIX_STEPS)
+    index = {n: k for k, n in enumerate(cat_names)}
+    found = []
+    for row, (p, q, model) in zip(rows, meta):
+        for b in objects:
+            hit = row == index[b]
+            if hit.any():
+                found.append({
+                    "background_a": colors[p][0], "sample_a": colors[p][1], "color_a": list(colors[p][2]),
+                    "background_b": colors[q][0], "sample_b": colors[q][1], "color_b": list(colors[q][2]),
+                    "to": b, "model": model, "t_min": float(t[hit].min()), "t_max": float(t[hit].max()),
+                    "n_steps": int(hit.sum()),
+                })
+    return found
+
+
+def _background_pair_evidence(rgb, cat, labels, names, bg_names, samples, spans):
+    """(4) 이 사진의 근거: 두 배경 색 사이에 얇게 낀 물체(BG_MIX_DEFINITION). 줄 묶음으로 셉니다.
+
+    물체 안에서 섞은 색이 가는 범주(spans 의 'to')의 픽셀을 셉니다. 그 픽셀에서 EDGE_BAND_PX 안(픽셀 중심 사이
+    유클리드 거리)의 배경 범주 픽셀(최종 라벨과 상관없이. 메운 구멍 안의 배경 색도 넣습니다)마다 배경
+    표본색(_background_colors) 가운데 가장 가까운 것(CIELAB 거리, classify_by_samples)을 정합니다. 'to' 픽셀에서
+    EDGE_BAND_PX 안에 짝의 두 색에 가까운 배경 픽셀이 모두 있으면(섞은 색이 그 범주로 가는 짝만) '두 배경 색 사이에
+    낀 픽셀'입니다. 물체의 'to' 픽셀 가운데 그 몫이 BG_MIX_BETWEEN_SHARE 이상이면 근거 물체입니다.
+    두 배경 색이 맞닿은 곳의 얇은 띠 조각은 거의 모든 픽셀이 두 색 사이에 낍니다. 낟알은 둘레의 얇은 띠만 배경에
+    닿고, 그 가운데 두 색에 함께 닿는 것은 반사광 둘레 같은 일부라서 몫이 작습니다(실제 스캔에서 확인함).
+    띠 모양 조각을 둘러싼 고리(배경 종이 가장자리 등)를 구멍 메우기가 메워도 안쪽 배경 색을 볼 수 있게 라벨이
+    아니라 범주로 배경을 정합니다.
+    돌려주는 값: [근거 물체 번호(오름차순)]
+    """
+    colors = _background_colors(samples, bg_names)
+    color_samples = {"c%d" % k: c for k, (_, _, c) in enumerate(colors)}
+    index = {n: k for k, n in enumerate(names)}
+    bg_values = [index[n] for n in bg_names]
+    key_of = {(c[0], c[1]): k for k, c in enumerate(colors)}
+    to_by_pair = {}
+    for s in spans:
+        pair = (key_of[(s["background_a"], s["sample_a"])], key_of[(s["background_b"], s["sample_b"])])
+        to_by_pair.setdefault(pair, set()).add(index[s["to"]])
+    to_values = sorted({v for vs in to_by_pair.values() for v in vs})
+    used = sorted({c for pair in to_by_pair for c in pair})
+    n_labels = int(labels.max()) if labels.size else 0
+    if n_labels == 0 or not to_values:
+        return []
+    r = int(math.floor(EDGE_BAND_PX))
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    kernel = ((yy * yy + xx * xx) <= EDGE_BAND_PX * EDGE_BAND_PX).astype(np.uint8)
+
+    def grow(mask):
+        return cv2.dilate(mask.view(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0).view(bool)
+
+    height, width = labels.shape
+    step = _rows_per_chunk(width)
+    same_tos = all(sorted(tos) == to_values for tos in to_by_pair.values())
+    n_between = np.zeros(n_labels + 1, dtype=np.int64)
+    # 1) 물체마다 두 색 사이에 낀 'to' 픽셀 수. 고리(배경 픽셀)는 라벨과 상관없이 'to' 범주 픽셀 둘레에서 찾습니다
+    #    ('to' 픽셀 p 의 판정에 쓰는 배경 픽셀은 모두 p 에서 EDGE_BAND_PX 안이라 결과는 같고, 라벨 비교를 한 번 덜 합니다).
+    for a in range(0, height, step):
+        b = min(a + step, height)
+        lo, hi = max(0, a - 2 * r), min(height, b + 2 * r)
+        to_all = _in_set(cat[lo:hi], to_values)
+        to_rows = to_all[a - lo:b - lo]
+        if not to_rows.any():
+            continue
+        ra, rb = max(0, a - r), min(height, b + r)
+        ring = _in_set(cat[ra:rb], bg_values)
+        ring &= grow(np.ascontiguousarray(to_all))[ra - lo:rb - lo]
+        idx = np.flatnonzero(ring)
+        if idx.size == 0:
+            continue
+        pix = np.ascontiguousarray(rgb[ra:rb]).reshape(-1, 3)[idx]
+        near = classify_by_samples(pix[:, None, :], color_samples)[0][:, 0]
+        close = {}
+        for c in used:
+            hit = np.zeros(ring.size, dtype=np.uint8)
+            hit[idx[near == c]] = 1
+            close[c] = grow(hit.reshape(ring.shape).view(bool))[a - ra:b - ra]
+        between = np.zeros(to_rows.shape, dtype=bool)
+        for (pa, pb), tos in to_by_pair.items():
+            both = close[pa] & close[pb]
+            if not same_tos:
+                both &= _in_set(cat[a:b], sorted(tos))
+            between |= both
+        between &= to_rows
+        if between.any():
+            n_between += np.bincount(labels[a:b][between], minlength=n_labels + 1)[:n_labels + 1]
+    n_between[0] = 0
+    if not n_between.any():
+        return []
+    # 2) 근거 후보가 있을 때만 물체마다 'to' 픽셀 수를 셉니다(몫의 분모).
+    n_to = np.zeros(n_labels + 1, dtype=np.int64)
+    for a in range(0, height, step):
+        b = min(a + step, height)
+        to_rows = _in_set(cat[a:b], to_values)
+        if to_rows.any():
+            n_to += np.bincount(labels[a:b][to_rows], minlength=n_labels + 1)[:n_labels + 1]
+    found = [int(o) for o in np.flatnonzero(n_between) if n_between[o] >= BG_MIX_BETWEEN_SHARE * n_to[o]]
+    return sorted(found)
+
+
+def _background_midtone_warning(spans, evidence, names):
+    """(4) 배경 표본 두 색 사이의 중간색 경고 하나(사진마다 하나). 근거가 없으면 level 'info'·banner ''.
+
+    message 는 (1) 분류 사실 (2) 무엇이 생길 수 있는지 (3) 이 사진의 근거 세 문장, advice 는 근거가 있으면
+    (1) 볼 곳 (2) 할 일 (3) 값을 어떻게 두었는지, 없으면 (1) 볼 곳 (2) 값을 어떻게 두었는지입니다.
+    """
+    tos = [n for n in names if any(s["to"] == n for s in spans)]
+    shown = ", ".join(_quote(_shown_name(n, names)) for n in tos)
+    pair_keys = {(s["background_a"], s["sample_a"], s["background_b"], s["sample_b"]) for s in spans}
+    n_ev = len(evidence)
+    if n_ev:
+        third = "이 사진에서는 두 배경 색 사이에 낀 물체가 %d개(번호 %s) 있습니다." % (n_ev, _number_list(evidence))
+        advice = ("QA 그림에서 그 물체가 재야 할 물체인지 확인해 주십시오. 재야 할 물체가 아니면 화면에서 빼 주십시오. "
+                  "값은 보정하지 않았습니다.")
+        banner = _shorten("배경 두 색 사이의 물체 %d개는 배경일 수 있습니다" % n_ev, BANNER_MAX_CHARS)
+        level = "warning"
+    else:
+        third = "이 사진에서는 두 배경 색 사이에 낀 물체가 없습니다."
+        advice = ("두 배경 색이 맞닿은 사진이면 QA 그림에서 그 경계에 잡힌 물체가 없는지 확인해 주십시오. "
+                  "값은 보정하지 않았습니다.")
+        banner = ""
+        level = "info"
+    reduced = []
+    for s in spans[:EDGE_SPANS_LIMIT]:
+        reduced.append(dict(s))
+    return {
+        "code": "background_midtone_category",
+        "level": level,
+        "message": ("배경 표본 두 색 사이의 중간색이 %s 범주로 분류됩니다. "
+                    "두 배경 색이 맞닿은 곳에 물체가 아닌 조각이 잡힐 수 있습니다. %s" % (shown, third)),
+        "advice": advice,
+        "banner": banner,
+        "details": {
+            "to_categories": list(tos),
+            "category_index": [names.index(n) for n in tos],
+            "n_background_pairs": len(pair_keys),
+            "spans": reduced,
+            "n_spans": len(spans),
+            "evidence_objects": n_ev,
+            "evidence_labels": list(evidence),
+            "between_share": BG_MIX_BETWEEN_SHARE,
+            "band_px": EDGE_BAND_PX,
+            "definition": BG_MIX_DEFINITION,
+        },
+    }
+
+
+def _sort_warnings(warnings):
+    """경고를 WARNING_ORDER 순서로 늘어놓습니다(같은 code 끼리는 들어온 순서 그대로)."""
+    rank = {code: i for i, code in enumerate(WARNING_ORDER)}
+    return sorted(warnings, key=lambda w: rank.get(w["code"], len(WARNING_ORDER)))
+
+
+# ---------------------------------------------------------------------------
 # 공개 함수: 사진 한 장
 # ---------------------------------------------------------------------------
 
@@ -2165,7 +3481,8 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                   background="배경", with_color=None):
     """사진 한 장을 SPEC 3장의 순서로 끝까지 처리합니다(형태 계측, 색 범주 비율, 평균 색).
 
-    순서: 분류(표본색: classify_by_samples → mask_from_labels, 또는 자동 임계값: segment_auto)
+    순서: 분류(표본색: classify_by_samples → mask_from_labels, 또는 자동 임계값: segment_auto 와 같은 계산인
+          segment_auto_detail. 히스토그램은 경고 auto_threshold_disagree 에만 씁니다)
           → separate_objects(잡티·분리·구멍·가장자리·최소 면적·번호) → measure_labels(mm 또는 px)
           → (표본색이 있으면) category_ratios, mean_color.
 
@@ -2225,6 +3542,18 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                          남기고 순서도 같습니다. 근거가 0 이면 advice 는 테두리가 흐린 사진에서 볼 곳과, 두껍게 낀
                          B 층은 근거로 세지 않는다는 것을 적습니다(독립 확인 VI-06·VE-02).
                        - 'split_suspect'(D2): separate_objects 의 것을 그대로 옮깁니다.
+                       Phase 9(2026-12-21, 실제 스캔 대조, docs/SPEC.md 5.5)에서 더한 다섯(문턱은 이 파일 앞쪽 상수):
+                       - 'auto_threshold_disagree'(자동 임계값 Triangle 일 때만): 같은 히스토그램의 Otsu 임계값의
+                         AUTO_DISAGREE_RATIO 배 이상. Otsu 값은 details 에만 둡니다(segmentation 기록은 그대로).
+                       - 'large_object'(LARGE_OBJECT_RECIPES 만): 남은 물체가 사진 넓이의 LARGE_OBJECT_SHARE 이상이고
+                         LARGE_OBJECT_MIN_MM2 이상(축척이 없으면 LARGE_OBJECT_MIN_PX).
+                       - 'background_midtone_category'(표본색 분류에서 배경 표본색이 둘 이상일 때만, 사진마다 하나):
+                         배경 표본 두 색을 섞은 색이 물체 범주로 감. 근거(두 배경 색 사이에 낀 물체)가 0 이면 level
+                         'info', banner ''(흐린 테두리와 같은 규칙).
+                       - 'thin_removed_objects'(까락·지경 제거를 켰을 때): separate_objects 의 것에 남은 물체 폭
+                         (MinFeret) 중앙값 문장을 더해 옮깁니다.
+                       - 'many_small_objects': 물체가 MANY_SMALL_MIN_COUNT 개 이상 작고(넓이 MANY_SMALL_REF_RANK 번째
+                         물체의 MANY_SMALL_RATIO 배 미만) 그것이 MANY_SMALL_SHARE 이상일 때.
                        conditions['warnings'] 에는 [{'code', 'message'}] 만 같은 순서로 복사해 남깁니다(분석조건.json 용.
                        level 'info' 인 경고도 남깁니다. level 은 복사하지 않습니다).
         'sg_rows'    : 종자 레시피(SG_RECIPES)이면 plantimg.sg.measure_objects_sg(None, mm_per_px, labels=labels) 의
@@ -2245,7 +3574,7 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
     notes = []
     t0 = time.perf_counter()
 
-    cat = names = auto_info = None
+    cat = names = auto_info = histogram = None
     if samples is not None:
         cat, names = classify_by_samples(rgb, samples)
         timings["classify"] = time.perf_counter() - t0
@@ -2262,7 +3591,8 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         }
     else:
         kwargs = {} if auto is True else dict(auto)
-        mask, auto_info = segment_auto(rgb, **kwargs)
+        # segment_auto 와 같은 계산입니다. 히스토그램은 (3) 다른 자동 방법과 견주는 경고에만 씁니다.
+        mask, auto_info, histogram = segment_auto_detail(rgb, **kwargs)
         timings["segment_auto"] = time.perf_counter() - t0
         bg_names = []
         segmentation = {"method": "자동 임계값(SPEC 5.2)", "arguments": _plain(kwargs), "result": _plain(auto_info)}
@@ -2301,10 +3631,22 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         timings["mean_color"] = time.perf_counter() - t
 
     # 주의·경고(화면·QA 그림용. 결과표 rows 에는 넣지 않습니다. 값은 바꾸지 않습니다)
-    # 순서는 WARNING_ORDER: 축척 없음 → 흐린 테두리 중간색 → 분리 의심.
+    # 순서는 WARNING_ORDER(마지막에 _sort_warnings 로 맞춥니다. 같은 code 끼리는 넣은 순서 그대로).
     warnings_out = []
     if scale is None:
         warnings_out.append(_no_scale_warning())
+    t = time.perf_counter()
+    w = _auto_disagree_warning(auto_info, histogram)                              # (3)
+    if w is not None:
+        warnings_out.append(w)
+    del histogram
+    w = _large_object_warning(seg["objects"], labels.shape, recipe, samples is not None, scale)    # (2)
+    if w is not None:
+        warnings_out.append(w)
+    w = _many_small_warning(seg["objects"], seg["conditions"]["min_area_used"])     # (1)
+    if w is not None:
+        warnings_out.append(w)
+    timings["scan_warnings"] = time.perf_counter() - t
     if cat is not None:
         t = time.perf_counter()
         spans = _midtone_spans(samples, names, bg_names)
@@ -2319,7 +3661,17 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
             backdrop = _backdrop_check(samples, names, bg_names)      # 권고에 들 배경색 예(CORE-1)
             warnings_out.extend(_edge_midtone_warnings(spans, band, names, backdrop=backdrop))
         timings["edge_midtone"] = time.perf_counter() - t
-    warnings_out.extend(seg["warnings"])
+        t = time.perf_counter()
+        pair_spans = _background_pair_spans(samples, names, bg_names)            # (4)
+        if pair_spans:
+            evidence = _background_pair_evidence(rgb, cat, labels, names, bg_names, samples, pair_spans)
+            warnings_out.append(_background_midtone_warning(pair_spans, evidence, names))
+        timings["background_midtone"] = time.perf_counter() - t
+    for w in seg["warnings"]:
+        if w["code"] == "thin_removed_objects":                                  # (5) 남은 물체 폭을 더함
+            w = _thin_add_widths(w, rows, scale)
+        warnings_out.append(w)
+    warnings_out = _sort_warnings(warnings_out)
     timings["total"] = time.perf_counter() - t0
 
     if scale is None:

@@ -509,15 +509,21 @@ def test_accent_fill_is_only_for_primary_button_toggle_and_progress(rules):
 def test_primary_button_is_one(page, js_text):
     # 계획 2.1 '주 버튼': 채운 버튼은 화면에 언제나 하나. HTML 에는 빈 화면의 [파일 열기] 하나만 채워 두고,
     # app.js 가 상태에 따라 후보 가운데 하나에만 is-primary 를 붙입니다. 후보는 빈 화면의 [파일 열기], [분석],
-    # [내보내기], 그리고 목록에 읽지 못한 파일만 있을 때의 사이드바 [파일 열기]입니다(검증 U-10).
+    # [내보내기], 목록에 읽지 못한 파일만 있을 때의 사이드바 [파일 열기](검증 U-10), 그리고 모두 분석 확인 상자가
+    # 열린 동안의 [분석 시작]('batch-begin', renderBatch 가 만들어 batchBeginButton 에 쥠)입니다
+    # (Phase 8 P8-15, 사용자 확인 2026-12-21. 전에는 HTML 의 네 단추만 후보였고 확인 상자 동안은 채운 단추가 없었음).
     primary = [e["attrs"].get("id") for e in page.elements if has_class(e, "is-primary")]
     assert primary == ["empty-open-files-button"]
-    m = re.search(r"for \(const id of \[([^\]]+)\]\) \{\s*\$\(id\)\.classList\.toggle\('is-primary', id === primary\);",
-                  js_text)
+    m = re.search(r"const candidates = \[([^\]]+)\]\s*\.map\(\(id\) => \[id, \$\(id\)\]\)"
+                  r"\.concat\(\[\['batch-begin', batchBeginButton\]\]\);\s*"
+                  r"for \(const \[name, node\] of candidates\) \{\s*if \(node\) \{\s*"
+                  r"node\.classList\.toggle\('is-primary', name === primary\);", js_text)
     assert m, "주 버튼을 하나만 고르는 자리를 찾지 못했습니다."
     assert sorted(re.findall(r"'([^']+)'", m.group(1))) == ["analyze-button", "empty-open-files-button",
                                                             "export-button", "open-files-button"]
     assert js_text.count("is-primary") == 1, "is-primary 를 붙이는 곳은 한 곳이어야 합니다."
+    # [분석 시작]을 쥐는 곳은 renderBatch 한 곳입니다(그 단추의 글은 TEXT.batchStartButton)
+    assert js_text.count("batchBeginButton = button(TEXT.batchStartButton, 'begin', ") == 1
     ids = by_id(page)
     assert ids["empty-open-files-button"]["text"].strip() == "파일 열기"
     assert ids["analyze-button"]["text"].strip() == "분석"
@@ -541,8 +547,28 @@ def test_sidebar_rules(rules, page):
     side_buttons = [e for e in page.elements if e["tag"] == "button" and "aside" in e["path"]
                     and any(has_class(p, "sidebar") for p in e["parents"])]
     assert len(side_buttons) == 2
+    # HTML 의 사이드바 단추는 채워 두지 않습니다. 사이드바에서 채운 단추가 되는 것은 app.js applyPrimary 가 붙이는 둘뿐입니다:
+    # 목록에 읽지 못한 파일만 있을 때의 [파일 열기](검증 U-10)와, 모두 분석 확인 상자가 열린 동안의 [분석 시작]
+    # (Phase 8 P8-15, 사용자 확인 2026-12-21). 둘 다 btn-side 이므로 주 버튼 규칙이 btn-side 규칙을 이겨야 채워집니다.
     for e in side_buttons:
         assert has_class(e, "btn-side") and not has_class(e, "is-primary"), e["attrs"]
+
+    def weight(selector):      # 클래스·속성·가상 클래스 수(:not 자체는 세지 않음). 이 파일의 선택자에는 id 가 없습니다
+        return len(re.findall(r"\.[\w-]+|\[[^\]]+\]|:(?!not\b)[\w-]+", selector))
+
+    def state_rules(prefix):
+        out = {}
+        for media, sel, d in rules:
+            for part in (x.strip() for x in sel.split(",")):
+                if part.startswith(prefix) and "background" in d:
+                    key = "hover" if (":hover" in part or ":active" in part) else "base"
+                    out[key] = max(out.get(key, 0), weight(part))
+        return out
+
+    side_w = state_rules(".btn-side")
+    primary_w = state_rules(".btn.is-primary")
+    assert set(side_w) == set(primary_w) == {"base", "hover"}, (side_w, primary_w)
+    assert primary_w["base"] > side_w["base"] and primary_w["hover"] > side_w["hover"], (side_w, primary_w)
     # 지금 보는 사진의 점(●)은 아이콘이라 --accent 를 씁니다(3:1 기준).
     dot = [d for media, sel, d in rules if sel == ".file-item[aria-selected=\"true\"] .file-dot"]
     assert len(dot) == 1 and dot[0].get("background") == "var(--accent)"
@@ -914,7 +940,8 @@ def test_html_labels_match_plan(page):
     assert by["settings-reset-button"]["text"].strip() == "기본값 쓰기"
     assert by["scale-none-button"]["text"].strip() == "축척 없이 쓰기(px)"
     assert by["export-button"]["attrs"].get("aria-keyshortcuts") == "Control+S"      # 검증 U-12
-    assert by["reveal-button"]["text"].strip() == "폴더 열기"                           # 계획 2.2 '내보낸 뒤'
+    # 계획 2.2 '내보낸 뒤'. 사이드바의 [폴더 열기](사진 폴더 고르기)와 다른 일이라 이름을 달리 씁니다(Phase 8 P8-26)
+    assert by["reveal-button"]["text"].strip() == "결과 폴더 열기"
     heads = [e["text"].strip() for e in page.elements if e["tag"] == "h2"]
     assert heads == ["축척", "물체 분리 설정", "결과 요약", "주의·알림", "고른 물체", "마지막 내보내기"]   # 계획 2.1
     assert len([e for e in page.elements if e["tag"] == "h1"]) == 1

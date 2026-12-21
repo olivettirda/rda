@@ -270,7 +270,11 @@ def test_서버_글은_app_js_에_없다(js_text, html):
 def test_단추는_btn_btn_side(js_text):
     body = js_function(js_text, "renderBatch")
     assert "class: 'btn btn-side'" in body
+    # 채움(is-primary)은 renderBatch 가 직접 붙이지 않습니다. 확인 상자의 [분석 시작]은 batchBeginButton 에 쥐고
+    # applyPrimary 가 채운 단추로 정합니다(Phase 8 P8-15, 사용자 확인 2026-12-21. 전에는 모두 분석 칸 단추를 채우지 않음)
     assert "is-primary" not in body
+    begin = body.index("batchBeginButton = button(TEXT.batchStartButton, 'begin', ")
+    assert body.index("batchBeginButton = null;") < begin < body.index("applyPrimary();", begin)
     assert "$('batch-box')" in body
     # 만든 단추를 $() 로 찾지 않습니다(정적 HTML 의 id 만 $() 로 찾음)
     # 실패 목록 칸(batch-fail-box)도 정적 HTML 에 있는 칸입니다(검증 재수정 U1)
