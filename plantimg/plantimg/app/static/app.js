@@ -160,6 +160,8 @@
     partsGuideDraw: '[영역 그리기]를 누른 뒤 낟알의 배 둘레를 차례로 눌러 주십시오. 첫 점을 다시 누르거나, 마지막 점을 두 번'
       + ' 누르거나, Enter 를 누르면 닫힙니다.',
     partsGuideDrawNotAnalyzed: '영역은 분석한 뒤에 그릴 수 있습니다. 먼저 [분석]을 눌러 주십시오.',
+    // 모두 분석하는 동안([영역 그리기]가 잠김)의 안내(Phase 7 검증 재수정 RV-3)
+    partsGuideBatch: '모두 분석하는 동안에는 영역을 그릴 수 없습니다. 끝난 뒤에 [영역 그리기]를 눌러 주십시오.',
     partsGuideLumen: '강(가운데 빈 곳)은 단면 안의 가장 큰 구멍으로 자동으로 찾습니다.',
     drawStarted: '영역 그리기를 켰습니다. 사진을 눌러 꼭짓점을 찍어 주십시오. Esc 를 누르면 그리던 영역을 버립니다.',
     drawEnded: '영역 그리기를 껐습니다.',
@@ -196,6 +198,48 @@
     lumenNotFound: '강을 찾지 못했습니다. 강면적·강면적비·등가벽두께는 빈칸입니다.',
     regionCount: (n) => '이 사진에 그린 영역은 ' + n + '개입니다.',
     regionWait: '다른 요청을 처리하는 중이라 닫지 않았습니다. 찍은 꼭짓점은 그대로 있으니 잠시 뒤 다시 닫아 주십시오.',
+    // 아래는 Phase 7(모두 분석, DESIGN_P7 6.8 의 글 표)에서 더한 글입니다. 진행·끝·멈춤 줄은 서버가 progress_text 로
+    // 만들어 보내므로 여기에 없습니다(화면은 그 글을 그대로 한 줄로 보이고 덧붙이지 않음).
+    batchButton: '모두 분석',
+    batchStartButton: '분석 시작',
+    batchCancelButton: '그만두기',
+    batchCloseButton: '닫기',
+    batchStopButton: '멈추기',
+    batchRetryButton: '다시 시도',
+    batchRetryAllButton: '모두 다시 시도',
+    batchMore: (n) => '나머지 ' + n + '장 보기',
+    batchLess: '접기',
+    batchRunning: '모두 분석하는 중',
+    batchStopping: '지금 사진까지 분석하고 멈춥니다.',
+    batchNotDone: (n) => '남은 사진 ' + n + '장은 분석하지 않았습니다.',
+    batchNow: (name) => '지금: ' + name,
+    // 진행 줄의 '실패 N장'(이번 일괄)과 다른 수임을 밝힙니다: 목록에 남은 실패 사진 모두(검증 재수정 U7)
+    batchFailHead: (n) => '실패 목록 ' + n + '장',
+    batchBusy: '모두 분석하는 중에는 바꿀 수 없습니다. [멈추기]를 누르거나 끝난 뒤에 다시 해 주십시오.',
+    batchNeedSamples: '표본색을 모두 찍은 뒤에 모두 분석할 수 있습니다.',
+    batchNeedDraft: '그리던 영역을 닫거나 지운 뒤에 모두 분석할 수 있습니다.',
+    batchConflict: '사진이 그사이 바뀌어 시작하지 않았습니다. [모두 분석]을 다시 눌러 주십시오.',
+    // 확인 상자(DESIGN_P7 6.3)
+    batchPlanLead: (photo, recipe, method, n) => "'" + photo + "'의 설정(" + recipe + ' · ' + method + ')으로 사진 ' + n
+      + '장을 차례로 분석합니다.',
+    batchPlanAlready: (n) => '이미 같은 설정으로 분석한 사진 ' + n + '장은 건너뜁니다.',
+    batchPlanCannot: (n) => '분석할 수 없는 사진 ' + n + '장은 실패 목록에 넣습니다.',
+    batchPlanRecipe: (n, name) => '다른 레시피로 분석했거나 다른 레시피가 정해진 사진 ' + n + "장도 '" + name + "'"
+      + roParticle(name) + ' 다시 분석합니다.',
+    batchPlanNoScale: (n) => '파일에 해상도가 없는 사진 ' + n + '장은 px 로 잽니다. 내보내기 전에 그 사진의 축척을 넣어'
+      + ' 주십시오.',
+    batchPlanParts: (how) => '배 재는 법(' + how + ')도 모든 사진에 씁니다.',
+    batchPlanScale: '축척은 사진마다 자기 것을 씁니다.',
+    batchPlanNone: '분석할 사진이 없습니다. 열린 사진을 모두 지금 설정으로 분석했습니다.',
+    batchPartsColor: '색으로',
+    batchPartsDraw: '직접 그리기',
+    batchCaution: '주의',          // 확인 상자·알림의 '주의' 라벨(DESIGN 6장의 '주의' 표시 꼴)
+    // 화면 구현에서 더한 글: [모두 분석]을 누를 때 지금 사진에 보내지 않은 설정이 있으면 그 설정으로 먼저 분석합니다(설정
+    // 칸에 보이는 값과 다른 설정으로 모든 사진을 분석하지 않게). 그 분석을 하지 못했을 때만 이 글을 보입니다
+    batchUnsentMessage: '지금 사진의 바꾼 설정을 분석하지 못해 모두 분석을 시작하지 않았습니다.',
+    batchUnsentAdvice: '설정 칸을 확인하고 [분석]을 누른 뒤 다시 해 주십시오.',
+    // 모두 분석이 도는 동안 결과가 없는 사진의 표 자리 글([분석]이 잠겨 있으므로 누르라고 하지 않음, 검증 재수정 U4)
+    batchTableWait: '모두 분석하는 중입니다. 이 사진을 분석하면 결과가 여기에 나옵니다.',
   };
   // SG 안내 줄의 토막: [글, 좁은 창에서 눈에만 숨길지]. 이어 붙이면 sgNoteLead + ' ' + sgNoteMore 와 같습니다(시험이 봄).
   // 좁은 창에서는 숨기지 않은 토막만 보여 TEXT.sgNoteShort 가 됩니다(SG 화면 재수정 UX-08).
@@ -306,6 +350,15 @@
     partsError: null,       // 부분 영역 칸 아래 오류 글(서버의 message + advice)
     partsHint: null,        // 부분 영역 안내 줄을 잠깐 바꾸는 글(닫을 수 없는 까닭 등). 다음 누르기·그리기에서 지웁니다
     partsBaseWarnings: [],  // 결과 경고에서 부분 영역 경고(맨 끝)를 뺀 목록. 영역 답이 오면 그 끝만 바꿉니다
+    // 아래는 Phase 7(모두 분석, DESIGN_P7 6.2)에서 더한 화면 상태입니다. 순서 장치가 아니라 서버가 준 일괄 보기를 적어 둔
+    // 것입니다. 일괄의 차례는 서버(작업 줄 하나)가 정하고, 화면은 GET /api/jobs/b<n> 으로 묻기만 합니다.
+    // batch: {id, status, progressText(서버 글 그대로), data(일괄 dict), error} 또는 null
+    batch: null,
+    // batchPlan: 펼친 확인 상자 {plan(GET /api/batch/plan 의 답), imageId, version, gen(그때의 보낼 설정 번호)} 또는 null.
+    // 펼친 뒤 사진·판 번호·보낼 설정이 바뀌면 닫습니다(틀이 바뀌었으므로, DESIGN_P7 6.3 의 6)
+    batchPlan: null,
+    batchStopSent: null,    // [멈추기]를 보낸 일괄 번호(단추를 잠그고 '지금 사진까지 …' 를 보입니다)
+    batchFailOpen: false,   // 실패 목록을 다 펼쳤는지([나머지 N장 보기])
   };
 
   let viewer = null;
@@ -558,6 +611,11 @@
       data = null;
     }
     if (!response.ok) {
+      // 모두 분석이 도는 중이라 거절됨(다른 창이 시작함 등, DESIGN_P7 6.6 C-04): 여기 한 곳에서 알리고 따라가기를 시작합니다.
+      // 일괄 번호는 서버가 응답 맨 위(batch_id)에 둡니다
+      if (data && data.error && data.error.code === 'batch_running') {
+        noteBatchRunning(data.batch_id || data.error.batch_id || null);
+      }
       throw new ApiError(response.status, data);
     }
     return data;
@@ -640,8 +698,8 @@
     state.busy.delete(key);
     document.body.dataset.busy = state.busy.size ? 'true' : 'false';
     updateActions();
-    if (key === 'export') {
-      // 내보내는 동안 잠갔던 표 도구와 설정 칸을 풉니다(검증 P-03).
+    if (key === 'export' || key.startsWith('batch:')) {
+      // 내보내는 동안(모두 분석하는 동안, DESIGN_P7 6.6) 잠갔던 표 도구와 설정 칸을 풉니다(검증 P-03, 잠금이 남지 않게).
       updateTableTools();
       renderLocks();
     } else if (LOCKING_BUSY.has(key)) {
@@ -868,6 +926,9 @@
     if (e instanceof NetworkError) {
       return;
     }
+    if (e instanceof ApiError && e.code === 'batch_running') {
+      return;                  // request() 가 이미 잠깐 알림으로 알렸습니다(같은 까닭을 오류 칸에 한 번 더 넣지 않음, C-04)
+    }
     if (e instanceof ApiError) {
       setError(source, {message: e.message, advice: e.advice, names: e.names, code: e.code}, extra);
       return;
@@ -1000,6 +1061,12 @@
     let errors = 0;
     for (const item of state.errors) {
       if (item.source !== 'scale') {
+        // 모두 분석에서 실패한 사진의 글('batch-photo')은 같은 사진의 읽기 오류가 보이는 동안 숨깁니다. 같은 까닭(읽지 못함)을
+        // 두 번 보이지 않게 합니다(DESIGN_P7 6.5, C-22). 읽기 오류를 닫으면 다시 보입니다
+        if (item.source === 'batch-photo'
+            && state.errors.some((other) => other.source === 'load' && other.imageId === item.imageId)) {
+          continue;
+        }
         list.append(errorNode(item));
         errors += 1;
       }
@@ -1075,9 +1142,13 @@
     if (!state.definition && state.recipe) {
       state.definition = state.recipe.definition;
     }
+    adoptBatchState(st.batch);   // 모두 분석(Phase 7): 새로 고침·다른 탭에서도 진행과 잠금이 돌아오게(C-04)
     renderRecipe();
     renderFileList();
     renderExport();
+    syncBatchPhotoError();
+    renderNotices();
+    renderBatch();
     updateActions();
   }
 
@@ -1135,7 +1206,7 @@
 
   /** 레시피를 바꿀 수 없는 때: 분석 중, 내보내는 중, 레시피·표본색 요청을 보내는 중 */
   function recipeLocked() {
-    return analysisRunning() || isBusy('analyze-request') || isBusy('export') || isBusy('recipe-change')
+    return analysisRunning() || isBusy('analyze-request') || frozenBy() !== '' || isBusy('recipe-change')
       || isBusy('samples') || isBusy('recipe-save') || isBusy('regions') || regionDraining || Boolean(state.loadingId);
   }
 
@@ -1434,6 +1505,7 @@
         const remove = el('button', {
           type: 'button', class: 'file-remove', title: TEXT.removeFromList,
           'aria-label': img.name + ' ' + TEXT.removeFromList, tabindex: img.id === tabTarget ? '0' : '-1',
+          disabled: frozenBy() === 'batch',    // 모두 분석하는 중에는 잠급니다(DESIGN_P7 6.6 '빼기 → 잠금', 검증 재수정 U9)
           dataset: {imageId: img.id},
         }, el('span', {class: 'icon icon-close', 'aria-hidden': 'true'}));
         group.append(el('div', {class: 'file-row', role: 'none'}, item, remove));
@@ -1899,7 +1971,8 @@
       await selectImage(id);
       return false;
     }
-    if (info.pending_job && state.analysisJobs.get(id) !== info.pending_job) {
+    // 모두 분석이 넣은 사진 작업(pending_batch)은 따라가지 않습니다. 진행은 일괄 하나로 따라갑니다(DESIGN_P7 6.4, C-03)
+    if (info.pending_job && !info.pending_batch && state.analysisJobs.get(id) !== info.pending_job) {
       // 화면이 보내지 않은 작업이라 설정을 싣지 않았습니다. 마지막으로 보낸 번호를 주어, 이미 보낸 변경만 작업이 끝날 때
       // 지우고 아직 보내지 않은 변경(작업 앞에 생겼든 도는 동안 생겼든)은 남깁니다(RC-01, RC2-01)
       trackAnalysis(id, info.pending_job, sentGenOf(id));
@@ -2749,7 +2822,7 @@
     }
     // 내보내는 동안에는 빼기·되살리기를 잠급니다. 내보낸 파일과 화면이 달라지지 않게 합니다(검증 P-03).
     // 영역 요청이 가는 동안에도 잠급니다(빼기가 옛 판 번호로 나가지 않게, Phase 6 설계 4.6)
-    const locked = analysisRunning() || isBusy('edit') || isBusy('export') || isBusy('regions') || regionDraining;
+    const locked = analysisRunning() || isBusy('edit') || frozenBy() !== '' || isBusy('regions') || regionDraining;
     setDisabled($('exclude-button'), !canExclude || locked, ['object-table']);
     setDisabled($('include-button'), !canInclude || locked, ['object-table']);
     const parts = [];
@@ -2788,7 +2861,7 @@
     let text = '';
     if (state.currentId && !state.loadingId && info && info.loaded) {
       if (!result) {
-        text = analysisRunning() ? '' : TEXT.needAnalysis;
+        text = analysisRunning() ? '' : frozenBy() === 'batch' ? TEXT.batchTableWait : TEXT.needAnalysis;
       } else if (result.rows.length === 0) {
         text = noObjectsText();
       }
@@ -2820,10 +2893,12 @@
     renderScale();
     renderSettings();
     renderSummary();
+    syncBatchPhotoError();   // 모두 분석에서 실패한 사진이면 그 까닭을 오류 칸에(Phase 7, DESIGN_P7 6.5)
     renderNotices();
     renderSelected();
     renderParts();           // 부분 영역 칸(Phase 6)
     renderExport();
+    renderBatch();           // 모두 분석 칸(Phase 7)
     updateTableChrome();
     updateActions();
     restoreFocus();
@@ -2875,7 +2950,7 @@
     const info = state.info;
     const loaded = Boolean(info && info.loaded && !state.loadingId);
     const running = analysisRunning();
-    const exporting = isBusy('export');
+    const exporting = frozenBy() !== '';      // 내보내는 중이거나 모두 분석하는 중(DESIGN_P7 6.6)
     const analyzed = loaded && info.status === 'analyzed' && Boolean(state.result);
     let primary = 'analyze-button';
     if (!state.images.length) {
@@ -3049,7 +3124,7 @@
       error.hidden = true;
     }
     renderRuler();
-    if (isBusy('export')) {
+    if (frozenBy() !== '') {
       renderLocks();
     }
   }
@@ -3068,12 +3143,27 @@
 
   /** 내보내는 동안에는 결과를 바꾸는 일을 받지 않습니다(검증 P-03). 막았으면 까닭을 알리고 true 를 돌려줍니다. */
   function exportLocked() {
-    if (!isBusy('export')) {
+    const why = frozenBy();
+    if (!why) {
       return false;
     }
-    toast(TEXT.exportBusy);
-    announce(TEXT.exportBusy);
+    // 모두 분석하는 중에도 같은 자리에서 막습니다(DESIGN_P7 6.6). 까닭에 맞는 글을 보입니다
+    const text = why === 'batch' ? TEXT.batchBusy : TEXT.exportBusy;
+    toast(text);
+    announce(text);
     return true;
+  }
+
+  /** 바꾸는 조작을 막는 까닭: 'export'(내보내는 중) | 'batch'(모두 분석하는 중) | ''(막지 않음). 모두 분석은 이 화면이
+      따라가는 중(바쁨 키 batch:)이거나, 서버가 알려 준 마지막 일괄이 아직 도는 중이면 막습니다(새로 고침·다른 탭, C-04). */
+  function frozenBy() {
+    if (isBusy('export')) {
+      return 'export';
+    }
+    if (isBusy('batch:') || (state.batch && state.batch.status === 'running')) {
+      return 'batch';
+    }
+    return '';
   }
 
   // 내보내는 동안 잠그는 칸(축척·분리 설정). 표의 빼기·되살리기와 도구 막대의 버튼은 따로 잠급니다.
@@ -3085,7 +3175,7 @@
 
   /** 내보내는 동안 축척·분리 설정 칸을 잠그고, 끝나면 풉니다(다른 까닭으로 잠긴 칸은 그 까닭대로 둡니다). */
   function renderLocks() {
-    const exporting = isBusy('export');
+    const exporting = frozenBy() !== '';      // 내보내는 중이거나 모두 분석하는 중(DESIGN_P7 6.6)
     const nodes = EXPORT_LOCK_IDS.map($);
     for (const group of EXPORT_LOCK_GROUPS) {
       nodes.push(...Array.from($(group).querySelectorAll('.seg')));
@@ -3342,7 +3432,7 @@
     }
     $('ruler-guide').textContent = guide;
     setDisabled($('ruler-apply-button'),
-      !(distance > 0) || $('ruler-length-input').value.trim() === '' || isBusy('export'), ['ruler-length-input']);
+      !(distance > 0) || $('ruler-length-input').value.trim() === '' || frozenBy() !== '', ['ruler-length-input']);
   }
 
   async function applyRuler() {
@@ -3424,7 +3514,7 @@
 
   /** 표본색 칸의 단추를 잠글 때: 분석 중, 내보내는 중, 레시피를 바꾸는 중 */
   function samplesLocked() {
-    return analysisRunning() || isBusy('analyze-request') || isBusy('export') || isBusy('recipe-change')
+    return analysisRunning() || isBusy('analyze-request') || frozenBy() !== '' || isBusy('recipe-change')
       || isBusy('regions') || regionDraining || Boolean(state.loadingId);
   }
 
@@ -3467,7 +3557,7 @@
     ensurePickCategory(samples);
     const pick = state.samplePick;
     const locked = samplesLocked();
-    if (pick.active && (analysisRunning() || isBusy('export'))) {
+    if (pick.active && (analysisRunning() || frozenBy() !== '')) {
       leavePick(false);
     }
     const missing = missingCategories(samples);
@@ -4053,7 +4143,7 @@
     }
     $('recipe-overwrite-box').hidden = !state.saveOverwrite;
     setText($('recipe-save-note'), recipeSaveNote());
-    const busy = isBusy('recipe-save') || isBusy('export') || isBusy('regions') || regionDraining;
+    const busy = isBusy('recipe-save') || frozenBy() !== '' || isBusy('regions') || regionDraining;
     setDisabled($('recipe-save-button'), busy, ['recipe-save-name']);
     setDisabled($('recipe-save-apply'), busy, ['recipe-save-name']);
     setDisabled($('recipe-overwrite-button'), busy, ['recipe-save-name']);
@@ -4374,9 +4464,10 @@
     renderRecipeMismatch();
     renderSamples();
     renderRecipeSave();
-    if (isBusy('export')) {
+    if (frozenBy() !== '') {
       renderLocks();
     }
+    renderBatch();           // 설정이 바뀌면 펼친 [모두 분석] 확인 상자를 닫습니다(DESIGN_P7 6.3 의 6)
   }
 
   /** 설정을 바꿉니다. change: {method, value, settings: {이름: 값}, reset}. options.wait 이면 0.5초 기다렸다가 보냅니다. */
@@ -4925,6 +5016,518 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 모두 분석(Phase 7, DESIGN_P7 6장): 지금 사진의 설정으로 열린 사진을 차례로 분석합니다. 사이드바의 batch-box 한 칸에
+  // [모두 분석] 단추·확인 상자·진행·실패 목록을 그립니다. 진행은 일괄 하나(GET /api/jobs/b<n>)로만 따라가고, 사진마다의
+  // 분석 작업은 따라가지 않습니다(trackAnalysis 를 부르지 않음, C-03). 도는 동안의 잠금은 frozenBy() 가 정합니다.
+  // ---------------------------------------------------------------------------
+
+  let batchShown = '';        // 마지막으로 그린 batch-box 의 모습. 같으면 다시 그리지 않습니다(초점·깜빡임을 지킴)
+  let batchFocus = '';        // 다음에 그릴 때 초점을 줄 단추의 열쇠(data-batch-key)
+  let batchPhotoShown = '';   // 오류 칸에 올린 'batch-photo' 오류의 열쇠(사진 번호|일괄 번호|code)
+
+  /** 서버가 모두 분석하는 중이라며 거절했을 때(request() 한 곳에서 부름, C-04): 잠깐 알림을 보이고, 이 화면이 그 일괄을
+      따라가지 않고 있으면 따라가기를 시작합니다. 그러면 잠금과 진행 글이 돌아옵니다. */
+  function noteBatchRunning(batchId) {
+    toast(TEXT.batchBusy);
+    announce(TEXT.batchBusy);
+    if (batchId && !isBusy('batch:')) {
+      const old = state.batch && state.batch.id === batchId ? state.batch : null;
+      state.batch = {id: batchId, status: 'running', progressText: old ? old.progressText : '',
+                     data: old ? old.data : null, fetched: false};
+      followBatch(batchId);
+    }
+  }
+
+  /** GET /api/state 의 batch(마지막 일괄)를 받아들입니다(DESIGN_P7 6.2). 도는 중이고 이 화면이 따라가지 않으면 따라가기를
+      시작합니다(새로 고침·다른 탭). 끝난 일괄도 끝 줄(progress_text)을 한 번 받아 옵니다. 따라가는 동안에는 진행 묻기의
+      답이 출처이므로 상태의 값으로 덮지 않습니다. */
+  function adoptBatchState(sb) {
+    if (!sb || !sb.id) {
+      if (!isBusy('batch:')) {
+        state.batch = null;
+      }
+      return;
+    }
+    if (isBusy('batch:' + sb.id)) {
+      return;
+    }
+    const old = state.batch && state.batch.id === sb.id ? state.batch : null;
+    if (old && old.status !== 'running' && sb.status === 'running') {
+      return;                  // 끝난 것을 본 뒤에 온 늦은 상태는 버립니다(거꾸로 가지 않게)
+    }
+    state.batch = {id: sb.id, status: sb.status, progressText: old ? old.progressText : '', data: sb,
+                   fetched: Boolean(old && old.fetched)};
+    if (sb.status === 'running' || !state.batch.fetched) {
+      followBatch(sb.id);
+    }
+  }
+
+  /** 지금 사진이 모두 분석에서 실패한 사진이면 그 까닭을 오류 칸(빨강 글)에 둡니다. 다른 사진으로 바꾸거나 다시 분석에
+      성공하면 지웁니다(DESIGN_P7 6.5). 같은 사진의 읽기 오류가 보이는 동안에는 renderNotices 가 숨깁니다(C-22). */
+  function syncBatchPhotoError() {
+    const id = state.currentId;
+    const img = id ? imageBrief(id) : null;
+    const err = img && img.batch_error ? img.batch_error : null;
+    const key = err ? id + '|' + (err.batch_id || '') + '|' + (err.code || '') : '';
+    if (key === batchPhotoShown) {
+      return;
+    }
+    batchPhotoShown = key;
+    if (err) {
+      setError('batch-photo', {message: err.message, advice: err.advice, code: err.code}, {imageId: id});
+    } else {
+      clearError('batch-photo', true);
+    }
+  }
+
+  /** 모두 분석에서 실패한 사진(목록 순서). 출처는 사진마다 붙은 batch_error 입니다(DESIGN_P7 6.5). */
+  function batchFailures() {
+    return state.images.filter((img) => img.batch_error);
+  }
+
+  /** [모두 분석]을 누를 수 없는 까닭. locked 이면 단추를 잠그고, why 가 있으면 그 글을 단추 아래에 보입니다. */
+  function batchStartLock() {
+    const info = state.info;
+    if (!state.currentId || !info || !info.loaded || state.loadingId) {
+      return {locked: true, why: ''};
+    }
+    if (state.draw.points.length) {
+      return {locked: true, why: TEXT.batchNeedDraft};
+    }
+    if (isSamplesRecipe(photoRecipe()) && missingCategories(shownSamples() || []).length) {
+      return {locked: true, why: TEXT.batchNeedSamples};
+    }
+    const busy = analysisRunning() || isBusy('analyze-request') || frozenBy() !== '' || isBusy('batch-plan')
+      || isBusy('batch-start') || isBusy('recipe-change') || isBusy('samples') || isBusy('regions') || regionDraining
+      || isBusy('edit');
+    return {locked: busy, why: ''};
+  }
+
+  /** 펼친 확인 상자가 낡았으면 닫습니다: 사진·판 번호·보낼 설정이 바뀌었거나, 숫자 칸 입력을 기다리거나, 잠겼을 때
+      (DESIGN_P7 6.3 의 6). 계획은 그때의 설정으로 만든 것이라 그대로 시작하면 보이는 설정과 다른 틀로 분석합니다. */
+  function closeStaleBatchPlan() {
+    const p = state.batchPlan;
+    if (!p) {
+      return;
+    }
+    if (p.imageId !== state.currentId || p.version !== state.version || p.gen !== overlayGenOf(p.imageId)
+        || timers.has('settings') || frozenBy() !== '' || analysisRunning() || state.draw.points.length > 0) {
+      state.batchPlan = null;
+    }
+  }
+
+  /** 확인 상자의 글 줄(DESIGN_P7 6.3 의 3). */
+  function batchPlanLines(p) {
+    const lines = [];
+    const img = imageBrief(p.image_id);
+    const name = img ? img.name : '';
+    const targets = (p.targets || []).length;
+    if (!targets && !(p.cannot || []).length) {
+      return {none: true, lines: [{text: TEXT.batchPlanNone}]};
+    }
+    // 첫 줄의 장수는 실제로 분석할 사진(targets)만 셉니다. 분석할 수 없는 사진은 아래 줄이 따로 셉니다(검증 재수정 U7).
+    // 분석할 사진 없이 못 함만 있으면 첫 줄을 두지 않습니다('사진 0장을 차례로 분석합니다'가 되지 않게)
+    if (targets) {
+      lines.push({text: TEXT.batchPlanLead(name, p.recipe_name || '', p.method_text || '', targets)});
+    }
+    if ((p.already || []).length) {
+      lines.push({text: TEXT.batchPlanAlready(p.already.length)});
+    }
+    if ((p.cannot || []).length) {
+      lines.push({text: TEXT.batchPlanCannot(p.cannot.length)});
+    }
+    if ((p.recipe_change || []).length) {
+      lines.push({text: TEXT.batchPlanRecipe(p.recipe_change.length, p.recipe_name || '')});
+    }
+    if (p.no_scale > 0 && p.unit_mixed) {
+      lines.push({text: TEXT.batchPlanNoScale(p.no_scale)});
+    }
+    for (const w of p.warnings || []) {
+      lines.push({text: w, caution: true});
+    }
+    if (p.part_source === 'color' || p.part_source === 'draw') {
+      lines.push({text: TEXT.batchPlanParts(p.part_source === 'draw' ? TEXT.batchPartsDraw : TEXT.batchPartsColor)});
+    }
+    lines.push({text: TEXT.batchPlanScale});
+    return {none: false, lines: lines};
+  }
+
+  /** batch-box 에 보일 모습(글과 단추 상태)을 정합니다. 같으면 다시 그리지 않으려고 따로 둡니다. */
+  function batchModel() {
+    const b = state.batch;
+    const running = frozenBy() === 'batch' && Boolean(b);
+    const failures = running ? [] : batchFailures();
+    const model = {hidden: false, running: running, lines: [], plan: null, failures: [], more: 0, start: null};
+    if (state.images.length < 2 && !running && !failures.length) {
+      model.hidden = true;
+      return model;
+    }
+    if (running) {
+      const data = b.data || {};
+      const total = data.total || 0;
+      model.lines.push({cls: 'batch-line batch-head', text: TEXT.batchRunning});
+      if (b.progressText) {
+        model.lines.push({cls: 'batch-line', text: b.progressText});
+      }
+      model.fraction = total > 0 ? Math.max(0, Math.min(1, (data.done || 0) / total)) : 0;
+      if (state.batchStopSent === b.id || data.stop_requested) {
+        model.lines.push({cls: 'batch-sub', text: TEXT.batchStopping, after: true});
+      } else if (data.current && data.current.name) {
+        model.lines.push({cls: 'batch-sub', text: TEXT.batchNow(data.current.name), after: true});
+      }
+      model.stop = {disabled: state.batchStopSent === b.id || Boolean(data.stop_requested)};
+      return model;
+    }
+    if (b && b.status !== 'running' && b.progressText) {
+      // 끝·멈춤 줄은 서버가 만든 글 한 줄만 보입니다(덧붙이지 않음, C-14)
+      model.lines.push({cls: 'batch-line', text: b.progressText});
+      const notDone = b.data && b.data.stopped && Array.isArray(b.data.not_done) ? b.data.not_done.length : 0;
+      if (notDone > 0) {
+        model.lines.push({cls: 'batch-sub', text: TEXT.batchNotDone(notDone)});
+      }
+    }
+    const frozen = frozenBy() !== '' || isBusy('batch-start');
+    if (failures.length) {
+      const shown = state.batchFailOpen ? failures : failures.slice(0, 5);
+      model.failures = shown.map((img) => ({id: img.id, name: img.name, message: img.batch_error.message || '',
+                                             disabled: frozen}));
+      model.failCount = failures.length;
+      model.more = failures.length > 5 ? failures.length - 5 : 0;
+      model.retryAll = failures.length >= 2 ? {disabled: frozen} : null;
+    }
+    if (state.batchPlan) {
+      const shown = batchPlanLines(state.batchPlan.plan);
+      model.plan = {none: shown.none, lines: shown.lines, busy: isBusy('batch-start')};
+      return model;
+    }
+    const lock = batchStartLock();
+    model.start = {disabled: lock.locked, why: lock.why};
+    return model;
+  }
+
+  /** batch-box 와 실패 목록 칸(batch-fail-box)을 그립니다(DESIGN_P7 6.2~6.5). 단추는 모두 여기서 만들고 변수로 쥡니다
+      ($() 로 찾지 않음). 실패 목록은 따로 둔 칸에 그립니다: 창이 낮으면 그 칸만 줄고 진행 줄·[모두 분석]·확인 상자와
+      사진 목록은 밀리지 않습니다(검증 재수정 U1). */
+  function renderBatch() {
+    closeStaleBatchPlan();
+    const box = $('batch-box');
+    const failBox = $('batch-fail-box');
+    const model = batchModel();
+    const key = JSON.stringify(model);
+    if (key === batchShown && !batchFocus) {
+      return;
+    }
+    batchShown = key;
+    const active = document.activeElement;
+    const inside = active && (box.contains(active) || failBox.contains(active));
+    const focusKey = batchFocus || (inside ? active.dataset.batchKey || '' : '');
+    batchFocus = '';
+    clear(box);
+    clear(failBox);
+    box.hidden = model.hidden;
+    failBox.hidden = model.hidden || !model.failures.length;
+    if (model.hidden) {
+      return;
+    }
+    const button = (text, batchKey, disabled, run, extra) => el('button', Object.assign({
+      type: 'button', class: 'btn btn-side', text: text, disabled: Boolean(disabled), dataset: {batchKey: batchKey},
+      onclick: run,
+    }, extra || {}));
+    for (const line of model.lines) {
+      if (!line.after) {
+        box.append(el('div', {class: line.cls, text: line.text}));
+      }
+    }
+    if (model.running) {
+      const fill = el('div', {class: 'progress-fill'});
+      fill.style.width = Math.round(model.fraction * 1000) / 10 + '%';
+      box.append(el('div', {class: 'batch-bar', 'aria-hidden': 'true'}, fill));
+      for (const line of model.lines) {
+        if (line.after) {
+          box.append(el('div', {class: line.cls, text: line.text}));
+        }
+      }
+      box.append(el('div', {class: 'button-row'},
+        button(TEXT.batchStopButton, 'stop', model.stop.disabled, stopBatch)));
+    }
+    if (model.plan) {
+      const plan = el('div', {class: 'batch-plan'});
+      for (const line of model.plan.lines) {
+        plan.append(line.caution
+          ? el('p', {class: 'note'}, el('span', {class: 'batch-caution', text: TEXT.batchCaution}), ' ' + line.text)
+          : el('p', {class: 'note', text: line.text}));
+      }
+      const row = el('div', {class: 'button-row'});
+      if (model.plan.none) {
+        row.append(button(TEXT.batchCloseButton, 'close', false, closeBatchPlan));
+      } else {
+        row.append(button(TEXT.batchStartButton, 'begin', model.plan.busy, startBatch),
+                   button(TEXT.batchCancelButton, 'cancel', model.plan.busy, closeBatchPlan));
+      }
+      plan.append(row);
+      box.append(plan);
+    }
+    if (model.start) {
+      box.append(el('div', {class: 'button-row'},
+        button(TEXT.batchButton, 'start', model.start.disabled, openBatchPlan)));
+      if (model.start.why) {
+        box.append(el('div', {class: 'batch-sub', text: model.start.why}));
+      }
+    }
+    if (model.failures.length) {
+      failBox.append(el('div', {class: 'batch-fail-head'},
+        el('span', {text: TEXT.batchFailHead(model.failCount)}),
+        model.retryAll ? button(TEXT.batchRetryAllButton, 'retry-all', model.retryAll.disabled,
+          () => retryBatch(batchFailures().map((img) => img.id))) : null));
+      const list = el('div', {class: 'batch-fail-list'});
+      for (const f of model.failures) {
+        list.append(el('div', {class: 'batch-fail-item', dataset: {imageId: f.id}},
+          el('div', {class: 'batch-fail-row'},
+            el('button', {type: 'button', class: 'batch-fail-name', text: f.name, title: f.name,
+                          dataset: {batchKey: 'name:' + f.id}, onclick: () => selectImage(f.id)}),
+            button(TEXT.batchRetryButton, 'retry:' + f.id, f.disabled, () => retryBatch([f.id]),
+                   {'aria-label': f.name + ' ' + TEXT.batchRetryButton})),
+          f.message ? el('div', {class: 'batch-sub', text: f.message}) : null));
+      }
+      failBox.append(list);
+      if (model.more > 0 || state.batchFailOpen) {
+        failBox.append(el('div', {class: 'button-row'},
+          button(state.batchFailOpen ? TEXT.batchLess : TEXT.batchMore(model.more), 'more', false, () => {
+            state.batchFailOpen = !state.batchFailOpen;
+            batchFocus = 'more';
+            renderBatch();
+          })));
+      }
+    }
+    if (focusKey) {
+      const selector = '[data-batch-key="' + focusKey + '"]';
+      const again = box.querySelector(selector) || failBox.querySelector(selector);
+      const target = again && !again.disabled ? again
+        : box.querySelector('button:not(:disabled)') || failBox.querySelector('button:not(:disabled)');
+      if (target) {
+        target.focus();
+      }
+    }
+  }
+
+  /** [모두 분석]: 계획을 받아 확인 상자를 펼칩니다(DESIGN_P7 6.3). 지금 사진에 보내지 않은 설정(0.5초를 기다리는 숫자 칸,
+      분석 전 사진에서 바꾼 설정)이 있으면 먼저 그 설정으로 지금 사진을 분석합니다. 서버의 계획은 서버가 가진 설정으로
+      만들므로, 그러지 않으면 설정 칸에 보이는 값과 다른 설정으로 모든 사진을 분석합니다(빠른 입력이 버려지지 않게). */
+  async function openBatchPlan() {
+    const id = state.currentId;
+    if (!id || isBusy('batch-plan') || exportLocked() || batchStartLock().locked) {
+      return;
+    }
+    busyBegin('batch-plan');
+    clearError('batch');
+    renderBatch();
+    try {
+      flushDebounce('settings');
+      if (id === state.currentId && overlayChanged(state.overlay.get(id)) && !analysisRunning()
+          && !isBusy('analyze-request')) {
+        await startAnalysis(id);
+      }
+      while (id === state.currentId && (isBusy('analyze-request') || analysisRunning())) {
+        await sleep(POLL_MS);
+      }
+      if (id !== state.currentId || frozenBy() !== '') {
+        return;
+      }
+      if (overlayChanged(state.overlay.get(id))) {
+        setError('batch', {message: TEXT.batchUnsentMessage, advice: TEXT.batchUnsentAdvice});
+        return;
+      }
+      const plan = await request('GET', '/api/batch/plan?image_id=' + encodeURIComponent(id));
+      if (id !== state.currentId || frozenBy() !== '') {
+        return;
+      }
+      state.batchPlan = {plan: plan, imageId: id, version: state.version, gen: overlayGenOf(id)};
+      batchFocus = 'begin';
+      const shown = batchPlanLines(plan);
+      announce(shown.lines.map((line) => line.text).join(' '));
+    } catch (e) {
+      reportError('batch', e);
+    } finally {
+      busyEnd('batch-plan');
+      if (state.batchPlan && !batchFocus) {
+        batchFocus = 'begin';
+      }
+      renderBatch();
+    }
+  }
+
+  /** 확인 상자를 닫습니다([그만두기]·[닫기]). 초점은 [모두 분석]으로 돌려줍니다. */
+  function closeBatchPlan() {
+    state.batchPlan = null;
+    batchFocus = 'start';
+    renderBatch();
+  }
+
+  /** [분석 시작]: 확인한 계획의 사진(대상과 분석할 수 없는 사진)으로 모두 분석을 시작합니다(DESIGN_P7 6.3 의 5).
+      판 번호가 그사이 바뀌었으면(409 version_conflict) 사진 상태를 다시 받고 시작하지 않았다고 알립니다. */
+  async function startBatch() {
+    const held = state.batchPlan;
+    if (!held || isBusy('batch-start') || exportLocked()) {
+      return;
+    }
+    const plan = held.plan;
+    const ids = (plan.targets || []).concat(plan.cannot || []).map((item) => item.id);
+    busyBegin('batch-start');
+    renderBatch();
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/batch', {image_id: held.imageId, base_version: state.version, image_ids: ids});
+    } catch (e) {
+      state.batchPlan = null;
+      if (e instanceof ApiError && e.code === 'version_conflict') {
+        await adoptConflict(e);
+        setError('batch', {message: TEXT.batchConflict, code: e.code});
+      } else {
+        reportError('batch', e);
+      }
+      batchFocus = 'start';
+      return;
+    } finally {
+      busyEnd('batch-start');
+      renderBatch();
+    }
+    beginBatch(answer);
+  }
+
+  /** 실패한 사진만 다시 분석합니다([다시 시도]·[모두 다시 시도], DESIGN_P7 6.5). 서버가 사진마다 실패했던 일괄의 틀을
+      씁니다(D9). 화면은 묶어 차례로 보내지 않고 한 번에 보냅니다. */
+  async function retryBatch(imageIds) {
+    if (!imageIds.length || isBusy('batch-start') || exportLocked()) {
+      return;
+    }
+    busyBegin('batch-start');
+    renderBatch();
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/batch', {retry: true, image_ids: imageIds});
+    } catch (e) {
+      reportError('batch', e);
+      await refreshList();
+      return;
+    } finally {
+      busyEnd('batch-start');
+      renderBatch();
+    }
+    beginBatch(answer);
+  }
+
+  /** 서버가 받은 일괄(202)을 화면 상태로 두고 따라가기를 시작합니다. */
+  function beginBatch(answer) {
+    const id = answer.batch_id || answer.job_id;
+    state.batchPlan = null;
+    state.batchFailOpen = false;
+    state.batchStopSent = null;
+    clearError('batch', true);
+    clearNote('batch', true);
+    state.batch = {id: id, status: 'running', progressText: '', fetched: false,
+                   data: {total: answer.total || 0, done: 0, analyzed: 0, failed: 0, current: null, analyzed_ids: []}};
+    batchFocus = 'stop';
+    followBatch(id);
+    if ((answer.warnings || []).length) {
+      setNote('batch', {kind: TEXT.batchCaution, message: answer.warnings.join(' ')});
+    }
+  }
+
+  /** [멈추기]: 지금 사진까지 분석하고 멈추게 합니다. 진행 글은 서버가 다음 물음에서 '멈추는 중' 꼬리를 붙여 보냅니다(C-14). */
+  async function stopBatch() {
+    const b = state.batch;
+    if (!b || b.status !== 'running' || state.batchStopSent === b.id) {
+      return;
+    }
+    state.batchStopSent = b.id;
+    renderBatch();
+    try {
+      await request('POST', '/api/batch/stop', {batch_id: b.id});
+    } catch (e) {
+      state.batchStopSent = null;
+      reportError('batch', e);
+      renderBatch();
+    }
+  }
+
+  /** 일괄 하나를 끝까지 따라갑니다(0.3초마다 GET /api/jobs/b<n>, DESIGN_P7 6.4). 바쁨 키 'batch:<번호>' 를 두어 바꾸는
+      조작을 잠그고(frozenBy), 끝나면 풉니다. 한 장이 끝날 때마다 목록을 다시 받아 상태 아이콘과 실패 까닭을 맞추고, 지금
+      사진이 방금 분석되었으면 그 결과를 받습니다. 사진마다의 분석 작업은 따라가지 않습니다. */
+  async function followBatch(batchId) {
+    const busyKey = 'batch:' + batchId;
+    if (!batchId || state.busy.has(busyKey)) {
+      return;
+    }
+    busyBegin(busyKey);
+    renderAll();
+    const seen = new Set();         // 이 따라가기에서 결과를 다시 받은 지금 사진
+    let lastDone = state.batch && state.batch.id === batchId && state.batch.data ? state.batch.data.done : null;
+    let lastFailed = null;
+    let sawRunning = false;
+    let warned = '';
+    try {
+      for (;;) {
+        let view;
+        try {
+          view = await request('GET', '/api/jobs/' + encodeURIComponent(batchId));
+        } catch (e) {
+          if (e instanceof NetworkError) {
+            await sleep(PING_LOST_MS);    // 연결이 돌아오면 이어서 묻습니다
+            continue;
+          }
+          if (state.batch && state.batch.id === batchId) {
+            state.batch = null;
+          }
+          if (!(e instanceof ApiError && e.code === 'unknown_job')) {
+            reportError('batch', e);
+          }
+          return;
+        }
+        const data = view.batch || {};
+        const ended = view.status !== 'running';
+        sawRunning = sawRunning || !ended;
+        state.batch = {id: batchId, status: view.status, progressText: view.progress_text || '', data: data,
+                       fetched: true};
+        const warnings = (data.warnings || []).join(' ');
+        if (warnings && warnings !== warned && sawRunning) {
+          warned = warnings;
+          setNote('batch', {kind: TEXT.batchCaution, message: warnings});
+        }
+        const moved = lastDone !== null && data.done !== lastDone;
+        lastDone = data.done;
+        if (moved || (ended && sawRunning)) {
+          await refreshList();
+          const id = state.currentId;
+          if (id && !seen.has(id) && (data.analyzed_ids || []).indexOf(id) >= 0 && !state.loadingId) {
+            seen.add(id);
+            await refreshCurrent();
+          }
+        }
+        // 진행 글은 자주 바뀌므로 읽어 주지 않고, 실패 수가 바뀔 때와 끝날 때만 알립니다(C-13)
+        if ((lastFailed !== null && data.failed !== lastFailed) || (ended && sawRunning)) {
+          announce(view.progress_text || '');
+        }
+        lastFailed = data.failed;
+        if (ended) {
+          if (view.status === 'error') {
+            setError('batch', view.error || {});
+          }
+          return;
+        }
+        renderBatch();
+        await sleep(POLL_MS);
+      }
+    } finally {
+      if (state.batchStopSent === batchId) {
+        state.batchStopSent = null;
+      }
+      hideToast([TEXT.batchBusy]);    // 끝난 뒤에 '모두 분석하는 중에는 …' 잠깐 알림이 남아 까닭과 어긋나지 않게
+      busyEnd(busyKey);
+      renderAll();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // 빼기·되살리기·되돌리기·다시 하기(계획 4장)
   // ---------------------------------------------------------------------------
 
@@ -5160,6 +5763,7 @@
       예전처럼 레시피 기본 정의로 내보냅니다. 결과표의 열 순서는 어느 쪽이든 같습니다. 분석이 끝난 뒤 이어서 내보낼 때도
       누를 때의 정의로 내보냅니다. */
   async function startExport(imageIds, definition) {
+    if (frozenBy() === 'batch') { exportLocked(); return; }      // 모두 분석하는 중(DESIGN_P7 6.6)
     if (isBusy('export')) {
       return;
     }
@@ -5245,8 +5849,10 @@
       if (exportRecipesText(result)) {
         text += ' ' + exportRecipesText(result) + '.';
       }
+      // 빠진 사진(left_out, 모두 분석 실패 등)은 앞 글이 이미 셌으므로 다시 세지 않습니다(검증 재수정 U3)
+      const leftIds = new Set(leftOut.map((item) => item.id));
       const notAnalyzed = imageIds ? 0
-        : state.images.filter((img) => img.status === 'new' || img.status === 'ready').length;
+        : state.images.filter((img) => !leftIds.has(img.id) && (img.status === 'new' || img.status === 'ready')).length;
       if (notAnalyzed > 0) {
         text += ' 분석하지 않은 사진 ' + notAnalyzed + '장은 들어 있지 않습니다.';
       }
@@ -5622,7 +6228,7 @@
 
   /** 영역 단추(배 재는 법·지우기)를 잠그는 때: 다른 요청 중, 영역 요청 중, 내보내는 중(설계 4.6). */
   function partsLocked() {
-    return drawBlocked() || isBusy('regions') || regionDraining || isBusy('export');
+    return drawBlocked() || isBusy('regions') || regionDraining || frozenBy() !== '';
   }
 
   /** 부분 영역 안내 줄을 잠깐 바꿉니다(닫을 수 없는 까닭 등). 다음 꼭짓점을 찍으면 지웁니다. */
@@ -5650,6 +6256,9 @@
     if (state.draw.active && state.draw.points.length) {
       return TEXT.draftPoints(state.draw.points.length) + ' ' + count;
     }
+    if (frozenBy() === 'batch') {
+      return TEXT.partsGuideBatch + ' ' + count;   // 도는 동안 [영역 그리기]는 잠겨 있습니다(RV-3)
+    }
     return TEXT.partsGuideDraw + ' ' + count;
   }
 
@@ -5663,6 +6272,12 @@
     if (state.draw.active && !canDraw()) {
       leaveDraw();                   // 배 재는 법·레시피가 바뀌었습니다(되돌리기 등). 그리던 점은 버리고 알립니다
       return;                        // leaveDraw 가 다시 그립니다
+    }
+    // 모두 분석이 시작되면 찍은 점이 없는 그리기를 끝냅니다. 도는 동안 사진을 눌러도 꼭짓점이 찍히지 않고, [영역 그리기]
+    // 단추도 잠긴 채 보입니다(검증 재수정 U6). 찍은 점이 있으면(다른 창에서 시작함) 점을 지키려고 그대로 둡니다
+    if (state.draw.active && !state.draw.points.length && frozenBy() === 'batch') {
+      leaveDraw();
+      return;
     }
     box.hidden = !show;
     if (!show) {
@@ -5703,7 +6318,7 @@
     drawButton.setAttribute('aria-pressed', state.draw.active ? 'true' : 'false');
     drawButton.classList.toggle('is-active', state.draw.active);
     // 그리는 중이면 끌 수 있게 둡니다(내보내기 잠금은 그리기를 끝내지 않음, C-07)
-    setDisabled(drawButton, !state.draw.active && (!canDraw() || drawBlocked() || isBusy('export')), ['photo-view']);
+    setDisabled(drawButton, !state.draw.active && (!canDraw() || drawBlocked() || frozenBy() !== ''), ['photo-view']);
 
     const regions = rp && Array.isArray(rp.regions) ? rp.regions : [];
     const counts = (rp && rp.counts) || {};
@@ -5780,6 +6395,7 @@
   function syncDraft() {
     const points = state.draw.points;
     viewerCall('setOptions', {regionDraft: state.draw.active && points.length ? {points: points.slice()} : null});
+    renderBatch();      // 그리던 점이 있으면 [모두 분석]을 잠그고 까닭을 보입니다(batchStartLock, 검증 재수정 U5)
   }
 
   /** 결과를 받을 때(adoptResult): 사진 위 영역과 주의 목록의 바탕(부분 영역 경고를 뺀 목록)을 적어 둡니다. */
@@ -5857,6 +6473,10 @@
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
       return;
     }
+    if (frozenBy() === 'batch') {
+      showPartsHint(TEXT.batchBusy);   // 모두 분석하는 중에는 영역을 그리지 않습니다(DESIGN_P7 6.6, 검증 재수정 U6)
+      return;
+    }
     state.partsHint = null;
     const points = state.draw.points;
     if (points.length && (nearOnScreen(points[0], x, y, CLOSE_FIRST_PX)
@@ -5901,6 +6521,10 @@
     const points = state.draw.points;
     if (points.length < 3) {
       showPartsHint(TEXT.regionTooFew);
+      return;
+    }
+    if (frozenBy() === 'batch') {
+      showPartsHint(TEXT.batchBusy);     // 모두 분석하는 중: 까닭이 내보내기가 아니므로 그 글을 씁니다(DESIGN_P7 6.6)
       return;
     }
     if (isBusy('export')) {
@@ -5994,7 +6618,10 @@
   /** POST /api/images/<id>/regions(설계 4.1). 답을 applyPartsAnswer 로 받아들입니다. 돌려주는 값: 답 또는 null */
   async function postRegions(body) {
     const id = state.currentId;
-    if (!id || !state.info || isBusy('regions') || isBusy('export')) {
+    if (!id || !state.info || isBusy('regions') || frozenBy() !== '') {
+      if (frozenBy() === 'batch') {
+        exportLocked();      // 모두 분석하는 중: 까닭을 알립니다(DESIGN_P7 6.6 표 postRegions)
+      }
       return null;
     }
     state.partsError = null;
@@ -6577,6 +7204,14 @@
           guide: $('parts-guide').textContent,
           skipped: regionsSkipped,
         },
+        // Phase 7(모두 분석): 마지막 일괄(번호·상태·진행 글·센 수)과 확인 상자가 펼쳐졌는지
+        batch: state.batch ? {
+          id: state.batch.id, status: state.batch.status, progressText: state.batch.progressText,
+          total: state.batch.data ? state.batch.data.total : null, done: state.batch.data ? state.batch.data.done : null,
+          failed: state.batch.data ? state.batch.data.failed : null,
+        } : null,
+        batchPlan: Boolean(state.batchPlan),
+        frozenBy: frozenBy(),
       };
     },
     /** viewer.js 가 만든 사진 보기(없으면 null). 시험에서 좌표를 물을 때 씁니다. */

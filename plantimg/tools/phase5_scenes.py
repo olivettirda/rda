@@ -161,7 +161,11 @@ def make(base):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1:
+    # '-' 로 시작하는 인자는 폴더로 받지 않습니다(검증 재수정 N5: '--help' 를 주면 그 이름의 폴더가 생겼음)
+    if len(argv) == 1 and argv[0] in ("-h", "--help"):
+        print("쓰는 법: python tools/phase5_scenes.py <바탕 폴더>", file=sys.stdout)
+        return 0
+    if len(argv) != 1 or argv[0].startswith("-"):
         print("쓰는 법: python tools/phase5_scenes.py <바탕 폴더>", file=sys.stderr)
         return 2
     truth = make(os.path.abspath(argv[0]))
