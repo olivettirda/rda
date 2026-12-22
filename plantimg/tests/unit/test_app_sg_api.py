@@ -58,6 +58,16 @@ BASE_SUMMARY_KEYS = {"absorbed_objects", "auto_excluded", "definition", "exclude
                      "n_measured", "n_user_excluded", "released_kept", "unit", "user_excluded"}
 BASE_EDIT_KEYS = {"changed", "done_text", "history", "image_id", "scale", "status", "summary", "user_excluded",
                   "version"}
+# Phase 10 재수정 2차(2026-12-22, 독립 재확인 R-01): 뺄 물체 후보 알림('odd_shape_objects'·'short_pieces')이 있는 결과의
+# 편집 답(빼기·되살리기·되돌리기·다시 하기)에는 지금 뺀 물체로 다시 센 그 알림 'mark_warnings' 가 붙습니다. 그 알림이 없는
+# 결과의 답은 예전 키 그대로입니다(Phase 6 의 parts 키와 같은 꼴). docs/DECISIONS.md 2026-12-22 Phase 10 재수정 2차 표.
+MARK_WARNING_CODES = ("odd_shape_objects", "short_pieces")
+
+
+def edit_keys(result):
+    """그 결과(/result 본문)의 편집 답에 있어야 할 키."""
+    marks = any(w["code"] in MARK_WARNING_CODES for w in result["warnings"])
+    return BASE_EDIT_KEYS | ({"mark_warnings"} if marks else set())
 BASE_EXPORT_RESP_KEYS = {"image_ids", "job_id", "left_out"}
 BASE_EXPORT_KEYS = {"export_id", "exported_at", "files", "folder", "folder_name", "image_ids", "images", "left_out",
                     "n_rows"}
@@ -291,7 +301,7 @@ def test_요약_평균에_SG_값이_있고_뺀_물체를_빼고_센다(client, s
     r = client.edit(pid, "exclude", [1, 3])
     assert r.status_code == 200
     body = r.get_json()
-    assert set(body) == BASE_EDIT_KEYS
+    assert set(body) == edit_keys(res)
     for summary in (body["summary"], client.result(pid)["summary"]):
         assert summary["n"] == len(want["rows"]) - 2 and summary["definition"] == "Feret"
         for key, value in means({1, 3}).items():

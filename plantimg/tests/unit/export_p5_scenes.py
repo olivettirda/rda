@@ -11,6 +11,8 @@ pytest 가 모으는 시험 파일이 아닙니다. 모두 합성 장면입니�
     라이브러리·프로그램·내보낸 시각·폴더·파일 크기(바이트)·SHA-256 줄. 세션 경로는 여기에 더해 분석 시각(json
     images[].analyzed_at, 시트 3 '분석 시각')과 결과 폴더 이름(json output.folder_name, 시각이 들어감)을 뺍니다.
     QA 그림은 넣지 않습니다(JPEG 바이트는 PC 마다 다를 수 있음).
+    Phase 10(2026-12-22)의 알림('odd_shape_objects'·'short_pieces')은 바탕에 없어 분석조건.json 에서 뺍니다
+    (thin_scenes.without_phase10_json). CSV·엑셀은 Phase 10 이 바꾸지 않으므로 그대로 견줍니다.
 
 바탕 지문 만들기(한 번만. 결과는 tests/unit/data/export_p5_base.json 에 고정)
     <파이썬> tests/unit/export_p5_scenes.py <plantimg 가 든 저장소 뿌리> <나올 json>
@@ -72,6 +74,7 @@ def full_fingerprint(folder, session=False):
     s3 = [r for r in sheets["분석 조건"][1:] if r[1] not in volatile3]
     with open(os.path.join(folder, "분석조건.json"), encoding="utf-8") as f:
         d = json.load(f)
+    d = E.T.without_phase10_json(d)           # Phase 10(2026-12-22) 알림은 바탕에 없으므로 뺍니다(thin_scenes 설명)
     out = {k: v for k, v in d.items() if k not in VOLATILE_TOP_KEYS}
     out["output"] = dict(d["output"])
     if session:

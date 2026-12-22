@@ -450,10 +450,28 @@
     return out;
   }
 
+  /* 윤곽을 점선으로 그리는 물체 표시(분리로 생김·테두리에 닿음·분리 의심). 뺄 물체 후보 표시(Phase 10: 'odd_shape'
+     모양 다름 '△', 'short_piece' 싸라기 의심 '싸')는 번호 옆 글자만 붙이고 윤곽은 그대로입니다(QA 그림과 같음,
+     docs/DESIGN.md 2.4). 한 물체에 글자는 하나(서버의 rows[].mark, '?' > '△' > '싸' > '!')라 '△' 가 붙은 물체도
+     분리로 생겼으면 점선입니다. 그래서 점선은 글자가 아니라 표시 목록(rows[].flags)으로 정합니다. */
+  var DASH_FLAGS = ['split', 'edge', 'split_suspect'];
+
+  /* 행의 윤곽을 점선으로 그릴지. flags 가 없는 행(예전 꼴)은 글자로 봅니다('!'·'?' 이면 점선). */
+  function dashedRow(row) {
+    if (Array.isArray(row.flags)) {
+      for (var i = 0; i < row.flags.length; i++) {
+        if (DASH_FLAGS.indexOf(row.flags[i]) >= 0) return true;
+      }
+      return false;
+    }
+    return row.mark === '!' || row.mark === '?';
+  }
+
   /* 물체 자료를 누르기·그리기용으로 고릅니다.
-     rows: [{label, bbox: [x, y, w, h], anchor: [x, y], area_px, mark, user_excluded, sg_lines}],
+     rows: [{label, bbox: [x, y, w, h], anchor: [x, y], area_px, mark, flags, user_excluded, sg_lines}],
        outlines: decodeOutlines 의 Map.
-     돌려주는 것: [{label, x0, y0, x1, y1, ax, ay, areaPx, mark, userExcluded, xs, ys, polyArea, inset, lines}]
+     돌려주는 것: [{label, x0, y0, x1, y1, ax, ay, areaPx, mark, dashed, userExcluded, xs, ys, polyArea, inset, lines}]
+       dashed 는 윤곽을 점선으로 그릴지(dashedRow)입니다.
        polyArea 는 바깥 윤곽이 두른 넓이, inset 은 번호 자리에서 윤곽까지의 거리(물체 두께의 절반)입니다.
        lines 는 SG 길이 선·폭 선(measureSegments, 사진 좌표) 또는 null 입니다.
        윤곽이 없는 물체는 경계 상자를 윤곽으로 씁니다. */
@@ -475,7 +493,7 @@
       var ay = row.anchor ? row.anchor[1] : b[1] + b[3] / 2;
       out.push({
         label: row.label, x0: b[0], y0: b[1], x1: b[0] + b[2], y1: b[1] + b[3], ax: ax, ay: ay,
-        areaPx: row.area_px || 0, mark: row.mark || '', userExcluded: !!row.user_excluded,
+        areaPx: row.area_px || 0, mark: row.mark || '', dashed: dashedRow(row), userExcluded: !!row.user_excluded,
         xs: xs, ys: ys, polyArea: polygonArea(xs, ys), inset: distanceToPolygon(xs, ys, ax, ay),
         lines: measureSegments(row.sg_lines)
       });
@@ -582,7 +600,7 @@
 
   // 윤곽 꼴. 한 물체는 한 번에 한 꼴로 그립니다(뒤쪽이 우선).
   var STYLE_SOLID = 0;      // 물체 윤곽: 흰 선 + 바깥 검은 선
-  var STYLE_DASH = 1;       // 주의('!')·분리 의심('?'): 흰·검 점선 + 바깥 검은 선
+  var STYLE_DASH = 1;       // 주의('!')·분리 의심('?')(표시 목록으로 정함, dashedRow): 흰·검 점선 + 바깥 검은 선
   var STYLE_THIN = 2;       // 내가 뺀 물체: 가는 점선
   var STYLE_HOVER = 3;      // 마우스를 올린 물체(표의 행 포함): 고른 물체 굵기의 흰 선
   var STYLE_SELECTED = 4;   // 고른 물체: 틸블루 + 바깥 흰 선
@@ -591,7 +609,19 @@
   var PILL_H = 16;          // 번호 알약 높이(CSS px). 글자 11 px 의 줄 높이(DESIGN 3장 '단위·각주 11/16')
   var PILL_PAD = 5;         // 알약 좌우 여백
   var MARK_H = 12;          // '?' 알약: 번호 알약의 3/4(글자는 11 px 그대로. 11 px 보다 작은 글자는 쓰지 않습니다)
-  var PILL_GAP = 2;         // 번호와 '!', 번호 알약과 '?' 알약 사이
+  var PILL_GAP = 2;         // 번호와 번호 옆 글자('!'·'△'·'싸'), 번호 알약과 '?' 알약 사이
+  // 번호 알약 안 번호 뒤에 붙이는 글자: '!'(주의), '△'(모양 다름), '싸'(싸라기 의심, Phase 10). '?'(분리 의심)만 따로
+  // 작은 알약입니다. 알약 폭은 글자 폭을 재서 정하므로 넓은 글자('△' 11 px, '싸' 10 px 안팎)도 잘리지 않습니다.
+  var INLINE_MARKS = ['!', '△', '싸'];      // plantimg/qa.py 의 CAUTION_MARK·ODD_MARK·SHORT_MARK
+  // 알약을 보일지(labelFits) 견줄 때 번호만의 너비로 견주는 글자(Phase 10 의 뺄 물체 후보 표시). 짧은 조각('싸')은 물체가
+  // 작아 글자까지 넣은 알약이 물체보다 넓기 쉬운데, 그때 번호까지 숨으면 표시가 붙어 오히려 안 보입니다. 그래서 번호만이면
+  // 보였을 알약은 글자를 붙여 그대로 보입니다(글자만큼 물체 밖으로 나갈 수 있음). '!' 는 예전처럼 글자까지 넣어 견줍니다.
+  var FIT_NUMBER_ONLY = ['△', '싸'];
+  // 화면에 든 고른 물체가 이보다 많으면 고른 물체의 번호 알약도 다른 물체처럼 물체 안에 들 때만 그립니다(labelFits).
+  // 사각형 고르기로 봉투 쪽 수백 개를 한 번에 고르면 맞춤 배율에서 알약이 서로 겹쳐 사진이 검게 덮였습니다(Phase 10 재수정,
+  // 독립 검증 V2-V2-03). 고른 물체는 틸블루 윤곽으로 어느 배율에서나 보이고, 마우스를 올린 물체의 알약은 언제나 그립니다.
+  // 30 은 [△]·[싸] 단추로 고르는 흔한 수(사진 한 장에 수 개~수십 개)에서는 예전처럼 번호가 다 보이게 잡은 수입니다.
+  var SELECTED_LABELS_MAX = 30;
   var USER_EXCLUDED_WORD = '뺌';   // 'N 뺌'. plantimg/export.py 의 USER_EXCLUDED_TAG 와 같은 글
   var ATLAS_W = 1024;
   var ATLAS_H = 512;
@@ -681,7 +711,8 @@
     var destroyed = false;
     var atlas = { pages: [], map: new Map(), cur: null, version: 0, full: false };
     var stats = { frames: 0, tilesMs: 0, overlayMs: 0, overlayMaxMs: 0, objectsDrawn: 0, vertices: 0, labelsDrawn: 0,
-      lod: 0, level: 0, tilesReady: 0, tilesLoading: 0, tilesRequested: 0, tilesFailed: 0, measureLines: 0 };
+      selectedLabelsFit: false, lod: 0, level: 0, tilesReady: 0, tilesLoading: 0, tilesRequested: 0, tilesFailed: 0,
+      measureLines: 0 };
     var reduceMotion = win.matchMedia ? win.matchMedia('(prefers-reduced-motion: reduce)') : null;
     var deviceBox = null;           // ResizeObserver 가 알려 준 기기 픽셀 크기
 
@@ -715,7 +746,13 @@
         regionFill: color('--photo-region-fill'),
         regionFillAlpha: number('--photo-region-fill-alpha', 0.35),
         regionLine: color('--photo-region-line'),
-        regionLinePx: number('--photo-region-line-px', 1.5)
+        regionLinePx: number('--photo-region-line-px', 1.5),
+        // 사각형 고르기(Phase 10 P10-5, DESIGN 2.4 '사각형 고르기'): 끄는 동안만 그리는 사각형. 고른 물체의 틸블루 선과
+        // 바깥 흰 선의 색·굵기 토큰을 그대로 쓰고, 틸블루 선 굵기는 윤곽 흰 선 굵기(2 px)입니다. 새 토큰은 없습니다.
+        boxLine: color('--photo-selected'),
+        boxLinePx: number('--photo-outline-px', 2),
+        boxOuter: color('--photo-selected-outer'),
+        boxOuterPx: number('--photo-selected-outer-px', 1)
       };
       s.font = s.fontWeight + ' ' + s.fontPx + 'px ' + s.fontFamily;
       // SG 계측 선의 굵기(CSS px, DESIGN 2.4): 흰 선 = 2 × ⌊윤곽 흰 선 / 4⌋ + 1(홀수), 검은 선(한쪽) = max(1, ⌊흰 선 / 2⌋).
@@ -1144,7 +1181,7 @@
       return slot;
     }
 
-    /* 알약 그림. kind 는 'num'(번호, mark 가 '!' 이면 번호 옆에 붙임)·'mark'('?')·'tag'(글).
+    /* 알약 그림. kind 는 'num'(번호, mark 가 INLINE_MARKS 의 글자이면 번호 옆에 붙임)·'mark'('?')·'tag'(글).
        돌려주는 것: {w, h(CSS px), sw, sh(기기 px), canvas, sx, sy} 또는 그려 둘 자리가 없으면 canvas 가 null 인 것. */
     function sprite(kind, text, mark) {
       var key = kind + '|' + text + '|' + (mark || '');
@@ -1188,11 +1225,17 @@
       }
     }
 
+    /* 알약을 보일지 견줄 너비(CSS px). FIT_NUMBER_ONLY 글자가 붙은 번호 알약은 번호만 있을 때의 너비(sprite 와 같은 셈). */
+    function fitWidth(o, sp) {
+      if (o.userExcluded || !sp.parts || sp.parts.length < 2 || FIT_NUMBER_ONLY.indexOf(o.mark) < 0) return sp.w;
+      return Math.ceil(Math.max(PILL_H, Math.ceil(sp.widths[0] + 2 * PILL_PAD)) * dpr) / dpr;
+    }
+
     function labelSprite(o) {
       var c = o.sp;
       if (c && c.version === atlas.version && c.excluded === o.userExcluded) return c.sp;
       var sp = o.userExcluded ? sprite('tag', o.label + ' ' + USER_EXCLUDED_WORD)
-        : sprite('num', String(o.label), o.mark === '!' ? '!' : '');
+        : sprite('num', String(o.label), INLINE_MARKS.indexOf(o.mark) >= 0 ? o.mark : '');
       o.sp = { version: atlas.version, excluded: o.userExcluded, sp: sp };
       return sp;
     }
@@ -1217,7 +1260,7 @@
       if (selection.has(o.label)) return STYLE_SELECTED;
       if (hover === o.label) return STYLE_HOVER;
       if (o.userExcluded) return STYLE_THIN;
-      return o.mark ? STYLE_DASH : STYLE_SOLID;
+      return o.dashed ? STYLE_DASH : STYLE_SOLID;
     }
 
     /* 보이는 물체의 윤곽 경로를 깊이·꼴마다 나눠 담습니다. 경로는 물체마다 따로 둡니다.
@@ -1378,19 +1421,31 @@
         ctx.restore();
       }
 
-      // 6) 번호. 물체보다 알약이 크면 숨깁니다. 고른 물체와 마우스를 올린 물체는 언제나 보이고 맨 위에 그립니다.
+      // 6) 번호. 물체보다 알약이 크면 숨깁니다('△'·'싸' 는 번호만의 너비로 견줌, fitWidth). 고른 물체와 마우스를 올린
+      //    물체는 언제나 보이고 맨 위에 그립니다. 다만 화면에 든 고른 물체가 SELECTED_LABELS_MAX 보다 많으면 고른 물체의
+      //    알약도 물체 안에 들 때만 맨 위에 그립니다(마우스를 올린 물체는 그대로 언제나).
+      var manySelected = 0;
+      if (selection.size > SELECTED_LABELS_MAX) {
+        for (k = 0; k < seen.length; k++) {
+          if (selection.has(objects[seen[k]].label)) manySelected++;
+        }
+      }
+      var fitSelected = manySelected > SELECTED_LABELS_MAX;
       var top = [];
       for (k = 0; k < seen.length; k++) {
         o = objects[seen[k]];
-        var always = selection.has(o.label) || hover === o.label;
+        var picked = selection.has(o.label);
+        var always = picked || hover === o.label;
         if (!always && !show.numbers) continue;
         var sp = labelSprite(o);
-        if (always) {
+        var fits = labelFits(fitWidth(o, sp), sp.h, o.inset, o.x1 - o.x0, o.y1 - o.y0, zoom);
+        if (hover === o.label || (picked && (!fitSelected || fits))) {
           top.push(o);
-        } else if (labelFits(sp.w, sp.h, o.inset, o.x1 - o.x0, o.y1 - o.y0, zoom)) {
+        } else if (!picked && fits) {
           drawLabel(ctx, o, sp, a, ox, oy, rings);
         }
       }
+      stats.selectedLabelsFit = fitSelected;
       for (k = 0; k < top.length; k++) drawLabel(ctx, top[k], labelSprite(top[k]), a, ox, oy, rings);
 
       // 7) 두 점 축척의 점과 잇는 선
@@ -1399,7 +1454,35 @@
       // 8) 그리는 중인 다각형(Phase 6): 맨 위
       if (regionDraft) drawRegionDraft(ctx, a, ox, oy);
 
+      // 9) 끄는 중인 고르기 사각형(Phase 10 P10-5): 맨 위. 흐리게 하지 않습니다
+      if (gesture && gesture.type === 'box' && gesture.moved) drawBox(ctx, gesture, a, ox, oy);
+
       if (atlas.full) resetSprites();
+    }
+
+    /* 고르기 사각형(DESIGN 2.4 '사각형 고르기'): 흰 선(틸블루 선 + 양쪽 바깥 흰 선 굵기)을 먼저 긋고 그 위에 틸블루 선을
+       긋습니다. 채우지 않습니다(안의 낟알이 다 보이게). 꼭짓점은 사진 좌표로 쥐고 있어, 끄는 중에 휠로 확대해도 처음 누른
+       사진 자리에 붙어 있습니다. 선이 흐려지지 않게 기기 픽셀에 맞춥니다(굵기가 홀수 기기 px 이면 반 픽셀 밉니다). */
+    function drawBox(ctx, g, a, ox, oy) {
+      var X0 = Math.round(Math.min(g.bx0, g.bx1) * a - ox);
+      var X1 = Math.round(Math.max(g.bx0, g.bx1) * a - ox);
+      var Y0 = Math.round(Math.min(g.by0, g.by1) * a - oy);
+      var Y1 = Math.round(Math.max(g.by0, g.by1) * a - oy);
+      var inner = Math.max(1, Math.round(style.boxLinePx * dpr));
+      var outer = inner + 2 * Math.max(1, Math.round(style.boxOuterPx * dpr));
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.setLineDash([]);
+      ctx.lineJoin = 'miter';
+      [[outer, style.boxOuter], [inner, style.boxLine]].forEach(function (pass) {
+        var off = pass[0] % 2 === 1 ? 0.5 : 0;
+        ctx.lineWidth = pass[0];
+        ctx.strokeStyle = pass[1];
+        ctx.strokeRect(X0 + off, Y0 + off, Math.max(0, X1 - X0), Math.max(0, Y1 - Y0));
+      });
+      ctx.restore();
     }
 
     /* 번호 알약(과 분리 의심 '?' 알약)을 물체 번호 자리에 찍습니다. rings 는 표본색 점의 기기 px 자리
@@ -1746,7 +1829,11 @@
 
     // -- 누르기·끌기·휠·키보드 ----------------------------------------------------
     var pointers = new Map();       // pointerId → {x, y}(root 왼쪽 위 기준)
-    var gesture = null;             // {type: 'pan'|'pinch', ...}
+    // {type: 'pan'|'pinch'|'box', ...}. 'box' 는 사각형 고르기(Phase 10 P10-5)입니다: 고르기 방식(mode 'box')에서 누른
+    // 끌기, 또는 보통 방식(mode 'pan')에서 Shift 를 누른 채 누른 끌기. 끌기 거리가 누르기 문턱(CLICK_SLOP_*) 안이면 끌기가
+    // 아니라 지금과 같은 누르기입니다(Shift+누르기는 더하기). bx0·by0 은 누른 자리, bx1·by1 은 지금 자리(사진 좌표)입니다.
+    // 점 찍기 방식(mode 'points': 자·표본·영역 그리기)에서는 Shift+끌기도 지금처럼 이동입니다.
+    var gesture = null;
 
     function localPoint(e) {
       var rect = root.getBoundingClientRect();
@@ -1760,8 +1847,9 @@
 
     function updateCursor() {
       var c = 'grab';
-      if (gesture && gesture.moved) c = 'grabbing';
-      else if (mode === 'points') c = 'crosshair';
+      if (gesture && gesture.type === 'box') c = 'crosshair';
+      else if (gesture && gesture.moved) c = 'grabbing';
+      else if (mode === 'points' || mode === 'box') c = 'crosshair';
       else if (hover !== null && gesture === null && hoverFromPointer) c = 'pointer';
       if (root.style.cursor !== c) root.style.cursor = c;
     }
@@ -1787,19 +1875,58 @@
       pointers.set(e.pointerId, { x: p[0], y: p[1] });
       try { root.setPointerCapture(e.pointerId); } catch (err) { /* 이미 끝난 포인터 */ }
       if (pointers.size === 1) {
+        var boxed = mode === 'box' || (mode === 'pan' && e.shiftKey);
         gesture = {
-          type: 'pan', id: e.pointerId, startX: p[0], startY: p[1], lastX: p[0], lastY: p[1], moved: false,
+          type: boxed ? 'box' : 'pan', id: e.pointerId, startX: p[0], startY: p[1], lastX: p[0], lastY: p[1],
+          moved: false,
           slop: e.pointerType === 'mouse' ? CLICK_SLOP_MOUSE : CLICK_SLOP_TOUCH,
           pickSlop: e.pointerType === 'mouse' ? PICK_SLOP_MOUSE : PICK_SLOP_TOUCH,
           additive: !!(e.ctrlKey || e.metaKey || e.shiftKey)
         };
+        if (boxed) {
+          var q = screenToImage(drawnView(), p[0], p[1]);
+          gesture.bx0 = gesture.bx1 = q[0];
+          gesture.by0 = gesture.by1 = q[1];
+        }
       } else if (pointers.size === 2) {
         startPinch();
       }
       updateCursor();
     }
 
+    /* 끄는 중인 고르기 사각형을 버립니다(두 번째 손가락, Esc, 방식 바꾸기, 사진 바꾸기). 아무것도 고르지 않습니다.
+       누른 포인터는 그대로라 손을 뗄 때까지 아무 일도 하지 않습니다. */
+    function cancelBox() {
+      if (!gesture || gesture.type !== 'box') return false;
+      var drawn = gesture.moved;
+      gesture = null;
+      if (drawn) invalidate(false);
+      updateCursor();
+      return true;
+    }
+
+    /* 사각형 안에 경계 상자가 모두 든 결과 물체를 지금 고른 것에 더하고 onSelect 로 알립니다(일부만 걸친 물체는 고르지
+       않습니다). 경계 상자는 픽셀 모서리 좌표 [x0, x1) × [y0, y1) 이고, 사각형은 누른 자리와 뗀 자리의 사진 좌표입니다.
+       labels 는 사각형 안의 물체 전부(이미 고른 것 포함, 번호가 작은 것부터)이고, info.box 가 참입니다. */
+    function finishBox(g) {
+      var x0 = Math.min(g.bx0, g.bx1);
+      var x1 = Math.max(g.bx0, g.bx1);
+      var y0 = Math.min(g.by0, g.by1);
+      var y1 = Math.max(g.by0, g.by1);
+      var labels = [];
+      for (var i = 0; i < objects.length; i++) {
+        var o = objects[i];
+        if (o.x0 >= x0 && o.x1 <= x1 && o.y0 >= y0 && o.y1 <= y1) labels.push(o.label);
+      }
+      labels.sort(function (p, q) { return p - q; });
+      for (var k = 0; k < labels.length; k++) selection.add(labels[k]);
+      invalidate(false);
+      callSafely(opt.onSelect, labels, { additive: true, box: true, selection: Array.from(selection),
+        rect: [x0, y0, x1, y1] });
+    }
+
     function startPinch() {
+      cancelBox();                                         // 두 번째 손가락이 닿으면 사각형은 버리고 확대·이동입니다
       var ps = Array.from(pointers.values());
       var mx = (ps[0].x + ps[1].x) / 2;
       var my = (ps[0].y + ps[1].y) / 2;
@@ -1816,7 +1943,7 @@
         // 누르지 않고 움직임: 마우스를 올린 물체를 알립니다
         if (e.pointerType === 'touch' || gesture) return;
         var label = null;
-        if (mode === 'pan') {
+        if (mode === 'pan' || mode === 'box') {
           var q = screenToImage(drawnView(), p[0], p[1]);
           label = pick(q[0], q[1], PICK_SLOP_MOUSE);
         }
@@ -1839,12 +1966,26 @@
       if (e.pointerId !== gesture.id) return;
       if (!gesture.moved) {
         if (Math.hypot(p[0] - gesture.startX, p[1] - gesture.startY) <= gesture.slop) return;
-        gesture.moved = true;                              // 여기서부터는 끌어서 이동입니다
+        gesture.moved = true;                              // 여기서부터는 끌어서 이동(또는 사각형)입니다
         updateCursor();
+      }
+      if (gesture.type === 'box') {
+        boxTo(p[0], p[1]);
+        return;
       }
       panBy(gesture.lastX - p[0], gesture.lastY - p[1]);
       gesture.lastX = p[0];
       gesture.lastY = p[1];
+    }
+
+    /* 끄는 중인 사각형의 지금 꼭짓점을 화면 점 (sx, sy) 로 옮깁니다(그려진 자리 기준). */
+    function boxTo(sx, sy) {
+      var q = screenToImage(drawnView(), sx, sy);
+      gesture.bx1 = q[0];
+      gesture.by1 = q[1];
+      gesture.lastX = sx;
+      gesture.lastY = sy;
+      invalidate(false);
     }
 
     function onPointerUp(e) {
@@ -1866,6 +2007,18 @@
         return;
       }
       if (!g || e.pointerId !== g.id) return;
+      if (g.type === 'box' && g.moved) {
+        if (e.type !== 'pointercancel' && image) {
+          var up = localPoint(e);
+          boxTo(up[0], up[1]);                             // 뗀 자리까지(마지막 움직임 뒤에 조금 더 갔을 수 있음)
+          gesture = null;
+          updateCursor();
+          finishBox(g);
+        } else {
+          cancelBox();
+        }
+        return;
+      }
       gesture = null;
       updateCursor();
       if (e.type === 'pointercancel' || g.moved || !image) return;
@@ -1908,10 +2061,12 @@
       factor = Math.min(2, Math.max(0.5, factor));
       var p = localPoint(e);
       zoomAt(p[0], p[1], view.zoom * factor, false);
+      // 사각형을 끄는 중이면 누른 자리는 사진에 붙어 있고, 지금 꼭짓점은 포인터 아래의 새 사진 자리입니다
+      if (gesture && gesture.type === 'box' && gesture.moved) boxTo(gesture.lastX, gesture.lastY);
     }
 
     function onDoubleClick(e) {
-      if (!image || mode !== 'pan') return;
+      if (!image || mode === 'points') return;
       e.preventDefault();
       var p = localPoint(e);
       var tv = targetView();
@@ -1921,6 +2076,11 @@
     function onKeyDown(e) {
       if (!image || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.target !== container && !root.contains(e.target)) return;
+      if (e.key === 'Escape') {
+        // 끄는 중인 사각형만 버립니다(고르지 않음). 처리했으면 화면(app.js)의 Esc 는 받지 않습니다(defaultPrevented)
+        if (cancelBox()) e.preventDefault();
+        return;
+      }
       var step = e.shiftKey ? KEY_PAN * 4 : KEY_PAN;
       switch (e.key) {
         case '+': case '=': zoomStep(1); break;
@@ -1976,6 +2136,7 @@
       var ok = info && info.width > 0 && info.height > 0 && info.levels && info.levels.length;
       if (!ok) {
         if (!image) return;
+        cancelBox();
         image = null;
         notifiedZoom = null;
         anim = null;
@@ -1995,6 +2156,7 @@
         image.levels = levels;                              // 같은 사진: 보던 자리를 지킵니다
         return;
       }
+      cancelBox();                                          // 끄던 사각형은 앞 사진의 자리입니다
       clearTiles();
       clearObjects();
       points = [];
@@ -2109,8 +2271,12 @@
       invalidate(tilesToo);
     }
 
+    /* 'pan'(보통: 끌면 이동, Shift+끌면 사각형 고르기), 'points'(자·표본·영역 그리기의 점 찍기), 'box'(사각형 고르기를
+       켬: 끌면 사각형 고르기. Phase 10 P10-5). 그 밖의 값은 'pan' 입니다. 방식이 바뀌면 끄던 사각형은 버립니다. */
     function setMode(next) {
-      mode = next === 'points' ? 'points' : 'pan';
+      var was = mode;
+      mode = next === 'points' || next === 'box' ? next : 'pan';
+      if (mode !== was) cancelBox();
       if (mode === 'points' && hoverFromPointer && setHoverInternal(null, true)) callSafely(opt.onHover, null);
       updateCursor();
     }

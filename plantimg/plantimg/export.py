@@ -61,6 +61,7 @@ from scipy import ndimage
 from . import __version__
 from .api import read_image, write_image
 from .parts import measure_lumen, rasterize_polygon
+from .pipeline import OBJECT_MARK_CODES, object_mark_banner
 from .qa import draw_qa
 from .ratio import category_ratios
 from .recipes import DEFINITIONS, SAMPLE_DIAMETER, SG_DEFINITION
@@ -1691,12 +1692,35 @@ def _scale_banner_lines(scale):
     return out
 
 
+def _result_for_qa(it):
+    """QA 그림 주의 줄에 쓸 결과 dict. 뺄 물체 후보 알림 둘(pipeline.OBJECT_MARK_CODES, Phase 10)의 banner 만 사용자가
+    빼지 않은 물체로 다시 셉니다(Phase 10 재수정, 독립 검증 V1-V1-03: 표시가 붙은 물체를 모두 빼고 내보내도 '(번호 옆 △)'
+    줄이 남았음). 남은 물체에 그 표시가 없으면 그 줄을 쓰지 않습니다. 뺀 물체가 없으면 결과 그대로입니다(분석 때의 banner 와
+    같은 함수라 글도 같음). 결과 dict·분석조건.json 의 알림은 바꾸지 않습니다(분석 기록). 분리 의심 등 다른 주의는 예전대로
+    분석 때의 줄입니다."""
+    result = it["result"]
+    gone = set(it.get("user_excluded") or ())
+    if not gone or not any(isinstance(w, dict) and w.get("code") in OBJECT_MARK_CODES
+                            for w in result.get("warnings") or ()):
+        return result
+    remaining = [o for o in result["objects"] if int(o["label"]) not in gone]
+    warnings_out = []
+    for w in result.get("warnings") or ():
+        if isinstance(w, dict) and w.get("code") in OBJECT_MARK_CODES:
+            banner = object_mark_banner(w["code"], remaining)
+            if banner is None:
+                continue
+            w = dict(w, banner=banner)
+        warnings_out.append(w)
+    return dict(result, warnings=warnings_out)
+
+
 def _qa_banner(it):
     """QA 그림의 주의 줄(Phase 6 설계 5.10): 결과 경고 banner 다음에 그 사진 parts.warnings 의 banner 를 같은 규칙
     (빈 글 건너뜀, 같은 글 한 번)으로 잇습니다. 부분 영역 사진이 아니면 _banner_lines(result) 그대로입니다.
     용지 축척의 주의(재수정 V1-03)는 맨 앞에 둡니다(축척에 관한 주의를 먼저 적는 결과 경고의 규칙과 같음). 그 주의가
-    없는 사진은 예전과 같은 줄입니다."""
-    lines = _banner_lines(it["result"])
+    없는 사진은 예전과 같은 줄입니다. 뺄 물체 후보 알림 둘은 사용자가 빼지 않은 물체로 다시 셉니다(_result_for_qa)."""
+    lines = _banner_lines(_result_for_qa(it))
     scale_lines = _scale_banner_lines(it.get("scale"))
     parts = it.get("parts")
     if parts is None and not scale_lines:

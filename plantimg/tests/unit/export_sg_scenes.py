@@ -245,7 +245,8 @@ def old_columns(header, rows, is_new):
 
 
 def strip_json(d):
-    """분석조건.json 에서 새 키와 실행마다 다른 것을 뺀 사본."""
+    """분석조건.json 에서 새 키와 실행마다 다른 것을 뺀 사본. Phase 10 알림도 뺍니다(thin_scenes.without_phase10_json)."""
+    d = T.without_phase10_json(d)
     out = {k: v for k, v in d.items() if k not in VOLATILE_TOP_KEYS and k != "column_order"
            and k not in NEW_JSON_TOP_KEYS}
     out["output"] = {k: v for k, v in d["output"].items() if k not in NEW_JSON_OUTPUT_KEYS}

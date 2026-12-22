@@ -61,7 +61,10 @@ SCREEN_SENTENCES = {
 }
 # 앞 단계에서 권고 전체를 고정 글로 바꾼 경고(검증 D-04·V2-9b-02, session.SCREEN_ADVICE). 이 시험은 글을 다시 보지 않고
 # 'QA 그림'이 없는지만 봅니다(글은 tests/unit/test_app_verify_fixes.py·test_phase9b_refix.py).
-WHOLE_ADVICE_CODES = ("split_suspect", "thin_removed_objects", "thin_fragments", "edge_removed_largest")
+# Phase 10(2026-12-22, 뺄 물체 후보 알림 둘)에서 권고 전체를 바꾸는 code 둘(odd_shape_objects, short_pieces)과 그
+# 함수 둘을 더했습니다(docs/DECISIONS.md 2026-12-22 Phase 10). 예전 값은 앞의 넷, 함수 여덟, 글 10개였습니다.
+WHOLE_ADVICE_CODES = ("split_suspect", "thin_removed_objects", "thin_fragments", "edge_removed_largest",
+                      "odd_shape_objects", "short_pieces")
 # pipeline.py 에서 'QA 그림'이 든 글(문서 문자열 밖)을 가진 함수와 그 경고 code. 엔진에 새 'QA 그림' 권고가 생기면
 # 아래 시험이 실패하여 화면 글을 함께 정하게 합니다.
 QA_TEXT_FUNCTIONS = {
@@ -73,6 +76,8 @@ QA_TEXT_FUNCTIONS = {
     "_large_object_warning": "large_object",
     "_auto_disagree_warning": "auto_threshold_disagree",
     "_background_midtone_warning": "background_midtone_category",
+    "_odd_shape_warning": "odd_shape_objects",
+    "_short_piece_warning": "short_pieces",
 }
 NAME = r"('.*?')"
 
@@ -208,7 +213,7 @@ def test_엔진에서_QA_그림이_든_권고는_모두_화면_글_규칙이_있
     from plantimg.app import session as SS
     found = _qa_constants()
     assert {fn for fn, _, _ in found} == set(QA_TEXT_FUNCTIONS), found
-    assert len(found) == 10, found
+    assert len(found) == 12, found
     for fn, line, text in found:
         code = QA_TEXT_FUNCTIONS[fn]
         filled = text.replace("%s", "'배'")

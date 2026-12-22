@@ -71,10 +71,11 @@ def test_종자_형태_흐름의_응답_키와_엔진_부르기(tmp_path, SG_sce
         assert set(kw) == BASE_ANALYZE_KWARGS
         assert kw["recipe"] == "종자" and kw["settings"] == {"split": True}
         # 편집·되돌리기 응답
+        # (Phase 10 재수정 2차: 뺄 물체 후보 알림이 있는 결과의 답에는 'mark_warnings' 가 붙음. SG.edit_keys 설명)
         body = client.edit(pid, "exclude", [1]).get_json()
-        assert set(body) == SG.BASE_EDIT_KEYS and set(body["changed"]) <= {"scale", "analysis", "exclusions"}
+        assert set(body) == SG.edit_keys(res) and set(body["changed"]) <= {"scale", "analysis", "exclusions"}
         body = client.undo(pid).get_json()
-        assert set(body) == SG.BASE_EDIT_KEYS and set(body["changed"]) <= {"scale", "analysis", "exclusions"}
+        assert set(body) == SG.edit_keys(res) and set(body["changed"]) <= {"scale", "analysis", "exclusions"}
         # 내보내기 항목·인자
         r = client.post("/api/export", {})
         assert set(r.get_json()) == SG.BASE_EXPORT_RESP_KEYS | {"definition"}
