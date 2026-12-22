@@ -97,6 +97,13 @@
         <span class="icon icon-plus" aria-hidden="true"></span>
       </button>
       <span class="zoom-readout" id="zoom-readout" aria-live="off"></span>
+      <!-- 사각형 고르기(Phase 10 P10-5): 켜면 사진에서 그냥 끌어도 사각형으로 고릅니다(Shift+끌기는 켜지 않아도 됨).
+           창이 1240 px 보다 좁으면 아이콘만 보입니다(이름은 aria-label 로 읽힘. app.css) -->
+      <button type="button" class="btn btn-quiet btn-toggle box-select-button" id="box-select-button" aria-pressed="false"
+              aria-label="사각형 고르기"
+              title="켜면 사진에서 끌어 그린 사각형 안에 다 들어간 물체를 더 고릅니다. Shift를 누른 채 끌어도 됩니다. Esc를 누르면 끕니다."
+              disabled><span class="icon icon-box-select" aria-hidden="true"></span><span
+              class="box-select-text">사각형 고르기</span></button>
       <span class="tools-line" aria-hidden="true"></span>
       <button type="button" class="btn btn-quiet btn-toggle" id="show-outlines-button" aria-pressed="true">윤곽</button>
       <button type="button" class="btn btn-quiet btn-toggle" id="show-numbers-button" aria-pressed="true">번호</button>
@@ -109,7 +116,7 @@
     <div class="photo-stage" id="photo-stage">
       <div class="photo-view" id="photo-view" tabindex="0" role="group" aria-label="사진 보기"
            aria-describedby="photo-view-help"></div>
-      <p class="visually-hidden" id="photo-view-help">휠로 확대하고 끌어서 옮깁니다. 키보드는 더하기, 빼기, 0, 화살표를 씁니다.</p>
+      <p class="visually-hidden" id="photo-view-help">휠로 확대하고 끌어서 옮깁니다. Shift를 누른 채 끌면 사각형 안의 물체를 고릅니다. 키보드는 더하기, 빼기, 0, 화살표를 씁니다.</p>
 
       <!-- 빈 화면(계획 2.2): 할 일 한 문장, 그 아래 열기 버튼 둘과 경로 입력칸 -->
       <div class="empty-state" id="empty-state">
@@ -156,15 +163,33 @@
 
     <section class="table-pane" id="table-pane" aria-label="개체별 표">
       <div class="table-tools">
-        <span class="small-head" id="definition-head">길이·폭 정의</span>
+        <!-- 머리글의 '길이·폭 '은 표시로 고르기 묶음이 보이는 좁은 창에서만 화면에서 숨깁니다(app.css, 재수정 V2-V2-01).
+             화면 읽기 이름은 늘 '길이·폭 정의'입니다 -->
+        <span class="small-head" id="definition-head"><span class="definition-head-more">길이·폭 </span>정의</span>
         <div class="segmented" id="definition-control" role="radiogroup" aria-labelledby="definition-head"
              aria-describedby="definition-note"></div>
         <span class="tools-space"></span>
         <div class="table-actions">
-          <span class="table-count" id="table-count"></span>
-          <button type="button" class="btn" id="exclude-button" title="고른 물체 빼기" aria-keyshortcuts="Delete"
-                  disabled>빼기</button>
-          <button type="button" class="btn" id="include-button" title="고른 물체 되살리기" disabled>되살리기</button>
+          <!-- 표시로 고르기(Phase 10 P10-4): 뺄 물체 후보 표시가 붙고 아직 빼지 않은 물체를 한 번에 고릅니다. 빼기는
+               [빼기]로 합니다. 종자 레시피의 결과에만 보입니다. 단추 안의 글(기호·이름·개수)과 이름(aria-label)·설명(title)은
+               app.js 가 개수에 맞춰 다시 넣습니다(아래는 결과가 없을 때의 글). 창이 1520 px 보다 좁으면 기호와 개수만 보입니다(app.css) -->
+          <div class="mark-pick" id="mark-pick" role="group" aria-label="표시로 고르기" hidden>
+            <button type="button" class="btn mark-pick-button" id="pick-odd-button" data-flag="odd_shape"
+                    aria-label="모양 다름 0개 고르기" disabled><span class="mark-pick-glyph" aria-hidden="true">△</span><span
+                    class="mark-pick-name">모양 다름</span><span class="mark-pick-count">0</span></button>
+            <button type="button" class="btn mark-pick-button" id="pick-short-button" data-flag="short_piece"
+                    aria-label="싸라기 의심 0개 고르기" disabled><span class="mark-pick-glyph" aria-hidden="true">싸</span><span
+                    class="mark-pick-name">싸라기 의심</span><span class="mark-pick-count">0</span></button>
+          </div>
+          <!-- 개수 글과 [빼기]·[되살리기]. 보통은 상자를 만들지 않아(app.css display: contents) 셋이 예전처럼 위 묶음의
+               항목입니다. 표 도구 줄 맞추기 4단계부터(app.css .is-mark-lift, 재수정 3차)만 한 덩어리가 되어 정의 단추 줄의
+               아랫줄 오른쪽에 섭니다(그때 [표시로 고르기] 묶음은 정의 단추 줄 오른쪽 끝). Tab 차례는 그대로입니다 -->
+          <div class="table-actions-main">
+            <span class="table-count" id="table-count"></span>
+            <button type="button" class="btn" id="exclude-button" title="고른 물체 빼기" aria-keyshortcuts="Delete"
+                    disabled>빼기</button>
+            <button type="button" class="btn" id="include-button" title="고른 물체 되살리기" disabled>되살리기</button>
+          </div>
         </div>
         <!-- SG 정의를 고른 동안만 보이는 한 줄 안내(SG 화면 단계 B). 표 도구 줄의 아랫줄이라 표를 가리지 않습니다 -->
         <p class="note definition-note" id="definition-note" hidden></p>

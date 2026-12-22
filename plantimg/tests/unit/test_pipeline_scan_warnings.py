@@ -234,7 +234,9 @@ def check_order_and_conditions(result):
 # ---------------------------------------------------------------------------
 
 # Phase 9b 에서 더한 code 둘(GrainShape 대조 F5·F3). 자리와 글은 tests/unit/test_pipeline_scan_warnings_9b.py 가 봅니다.
-CODES_9B = ("thin_fragments", "edge_removed_largest")
+# Phase 10 에서 맨 끝에 더한 code 둘(뺄 물체 후보 알림)도 같이 뺍니다. 자리와 글은 tests/unit/test_pipeline_object_marks.py
+# 가 봅니다(docs/DECISIONS.md 2026-12-22 Phase 10).
+CODES_9B = ("thin_fragments", "edge_removed_largest", "odd_shape_objects", "short_pieces")
 
 
 def test_새_code_다섯은_WARNING_ORDER_에_정한_자리에_있고_예전_세_code_의_순서는_그대로다():

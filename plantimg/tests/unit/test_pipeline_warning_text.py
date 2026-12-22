@@ -220,7 +220,9 @@ def test_흐린_테두리_경고의_message_는_세_문장이고_근거는_detai
 def test_분리_의심이_5개를_넘으면_message_에는_앞의_5개와_외_n개_details_에는_전체():
     rgb, samples = cluster_scene(7, colors={"배경": (40, 80, 200), "낟알": (205, 180, 120)}, body="낟알")
     r = analyze_image(rgb, samples, mm_per_px=S600, settings=SPLIT)
-    (w,) = r["warnings"]
+    # Phase 10(2026-12-22): 이 장면은 물체가 28개라 짧은 쐐기 조각 7개에 '싸라기 의심'(short_pieces) 알림도 붙습니다
+    # (화면·QA 그림의 글자는 우선순위가 높은 '?'). 이 시험은 분리 의심 글만 봅니다.
+    (w,) = [x for x in r["warnings"] if x["code"] not in ("odd_shape_objects", "short_pieces")]
     labels = w["details"]["labels"]
     flagged = [o["label"] for o in r["objects"] if "split_suspect" in o["flags"]]
     assert labels == flagged and len(labels) == 7

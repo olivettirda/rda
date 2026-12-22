@@ -109,6 +109,7 @@ def _book(path):
 
 
 def _json_without_volatile(d):
+    d = E.T.without_phase10_json(d)           # Phase 10(2026-12-22) 알림은 바탕에 없으므로 뺍니다(thin_scenes 설명)
     out = {k: v for k, v in d.items() if k not in E.VOLATILE_TOP_KEYS}
     images = []
     for im in d["images"]:

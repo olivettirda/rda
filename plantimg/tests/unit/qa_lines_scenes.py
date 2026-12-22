@@ -67,13 +67,23 @@ def grey_scene(shape=(600, 800), value=128):
     return rgb, labels, flags, excluded, banner
 
 
-def paddy():
+# Phase 10(2026-12-22)의 뺄 물체 후보 표시와 그 알림(docs/SPEC.md 5.6). 이 정조 장면은 '종자' 레시피 결과 물체가
+# 10개 이상이라 표시('△' 하나, '싸' 넷)와 알림 둘이 붙습니다. 이 도움 모듈의 지문은 '계측 선을 주지 않으면 그림이 바탕 커밋
+# 2471a78 과 같은가'를 보므로, 바탕 커밋에 없던 이 표시와 알림을 빼고(thin_scenes.without_phase10_result) draw_qa·내보내기에
+# 주는 입력을 바탕과 같게 합니다(그림 함수의 동작은 그대로 견줍니다). 표시를 그리는 것은 tests/unit/test_qa_object_marks.py 가
+# 봅니다.
+
+
+def paddy(phase10_marks=False):
     """합성 정조 장면(thin_scenes.paddy_scene, 1200 × 1800, 600 dpi 로 봄)을 '종자' 레시피 기본값으로 분석합니다.
+    phase10_marks 가 거짓(기본)이면 Phase 10 표시와 알림을 지웁니다(위 설명).
     돌려주는 값: (rgb, analyze_image 결과)."""
     from plantimg.pipeline import analyze_image
     mask, _ = T.paddy_scene()
     rgb = T.to_rgb(mask)
     res = analyze_image(rgb, auto=True, mm_per_px=S600, recipe="종자")
+    if not phase10_marks:
+        res = T.without_phase10_result(res)
     return rgb, res
 
 

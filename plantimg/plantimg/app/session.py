@@ -62,7 +62,9 @@ from .viewer import (
     tile_jpeg,
 )
 from .winconsole import available_memory_bytes
-from ..pipeline import _MESSAGE_MAX_LABELS, _number_list
+from ..pipeline import (_MESSAGE_MAX_LABELS, OBJECT_MARK_CODES, _number_list, object_mark_banner, object_mark_groups,
+                        object_mark_message)
+from ..qa import mark_for_flags
 
 __all__ = [
     "Session",
@@ -310,6 +312,14 @@ SCREEN_ADVICE = {
     "thin_removed_objects": ("사진에서 윤곽선 없이 남은 물체를 확인해 주십시오. "
                              "재야 할 물체가 사라졌으면 까락·지경 제거 세기를 낮춰 주십시오. "
                              "값은 보정하지 않았습니다."),
+    # Phase 10(P10-2): 뺄 물체 후보 알림 둘. 재수정(독립 검증 V2-V2-04·V2-V2-02): 맞춤 배율에서는 번호 알약이 숨는 작은
+    # 물체가 많고, 한 물체에 글자는 하나라 표시가 붙은 물체 가운데 번호 옆 글자가 다른 것도 있습니다. 그래서 '번호 옆 △
+    # 물체를 확인'이 아니라, 표시가 붙은 물체를 모두 고르는 개체 표 위 단추(고른 물체는 어느 배율에서나 틸블루 윤곽)를
+    # 가리킵니다.
+    "odd_shape_objects": ("개체 표 위 [△] 단추를 누르면 그 물체들이 사진에 틸블루로 보입니다. "
+                          "낟알이 아니면 [빼기]로 빼 주십시오. 값은 보정하지 않았습니다."),
+    "short_pieces": ("개체 표 위 [싸] 단추를 누르면 그 물체들이 사진에 틸블루로 보입니다. "
+                     "싸라기를 빼고 재려면 [빼기]로 빼 주십시오. 값은 보정하지 않았습니다."),
 }
 # Phase 9b 마무리(MC-6): 엔진 권고에 'QA 그림에서'가 남은 나머지 경고도 같은 규칙으로 바꿉니다. 이 경고들은 엔진 권고가
 # 사진마다 달라집니다(흐린 테두리의 범주 이름과 배경 후보, 큰 물체의 첫 문장은 자동 임계값인지 표본색인지, 배경 두 색은
@@ -383,6 +393,10 @@ SCREEN_FULL_LABEL_KEYS = {
     "thin_fragments": "labels",
     "large_object": "labels",
     "background_midtone_category": "evidence_labels",
+    # Phase 10 의 두 알림은 번호를 '번호 옆에 실제로 그려지는 글자'로 묶어 적습니다(재수정 V1-V1-01). details['marks'] 는
+    # [{'mark', 'labels'}] 이고 묶음마다 '(번호 …)' 하나씩을 차례로 바꿉니다(screen_message).
+    "odd_shape_objects": "marks",
+    "short_pieces": "marks",
 }
 
 
@@ -394,6 +408,8 @@ def screen_message(code, message, details):
     key = SCREEN_FULL_LABEL_KEYS.get(code)
     if key is None or not isinstance(message, str) or not isinstance(details, dict):
         return message
+    if key == "marks":
+        return _screen_group_message(message, details.get(key))
     labels = details.get(key)
     if not isinstance(labels, list) or len(labels) <= _MESSAGE_MAX_LABELS:
         return message
@@ -401,6 +417,81 @@ def screen_message(code, message, details):
     if short not in message:
         return message
     return message.replace(short, ", ".join(str(k) for k in labels), 1)
+
+
+def _screen_group_message(message, groups):
+    """번호를 글자별 묶음으로 적은 message(Phase 10 재수정): 묶음마다 '(번호 줄인 목록)' 을 차례로 찾아 번호 전체로 바꿉니다.
+    앞 묶음을 바꾼 자리 뒤에서만 찾으므로 한 묶음의 목록이 다른 곳과 겹쳐 바뀌지 않습니다. 찾지 못하면 엔진 글 그대로."""
+    if not isinstance(groups, list):
+        return message
+    out, pos = message, 0
+    for group in groups:
+        labels = group.get("labels") if isinstance(group, dict) else None
+        if not isinstance(labels, list):
+            return message
+        short = "(번호 %s)" % _number_list(labels)
+        at = out.find(short, pos)
+        if at < 0:
+            return message
+        full = "(번호 %s)" % ", ".join(str(k) for k in labels)
+        out = out[:at] + full + out[at + len(short):]
+        pos = at + len(full)
+    return out
+
+
+# 뺄 물체 후보 알림 둘(Phase 10)을 화면에서 사용자가 뺀 물체를 빼고 다시 셉니다(Phase 10 재수정 2차, 독립 재확인 R-01).
+# 지적: 화면 권고가 '개체 표 위 [△] 단추를 누르면 …'인데, 표시가 붙은 물체를 모두 빼면 그 단추는 0 으로 꺼집니다. 알림이
+# 분석 때 글 그대로 남아 누를 수 없는 단추를 누르라고 했습니다. 내보낸 QA 그림 주의 줄은 이미 뺀 물체를 빼고 다시 셉니다
+# (plantimg.export._result_for_qa, 재수정 V1-V1-03).
+# 세는 곳은 화면 서버입니다. 같은 엔진 함수(object_mark_banner·object_mark_message, QA 그림 줄과 같은 규칙)로 세어 글이 한
+# 곳에서만 만들어지고, 화면(app.js)에 같은 규칙을 두 번 쓰지 않습니다. 뺀 물체가 바뀌는 요청(빼기·되살리기·되돌리기·다시
+# 하기)의 답에 'mark_warnings' 로 붙이고, /result 도 같은 함수로 셉니다.
+# - 표시가 붙은 물체 가운데 뺀 것이 없으면: 분석 때 글 그대로
+# - 일부를 뺐으면: 남은 물체로 banner·message·details 를 다시 씀(권고는 그대로. 단추가 남은 수로 켜져 있음)
+# - 모두 뺐으면: 아래 글로 바꿈(banner 없음 → 라벨 '알림'). 권고는 단추가 아니라 [되살리기]를 가리킵니다.
+#   번호는 모두 적습니다(재수정 3차, 독립 재확인 R2-01). 예전에는 엔진 글처럼 다섯 개까지만 적고 '외 n개'로 줄여, 권고가
+#   고르라는 물체 가운데 여섯째부터의 번호를 화면 어디에서도 알 수 없었습니다([△]/[싸] 단추는 뺀 물체를 고르지 않음).
+#   화면 사본은 번호를 모두 적는다는 규칙(Phase 9b 마무리 MC-9·N-01, 위 screen_message)과 일부를 뺐을 때의 글에 맞춥니다.
+# 엔진 결과(분석 기록)·분석조건.json 의 알림은 바꾸지 않습니다(SPEC 5.6).
+MARK_ALL_EXCLUDED = {"odd_shape_objects": "모양이 다른 물체 %d개(번호 %s)를 모두 뺐습니다.",
+                     "short_pieces": "짧은 물체 %d개(번호 %s)를 모두 뺐습니다."}
+MARK_ALL_EXCLUDED_ADVICE = "되살리려면 개체 표에서 그 물체를 골라 [되살리기]를 누르십시오."
+# details 안에서 물체마다 하나씩 든 값(details['labels'] 와 같은 차례). 일부를 뺐을 때 남은 번호와 같이 줄입니다.
+_MARK_PER_OBJECT_KEYS = ("solidity", "area_to_median", "feret_to_median")
+
+
+def screen_mark_warning(item, objects, excluded):
+    """화면으로 보낼 뺄 물체 후보 알림 하나(위 설명). item 은 화면 사본(권고·message 를 화면 글로 바꾼 것), objects 는 엔진
+    결과의 물체(번호·flags), excluded 는 사용자가 뺀 번호 모음입니다. 바꿀 것이 없으면 item 을 그대로 돌려주고, 바꾸면 새
+    dict 를 돌려줍니다(item 은 바꾸지 않음). 다른 code 는 그대로입니다."""
+    code = item.get("code")
+    if code not in OBJECT_MARK_CODES or not excluded:
+        return item
+    flag = OBJECT_MARK_CODES[code][0]
+    flagged = [int(o["label"]) for o in objects if flag in (o.get("flags") or ())]
+    gone = [k for k in flagged if k in excluded]
+    if not gone:
+        return item
+    out = dict(item)
+    if len(gone) == len(flagged):
+        out.update(banner="", message=MARK_ALL_EXCLUDED[code] % (len(flagged), ", ".join(str(k) for k in flagged)),
+                   advice=MARK_ALL_EXCLUDED_ADVICE,
+                   details={"all_excluded": True, "labels": [], "marks": [], "excluded_labels": gone})
+    else:
+        remaining = [o for o in objects if int(o["label"]) not in excluded]
+        details = copy.deepcopy(item.get("details") or {})
+        order = details.get("labels") if isinstance(details.get("labels"), list) else []
+        keep = [i for i, k in enumerate(order) if k not in excluded]
+        for key in _MARK_PER_OBJECT_KEYS:
+            if isinstance(details.get(key), list) and len(details[key]) == len(order):
+                details[key] = [details[key][i] for i in keep]
+        details.update(labels=[k for k in flagged if k not in excluded], marks=object_mark_groups(code, remaining),
+                       excluded_labels=gone)
+        out.update(banner=object_mark_banner(code, remaining), details=details,
+                   message=screen_message(code, object_mark_message(code, remaining), details))
+    out["kind"] = notice_kind(out)
+    return out
+
 
 HOLES_ABSORBED_TEXT = "구멍 안 물체 %d개를 바깥 물체에 넣었습니다."
 HOLES_RELEASED_TEXT = "테두리 물체의 구멍 안에 있던 물체 %d개는 따로 셌습니다."
@@ -3586,12 +3677,38 @@ class Session:
                 img.settings["samples"] = copy.deepcopy(self.current_samples[rid])
         return self._changed_parts(before, img.snapshot())
 
+    @staticmethod
+    def _screen_warning(w, res, excluded):
+        """엔진 경고 하나 → 화면 사본(권고·message 를 화면 글로, 라벨 kind). 뺄 물체 후보 알림 둘은 사용자가 뺀 물체를
+        빼고 다시 셉니다(screen_mark_warning, 재수정 2차 R-01)."""
+        item = {k: copy.deepcopy(w.get(k)) for k in ("code", "level", "banner", "message", "advice", "details")}
+        item["advice"] = screen_advice(item["code"], item["advice"])
+        item["message"] = screen_message(item["code"], item["message"], item["details"])
+        item["kind"] = notice_kind(item)
+        if item["code"] in OBJECT_MARK_CODES:
+            item = screen_mark_warning(item, res.get("objects") or [], excluded)
+        return item
+
+    def _mark_warnings(self, img):
+        """뺀 물체가 바뀌는 요청의 답에 붙이는, 지금 뺀 물체로 센 뺄 물체 후보 알림(/result 의 warnings 안 같은 code 의 것과
+        같은 글. 재수정 2차 R-01). 분석하지 않았거나 결과에 그 알림이 없으면 []."""
+        if img.analysis is None:
+            return []
+        res = img.archives[img.analysis]["result"]
+        return [self._screen_warning(w, res, img.user_excluded) for w in res.get("warnings") or []
+                if w.get("code") in OBJECT_MARK_CODES]
+
     def _edit_view(self, img, changed, done_text=""):
         out = {"image_id": img.id, "version": img.version, "status": img.status(),
                "user_excluded": sorted(img.user_excluded),
                "summary": self._summary(img) if img.analysis is not None else None,
                "history": img.history(), "changed": changed, "done_text": done_text,
                "scale": copy.deepcopy(img.scale)}
+        # 재수정 2차(R-01): 뺄 물체 후보 알림 둘을 지금 뺀 물체로 센 화면 사본. 화면은 같은 code 의 알림만 바꿉니다.
+        # 결과에 그 알림이 있는 사진의 답에만 붙입니다(그 밖의 사진은 예전과 같은 키. 다시 셀 알림이 없음)
+        marks = self._mark_warnings(img)
+        if marks:
+            out["mark_warnings"] = marks
         # Phase 6(설계 3.10): 보관본 레시피에 parts 가 있는 사진만 regions·parts·values·region_file 을 더합니다
         if img.analysis is not None and img.archives[img.analysis].get("parts") is not None and _parts_of(
                 self._arch_recipe(img.archives[img.analysis], self.recipe)) is not None:
@@ -3605,7 +3722,9 @@ class Session:
         """POST /api/images/<id>/edit. body: {'action': 'exclude'|'include', 'labels': [번호, …], 'base_version'}.
 
         돌려주는 값: {'image_id', 'version', 'status', 'user_excluded', 'summary', 'history', 'changed', 'done_text',
-                     'scale'}. 바뀐 것이 없으면(이미 뺀 번호를 또 빼기 등) 판 번호를 올리지 않고 changed 는 [].
+                     'scale', 'mark_warnings'}. 바뀐 것이 없으면(이미 뺀 번호를 또 빼기 등) 판 번호를 올리지 않고 changed 는 [].
+        'mark_warnings' 는 뺄 물체 후보 알림 둘을 지금 뺀 물체로 센 화면 사본입니다(/result 의 warnings 안 같은 code 의 것과
+        같음, Phase 10 재수정 2차 R-01). 결과에 그 알림이 있는 사진의 답에만 있습니다.
         """
         action = body.get("action")
         if action not in ("exclude", "include"):
@@ -3876,7 +3995,8 @@ class Session:
                     v.update(self._part_values(cols, now, label))
                 values[label] = v
                 f = flags.get(label, [])
-                mark = "?" if "split_suspect" in f else ("!" if ("split" in f or "edge" in f) else "")
+                # 물체마다 한 글자, QA 그림과 같은 우선순위 '?' > '△' > '싸' > '!'(Phase 10 P10-3, qa.mark_for_flags)
+                mark = mark_for_flags(f)
                 g = geom.get(label, {})
                 draw = sg_row.get("SG_draw") if sg_row is not None else None
                 rows.append({"label": label, "values": v, "flags": f, "mark": mark,
@@ -3889,13 +4009,7 @@ class Session:
                               "bbox": e.get("bbox"), "area_px": e.get("area_px"), "area_mm2": e.get("area_mm2"),
                               "centroid": e.get("centroid"), "first_pixel": e.get("first_pixel")}
                              for e in res.get("excluded") or []]
-            warnings_out = []
-            for w in res.get("warnings") or []:
-                item = {k: copy.deepcopy(w.get(k)) for k in ("code", "level", "banner", "message", "advice", "details")}
-                item["advice"] = screen_advice(item["code"], item["advice"])
-                item["message"] = screen_message(item["code"], item["message"], item["details"])
-                item["kind"] = notice_kind(item)
-                warnings_out.append(item)
+            warnings_out = [self._screen_warning(w, res, img.user_excluded) for w in res.get("warnings") or []]
             warnings_out += self._hole_notices(res.get("counts") or {})
             warnings_out += self._read_note_notices(img.read_notes)
             parts_screen = self._parts_screen(img, arch, now) if now is not None else None

@@ -33,6 +33,7 @@ import numpy as np
 import pytest
 
 from plantimg.api import analyze_image, read_image
+from plantimg.qa import mark_for_flags
 from plantimg.scale import mm_per_px_from_dpi, read_resolution
 from tests.integration.test_app_e2e import Server, _folder_state, _no_browser, _node_env, shown
 
@@ -149,6 +150,29 @@ def step(run, name):
 
 def sg_by_label(result):
     return {int(r["label"]): r for r in result["sg_rows"]}
+
+
+# Phase 10(2026-12-22, docs/SPEC.md 5.6): 이 장면은 '종자' 레시피 물체가 10개 이상이라 일부 물체(모양이 다른 덩어리,
+# 짧은 조각)에 뺄 물체 후보 표시가 붙고, 표의 '주의' 칸과 고른 물체 칸 아래 주의에 그 표시가 보입니다. 그 글은 화면 갈래가
+# 정하므로 이 SG 시험은 앞의 표시 글자(qa.mark_for_flags, 화면 rows[].mark 와 같음)만 봅니다.
+PHASE10_FLAGS = ("odd_shape", "short_piece")
+
+
+def phase10_marks(result):
+    """엔진 결과에서 Phase 10 표시가 붙은 물체의 {번호: 표시 글자}."""
+    return {int(o["label"]): mark_for_flags(o["flags"]) for o in result["objects"]
+            if any(f in PHASE10_FLAGS for f in o["flags"])}
+
+
+def without_phase10_notes(notes, order, marks):
+    """주의 칸 글 목록에서 Phase 10 표시가 붙은 물체의 글을 확인하고(표시 글자로 시작) 빈칸으로 바꾼 사본."""
+    out = list(notes)
+    for i, label in enumerate(order):
+        mark = marks.get(int(label))
+        if mark:
+            assert out[i].startswith(mark + " "), (label, out[i])
+            out[i] = ""
+    return out
 
 
 def cell(value, digits):
@@ -303,8 +327,10 @@ def test_SG_를_마우스로_고르면_머리글_칸_안내_줄_요약이_SG_이
     sg = sg_by_label(engine["base"])
     unmeasured = [label for label, r in sg.items() if not math.isfinite(r["SG_L"])]
     assert unmeasured == [21]
-    assert [line[-1] for line in s["snap"]["cells"]] == [
-        SG_UNMEASURED if int(label) in unmeasured else "" for label in s["snap"]["order"]]
+    marks = phase10_marks(engine["base"])
+    assert marks and not set(marks) & set(unmeasured)
+    notes = without_phase10_notes([line[-1] for line in s["snap"]["cells"]], s["snap"]["order"], marks)
+    assert notes == [SG_UNMEASURED if int(label) in unmeasured else "" for label in s["snap"]["order"]]
     mean = {k: float(np.mean([r[k] for r in sg.values() if math.isfinite(r[k])])) for k in ("SG_L", "SG_W")}
     assert s["snap"]["summary"] == "개수 21 평균 길이(SG) %s mm 평균 폭(SG) %s mm 프로그램이 뺀 물체 1 내가 뺀 물체 0" % (
         shown(mean["SG_L"], 3), shown(mean["SG_W"], 3))
@@ -385,7 +411,7 @@ def test_고른_물체_칸에_SG_소제목과_여섯_값이_있다(run, engine):
         ["길이(SG)", title, shown(r["SG_L"], 3) + "mm"], ["폭(SG)", title, shown(r["SG_W"], 3) + "mm"],
         ["장폭비(SG)", title, shown(r["SG_LWR"], 3)], ["면적(SG)", title, shown(r["SG_AS"], 3) + "mm²"],
         ["둘레(SG)", title, shown(r["SG_PL"], 3) + "mm"], ["원형도(SG)", title, shown(r["SG_CS"], 3)]]
-    assert s["sg"]["selectedNote"] == ""
+    assert without_phase10_notes([s["sg"]["selectedNote"]], [label], phase10_marks(engine["base"])) == [""]
 
 
 def test_잴_수_없는_물체를_고르면_SG_값은_단위_없는_줄표이고_주의가_보인다(run, engine):

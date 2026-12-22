@@ -227,6 +227,11 @@ button, input, textarea {
   -webkit-mask-image: url("/static/icons/minus.svg");
   mask-image: url("/static/icons/minus.svg");
 }
+/* 사각형 고르기(Phase 10 P10-5): 점선 사각형(네 모서리와 네 변의 가운데 토막) */
+.icon-box-select {
+  -webkit-mask-image: url("/static/icons/box-select.svg");
+  mask-image: url("/static/icons/box-select.svg");
+}
 
 /* ---------------------------------------------------------------------------
    버튼(DESIGN 6장). 호버는 색만 바꿉니다.
@@ -866,8 +871,37 @@ button, input, textarea {
 .view-tools.has-categories .btn:not(.btn-icon) {
   padding: 0 8px;
 }
+/* 구분선 양옆 여백은 [사각형 고르기](Phase 10 P10-5)가 들어오면서 넓은 창(1240 px 이상)에서만 4 px 이고 그보다 좁으면
+   0 입니다(아래 규칙). */
 .view-tools.has-categories .tools-line {
-  margin: 0 4px;
+  margin: 0;
+}
+/* [사각형 고르기](Phase 10 P10-5): 기본은 32 px 아이콘 단추입니다(이름은 aria-label·title 로 읽힙니다. 확대·축소 단추와
+   같은 꼴). 가운데 칸이 680 px 이상인 넓은 창(1240 px 이상)에서만 글 '사각형 고르기'를 붙입니다. 1100 px(가운데 칸
+   540 px)에서 [색 범주] 단추까지 붙으면 아이콘 단추 하나(32 + 사이 4 px)로 남는 폭이 다 차므로, 그동안은 구분선 양옆
+   여백을 없앱니다(단추 사이 4 px 는 남음. 재수정 UI-08 의 '한 줄' 조건). 넓은 창에서는 예전 여백 그대로입니다.
+   켜진 모습은 다른 켜고 끄는 단추와 같습니다(.btn[aria-pressed="true"]). */
+.view-tools .btn.btn-toggle.box-select-button {
+  width: 32px;
+  padding: 0;
+}
+.box-select-text {
+  display: none;
+}
+@media (min-width: 1240px) {
+  .view-tools .btn.btn-toggle.box-select-button {
+    width: auto;
+    padding: 0 12px;
+  }
+  .view-tools.has-categories .btn.btn-toggle.box-select-button {
+    padding: 0 8px;
+  }
+  .box-select-text {
+    display: inline;
+  }
+  .view-tools.has-categories .tools-line {
+    margin: 0 4px;
+  }
 }
 /* 표 도구 줄: 가운데 칸이 좁으면(창 폭 1100 px 근처) 개수와 빼기·되살리기 묶음이 아랫줄로 내려갑니다.
    한 줄에 억지로 넣으면 제목이 여러 줄로 꺾이고 [되살리기]가 잘립니다. 줄이 하나일 때 높이는 48 px 그대로입니다. */
@@ -881,6 +915,7 @@ button, input, textarea {
   border-bottom: 1px solid var(--hairline);
 }
 .table-tools .small-head {
+  position: relative;
   flex: none;
   white-space: nowrap;
 }
@@ -891,6 +926,48 @@ button, input, textarea {
   gap: 8px;
   margin-left: auto;
 }
+/* 표시로 고르기(Phase 10 P10-4)가 붙으면 묶음이 넓어집니다. 가운데 칸보다 넓으면 묶음 안에서 꺾어 단추 둘이 윗줄,
+   개수와 [빼기]·[되살리기]가 아랫줄(오른쪽 맞춤)이 됩니다. 넓이가 남으면 예전처럼 한 줄입니다. */
+.table-tools .table-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+/* 단추 둘. 보통 버튼(채우지 않음, DESIGN 2.2 '틸블루 채움은 주 버튼 하나')입니다. 기호('△'·'싸')는 사진 위 번호 옆
+   글자와 같고 화면 읽기에는 숨깁니다(이름은 aria-label). 개수는 자릿수를 맞춥니다. 묶음과 개수 글 사이는 8 px 를 더 띄웁니다. */
+.mark-pick {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+}
+.mark-pick[hidden] {
+  display: none;
+}
+.mark-pick-button {
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.mark-pick-glyph {
+  font-weight: 600;
+}
+/* 이름('모양 다름'·'싸라기 의심')은 창이 1520 px 이상(가운데 칸 960 px 이상)일 때만 보입니다. 그보다 좁으면 기호와 개수만
+   둡니다. 종자 결과(정의 단추 넷)의 표 도구 줄은 이름까지 붙이면 1520 px 보다 좁은 창에서 한 줄에 들지 않아, 예전에 한
+   줄이던 1440 px 창에서도 [빼기]·[되살리기]가 아랫줄로 내려갔습니다(표가 그만큼 낮아짐). 기호와 개수만이면 1440 px 에서
+   예전처럼 한 줄입니다. 이름은 aria-label 과 풍선 글에 남고, 뜻은 표의 '주의' 칸('△ 모양 다름')과 '주의·알림' 칸의
+   글('…(번호 옆 △)')에 있습니다. */
+.mark-pick-name {
+  display: none;
+}
+@media (min-width: 1520px) {
+  .mark-pick-name {
+    display: inline;
+  }
+}
 .table-tools .segmented {
   flex: none;
   width: 240px;
@@ -899,6 +976,162 @@ button, input, textarea {
    되게 넓힙니다. 240 px 에 넷을 넣으면 '사각형'이 굵게(600) 될 때 칸을 꽉 채웁니다. */
 .table-tools .segmented[data-count="4"] {
   width: 288px;
+}
+/* 표시로 고르기 묶음이 보이는 동안(.has-mark-pick, app.js syncMarkPick), 이름이 숨는 창 폭(760~1519 px)에서는 표 도구 줄을
+   조금 줄입니다(Phase 10 재수정, 독립 검증 V2-V2-01). 줄이지 않으면 흔한 노트북 폭(1280·1366 px)과 인스펙터가 접히는 좁은
+   창(1000~1050 px)에서 묶음 때문에 표 도구 줄이 두 줄이 되어 표가 낮아졌습니다. 줄이는 것: 정의 머리글은 '정의'만 보이고
+   (앞의 '길이·폭 '은 눈에만 숨김. 화면 읽기 이름은 '길이·폭 정의' 그대로), 정의 단추 넷의 폭 288 → 248 px, 묶음 단추 좌우
+   여백 12 → 8 px, 묶음 뒤 여백과 빈 칸 없앰, 오른쪽 묶음 사이 8 → 4 px(개수 글 양옆은 4 px 를 더해 8 px).
+   좁은 창 규칙(max-width)은 셋 그대로 두려고 760 px 이상에서 줄이고 1520 px 이상에서 예전 값으로 되돌립니다(아래 두 묶음).
+   묶음이 없는 결과와 760 px 미만은 예전 그대로입니다. */
+@media (min-width: 760px) {
+  .table-tools.has-mark-pick .definition-head-more {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .table-tools.has-mark-pick .segmented[data-count="4"] {
+    width: 248px;
+  }
+  .table-tools.has-mark-pick .tools-space {
+    display: none;
+  }
+  .table-tools.has-mark-pick .table-actions {
+    gap: 4px;
+  }
+  .table-tools.has-mark-pick .table-count {
+    margin: 0 4px;
+  }
+  .table-tools.has-mark-pick .mark-pick {
+    margin-right: 0;
+  }
+  .table-tools.has-mark-pick .mark-pick-button {
+    padding: 0 8px;
+  }
+}
+@media (min-width: 1520px) {
+  .table-tools.has-mark-pick .definition-head-more {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .table-tools.has-mark-pick .segmented[data-count="4"] {
+    width: 288px;
+  }
+  .table-tools.has-mark-pick .tools-space {
+    display: block;
+  }
+  .table-tools.has-mark-pick .table-actions {
+    gap: 8px;
+  }
+  .table-tools.has-mark-pick .table-count {
+    margin: 0;
+  }
+  .table-tools.has-mark-pick .mark-pick {
+    margin-right: 8px;
+  }
+  .table-tools.has-mark-pick .mark-pick-button {
+    padding: 0 12px;
+  }
+}
+/* 재어서 한 단계씩 더 줄이기(Phase 10 재수정 2차, 독립 재확인 V2-01 남음. 4·5단계는 재수정 3차, 독립 재확인 R2 의 V2-01
+   남은 경우). 위의 창 폭 규칙(760~1519 px)만으로는 단추 수와 물체 수가 두세 자리이면 어떤 창 폭에서 묶음 때문에 표 도구
+   줄이 한 줄 늘었습니다(띠의 자리와 너비는 자릿수마다 다름). 그래서 app.js fitTableTools 가 그리기 전에 실제로 잽니다:
+   지금 줄 높이가 묶음을 숨긴 예전 화면보다 높으면 아래 단계를 하나씩 더하고, 예전 화면 높이가 되면 멈춥니다(단계는 앞
+   단계를 품음).
+   1단계 .is-mark-compact   : 760~1519 px 의 줄이기를 그 밖의 폭(1520 px 이상, 760 px 미만)에도 씁니다. 이름도 숨깁니다.
+                              정의 단추 폭(248 px)만 760 px 이상에서입니다(760 px 미만은 좁은 창 규칙대로 글 폭).
+   2단계 .is-mark-headless  : 정의 머리글을 눈에서만 숨깁니다(단추 묶음의 화면 읽기 이름은 그대로 '길이·폭 정의').
+   3단계 .is-mark-tight     : 단추의 개수를 눈에서 숨깁니다(기호만. 개수는 이름(aria-label)과 풍선 글에 남음). 단추 폭이
+                              자릿수와 상관없이 일정해, 오른쪽 묶음이 한 줄에 드는 폭에서는 이것으로 줄이 늘지 않습니다.
+   4단계 .is-mark-lift      : 묶음을 정의 단추 줄의 오른쪽 끝으로 올립니다(아래 설명). 자리가 남아 개수를 다시 보입니다.
+   5단계 .is-mark-lift-tight: 올린 묶음의 개수를 다시 숨깁니다(기호만).
+   3단계까지만으로는 좁은 창(700~731 px)에서 개수 글이 '다시 분석 필요 · 물체 800개 · 고른 물체 800개'처럼 길 때 줄이 한 줄
+   늘었습니다. 그 폭에서는 예전 화면도 개수 글·[빼기]·[되살리기]가 정의 단추 줄 아래 따로 한 줄인데, 기호 단추 둘이 그 줄에
+   더 들어가 [되살리기]가 꺾였습니다. 4·5단계의 묶음은 예전 화면에서 정의 머리글('길이·폭 정의')이 쓰던 정의 단추 줄의
+   자리를 씁니다. 5단계 묶음(기호 단추 둘, 사이 4 px)은 머리글보다 좁고, 줄 안 간격도 8 → 4 px 로 줄며, 개수 글·[빼기]·
+   [되살리기] 덩어리는 예전 오른쪽 묶음과 폭이 같습니다. 그래서 정의 단추 줄과 그 아랫줄 모두 예전 화면에 든 것이 그대로
+   들고, 어느 창 폭·자릿수·개수 글에서도 줄 수가 묶음이 없을 때보다 많지 않습니다(tests/integration/test_app_mark_fit_e2e.py
+   가 700~1700 px 와 긴 개수 글 열 가지로 봄).
+   간격은 모두 4의 배수입니다. */
+.table-tools.has-mark-pick.is-mark-compact .definition-head-more,
+.table-tools.has-mark-pick.is-mark-headless .small-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.table-tools.has-mark-pick.is-mark-compact .tools-space {
+  display: none;
+}
+.table-tools.has-mark-pick.is-mark-compact .table-actions {
+  gap: 4px;
+}
+.table-tools.has-mark-pick.is-mark-compact .table-count {
+  margin: 0 4px;
+}
+.table-tools.has-mark-pick.is-mark-compact .mark-pick {
+  margin-right: 0;
+}
+.table-tools.has-mark-pick.is-mark-compact .mark-pick-button {
+  padding: 0 8px;
+}
+.table-tools.has-mark-pick.is-mark-compact .mark-pick-name,
+.table-tools.has-mark-pick.is-mark-tight .mark-pick-count {
+  display: none;
+}
+@media (min-width: 760px) {
+  .table-tools.has-mark-pick.is-mark-compact .segmented[data-count="4"] {
+    width: 248px;
+  }
+}
+/* 개수 글과 [빼기]·[되살리기]를 싸는 덩어리(재수정 3차). 보통은 상자를 만들지 않아(display: contents) 셋이 예전처럼
+   .table-actions 의 항목입니다. 그래서 0~3단계와 묶음이 없는 결과의 배치는 예전 그대로입니다. 역할이 없는 div 라 화면 읽기
+   에도 드러나지 않습니다. */
+.table-actions-main {
+  display: contents;
+}
+/* 4단계 .is-mark-lift: 오른쪽 묶음(.table-actions)의 상자를 풀어(display: contents) [표시로 고르기] 묶음과 위 덩어리를 표 도구
+   줄의 항목으로 올립니다. 묶음은 정의 단추 줄의 오른쪽 끝(margin-left: auto)에, 덩어리는 그 아랫줄 오른쪽에 섭니다(예전의
+   오른쪽 맞춤과 같음. 덩어리 안에서 꺾일 때도 오른쪽 맞춤). 줄 안 간격은 4 px 입니다. DOM 차례는 그대로라 Tab 차례(정의
+   단추 → △ → 싸 → [빼기] → [되살리기])도 그대로이고, 초점도 잃지 않습니다(요소를 옮기지 않음). 5단계는 수를 다시 숨깁니다. */
+.table-tools.has-mark-pick.is-mark-lift {
+  column-gap: 4px;
+}
+.table-tools.has-mark-pick.is-mark-lift .table-actions {
+  display: contents;
+}
+.table-tools.has-mark-pick.is-mark-lift .mark-pick {
+  margin-left: auto;
+}
+.table-tools.has-mark-pick.is-mark-lift .table-actions-main {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+.table-tools.has-mark-pick.is-mark-lift .mark-pick-count {
+  display: inline;
+}
+.table-tools.has-mark-pick.is-mark-lift-tight .mark-pick-count {
+  display: none;
+}
+/* 예전 화면(묶음 없음)의 높이를 잴 때만 잠깐 붙는 이름(app.js toolsHeightWithout). 묶음을 흐름에서만 빼고 보이는 채로 두어
+   단추에 있던 초점을 잃지 않습니다. 재고 바로 떼므로 화면에 그려지지 않습니다. */
+.table-tools.is-fit-probe .mark-pick {
+  position: absolute;
 }
 /* SG 를 고른 동안의 한 줄 안내: 표 도구 줄의 아랫줄을 다 씁니다(표 위에 겹치지 않습니다). */
 .table-tools .definition-note {
