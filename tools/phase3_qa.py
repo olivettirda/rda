@@ -111,8 +111,8 @@ sys.path.insert(0, ROOT)
 from plantimg.api import read_image, write_image  # noqa: E402
 from plantimg.pipeline import DEFAULT_MIN_AREA_MM2, NO_SCALE_BANNER, analyze_image  # noqa: E402
 from plantimg.qa import (  # noqa: E402
-    CAUTION_MARK, EXCLUDED_TAGS, NOTICE_BELOW_MAX_CAUTIONS, NOTICE_FOLD, NOTICE_LABEL, PILL_MOVE_MAX, STRIP_MARGIN_NOTE,
-    SUSPECT_FLAG, SUSPECT_MARK, draw_qa,
+    CAUTION_MARK, EXCLUDED_TAGS, MARK_PRIORITY, NOTICE_BELOW_MAX_CAUTIONS, NOTICE_FOLD, NOTICE_LABEL, ODD_MARK,
+    PILL_MOVE_MAX, SHORT_MARK, STRIP_MARGIN_NOTE, SUSPECT_FLAG, SUSPECT_MARK, draw_qa,
 )
 from plantimg.scale import mm_per_px_from_dpi, read_dpi  # noqa: E402
 
@@ -149,6 +149,7 @@ SUMMARY_TABLE_NOTE = "이 표는 QA 점검 기록입니다. 개체별 결과표�
 # plantimg.pipeline.WARNING_ORDER 와 같습니다. 여기에 없는 code 는 code 그대로 적습니다.
 # Phase 9(실제 스캔 경고 다섯 가지)에서 code 다섯을 WARNING_ORDER 의 자리대로 더했습니다. 예전 세 이름은 그대로입니다.
 # Phase 9b(GrainShape 대조 F5·F3)에서 둘을 같은 방법으로 더했습니다. 앞의 여덟 이름은 그대로입니다.
+# Phase 10(뺄 물체 후보 알림)에서 둘을 맨 끝에 더했습니다. 앞의 열 이름은 그대로입니다.
 WARNING_NAMES = {
     "no_scale": "축척 없음",
     "auto_threshold_disagree": "임계값 차이",
@@ -160,6 +161,8 @@ WARNING_NAMES = {
     "many_small_objects": "작은 물체 많음",
     "split_suspect": "분리 의심",
     "edge_removed_largest": "가장자리로 빠진 큰 물체",
+    "odd_shape_objects": "모양 다름",
+    "short_pieces": "싸라기 의심",
 }
 
 # '알림'(사용자 결정 V-D1-01): 표본색 구성만으로 경고 조건이 맞지만 이 사진에서는 근거가 0 인 경고입니다. 코어
@@ -918,8 +921,8 @@ def unplaced_pill_counts(unplaced):
     """draw_qa 가 빈자리가 없어 그리지 않은 알약 글 목록(info['pills_unplaced'])을 종류별로 셉니다.
 
     돌려주는 값: {'numbers': 번호 알약 수, 'tags': [(이유 글, 수)], 'others': [(글, 수)]}.
-    - 번호 알약: 숫자만이거나 숫자 뒤에 주의 표시(CAUTION_MARK '!')나 분리 의심 표시(SUSPECT_MARK '?')가 하나
-      붙은 글(plantimg.qa 가 str(번호) + 표시로 만듭니다).
+    - 번호 알약: 숫자만이거나 숫자 뒤에 표시 글자(MARK_PRIORITY: 분리 의심 '?', 모양 다름 '△', 싸라기 의심 '싸',
+      주의 '!') 하나가 붙은 글(plantimg.qa 가 str(번호) + 표시로 만듭니다).
     - 이유 알약: 뺀 물체의 이유 글(EXCLUDED_TAGS 의 값 '테두리'·'작음'). EXCLUDED_TAGS 순서로, 빠진 것만 적습니다.
     - 그 밖의 글: 처음 나온 순서로 적습니다(번호 없이 그린 '!'·'?' 등).
     """
@@ -928,7 +931,7 @@ def unplaced_pill_counts(unplaced):
     tags, others = {}, {}
     for text in unplaced or ():
         text = str(text)
-        core = text[:-1] if text[-1:] in (CAUTION_MARK, SUSPECT_MARK) else text
+        core = text[:-1] if text[-1:] in MARK_PRIORITY else text
         if core and core.isascii() and core.isdigit():
             numbers_n += 1
         elif text in tag_texts:
@@ -1060,6 +1063,9 @@ def legend_lines(alerts=False):
         "놓입니다. 들어가지 않으면 분리선과 이웃 낟알을 가리지 않는 곳에 놓습니다. 제 물체 곁에 그런 자리가 없으면 "
         "가까운 빈 배경에 놓고, 곧은 흰 선(바깥에 검은 선)이 알약에서 제 물체 안까지 이어집니다. 이 선은 물체 윤곽이 아닙니다. 빈 배경에도 자리가 "
         "없을 때만 글자를 줄여 물체 안, 물체 가장자리나 바로 곁에 둡니다." % (SUSPECT_MARK, SUSPECT_MARK),
+        "  - 번호 옆 '%s'·'%s': 뺄 물체 후보입니다(윤곽은 그대로). '%s'는 다른 물체와 모양이 다른 물체(붙은 낟알이거나 "
+        "낟알이 아닌 물체), '%s'는 싸라기(깨진 낟알)로 보이는 짧은 물체입니다. 한 물체에는 '%s' 가운데 앞의 것 "
+        "하나만 붙습니다." % (ODD_MARK, SHORT_MARK, ODD_MARK, SHORT_MARK, "'·'".join(MARK_PRIORITY)),
         "  - 가는 점선 상자 + '%s'·'%s': 뺀 물체입니다(재지 않음). '%s'는 영상 테두리에 닿아서 뺐습니다. '%s'은 "
         "최소 면적보다 작아서 뺐습니다." % (EXCLUDED_TAGS["edge"], EXCLUDED_TAGS["small"], EXCLUDED_TAGS["edge"],
                                         EXCLUDED_TAGS["small"]),

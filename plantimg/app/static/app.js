@@ -245,6 +245,22 @@
     batchNeedReadable: '읽을 수 있는 사진을 고르면 모두 분석할 수 있습니다.',     // P8-09([모두 분석] 아래)
     // 모두 분석이 도는 동안 결과가 없는 사진의 표 자리 글([분석]이 잠겨 있으므로 누르라고 하지 않음, 검증 재수정 U4)
     batchTableWait: '모두 분석하는 중입니다. 이 사진을 분석하면 결과가 여기에 나옵니다.',
+    // 사각형 고르기(Phase 10 P10-5). 켜고 끌 때와 고른 뒤의 화면 읽기 글, 사각형 안에 다 든 물체가 없을 때의 잠깐 알림
+    boxOn: '사각형 고르기를 켰습니다. 사진에서 끌면 사각형 안에 다 들어간 물체를 더 고릅니다. Esc를 누르면 끕니다.',
+    boxOff: '사각형 고르기를 껐습니다.',
+    boxPicked: (n, total) => '사각형 안의 물체 ' + n + '개를 골랐습니다. 고른 물체는 모두 ' + total + '개입니다.',
+    boxEmpty: '사각형 안에 다 들어간 물체가 없습니다. 물체 전체가 들어가게 그려 주십시오.',
+    // 표시로 고르기(Phase 10 P10-4). 단추 이름(화면 읽기), 설명(풍선 글), 고른 뒤의 화면 읽기 글
+    markPickName: (name, n) => name + ' ' + n + '개 고르기',
+    markPickTitle: (glyph, meaning, n) => '번호 옆에 ' + glyph + '가 붙은 물체(' + meaning + ') 가운데 아직 빼지 않은 '
+      + n + '개를 고릅니다. 빼려면 고른 뒤 [빼기]를 누르십시오.',
+    // 고를 물체 가운데 다른 표시가 먼저라 번호 옆 글자가 그 기호가 아닌 물체(한 물체에 글자는 하나: '?' > '△' > '싸' > '!')가
+    // 있을 때의 설명(Phase 10 재수정 V2-V2-02). 단추는 표시(flags)로 세고 고르므로 그런 물체도 함께 고릅니다.
+    markPickTitleMixed: (name, glyph, meaning, n, other) => name + ' 표시가 붙은 물체(' + meaning + ') 가운데 아직 빼지 않은 '
+      + n + '개를 고릅니다. 그 가운데 ' + other + '개는 다른 표시가 먼저라 번호 옆 글자가 ' + glyph + '가 아닙니다. '
+      + '빼려면 고른 뒤 [빼기]를 누르십시오.',
+    markPickTitleNone: (glyph) => '번호 옆에 ' + glyph + '가 붙은 물체 가운데 빼지 않은 것이 없습니다.',
+    markPicked: (name, n) => name + ' 표시가 붙은 물체 ' + n + '개를 골랐습니다. 빼려면 [빼기]를 누르십시오.',
   };
   // SG 안내 줄의 토막: [글, 좁은 창에서 눈에만 숨길지]. 이어 붙이면 sgNoteLead + ' ' + sgNoteMore 와 같습니다(시험이 봄).
   // 좁은 창에서는 숨기지 않은 토막만 보여 TEXT.sgNoteShort 가 됩니다(SG 화면 재수정 UX-08).
@@ -260,12 +276,21 @@
   const THIN_LIMITS_DEFAULT = {min: 0, max: 15, kernels: ['disk', 'rect'], default_kernel: 'disk'};
   const RESTART_KEY = 'plantimg.restarted';   // 다시 뜬 프로그램에 붙어 화면을 새로 열 때 남기는 표시(sessionStorage)
 
-  // 물체 표시(flags)의 뜻(계획 2.4: 분리로 생김, 테두리에 닿음, 분리 의심)
+  // 물체 표시(flags)의 뜻(계획 2.4: 분리로 생김, 테두리에 닿음, 분리 의심. Phase 10 P10-3: 뺄 물체 후보 둘)
   const FLAG_TEXT = {
     split: '분리로 생김',
     edge: '테두리에 닿음',
     split_suspect: '분리 의심',
+    odd_shape: '모양 다름',
+    short_piece: '싸라기 의심',
   };
+  // 뺄 물체 후보 표시(Phase 10, 엔진 plantimg/pipeline.py 의 ODD_SHAPE_FLAG·SHORT_PIECE_FLAG)와 사진 위 번호 옆 글자
+  // (plantimg/qa.py 의 ODD_MARK·SHORT_MARK, 서버 rows[].mark), 단추 아이디. 표시로 고르기(P10-4)와 '주의' 칸이 씁니다.
+  // meaning 은 단추 풍선 글에 적는 짧은 뜻입니다(엔진 알림의 message 와 같은 뜻).
+  const MARK_PICKS = [
+    {flag: 'odd_shape', glyph: '△', button: 'pick-odd-button', meaning: '낟알이 아닐 수 있음'},
+    {flag: 'short_piece', glyph: '싸', button: 'pick-short-button', meaning: '길이가 짧음'},
+  ];
   const STATUS_TEXT = {
     analyzed: '분석함',
     stale: '다시 분석 필요',
@@ -324,6 +349,7 @@
     notes: [],              // [{source, imageId, kind, title, message, advice, items}]
     scaleError: null,
     ruler: {active: false, points: []},
+    boxSelect: false,         // [사각형 고르기]를 켰는지(Phase 10 P10-5). 켜면 사진에서 그냥 끌어도 사각형으로 고릅니다
     fileCursor: null,
     busy: new Set(),
     progress: new Map(),    // 열쇠 → {text, fraction, since}
@@ -1903,6 +1929,7 @@
   // ---------------------------------------------------------------------------
 
   function dropResult() {
+    leaveBox(true);                  // 결과가 없으면 고를 물체가 없습니다(Phase 10 P10-5)
     state.result = null;
     state.rowByLabel = new Map();
     state.order = [];
@@ -1931,6 +1958,7 @@
     leaveRuler();
     leavePick(false);                // 다른 사진으로 옮기면 표본 찍기를 끕니다(분석은 부르지 않음, DESIGN_P5 5.2 의 6번)
     leaveDraw();                     // 영역 그리기도 끕니다(그리던 점은 버리고 알림, Phase 6 설계 6.3)
+    leaveBox(true);                  // 사각형 고르기도 끕니다(Phase 10 P10-5)
     closeCategoryBoxes();
     state.samplesError = null;
     state.partsError = null;
@@ -2107,6 +2135,7 @@
       state.anchor = null;
       state.cursor = null;
       state.hover = null;
+      leaveBox(true);                // 새 분석의 결과: 사각형 고르기를 끕니다(Phase 10 P10-5)
     }
     viewerCall('setObjects', {rows: result.rows, autoExcluded: result.auto_excluded, outlines: outlines});
     viewerCall('setSelection', Array.from(state.selection));
@@ -2259,13 +2288,26 @@
     return spec ? spec.id : key;
   }
 
+  /** '주의' 칸에 적을 표시의 차례. 엔진 차례 그대로이되, 번호 옆 글자가 '△'·'싸'(Phase 10)이면 그 글자의 표시를 맨
+      앞에 둡니다(엔진이 이 둘을 끝에 붙여 '△ 분리로 생김, 모양 다름'처럼 글자와 첫 뜻이 어긋나지 않게). '!'·'?' 는 예전 그대로. */
+  function noteFlags(row) {
+    const flags = Array.isArray(row.flags) ? row.flags.slice() : [];
+    const pick = MARK_PICKS.find((item) => item.glyph === row.mark);
+    const at = pick ? flags.indexOf(pick.flag) : -1;
+    if (at > 0) {
+      flags.splice(at, 1);
+      flags.unshift(pick.flag);
+    }
+    return flags;
+  }
+
   /** '주의' 칸의 글: 뺀 물체는 '뺌', 표시(mark)와 그 뜻(계획 2.4) */
   function noteText(row) {
     const parts = [];
     if (row.user_excluded) {
       parts.push('뺌');
     }
-    const flags = (row.flags || []).map((flag) => FLAG_TEXT[flag] || flag);
+    const flags = noteFlags(row).map((flag) => FLAG_TEXT[flag] || flag);
     if (flags.length) {
       parts.push((row.mark ? row.mark + ' ' : '') + flags.join(', '));
     }
@@ -2761,7 +2803,7 @@
       e.preventDefault();
       applySelection(new Set(order), {});
       return;
-    } else if (e.key === 'Escape' && state.selection.size && !state.ruler.active) {
+    } else if (e.key === 'Escape' && state.selection.size && !state.ruler.active && !state.boxSelect) {
       e.preventDefault();
       applySelection(new Set(), {anchor: null});
       return;
@@ -2782,12 +2824,17 @@
     }
   }
 
-  /** 사진에서 물체를 눌렀을 때(viewer.js 의 onSelect). additive 는 Ctrl·Shift 를 누른 채 누른 것입니다. */
+  /** 사진에서 물체를 눌렀을 때(viewer.js 의 onSelect). additive 는 Ctrl·Shift 를 누른 채 누른 것입니다.
+      info.box 이면 사각형 고르기(Phase 10 P10-5)이고 labels 는 사각형 안에 경계 상자가 다 든 물체입니다. */
   function onViewerSelect(labels, info) {
     if (!state.result) {
       return;
     }
     const known = (labels || []).filter((label) => state.rowByLabel.has(label));
+    if (info && info.box) {
+      selectBoxed(known);
+      return;
+    }
     const additive = Boolean(info && info.additive);
     let next = null;
     if (additive) {
@@ -2807,6 +2854,27 @@
     } else {
       applySelection(next, {});
     }
+  }
+
+  /** 사각형 고르기의 결과: 사각형 안의 물체를 지금 고른 것에 더합니다(이미 고른 것은 그대로, 빼지 않음). 고른 경로는
+      다른 고르기와 같은 applySelection 이라 표 줄 강조, '고른 물체' 칸, 표 위 개수, [빼기]·[되살리기], Delete 가 그대로
+      따라옵니다. 표의 커서는 사각형 안의 물체 가운데 지금 표 순서로 맨 앞 줄로 옮기고 그 줄이 보이게 굴립니다.
+      내가 뺀 물체도 사각형 안이면 고릅니다(누르기로 고를 때와 같음). [빼기]는 그 가운데 빼지 않은 것만, [되살리기]는 뺀
+      것만 다룹니다(섞인 고름의 기존 규칙). 프로그램이 뺀 물체(가장자리·작은 조각)는 표에 없어 고르지 않습니다. */
+  function selectBoxed(labels) {
+    const next = new Set(state.selection);
+    for (const label of labels) {
+      next.add(label);
+    }
+    if (!labels.length) {
+      applySelection(next, {});        // 고른 것은 그대로(사진 보기의 고름도 앱의 것으로 다시 맞춤)
+      toast(TEXT.boxEmpty);
+      return;
+    }
+    const inBox = new Set(labels);
+    const first = state.order.find((label) => inBox.has(label));
+    applySelection(next, first === undefined ? {} : {cursor: first, anchor: first, reveal: true});
+    announce(TEXT.boxPicked(labels.length, next.size));
   }
 
   /** 마우스를 올린 물체: 표의 행과 사진의 윤곽을 함께 표시합니다. */
@@ -2916,6 +2984,7 @@
     const locked = analysisRunning() || isBusy('edit') || frozenBy() !== '' || isBusy('regions') || regionDraining;
     setDisabled($('exclude-button'), !canExclude || locked, ['object-table']);
     setDisabled($('include-button'), !canInclude || locked, ['object-table']);
+    syncMarkPick(locked);
     const parts = [];
     if (result) {
       if ((state.info && state.info.status === 'stale') || settingsWaiting()) {
@@ -2927,6 +2996,200 @@
       }
     }
     $('table-count').textContent = parts.join(' · ');
+    syncBoxButton();
+    fitTableTools(false);
+  }
+
+  // -- 표 도구 줄 맞추기(Phase 10 재수정 2차, 독립 재확인 V2-01 남음) ------------------------------------------------
+  // [표시로 고르기] 묶음은 표 도구 줄을 넓힙니다. 넓이가 단추 수의 자릿수('△ 9'·'△ 999')와 개수 글('물체 9999개 · 고른
+  // 물체 5개')에 따라 달라서, 창 폭 띠로 줄이는 규칙(app.css 760~1519 px)만으로는 자릿수가 커지면 어떤 창 폭에서 줄이 한 줄
+  // 늘었습니다(표가 그만큼 낮아짐). 띠를 하나씩 메우지 않고, 그리기 전에 실제로 잽니다: 지금 줄 높이가 묶음을 숨긴 예전
+  // 화면보다 높으면 TOOLS_FIT_STEPS 의 단계를 하나씩 더하고, 예전 높이가 되면 멈춥니다(app.css '재어서 한 단계씩' 설명).
+  // 3단계(개수를 눈에서 숨김)의 단추는 기호만이라 폭이 자릿수와 상관없이 일정합니다. 다만 좁은 창(700~731 px)에서 개수 글이
+  // 길면('다시 분석 필요 · 물체 800개 · 고른 물체 800개') 3단계로도 [되살리기]가 꺾여 줄이 늘었습니다(재수정 3차, 독립 재확인
+  // R2 의 V2-01 남은 경우). 4단계는 묶음을 정의 단추 줄 오른쪽 끝, 곧 예전 화면에서 정의 머리글이 쓰던 자리로 올리고(자리가
+  // 남아 수를 다시 보임), 5단계는 그 묶음의 수를 다시 숨깁니다. 5단계 묶음은 머리글보다 좁고 나머지 덩어리는 예전 오른쪽
+  // 묶음과 폭이 같아, 어느 자릿수·창 폭·개수 글에서도 줄이 늘지 않습니다(app.css '재어서 한 단계씩' 설명.
+  // tests/integration/test_app_mark_fit_e2e.py 가 680~1700 px 와 긴 개수 글 열 가지로 훑음).
+  // 재는 일은 표 도구 줄만 잠깐 바꿨다 되돌리는 것이라 그리기 전에 끝나 화면에는 보이지 않고, 행이 1만 개여도 1 ms 안팎
+  // 입니다(표 본문은 다시 배치하지 않음). 창 폭·글이 그대로면 다시 재지 않습니다(toolsFitKey).
+  const TOOLS_FIT_STEPS = ['is-mark-compact', 'is-mark-headless', 'is-mark-tight', 'is-mark-lift', 'is-mark-lift-tight'];
+  let toolsFitKey = null;
+
+  /** 표 도구 줄의 높이(CSS px) */
+  function toolsHeight(tools) {
+    return tools.getBoundingClientRect().height;
+  }
+
+  /** 묶음을 숨기고 줄이기 규칙을 모두 뗀 예전 화면의 표 도구 줄 높이. 묶음은 hidden 대신 흐름에서만 빼서(position:
+      absolute, app.css '.is-fit-probe') 단추에 있던 초점을 잃지 않게 합니다. 재고 나면 되돌립니다. */
+  function toolsHeightWithout(tools) {
+    const saved = tools.className;
+    tools.className = 'table-tools is-fit-probe';
+    const height = toolsHeight(tools);
+    tools.className = saved;
+    return height;
+  }
+
+  /** 표 도구 줄을 맞춥니다(위 설명). force 가 참이면 창 폭·글이 그대로여도 다시 잽니다(글꼴을 다 받았을 때). */
+  function fitTableTools(force) {
+    const group = $('mark-pick');
+    const tools = group.closest('.table-tools');
+    if (group.hidden) {
+      tools.classList.remove(...TOOLS_FIT_STEPS);
+      toolsFitKey = null;
+      return;
+    }
+    const key = [tools.clientWidth, window.innerWidth, tools.textContent].join('\n');
+    if (!force && key === toolsFitKey) {
+      return;
+    }
+    toolsFitKey = key;
+    tools.classList.remove(...TOOLS_FIT_STEPS);
+    const limit = toolsHeightWithout(tools) + 0.5;
+    for (const step of TOOLS_FIT_STEPS) {
+      if (toolsHeight(tools) <= limit) {
+        return;
+      }
+      tools.classList.add(step);
+    }
+  }
+
+  // -- 표시로 고르기(Phase 10 P10-4) -------------------------------------------------------
+  // 개체 표 위 단추 둘('△ 모양 다름 n', '싸 싸라기 의심 n'): 그 표시가 붙고 아직 빼지 않은 물체를 고릅니다(지금 고른 것을
+  // 바꿈). 빼기는 쓰는 사람이 [빼기]로 합니다(자동으로 빼지 않음). 개수 n 이 0 이면 누를 수 없고, 잠금은 [빼기]와 같습니다
+  // (분석·편집·영역 요청 중, 내보내는 동안. 고른 뒤 할 일이 [빼기]라 그것이 잠긴 동안에는 고르지도 않게 합니다).
+  // 표시는 엔진이 종자 레시피에서만 셉니다(plantimg/pipeline.py 의 OBJECT_MARK_RECIPES). 그 레시피의 결과에만 단추를 둡니다.
+
+  /** 이 결과가 뺄 물체 후보 표시를 세는 레시피의 것인지. 엔진은 표시(OBJECT_MARK_RECIPES)와 SG 값(SG_RECIPES)을 같은
+      레시피('종자')에서만 셉니다(tests/unit/test_app_mark_pick.py 가 둘이 같은지 봄). 그래서 결과의 sg_measured 로 가립니다.
+      SG 값이 없는 예전 결과라도 표시가 붙은 물체가 있으면 단추를 둡니다. */
+  function markRecipeResult(result) {
+    if (!result || !result.rows.length) {
+      return false;
+    }
+    return result.sg_measured === true
+      || result.rows.some((row) => MARK_PICKS.some((item) => (row.flags || []).indexOf(item.flag) >= 0));
+  }
+
+  /** 그 표시가 붙고 아직 빼지 않은 물체 번호(표 순서) */
+  function markedLabels(flag) {
+    if (!state.result) {
+      return [];
+    }
+    const out = [];
+    for (const label of state.order) {
+      const row = state.rowByLabel.get(label);
+      if (row && !row.user_excluded && (row.flags || []).indexOf(flag) >= 0) {
+        out.push(label);
+      }
+    }
+    return out;
+  }
+
+  /** 단추 둘의 글·이름·설명·잠금을 지금 결과와 뺀 물체에 맞춥니다. locked 는 [빼기]의 잠금과 같은 값입니다. */
+  function syncMarkPick(locked) {
+    const box = $('mark-pick');
+    const shown = markRecipeResult(state.result);
+    for (const item of MARK_PICKS) {
+      const button = $(item.button);
+      const name = FLAG_TEXT[item.flag];
+      const labels = shown ? markedLabels(item.flag) : [];
+      const n = labels.length;
+      // 다른 표시가 먼저라 번호 옆 글자가 이 기호가 아닌 물체 수(서버 rows[].mark, 재수정 V2-V2-02)
+      const other = labels.filter((label) => (state.rowByLabel.get(label) || {}).mark !== item.glyph).length;
+      const key = n + '|' + other + '|' + name;
+      if (button.dataset.key !== key) {
+        button.dataset.key = key;
+        button.replaceChildren(
+          el('span', {class: 'mark-pick-glyph', 'aria-hidden': 'true'}, item.glyph),
+          el('span', {class: 'mark-pick-name'}, name),
+          el('span', {class: 'mark-pick-count'}, String(n)));
+        button.setAttribute('aria-label', TEXT.markPickName(name, n));
+        button.title = !n ? TEXT.markPickTitleNone(item.glyph)
+          : other ? TEXT.markPickTitleMixed(name, item.glyph, item.meaning, n, other)
+            : TEXT.markPickTitle(item.glyph, item.meaning, n);
+      }
+      setDisabled(button, !shown || n === 0 || locked, ['object-table']);
+    }
+    box.hidden = !shown;
+    // 묶음이 보이는 동안만 표 도구 줄을 조금 줄입니다(app.css '.has-mark-pick', 재수정 V2-V2-01)
+    box.closest('.table-tools').classList.toggle('has-mark-pick', shown);
+  }
+
+  /** [표시로 고르기]: 그 표시가 붙고 아직 빼지 않은 물체를 고릅니다(지금 고른 것을 바꿈). 표의 커서는 그 가운데 표 순서로
+      맨 앞 줄로 옮기고 보이게 굴립니다. 초점은 단추에 남습니다(Tab 한 번이면 [빼기]). */
+  function selectMarked(flag) {
+    const item = MARK_PICKS.find((pick) => pick.flag === flag);
+    if (!item || $(item.button).disabled) {
+      return;
+    }
+    const labels = markedLabels(flag);
+    if (!labels.length) {
+      return;
+    }
+    applySelection(new Set(labels), {cursor: labels[0], anchor: labels[0], reveal: true});
+    announce(TEXT.markPicked(FLAG_TEXT[flag], labels.length));
+  }
+
+  // -- 사각형 고르기(Phase 10 P10-5) -------------------------------------------------------
+  // 사진에서 Shift+끌기, 또는 [사각형 고르기]를 켠 동안 그냥 끌기로 사각형을 그리면 그 안에 경계 상자가 다 든 물체를
+  // 지금 고른 것에 더합니다(viewer.js 가 그리고 고르며, 결과는 onViewerSelect → selectBoxed). 켜기·끄기는 여기서만
+  // 합니다. 자·표본 찍기·영역 그리기와는 함께 켜지지 않습니다(사진을 누르는 뜻이 서로 다름).
+
+  /** [사각형 고르기]를 누를 수 있는지: 사진을 보고 있고 결과에 물체가 있으며 지금 사진을 분석하는 중이 아닐 때. */
+  function canBoxSelect() {
+    const info = state.info;
+    return Boolean(viewer && info && info.loaded && !state.loadingId && state.result && state.result.rows.length
+      && !analysisRunning());
+  }
+
+  /** 단추의 누름 표시와 잠금을 상태에 맞춥니다. 누를 수 없게 되면(사진·결과가 없어짐, 분석 시작) 켜져 있던 것을 끕니다. */
+  function syncBoxButton() {
+    const can = canBoxSelect();
+    if (!can && state.boxSelect) {
+      leaveBox(true);
+      return;
+    }
+    const button = $('box-select-button');
+    button.disabled = !can;
+    button.setAttribute('aria-pressed', state.boxSelect ? 'true' : 'false');
+  }
+
+  function toggleBox() {
+    if (state.boxSelect) {
+      leaveBox(false);
+    } else {
+      enterBox();
+    }
+  }
+
+  function enterBox() {
+    if (state.boxSelect || !canBoxSelect()) {
+      return;
+    }
+    leaveRuler();
+    leavePick(false);
+    leaveDraw();
+    state.boxSelect = true;
+    viewerCall('setMode', 'box');
+    syncBoxButton();
+    announce(TEXT.boxOn);
+  }
+
+  /** 사각형 고르기를 끕니다. quiet 이면(다른 방식을 켜거나 사진·결과가 바뀜) 알리지 않습니다. 고른 것은 그대로 둡니다. */
+  function leaveBox(quiet) {
+    if (!state.boxSelect) {
+      return;
+    }
+    state.boxSelect = false;
+    if (!state.ruler.active && !state.samplePick.active && !state.draw.active) {
+      viewerCall('setMode', 'pan');
+    }
+    syncBoxButton();
+    if (!quiet) {
+      announce(TEXT.boxOff);
+    }
   }
 
   /** 물체가 0개일 때의 글. 수동 임계값으로 분석했으면 방법이 아니라 값을 낮추라고 권합니다(검증 U-04).
@@ -3029,6 +3292,7 @@
     if (noViewer) {
       $('zoom-readout').textContent = '';
     }
+    syncBoxButton();
   }
 
   /** 지금 사진 없이, 방금 고른 사진을 읽지 못했을 때 그 사진 번호(읽기 오류 글이 가리키는 목록의 사진). 아니면 null.
@@ -3569,6 +3833,7 @@
     }
     leavePick(false);              // 표본 찍기와 함께 켜지지 않습니다(Phase 5)
     leaveDraw();                   // 영역 그리기와도 함께 켜지지 않습니다(Phase 6)
+    leaveBox(true);                // 사각형 고르기와도 함께 켜지지 않습니다(Phase 10 P10-5)
     const points = Array.isArray(scale.points) && scale.points.length === 2 ? scale.points.map((p) => p.slice()) : [];
     state.ruler = {active: true, points: points};
     $('ruler-length-input').value = points.length === 2 && isNumber(scale.real_length_mm)
@@ -4076,6 +4341,7 @@
     }
     leaveRuler();
     leaveDraw();                     // 영역 그리기와 함께 켜지지 않습니다(Phase 6)
+    leaveBox(true);                  // 사각형 고르기와도 함께 켜지지 않습니다(Phase 10 P10-5)
     state.samplePick.active = true;
     const empty = samples.find((c) => !(c.points || []).length);
     if (empty) {
@@ -4847,6 +5113,7 @@
       return;
     }
     leaveDraw();                     // 분석을 시작하면 영역 그리기를 끝냅니다(Phase 6 설계 6.3)
+    leaveBox(true);                  // 사각형 고르기도 끕니다(다시 분석하면 물체 번호가 바뀜, Phase 10 P10-5)
     adoptManualDraft();
     cancelDebounce('settings');
     clearError('analyze');
@@ -5935,8 +6202,10 @@
         state.result.summary = answer.summary;
       }
       state.result.version = answer.version;
+      adoptMarkWarnings(answer.mark_warnings);
       renderSummary();
       renderSelected();
+      renderNotices();
     }
     if (state.info) {
       state.info.version = answer.version;
@@ -5951,6 +6220,20 @@
     updateActions();
     restoreFocus();          // [빼기]를 키보드로 눌렀으면 버튼이 잠기면서 잃은 초점을 표로 돌려줍니다(검증 U-05)
     return answer;
+  }
+
+  /** 뺄 물체 후보 알림 둘('odd_shape_objects'·'short_pieces')을 편집 답의 'mark_warnings'(서버가 지금 뺀 물체로 다시 센
+      화면 사본)로 바꿉니다(Phase 10 재수정 2차, 독립 재확인 R-01). 같은 code 의 알림만 제자리에서 바꾸므로 '주의·알림' 칸의
+      차례는 그대로입니다. 부분 영역 사진은 영역 답이 오면 경고 목록을 바탕 목록(partsBaseWarnings)에서 다시 만들므로 그
+      목록도 같이 바꿉니다. 세는 규칙은 서버 한 곳(plantimg.app.session.screen_mark_warning)에만 있습니다. */
+  function adoptMarkWarnings(list) {
+    if (!Array.isArray(list) || !list.length || !state.result) {
+      return;
+    }
+    const byCode = new Map(list.map((w) => [w.code, w]));
+    const swap = (warnings) => (warnings || []).map((w) => (byCode.has(w.code) ? byCode.get(w.code) : w));
+    state.result.warnings = swap(state.result.warnings);
+    state.partsBaseWarnings = swap(state.partsBaseWarnings);
   }
 
   /** 고른 물체를 뺍니다(Delete, [빼기]). 이미 뺀 것은 건너뜁니다. */
@@ -6497,6 +6780,11 @@
         e.preventDefault();
         leaveRuler();
         $('scale-ruler-button').focus();
+      } else if (state.boxSelect) {
+        // 사각형 고르기(Phase 10 P10-5)를 끕니다. 고른 것은 그대로이고 초점도 옮기지 않습니다(끄던 사각형만 버리는 첫 Esc 는
+        // viewer.js 가 먼저 받아 여기까지 오지 않습니다)
+        e.preventDefault();
+        leaveBox(false);
       } else if (document.body.classList.contains('inspector-open')) {
         e.preventDefault();
         setInspectorOpen(false);
@@ -6799,6 +7087,7 @@
     }
     leaveRuler();
     leavePick(false);
+    leaveBox(true);                  // 사각형 고르기와 함께 켜지지 않습니다(Phase 10 P10-5)
     state.draw = {active: true, points: []};
     state.partsHint = null;
     state.partsError = null;
@@ -7296,6 +7585,15 @@
     // 범례 띠의 높이가 바뀌면 사진 보기 자리를 다시 맞춥니다(재수정 UI-03)
     if (typeof window.ResizeObserver === 'function') {
       new window.ResizeObserver(() => syncLegendSpace()).observe($('category-legend'));
+      // 표 칸의 폭이 바뀌면(창 폭, 인스펙터 접힘) 표 도구 줄을 다시 맞춥니다(재수정 2차 V2-01). 표 칸의 높이는 표 도구 줄과
+      // 상관없이 정해지므로(app.css .table-pane) 맞추는 일이 이 관찰을 다시 부르지 않습니다.
+      new window.ResizeObserver(() => fitTableTools(false)).observe($('table-pane'));
+    } else {
+      window.addEventListener('resize', () => fitTableTools(false));
+    }
+    // 글꼴(Pretendard)을 다 받으면 글 폭이 바뀌므로 다시 잽니다
+    if (document.fonts && typeof document.fonts.addEventListener === 'function') {
+      document.fonts.addEventListener('loadingdone', () => fitTableTools(true));
     }
 
     // 사진 목록
@@ -7355,6 +7653,7 @@
     on('show-outlines-button', 'click', (e) => toggleViewOption(e.currentTarget, 'outlines'));
     on('show-numbers-button', 'click', (e) => toggleViewOption(e.currentTarget, 'numbers'));
     on('show-excluded-button', 'click', (e) => toggleViewOption(e.currentTarget, 'autoExcluded'));
+    on('box-select-button', 'click', toggleBox);      // 사각형 고르기(Phase 10 P10-5)
     // 색 범주 겹쳐 보기(Phase 5)
     on('show-categories-button', 'click', toggleCategories);
     on('category-alpha-down', 'click', () => stepCategoryAlpha(-1));
@@ -7437,6 +7736,9 @@
     });
     on('exclude-button', 'click', excludeSelected);
     on('include-button', 'click', includeSelected);
+    for (const item of MARK_PICKS) {
+      on(item.button, 'click', () => selectMarked(item.flag));      // 표시로 고르기(Phase 10 P10-4)
+    }
     wireSplitter();
     window.addEventListener('resize', onWindowResize);
 
@@ -7547,6 +7849,7 @@
         analyzed: Boolean(state.result),
         rows: state.result ? state.result.rows.length : 0,
         selection: selectedLabels(),
+        boxSelect: state.boxSelect,                  // [사각형 고르기]를 켰는지(Phase 10 P10-5)
         definition: state.definition,
         sort: {key: state.sort.key, dir: state.sort.dir},
         images: state.images.length,

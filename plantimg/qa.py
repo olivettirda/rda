@@ -32,6 +32,11 @@
     - 주의 물체(flags 의 'split' 붙은 물체를 나눠 생김, 'edge' 영상 테두리에 닿음): 흰 선 자리에 흰·검이 번갈아
       나오는 점선 + 같은 바깥 검은 선, 번호 옆 '!'(CAUTION_MARK). 색으로 구분하지 않습니다.
     - 분리 의심(flags 의 'split_suspect', 사용자 결정 D2): 같은 흰·검 점선 + 번호 옆 '?'(SUSPECT_MARK, '!' 대신).
+    - 뺄 물체 후보(Phase 10, 2026-12-22): flags 의 'odd_shape'(모양 다름)는 번호 옆 '△'(ODD_MARK), 'short_piece'
+      (싸라기 의심)는 번호 옆 '싸'(SHORT_MARK). 윤곽은 바꾸지 않습니다(점선은 위 두 경우만). 물체마다 글자는 하나이고
+      여러 표시가 있으면 '?' > '△' > '싸' > '!' 순서에서 앞의 것입니다(mark_for_flags, 화면과 같음). 뜻은 엔진 알림
+      'odd_shape_objects'·'short_pieces' 의 banner('(번호 옆 △)'·'(번호 옆 싸)')가 사진 아래 주의 줄에서 설명합니다.
+      '싸'는 '!'·'?'보다 넓은 글자라 알약이 그만큼 넓어지고, 자리 규칙(PILL_MAX_COVER, 겹치지 않음)은 '!' 알약과 같습니다.
     - 물체 번호: 흰 글자 Pretendard SemiBold(600) + 검정 60 % 알약 바탕(모서리 반지름 = 알약 높이의 절반).
       흰 사진 위에서도 바탕이 102, 글자가 255 라 대비가 5.7:1 입니다.
       알약은 물체 안(경계에서 가장 먼 픽셀)에 둡니다. 알약 높이는 물체의 짧은 축(그 픽셀에서 네 방향으로 이어진
@@ -117,11 +122,11 @@
           않습니다(info['notice_drawn'] = False). 한 줄에 한두 글자씩 쓰거나 '주의' 라벨을 잘라 쓰지 않습니다.
         - 주의는 NOTICE_BELOW_MAX_CAUTIONS 개, 범주는 NOTICE_BELOW_MAX_CATEGORIES 개까지 모두 씁니다. 그보다 많을
           때만 접고, 접은 줄('외 N건', CATEGORY_FOLD)은 언제나 씁니다. 주의를 접을 때도 첫 주의('축척 없음' 자리)와
-          그림 속 표시('?', '!', '번호 옆')를 설명하는 줄(예: 분리 의심 줄)은 남깁니다.
+          그림 속 표시('?', '△', '싸', '!', '번호 옆')를 설명하는 줄(예: 분리 의심 줄)은 남깁니다.
     'overlay': 예전처럼 사진 왼쪽 위의 검정 60 % 둥근 상자에 흰 글자로 씁니다(아래 '안내 상자' 규칙). 돌려주는
         배열은 (H, W, 3) 입니다. 상자 밑 물체는 어둡게 덮이므로 분할 결과를 보려면 'below' 를 쓰십시오.
 
-알약 자리(번호, '!', '?', 뺀 물체 '테두리'·'작음'. _place_labels)
+알약 자리(번호, '!', '?', '△', '싸', 뺀 물체 '테두리'·'작음'. _place_labels)
     - 어떤 두 알약도 겹치지 않습니다(알약 사이 여유 1 px 이상). 그래서 글자 잉크도 겹치지 않습니다. 'overlay' 에서는
       어떤 알약도 안내 상자(와 둘레 여유)에 걸리지 않습니다.
     - 먼저 물체 안 첫 자리(경계에서 가장 먼 픽셀, 글자 줄이기 규칙 그대로)에 번호 순서로 둡니다. 다른 알약이나
@@ -195,6 +200,12 @@ __all__ = [
     "SUSPECT_MARK",
     "CAUTION_FLAGS",
     "CAUTION_MARK",
+    "ODD_FLAG",
+    "ODD_MARK",
+    "SHORT_FLAG",
+    "SHORT_MARK",
+    "MARK_PRIORITY",
+    "mark_for_flags",
     "NOTICE_LABEL",
     "NOTICE_FOLD",
     "CATEGORY_FOLD",
@@ -260,6 +271,13 @@ SUSPECT_FLAG = "split_suspect"      # flags 안의 '분리 의심' 표시 이름
 SUSPECT_MARK = "?"                  # 분리 의심 물체의 번호 옆에 붙이는 글자(번호를 안 쓰면 이것만)
 CAUTION_FLAGS = ("split", "edge")   # 주의 물체로 보는 표시 이름(분리로 생긴 물체, 테두리에 닿은 물체)
 CAUTION_MARK = "!"                  # 주의 물체의 번호 옆에 붙이는 글자(번호를 안 쓰면 이것만)
+# Phase 10(2026-12-22, P10-3) 뺄 물체 후보 표시. 표시 이름은 plantimg.pipeline 의 ODD_SHAPE_FLAG·SHORT_PIECE_FLAG 와 같습니다.
+ODD_FLAG = "odd_shape"              # flags 안의 '모양 다름' 표시 이름
+ODD_MARK = "△"                     # '△'(U+25B3). 모양 다름 물체의 번호 옆에 붙이는 글자
+SHORT_FLAG = "short_piece"          # flags 안의 '싸라기 의심' 표시 이름
+SHORT_MARK = "싸"                  # '싸'(U+C2F8). 싸라기 의심 물체의 번호 옆에 붙이는 글자(넓은 글자)
+# 물체마다 한 글자만 붙입니다. 여러 표시가 있으면 이 순서에서 앞의 것: '?' > '△' > '싸' > '!'.
+MARK_PRIORITY = (SUSPECT_MARK, ODD_MARK, SHORT_MARK, CAUTION_MARK)
 NOTICE_LABEL = "주의"               # 안내 상자의 주의 줄마다 앞에 붙이는 라벨(SemiBold 600). draw_qa 가 붙입니다
 NOTICE_FOLD = "외 %d건"             # 주의 줄을 접었을 때 마지막 줄(N = 그림에 쓰지 못한 주의 수)
 # 범주 이름 줄을 접었을 때 마지막 줄(N = 이름을 쓰지 못한 범주 수). 이름이 없는 색이 생기지 않게 그 범주들은
@@ -412,6 +430,24 @@ def _check_color(value, what):
     if len(c) != 3 or any(v < 0 or v > 255 for v in c):
         raise ValueError("%s 의 색은 0~255 의 (R, G, B) 세 개여야 합니다. 받은 값: %r" % (what, value))
     return c
+
+
+def mark_for_flags(flags):
+    """물체 표시 목록(pipeline 의 'objects'[i]['flags'])에서 번호 옆에 붙일 글자 하나를 고릅니다(P10-3).
+
+    우선순위 MARK_PRIORITY: 'split_suspect' → '?', 'odd_shape' → '△', 'short_piece' → '싸', 'split'·'edge' → '!'.
+    해당하는 표시가 없으면 ''. 화면(plantimg.app.session 의 rows[].mark)과 QA 그림이 같은 함수를 씁니다.
+    """
+    marks = set(flags or ())
+    if SUSPECT_FLAG in marks:
+        return SUSPECT_MARK
+    if ODD_FLAG in marks:
+        return ODD_MARK
+    if SHORT_FLAG in marks:
+        return SHORT_MARK
+    if any(f in marks for f in CAUTION_FLAGS):
+        return CAUTION_MARK
+    return ""
 
 
 def _flags_by_label(flags):
@@ -2650,11 +2686,8 @@ def _place_labels(lab, shapes, marks_by_label, numbers, style, tags=(), lay=None
     items = []
     for k, contours, anchor, area in shapes:
         marks = marks_by_label.get(k, ())
-        suspect = SUSPECT_FLAG in marks
-        if suspect:
-            mark = SUSPECT_MARK
-        else:
-            mark = CAUTION_MARK if any(f in marks for f in CAUTION_FLAGS) else ""
+        mark = mark_for_flags(marks)                   # '?' > '△' > '싸' > '!'(P10-3)
+        suspect = mark == SUSPECT_MARK
         text = (str(k) + mark) if numbers else mark
         if not text:
             continue
@@ -2818,8 +2851,8 @@ def _draw_notice(img, lay):
 # ---------------------------------------------------------------------------
 
 def _explains_mark(index, text):
-    """접을 때도 남길 주의 줄: 첫 줄('축척 없음' 자리)과 그림 속 표시('?', '!', '번호 옆')를 설명하는 줄."""
-    return index == 0 or "번호 옆" in text or SUSPECT_MARK in text or CAUTION_MARK in text
+    """접을 때도 남길 주의 줄: 첫 줄('축척 없음' 자리)과 그림 속 표시('?', '△', '싸', '!', '번호 옆')를 설명하는 줄."""
+    return index == 0 or "번호 옆" in text or any(m in text for m in MARK_PRIORITY)
 
 
 def _below_pick(items, cap, keep):
@@ -3230,6 +3263,8 @@ def draw_qa(rgb, labels, *, numbers=True, flags=None, excluded=None, category_la
                    흰·검 점선으로 그리고 번호 옆에 '!' 를 붙입니다. 'split_suspect'(분리 의심. 예: 세 알·네 알
                    덩어리 가운데에 따로 남은 쐐기 조각)도 같은 점선이고, 번호 옆에는 '!' 대신 '?' 를 붙입니다.
                    분리 의심 물체의 알약은 다른 번호보다 나중에 씁니다(알약끼리 겹치지 않으므로 가려지지 않음).
+                   'odd_shape'(모양 다름)는 '△', 'short_piece'(싸라기 의심)는 '싸' 를 번호 옆에 붙이고 윤곽은
+                   그대로입니다. 글자는 물체마다 하나(mark_for_flags: '?' > '△' > '싸' > '!')입니다.
                    다른 표시 이름은 무시합니다.
         excluded : 뺀 물체(측정하지 않은 물체). 보통 윤곽보다 가늘고 점이 짧은 흰·검 점선으로 그립니다.
                    - pipeline 의 'excluded' 목록([{'reason': 'edge'|'small', 'bbox': [x, y, 너비, 높이]}, ...]):

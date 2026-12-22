@@ -67,10 +67,21 @@ SG 값(SG 3단계. 사용자 결정 2026-12-10)
        바깥 윤곽 안을 모두 그 물체로 칩니다(아래 '기본 순서' 3). 그래서 낟알 넓이가 dpi·최소 면적과 상관없습니다.
        ImageJ 와 다른 곳은 하나뿐입니다(아래 'ImageJ 와 일부러 다르게 한 곳').
     D5 analyze_image 는 plantimg.api 의 여섯 번째 공개 함수입니다.
+
+뺄 물체 후보 표시(Phase 10, 2026-12-22, docs/SPEC.md 5.6)
+    종자 레시피(OBJECT_MARK_RECIPES)에서 결과 물체가 OBJECT_MARK_MIN_COUNT(10)개 이상이면 analyze_image 가 계측 뒤에
+    물체 dict 의 'flags' 끝에 'odd_shape'(모양 다름: 충실도 < ODD_SHAPE_SOLIDITY 또는 넓이 > ODD_SHAPE_AREA_RATIO ×
+    중앙값)와 'short_piece'(싸라기 의심: Feret < SHORT_PIECE_FERET_RATIO × 중앙값)를 더하고, 표시가 붙은 물체가
+    있으면 알림(level 'info') 'odd_shape_objects'·'short_pieces' 를 냅니다. 중앙값은 '기준 물체'(many_small_objects 의
+    작은 물체가 아닌 것)로 세고, 표시도 기준 물체에만 붙입니다. 기준 물체의 충실도 중앙값이
+    OBJECT_MARK_MIN_MEDIAN_SOLIDITY 미만이면(지경·까락이 붙은 정조처럼 물체 대부분이 볼록하지 않음) 표시하지 않습니다.
+    결과 값·열·요약은 바꾸지 않고, 표시는 결과표에 넣지 않습니다. 문턱의 근거는 이 파일 앞쪽 상수 설명에 있습니다.
     축척이 없으면 analyze_image 의 'warnings' 에 'no_scale'(banner NO_SCALE_BANNER)을 넣습니다.
     경고의 순서는 WARNING_ORDER(no_scale → auto_threshold_disagree → large_object → edge_midtone_category →
-    background_midtone_category → thin_removed_objects → many_small_objects → split_suspect)입니다. 가운데 다섯은
-    Phase 9(2026-12-21) 실제 스캔 대조에서 더한 경고입니다(docs/SPEC.md 5.5). banner 는 QA 그림에
+    background_midtone_category → thin_removed_objects → thin_fragments → many_small_objects → split_suspect →
+    edge_removed_largest → odd_shape_objects → short_pieces)입니다. auto_threshold_disagree 부터 many_small_objects 까지
+    (thin_fragments 빼고) 다섯은 Phase 9(2026-12-21) 실제 스캔 대조에서, thin_fragments·edge_removed_largest 는 Phase 9b
+    에서, 맨 끝 둘은 Phase 10(2026-12-22)에서 더한 경고입니다(docs/SPEC.md 5.5). banner 는 QA 그림에
     '주의' 라벨 뒤에 붙일 한국어 이유 한 줄(BANNER_MAX_CHARS 자 이하, cp949 로 인코딩되는 글자, 느낌표 없음)입니다
     (docs/DESIGN.md 2.2, 6장 '주의', 7장 문구). message 와 advice 는 각각 WARNING_MAX_SENTENCES(3) 문장 이하이고,
     한 문장에 한 뜻만 적습니다(쉼표로 두 뜻을 잇는 '~되어,', '~므로,', '~하고,' 꼴을 쓰지 않음. DESIGN 7장).
@@ -176,6 +187,7 @@ from scipy import ndimage
 from . import __version__
 from .colors import BACKDROP_EXAMPLE_COLORS
 from .measure import measure_labels
+from .qa import MARK_PRIORITY, ODD_MARK, SHORT_MARK, mark_for_flags
 from .ratio import category_ratios, mean_color
 from .segment import auto_threshold_values, classify_by_samples, mask_from_labels, segment_auto, segment_auto_detail
 from .sg import THIN_DEFAULT_KERNEL, THIN_KERNELS, THIN_MAX_ITERATIONS, measure_objects_sg, remove_thin_parts
@@ -215,6 +227,18 @@ __all__ = [
     "THIN_FRAGMENT_RATIO",
     "EDGE_REMOVED_CONTACT_RATIO",
     "EDGE_REMOVED_SPAN_RATIO",
+    "OBJECT_MARK_RECIPES",
+    "OBJECT_MARK_MIN_COUNT",
+    "ODD_SHAPE_FLAG",
+    "SHORT_PIECE_FLAG",
+    "ODD_SHAPE_SOLIDITY",
+    "ODD_SHAPE_AREA_RATIO",
+    "SHORT_PIECE_FERET_RATIO",
+    "OBJECT_MARK_MIN_MEDIAN_SOLIDITY",
+    "OBJECT_MARK_CODES",
+    "object_mark_banner",
+    "object_mark_message",
+    "object_mark_groups",
     "resolve_settings",
     "separate_objects",
     "analyze_image",
@@ -256,10 +280,12 @@ SPLIT_SUSPECT_SHARE = 0.15
 #   Phase 9b(GrainShape 대조 F5·F3)에서 둘을 더했습니다: 까락·지경 제거로 잘린 조각(thin_fragments)은 같은 단계의
 #   thin_removed_objects 바로 뒤, 가장자리 물체 제외(4 단계)로 빠진 큰 물체(edge_removed_largest)는 분리(2 단계) 뒤인
 #   맨 끝입니다. 앞의 여덟 code 의 서로 간 순서는 그대로입니다.
+#   Phase 10(2026-12-22, P10-2)에서 둘을 맨 끝에 더했습니다: 계측 뒤에 세는 뺄 물체 후보 알림 odd_shape_objects
+#   (모양 다름, 번호 옆 '△')와 short_pieces(싸라기 의심, 번호 옆 '싸'). 앞의 열 code 의 서로 간 순서는 그대로입니다.
 BANNER_MAX_CHARS = 40
 WARNING_ORDER = ("no_scale", "auto_threshold_disagree", "large_object", "edge_midtone_category",
                  "background_midtone_category", "thin_removed_objects", "thin_fragments", "many_small_objects",
-                 "split_suspect", "edge_removed_largest")
+                 "split_suspect", "edge_removed_largest", "odd_shape_objects", "short_pieces")
 # 경고 dict 의 'level' 이 가질 수 있는 값(사용자 결정 V-D1-01, 2026-12-08 '추천안대로'). 다른 값은 내지 않습니다.
 # - 'warning': split_suspect 와, 이 사진의 근거(details[EDGE_EVIDENCE_KEY])가 1 이상인 edge_midtone_category.
 #              banner 가 언제나 있습니다.
@@ -391,6 +417,61 @@ THIN_FRAGMENT_RATIO = 0.5
 #     사이에서 고른 값).
 EDGE_REMOVED_CONTACT_RATIO = 1.0
 EDGE_REMOVED_SPAN_RATIO = 0.9
+
+# ---------------------------------------------------------------------------
+# Phase 10(2026-12-22): 뺄 물체 후보 표시(물체 표시 'odd_shape'·'short_piece', docs/SPEC.md 5.6)
+# ---------------------------------------------------------------------------
+# 결과 값·열·요약은 바꾸지 않습니다. analyze_image 가 계측(rows) 뒤에 물체 dict 의 'flags' 에 표시를 더하고, 표시가 붙은
+# 물체가 있으면 경고(level 'info') 하나씩을 냅니다. 빼는 것은 사용자가 화면에서 합니다(자동으로 빼지 않음).
+# - 레시피: OBJECT_MARK_RECIPES(엔진 레시피 '종자' = 앱의 '종자 형태'·'종자 색 비율'·'배 면적비')만. 잎·줄기 단면은
+#   물체 모양이 낟알처럼 고르지 않아 표시하지 않습니다.
+# - 물체 수: 결과 물체(가장자리 제외·최소 면적 뒤 번호가 붙은 물체)가 OBJECT_MARK_MIN_COUNT 개 이상일 때만 셉니다
+#   (중앙값이 뜻이 있게. many_small_objects 의 기준 순위와 같은 10).
+# - 기준 물체: 결과 물체 가운데 넓이가 MANY_SMALL_REF_RANK 번째로 큰 물체 넓이의 MANY_SMALL_RATIO 배 이상인 것
+#   (many_small_objects 의 '작은 물체'가 아닌 것. 위 10번째 물체도 들므로 기준 물체는 10개 이상). 넓이·Feret 중앙값은
+#   기준 물체로 세고, 표시도 기준 물체에만 붙입니다. 계획(주 작업자 P10-1)은 '결과 물체 전부의 중앙값'이었는데, 저장소 밖
+#   실제 스캔 대조에서 앱 기본 최소 면적으로 분석하면 먼지가 물체의 대부분이라 중앙값이 먼지 크기가 되어 낟알 대부분이
+#   '넓이 > 3 × 중앙값'으로 걸렸습니다(낟알을 뺄 후보로 잘못 보이게 하는 일). 기준 물체로 세면 같은 사진·설정에서 낟알이
+#   걸리지 않았습니다. 기준 물체가 아닌 아주 작은 물체(먼지)는 표시하지 않습니다(그것은 many_small_objects 의 일:
+#   최소 면적을 올려 빼는 것이 맞음). 사용자가 화면에서 뺀 물체는 엔진이 모르므로 함께 셉니다.
+# - 대부분이 볼록한 사진만: 기준 물체의 충실도 중앙값이 OBJECT_MARK_MIN_MEDIAN_SOLIDITY(= ODD_SHAPE_SOLIDITY) 미만이면
+#   두 표시를 모두 붙이지 않습니다. 이 규칙은 '물체 대부분이 볼록한 낟알'이라는 전제에서만 뜻이 있기 때문입니다.
+#   공개 자료 GrainShape(정조 한 알 사진 231장, 지경·까락이 붙어 있음)의 낟알을 20알씩 무작위로 묶어 보면, 이 문이
+#   없을 때 낟알의 89 % 가 '모양 다름', 14 % 가 '싸라기 의심'으로 걸렸습니다(지경·까락 때문에 충실도가 낮고 길이가
+#   고르지 않음). 문을 두면 0 % 입니다(docs/검증기록.md 5장). 저장소 밖 실제 스캔(현미)에서는 이 문 때문에 낟알 표시가
+#   늘거나 줄지 않았습니다.
+# - 'odd_shape'(모양 다름, 낟알 아님 의심): 충실도(Solidity, ImageJ 정의) < ODD_SHAPE_SOLIDITY 또는
+#   넓이(구멍 처리 뒤 픽셀 수) > ODD_SHAPE_AREA_RATIO × 넓이 중앙값.
+#   충실도 0.80: 저장소 밖 실제 스캔(현미, 사람 판정이 있는 사진)에서 낟알 한 알의 충실도는 모두 이 값보다 컸고, 봉투·
+#   비닐 반사·라벨 조각은 대부분 작았습니다(넓이 조건까지 더하면 거의 모두 걸림. 맞닿은 두 알도 충실도로 걸림). 넓이 3배:
+#   충실도가 높아도 아주 큰 물체(세 알 이상 덩어리, 큰 조각)를 잡으려는 것이고, 낟알 한 알의 넓이는 중앙값의 3배에 크게 못
+#   미쳤습니다(계획의 출발점 그대로).
+# - 'short_piece'(싸라기 의심): 최대 지름(Feret) < SHORT_PIECE_FERET_RATIO × Feret 중앙값. 근거는 싸라기의 정의
+#   '길이가 완전한 낟알 평균 길이의 3/4 미만'(Codex Standard for Rice CXS 198-1995 부속서의 head rice·broken kernel 정의,
+#   농림축산식품부 「쌀 등급 및 단백질함량 기준」의 싸라기 정의. docs/REFERENCES.md R1·R2)입니다.
+#   중앙값은 '완전한 낟알의 평균 길이'를 대신하는 근사입니다: 깨진 알이 많으면 중앙값이 낮아져 덜 걸립니다. Feret 은
+#   레시피의 길이 정의와 상관없이 씁니다(표시는 정의와 무관하고, 결과표의 열은 그대로입니다).
+# 화면·QA 그림의 표시 글자는 '?'(분리 의심) > '△'(모양 다름) > '싸'(싸라기 의심) > '!'(분리로 생김·테두리) 의 우선순위로
+# 한 글자입니다(plantimg.qa, plantimg.app.session). 표시는 결과표(엑셀·CSV)에 넣지 않습니다.
+OBJECT_MARK_RECIPES = ("종자",)
+OBJECT_MARK_MIN_COUNT = MANY_SMALL_REF_RANK
+ODD_SHAPE_FLAG = "odd_shape"
+SHORT_PIECE_FLAG = "short_piece"
+ODD_SHAPE_SOLIDITY = 0.80
+ODD_SHAPE_AREA_RATIO = 3.0
+SHORT_PIECE_FERET_RATIO = 0.75
+OBJECT_MARK_MIN_MEDIAN_SOLIDITY = ODD_SHAPE_SOLIDITY
+# 알림 둘의 code → (표시 이름, 그 표시의 글자). 재수정(2026-12-22, 독립 검증 V1-V1-01·V2-V2-02): 한 물체에는 글자가
+# 하나뿐이라('?' > '△' > '싸' > '!'), 표시가 붙은 물체 가운데 일부는 그 표시의 글자가 아니라 앞 글자로 그려집니다(두 표시가 다
+# 붙은 물체는 '△', 분리 의심 물체는 '?'). 그래서 알림 글의 수는 표시 수(화면 [표시로 고르기] 단추 수와 같음) 그대로 두고,
+# 번호 목록은 '번호 옆에 실제로 그려지는 글자'(plantimg.qa.mark_for_flags)로 묶어 적으며, banner 끝의 '(번호 옆 …)' 에는 그
+# 물체들에 실제로 그려지는 글자만 적습니다(그 표시의 글자가 먼저, 나머지는 MARK_PRIORITY 차례). 사진에 '싸'가 하나도 없는데
+# '(번호 옆 싸)'라고 적는 일이 없게 하려는 것입니다.
+OBJECT_MARK_CODES = {"odd_shape_objects": (ODD_SHAPE_FLAG, ODD_MARK), "short_pieces": (SHORT_PIECE_FLAG, SHORT_MARK)}
+_OBJECT_MARK_BANNERS = {"odd_shape_objects": ("모양이 다른 물체 %d개는 낟알이 아닐 수 있습니다(번호 옆 %s)",
+                                              "모양이 다른 물체 %d개(번호 옆 %s)"),
+                        "short_pieces": ("짧은 물체 %d개는 싸라기일 수 있습니다(번호 옆 %s)",
+                                         "짧은 물체 %d개(번호 옆 %s)")}
 
 # 분석 조건(conditions['objects']['min_area_used']['source'])에 적는 말
 MIN_AREA_SOURCE_MM2 = "기본값(mm²)"
@@ -1942,7 +2023,9 @@ def separate_objects(mask, recipe="종자", settings=None, mm_per_px=None):
             'area_px'  : 픽셀 수(구멍 처리 뒤. measure 의 Area 와 같은 값)
             'flags'    : 주의 표시 목록. 'split'(분리로 생긴 물체), 'edge'(테두리에 닿았지만 제외를 끔)
                          'split_suspect'(분리 의심: 'split' 이 있는 물체에만. 아래 outer_boundary_share 가
-                         SPLIT_SUSPECT_SHARE 보다 작음. 세 알·네 알 덩어리의 가운데 조각일 수 있다는 뜻)
+                         SPLIT_SUSPECT_SHARE 보다 작음. 세 알·네 알 덩어리의 가운데 조각일 수 있다는 뜻).
+                         이 함수는 이 셋만 붙입니다. analyze_image 는 계측 뒤에 'odd_shape'·'short_piece'(Phase 10)를
+                         끝에 더할 수 있습니다(모듈 설명 '뺄 물체 후보 표시').
             'n_parts'  : 원래 덩어리가 몇 개로 나뉘었는지(1 = 안 나뉨)
             'siblings' : 같은 덩어리에서 나뉜 다른 최종 물체의 번호들
             'outer_boundary_share' : 분리로 생긴 물체는 0~1 의 float, 아니면 None. 분리 직후의 라벨 영상에서
@@ -3090,6 +3173,211 @@ def _many_small_warning(objects, min_used):
     }
 
 
+OBJECT_MARK_REFERENCE_DEFINITION = (
+    "기준 물체: 결과 물체 가운데 넓이(픽셀 수, 메운 구멍 포함)가 %d번째로 큰 물체 넓이의 %g배 이상인 물체"
+    "(many_small_objects 의 '작은 물체'가 아닌 것). 중앙값은 기준 물체로 세고 표시도 기준 물체에만 붙임. "
+    "결과 물체가 %d개 이상이고 기준 물체의 충실도 중앙값이 %g 이상일 때만 셈. 레시피 %s 에서만 냄"
+    % (MANY_SMALL_REF_RANK, MANY_SMALL_RATIO, OBJECT_MARK_MIN_COUNT, OBJECT_MARK_MIN_MEDIAN_SOLIDITY,
+       "·".join(OBJECT_MARK_RECIPES)))
+ODD_SHAPE_DEFINITION = (
+    "충실도(Solidity, ImageJ 정의) < %g 또는 넓이(픽셀 수, 메운 구멍 포함) > %g × 기준 물체 넓이 중앙값"
+    % (ODD_SHAPE_SOLIDITY, ODD_SHAPE_AREA_RATIO))
+SHORT_PIECE_DEFINITION = (
+    "최대 지름(Feret, ImageJ 정의) < %g × 기준 물체 Feret 중앙값. 싸라기 정의(완전한 낟알 평균 길이의 3/4 미만, "
+    "Codex Standard for Rice CXS 198-1995 부속서)의 '완전한 낟알 평균 길이'를 Feret 중앙값으로 근사함"
+    % SHORT_PIECE_FERET_RATIO)
+
+
+def _object_marks(objects, rows, recipe):
+    """Phase 10(P10-1) 물체 표시 'odd_shape'·'short_piece' 를 셉니다. 값은 바꾸지 않습니다.
+
+    objects 는 separate_objects 의 'objects', rows 는 measure_labels 의 결과(같은 번호)입니다. 규칙과 근거는 이 파일 앞쪽
+    상수(OBJECT_MARK_*·ODD_SHAPE_*·SHORT_PIECE_*)의 설명을 보십시오. 셈하지 않으면(레시피·물체 수·충실도 중앙값) None,
+    셈하면 {'odd': [(번호, 충실도, 넓이 ÷ 중앙값)], 'short': [(번호, Feret ÷ 중앙값)], 'median_solidity', 'median_area_px',
+    'median_feret', 'n_reference'} 를 돌려줍니다. objects 는 바꾸지 않습니다(표시를 붙이는 것은 _add_object_marks).
+    충실도·Feret 이 유한하지 않은 물체(NaN)는 중앙값에 넣지 않고 그 값으로 표시하지도 않습니다.
+    """
+    if recipe not in OBJECT_MARK_RECIPES or len(objects) < OBJECT_MARK_MIN_COUNT:
+        return None
+    by_label = {int(r["Label"]): r for r in rows}
+    labels = [int(o["label"]) for o in objects]
+    area = np.array([float(o["area_px"]) for o in objects], dtype=np.float64)
+    sol = np.array([float(by_label[k]["Solidity"]) for k in labels], dtype=np.float64)
+    feret = np.array([float(by_label[k]["Feret"]) for k in labels], dtype=np.float64)
+    rank_area = float(np.sort(area)[::-1][MANY_SMALL_REF_RANK - 1])
+    ref = area >= MANY_SMALL_RATIO * rank_area
+    sol_ok = ref & np.isfinite(sol)
+    fer_ok = ref & np.isfinite(feret)
+    if not sol_ok.any() or not fer_ok.any():
+        return None
+    median_sol = float(np.median(sol[sol_ok]))
+    if median_sol < OBJECT_MARK_MIN_MEDIAN_SOLIDITY:
+        return None
+    median_area = float(np.median(area[ref]))
+    median_feret = float(np.median(feret[fer_ok]))
+    odd, short = [], []
+    for i, k in enumerate(labels):
+        if not ref[i]:
+            continue
+        ratio = area[i] / median_area
+        if (sol_ok[i] and sol[i] < ODD_SHAPE_SOLIDITY) or ratio > ODD_SHAPE_AREA_RATIO:
+            odd.append((k, float(sol[i]), float(ratio)))
+        if fer_ok[i] and median_feret > 0 and feret[i] < SHORT_PIECE_FERET_RATIO * median_feret:
+            short.append((k, float(feret[i] / median_feret)))
+    return {"odd": odd, "short": short, "median_solidity": median_sol, "median_area_px": median_area,
+            "median_feret": median_feret, "n_reference": int(np.count_nonzero(ref))}
+
+
+def _add_object_marks(objects, marks):
+    """_object_marks 의 결과대로 물체 dict 의 'flags' 끝에 ODD_SHAPE_FLAG·SHORT_PIECE_FLAG 를 더합니다(제자리에서)."""
+    if not marks:
+        return
+    odd = {k for k, _, _ in marks["odd"]}
+    short = {k for k, _ in marks["short"]}
+    for o in objects:
+        k = int(o["label"])
+        if k in odd and ODD_SHAPE_FLAG not in o["flags"]:
+            o["flags"].append(ODD_SHAPE_FLAG)
+        if k in short and SHORT_PIECE_FLAG not in o["flags"]:
+            o["flags"].append(SHORT_PIECE_FLAG)
+
+
+def _mark_groups(objects, code):
+    """code(OBJECT_MARK_CODES) 의 표시가 붙은 물체를 '번호 옆에 실제로 그려지는 글자'(plantimg.qa.mark_for_flags)로 묶습니다.
+
+    돌려주는 값: [(글자, [번호…])]. 그 표시의 글자 묶음이 먼저이고 나머지는 MARK_PRIORITY 차례, 빈 묶음은 없습니다. 묶음 안의
+    번호는 objects 차례(번호 순)입니다. 표시가 붙은 물체가 없으면 [].
+    """
+    flag, own = OBJECT_MARK_CODES[code]
+    groups = {}
+    for o in objects:
+        flags = o.get("flags") or ()
+        if flag in flags:
+            groups.setdefault(mark_for_flags(flags), []).append(int(o["label"]))
+    order = [own] + [m for m in MARK_PRIORITY if m != own]
+    return [(m, groups[m]) for m in order if m in groups]
+
+
+def _mark_banner(code, groups):
+    n = sum(len(labels) for _, labels in groups)
+    marks = "·".join(m for m, _ in groups)
+    full, short = _OBJECT_MARK_BANNERS[code]
+    text = full % (n, marks)
+    if len(text) > BANNER_MAX_CHARS:                 # 물체가 아주 많을 때(수가 다섯 자리)도 '(번호 옆 …)' 를 자르지 않음
+        text = _shorten(short % (n, marks), BANNER_MAX_CHARS)
+    return text
+
+
+def object_mark_banner(code, objects):
+    """뺄 물체 후보 알림(code 'odd_shape_objects'·'short_pieces')의 banner 를 objects(물체 dict 목록, 'label'·'flags')로
+    만듭니다. 그 표시가 붙은 물체가 없으면 None.
+
+    수는 그 표시가 붙은 물체 수이고, 끝의 '(번호 옆 …)' 에는 그 물체들에 실제로 그려지는 글자만 적습니다(OBJECT_MARK_CODES
+    설명). analyze_image 의 알림과 내보내기(plantimg.export, 사용자가 뺀 물체를 뺀 목록으로 QA 그림 주의 줄을 다시 셈)가 함께
+    씁니다. 그래서 뺀 물체가 없으면 두 곳의 글이 같습니다.
+    """
+    groups = _mark_groups(objects, code)
+    return _mark_banner(code, groups) if groups else None
+
+
+def _mark_group_text(groups):
+    """message 첫 문장의 주어: "번호 옆 '△' 물체 3개(번호 1, 2, 3)" 에 묶음이 더 있으면 ", '?' 물체 …" 와 마지막 "와 …"."""
+    parts = ["'%s' 물체 %d개(번호 %s)" % (m, len(labels), _number_list(labels)) for m, labels in groups]
+    head = ", ".join(parts[:-1]) + "와 " + parts[-1] if len(parts) > 1 else parts[0]
+    return "번호 옆 " + head
+
+
+def _odd_shape_message(groups):
+    return ("%s는 다른 물체와 모양이 다릅니다. "
+            "충실도(Solidity)가 %s 미만이거나 넓이가 먼지를 뺀 물체 넓이 중앙값의 %s배를 넘습니다. "
+            "붙은 낟알이거나 낟알이 아닌 물체(봉투·라벨 조각 등)일 수 있습니다."
+            % (_mark_group_text(groups), _num(ODD_SHAPE_SOLIDITY), _num(ODD_SHAPE_AREA_RATIO)))
+
+
+def _short_piece_message(groups):
+    return ("%s는 최대 지름(Feret)이 먼지를 뺀 물체 최대 지름 중앙값의 %s배보다 짧습니다. "
+            "싸라기(깨진 낟알)이거나 낟알이 아닌 작은 조각일 수 있습니다."
+            % (_mark_group_text(groups), _num(SHORT_PIECE_FERET_RATIO)))
+
+
+_OBJECT_MARK_MESSAGES = {"odd_shape_objects": _odd_shape_message, "short_pieces": _short_piece_message}
+
+
+def object_mark_message(code, objects):
+    """뺄 물체 후보 알림(code 'odd_shape_objects'·'short_pieces')의 message 를 objects(물체 dict 목록, 'label'·'flags')로
+    만듭니다. 그 표시가 붙은 물체가 없으면 None. 번호는 object_mark_banner 와 같은 묶음(번호 옆에 실제로 그려지는 글자)으로
+    적고, 기준(문턱·중앙값)을 적은 문장은 분석 때 글과 같습니다(중앙값은 분석 때 값 그대로라 숫자를 적지 않음).
+
+    analyze_image 의 알림과 화면 서버(plantimg.app.session.screen_mark_warning: 사용자가 뺀 물체를 빼고 다시 셈, Phase 10
+    재수정 2차 R-01)가 함께 씁니다. 그래서 뺀 물체가 없으면 두 곳의 글이 같습니다."""
+    groups = _mark_groups(objects, code)
+    return _OBJECT_MARK_MESSAGES[code](groups) if groups else None
+
+
+def object_mark_groups(code, objects):
+    """그 알림의 번호 묶음(details['marks'] 꼴): [{'mark': 글자, 'labels': [번호…]}]. 표시가 붙은 물체가 없으면 []."""
+    return [{"mark": m, "labels": ls} for m, ls in _mark_groups(objects, code)]
+
+
+def _odd_shape_warning(marks, objects):
+    """'odd_shape' 물체가 있을 때의 알림(level 'info'). 없으면 None.
+
+    message 는 (1) 어느 물체가 (2) 어떤 기준으로 (3) 무엇일 수 있는지 세 문장, advice 는 (1) 확인할 곳 (2) 할 일 (3) 값을
+    어떻게 두었는지 세 문장입니다. banner 에 표시 글자('△', 다른 표시가 먼저인 물체가 있으면 그 글자도)를 적어 QA 그림의 주의
+    줄이 그 뜻을 설명하게 합니다. objects 는 표시를 붙인 뒤의 물체 dict 목록입니다(번호 옆 글자로 묶는 데 씀).
+    """
+    if not marks or not marks["odd"]:
+        return None
+    labels = [k for k, _, _ in marks["odd"]]
+    groups = _mark_groups(objects, "odd_shape_objects")
+    return {
+        "code": "odd_shape_objects",
+        "level": "info",
+        "message": _odd_shape_message(groups),
+        "advice": ("QA 그림에서 확인해 주십시오. 낟알이 아니면 화면에서 빼 주십시오. 값은 보정하지 않았습니다."),
+        "banner": _mark_banner("odd_shape_objects", groups),
+        "details": {
+            "labels": labels,
+            "marks": [{"mark": m, "labels": ls} for m, ls in groups],
+            "solidity": [s for _, s, _ in marks["odd"]],
+            "area_to_median": [r for _, _, r in marks["odd"]],
+            "solidity_threshold": ODD_SHAPE_SOLIDITY,
+            "area_ratio": ODD_SHAPE_AREA_RATIO,
+            "median_solidity": marks["median_solidity"],
+            "median_area_px": marks["median_area_px"],
+            "n_reference": marks["n_reference"],
+            "definition": ODD_SHAPE_DEFINITION,
+            "reference_definition": OBJECT_MARK_REFERENCE_DEFINITION,
+        },
+    }
+
+
+def _short_piece_warning(marks, unit, objects):
+    """'short_piece' 물체가 있을 때의 알림(level 'info'). 없으면 None. 글의 꼴은 _odd_shape_warning 과 같습니다."""
+    if not marks or not marks["short"]:
+        return None
+    labels = [k for k, _ in marks["short"]]
+    groups = _mark_groups(objects, "short_pieces")
+    return {
+        "code": "short_pieces",
+        "level": "info",
+        "message": _short_piece_message(groups),
+        "advice": ("QA 그림에서 확인해 주십시오. 싸라기를 빼고 재려면 화면에서 빼 주십시오. 값은 보정하지 않았습니다."),
+        "banner": _mark_banner("short_pieces", groups),
+        "details": {
+            "labels": labels,
+            "marks": [{"mark": m, "labels": ls} for m, ls in groups],
+            "feret_to_median": [r for _, r in marks["short"]],
+            "feret_ratio": SHORT_PIECE_FERET_RATIO,
+            "median_feret": marks["median_feret"],
+            "unit": unit,
+            "n_reference": marks["n_reference"],
+            "definition": SHORT_PIECE_DEFINITION,
+            "reference_definition": OBJECT_MARK_REFERENCE_DEFINITION,
+        },
+    }
+
+
 LARGE_OBJECT_DEFINITION = (
     "남은 물체(가장자리 제외로 빠진 물체는 보지 않음)의 넓이(픽셀 수, 메운 구멍 포함) ÷ 사진 넓이(가로 × 세로 px)가 "
     "%g 이상이고, 넓이가 %g mm² 이상(축척이 없으면 600 dpi 로 보아 %.0f px 이상)인 물체. 레시피 %s 에서만 냄"
@@ -3502,7 +3790,8 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         'labels'     : 최종 물체 라벨 영상(int32, 0 = 배경). separate_objects 와 같습니다.
         'rows'       : measure_labels(labels, mm_per_px) 의 결과(물체 번호 순서. 4장의 키).
         'unit'       : 'mm' 또는 'px'.
-        'objects', 'excluded', 'counts' : separate_objects 와 같습니다(주의 표시와 뺀 물체).
+        'objects', 'excluded', 'counts' : separate_objects 와 같습니다(주의 표시와 뺀 물체). 다만 'objects' 의 flags 끝에
+                       'odd_shape'·'short_piece'(Phase 10 뺄 물체 후보 표시)가 더해질 수 있습니다.
         'ratios'     : category_ratios 의 결과({번호: {...}}) 또는 None.
         'colors'     : mean_color 의 결과({번호: {...}}) 또는 None.
         'category_labels', 'category_names' : 표본색 분류 결과(QA 그림의 색 범주용). 자동 임계값이면 None.
@@ -3554,6 +3843,12 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                          (MinFeret) 중앙값 문장을 더해 옮깁니다.
                        - 'many_small_objects': 물체가 MANY_SMALL_MIN_COUNT 개 이상 작고(넓이 MANY_SMALL_REF_RANK 번째
                          물체의 MANY_SMALL_RATIO 배 미만) 그것이 MANY_SMALL_SHARE 이상일 때.
+                       Phase 9b 의 둘('thin_fragments', 'edge_removed_largest')은 separate_objects 의 것을 그대로 옮깁니다.
+                       Phase 10(2026-12-22, docs/SPEC.md 5.6)의 둘(level 'info', 맨 끝. 'objects' 의 flags 와 같은 물체):
+                       - 'odd_shape_objects': flags 에 'odd_shape' 가 붙은 물체가 있을 때. banner 에 '(번호 옆 △)'.
+                       - 'short_pieces': flags 에 'short_piece' 가 붙은 물체가 있을 때. banner 에 '(번호 옆 싸)'.
+                       두 알림은 banner 가 있어 QA 그림의 주의 줄이 표시 글자의 뜻을 설명하고, 화면은 banner 가 있는
+                       경고를 '주의'로 보입니다(session.notice_kind. no_scale 과 같음).
                        conditions['warnings'] 에는 [{'code', 'message'}] 만 같은 순서로 복사해 남깁니다(분석조건.json 용.
                        level 'info' 인 경고도 남깁니다. level 은 복사하지 않습니다).
         'sg_rows'    : 종자 레시피(SG_RECIPES)이면 plantimg.sg.measure_objects_sg(None, mm_per_px, labels=labels) 의
@@ -3610,6 +3905,13 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
     t = time.perf_counter()
     rows = measure_labels(labels, mm_per_px=scale)
     timings["measure"] = time.perf_counter() - t
+
+    # Phase 10(P10-1): 뺄 물체 후보 표시. 계측 값(rows)이 있어야 하므로 여기서 셉니다. 값·열은 바꾸지 않고 물체 dict 의
+    # 'flags' 끝에만 더합니다(결과표에는 넣지 않음).
+    t = time.perf_counter()
+    marks = _object_marks(seg["objects"], rows, recipe)
+    _add_object_marks(seg["objects"], marks)
+    timings["object_marks"] = time.perf_counter() - t
 
     # SG 값(종자 레시피만). 같은 최종 라벨을 넘기므로 번호가 rows 와 같습니다. rows 는 그대로 둡니다.
     sg_rows = None
@@ -3671,6 +3973,10 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
         if w["code"] == "thin_removed_objects":                                  # (5) 남은 물체 폭을 더함
             w = _thin_add_widths(w, rows, scale)
         warnings_out.append(w)
+    for w in (_odd_shape_warning(marks, seg["objects"]),
+              _short_piece_warning(marks, "mm" if scale is not None else "px", seg["objects"])):
+        if w is not None:                                                        # Phase 10(P10-2) 알림 둘
+            warnings_out.append(w)
     warnings_out = _sort_warnings(warnings_out)
     timings["total"] = time.perf_counter() - t0
 

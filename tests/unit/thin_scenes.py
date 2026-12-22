@@ -11,6 +11,10 @@
       순서만 견주려고 뺍니다. 새 키의 값은 test_pipeline_thin.py 가 따로 봅니다.
     - SG 3단계에서 analyze_image 결과에 더한 키(NEW_RESULT_KEYS: 'sg_rows'). 같은 까닭으로 뺍니다. 값은
       tests/unit/test_export_sg.py 가 따로 봅니다.
+    - Phase 10(2026-12-22)의 뺄 물체 후보 표시(objects 의 flags 'odd_shape'·'short_piece')와 그 알림
+      ('odd_shape_objects'·'short_pieces', warnings 와 conditions['warnings']). 같은 까닭으로 뺍니다(without_phase10_result).
+      표시와 알림은 tests/unit/test_pipeline_object_marks.py 가 따로 봅니다. 내보내기 지문(export_sg_scenes·
+      export_p5_scenes·export_sg_mixed_scenes)은 분석조건.json 에서 같은 알림을 뺍니다(without_phase10_json).
 
 바탕 지문 만들기(한 번만. 결과는 tests/unit/data/pipeline_thin_base.json 에 고정합니다)
     <파이썬> tests/unit/thin_scenes.py <plantimg 가 든 저장소 뿌리> <나올 json>
@@ -33,8 +37,48 @@ NEW_CONDITION_KEYS = ("thin_iterations", "thin_kernel", "thin_removed_width_px",
 # SG 3단계(SG 값)에서 analyze_image 결과에 더한 키. 바탕 커밋의 결과에는 없습니다.
 NEW_RESULT_KEYS = ("sg_rows",)
 
+# Phase 10(2026-12-22, docs/SPEC.md 5.6)에서 더한 물체 표시와 알림 code. 바탕 커밋의 결과에는 없습니다.
+PHASE10_FLAGS = ("odd_shape", "short_piece")
+PHASE10_CODES = ("odd_shape_objects", "short_pieces")
+
 S600 = 25.4 / 600
 RECIPES = ("종자", "잎", "줄기 단면")
+
+
+def without_phase10_warnings(warnings):
+    """경고 목록(dict 의 목록)에서 Phase 10 알림을 뺀 새 목록."""
+    return [w for w in warnings if not (isinstance(w, dict) and w.get("code") in PHASE10_CODES)]
+
+
+def without_phase10_result(res):
+    """analyze_image·separate_objects 결과에서 Phase 10 표시와 알림을 뺀 사본(얕은 사본. res 는 바꾸지 않음)."""
+    out = dict(res)
+    if isinstance(out.get("objects"), list):
+        out["objects"] = [dict(o, flags=[f for f in o["flags"] if f not in PHASE10_FLAGS])
+                          if isinstance(o, dict) and "flags" in o else o for o in out["objects"]]
+    if isinstance(out.get("warnings"), list):
+        out["warnings"] = without_phase10_warnings(out["warnings"])
+    cond = out.get("conditions")
+    if isinstance(cond, dict) and isinstance(cond.get("warnings"), list):
+        out["conditions"] = dict(cond, warnings=without_phase10_warnings(cond["warnings"]))
+    return out
+
+
+def without_phase10_json(d):
+    """분석조건.json(dict)에서 Phase 10 알림(images[].warnings, images[].conditions.warnings)을 뺀 사본."""
+    out = dict(d)
+    images = []
+    for im in d.get("images") or []:
+        im = dict(im)
+        if isinstance(im.get("warnings"), list):
+            im["warnings"] = without_phase10_warnings(im["warnings"])
+        cond = im.get("conditions")
+        if isinstance(cond, dict) and isinstance(cond.get("warnings"), list):
+            im["conditions"] = dict(cond, warnings=without_phase10_warnings(cond["warnings"]))
+        images.append(im)
+    if "images" in d:
+        out["images"] = images
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +263,7 @@ PARTS = ("labels", "rows", "counts", "conditions", "warnings", "objects", "exclu
 
 def fingerprint(res):
     """결과 dict(separate_objects 나 analyze_image)의 부분별 지문. 돌려주는 값: {부분 이름: SHA-256 16진 글}."""
+    res = without_phase10_result(res)
     cond = dict(res["conditions"])
     if "objects" in cond and isinstance(cond["objects"], dict):           # analyze_image
         cond.pop("versions", None)

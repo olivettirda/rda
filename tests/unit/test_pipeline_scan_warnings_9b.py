@@ -92,7 +92,10 @@ def piece_area(mask, y, x):
 def test_새_code_둘은_처리_단계_순서의_자리에_있고_도구의_짧은_이름이_있다():
     order = pipeline.WARNING_ORDER
     assert order.index("thin_fragments") == order.index("thin_removed_objects") + 1
-    assert order[-1] == "edge_removed_largest" and order.index("split_suspect") == len(order) - 2
+    # Phase 10 에서 맨 끝에 둘(odd_shape_objects, short_pieces)이 더해졌습니다. 그 둘을 빼고 보면 Phase 9b 의 순서
+    # 그대로입니다(docs/DECISIONS.md 2026-12-22 Phase 10).
+    old = tuple(c for c in order if c not in ("odd_shape_objects", "short_pieces"))
+    assert old[-1] == "edge_removed_largest" and old.index("split_suspect") == len(old) - 2
     import importlib.util
     import os
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
