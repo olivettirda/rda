@@ -261,6 +261,38 @@
       + '빼려면 고른 뒤 [빼기]를 누르십시오.',
     markPickTitleNone: (glyph) => '번호 옆에 ' + glyph + '가 붙은 물체 가운데 빼지 않은 것이 없습니다.',
     markPicked: (name, n) => name + ' 표시가 붙은 물체 ' + n + '개를 골랐습니다. 빼려면 [빼기]를 누르십시오.',
+    // Phase 11(P11-D·E·F·G). 알림 안 단추는 모두 보조 단추입니다(DESIGN 6장: 채운 주 버튼은 한 화면에 하나)
+    suggestButton: '표본 자동 찍기',
+    suggestBusy: '표본을 고르고 있습니다',
+    suggestTitle: '이 사진에서 배경(종이·여백)과 낟알 표본을 자동으로 찍고 다시 분석합니다. 레시피는 '
+      + "'종자 형태(표본색)'으로 바뀝니다. Ctrl+Z 한 번으로 되돌립니다.",
+    suggestFailedTitle: '표본을 자동으로 찍지 못했습니다.',
+    suggestDone: (n) => '표본 ' + n + '개를 자동으로 찍고 다시 분석합니다. 사진 위 점을 확인해 주십시오.',
+    // 레시피가 바뀐 때(재수정 1차 V11UI-01·05): 바뀐 레시피와, 고친 설정(최소 면적 등)은 그대로라는 것을 함께 알립니다
+    suggestDoneRecipe: (n) => '표본 ' + n + "개를 자동으로 찍고 레시피를 '종자 형태(표본색)'으로 바꿔 다시 분석합니다. "
+      + '고친 설정(최소 면적 등)은 그대로 둡니다. 사진 위 점을 확인해 주십시오.',
+    // 표본색 칸: 자동으로 찍은 점이 있을 때(갈래 E11 넘김 (3): 제안 점을 사용자가 확인하게)
+    // 재수정 3차(규칙 S3, 독립 검증 V11a-P11V-E2): 색이 다른 낟알 무리마다 낟알 점을 찍습니다('낟알 1'·'낟알 2'·'낟알 3').
+    // 어느 색은 찍지 못할 수 있으므로(색은 최대 셋, 낟알이 셋보다 적은 색은 무리가 되지 않음) 빠진 색은 손으로 더 찍게 알립니다
+    suggestCheck: '자동으로 찍은 점입니다. 사진 위 점이 종이·여백과 낟알 위에 있는지 확인해 주십시오. '
+      + "색이 다른 낟알(흑미·적미 등)이 섞였으면 색마다 '낟알 1'·'낟알 2'처럼 점을 찍습니다. 점이 없는 색의 낟알이 "
+      + "있으면 그 낟알에 '낟알' 표본을 한 점 더 찍어 주십시오. 틀린 점은 [표본 지우기]로 지우고 손으로 찍어 주십시오.",
+    pointAuto: '자동',
+    // 작은 물체가 많다는 알림 안의 제안 값(P11-E, 사용법 8.1)
+    minAreaSuggestText: (value) => '제안 값은 ' + value + '입니다. 10번째로 큰 물체 넓이의 10분의 1을 유효숫자 두 자리로'
+      + ' 내린 값으로, 낟알을 잃지 않는 아래쪽 값입니다.',
+    minAreaSuggestButton: '제안 값으로 다시 분석',
+    // 중간색 알림 안(P11-F). 고르기만 하고 빼기는 [빼기]로 사용자가 합니다
+    midtonePickName: (n) => '사이에 낀 물체 ' + n + '개 고르기',
+    midtonePickTitle: '두 배경 색 사이에 낀 물체 가운데 아직 빼지 않은 것을 고릅니다. 빼려면 고른 뒤 [빼기]를 누르십시오.',
+    midtonePickNone: '두 배경 색 사이에 낀 물체 가운데 빼지 않은 것이 없습니다.',
+    midtonePicked: (n) => '두 배경 색 사이에 낀 물체 ' + n + '개를 골랐습니다. 빼려면 [빼기]를 누르십시오.',
+    // 모두 분석 확인 상자(P11-G)
+    batchSuggestName: '사진마다 표본 자동 찍기',
+    batchSuggestOn: '사진마다 표본을 자동으로 찍습니다. 찍지 못한 사진은 이 사진의 표본으로 분석하고 주의를 붙입니다.',
+    batchSuggestOff: '모든 사진을 이 사진의 표본으로 분석합니다.',
+    batchSuggestFailed: (n) => '표본 자동 찍기 실패 ' + n + '장(이 사진의 표본으로 분석함)',
+    suggestFailedMark: '표본 자동 찍기 실패',
   };
   // SG 안내 줄의 토막: [글, 좁은 창에서 눈에만 숨길지]. 이어 붙이면 sgNoteLead + ' ' + sgNoteMore 와 같습니다(시험이 봄).
   // 좁은 창에서는 숨기지 않은 토막만 보여 TEXT.sgNoteShort 가 됩니다(SG 화면 재수정 UX-08).
@@ -350,6 +382,8 @@
     scaleError: null,
     ruler: {active: false, points: []},
     boxSelect: false,         // [사각형 고르기]를 켰는지(Phase 10 P10-5). 켜면 사진에서 그냥 끌어도 사각형으로 고릅니다
+    minAreaSuggestion: null,  // [제안 값으로 다시 분석]을 누른 사진 번호(다음 분석 요청 한 번에만 실음, Phase 11 P11-E)
+    batchSuggest: null,       // 모두 분석 확인 상자의 '사진마다 표본 자동 찍기'(null 이면 계획의 기본값, Phase 11 P11-G)
     fileCursor: null,
     busy: new Set(),
     progress: new Map(),    // 열쇠 → {text, fraction, since}
@@ -729,7 +763,7 @@
   }
 
   // 끝나면 레시피 목록·표본색 칸·레시피 저장의 잠금을 다시 그려야 하는 일(recipeLocked·samplesLocked 의 조건, 재수정 UI-01)
-  const LOCKING_BUSY = new Set(['analyze-request', 'recipe-change', 'samples', 'recipe-save', 'regions']);
+  const LOCKING_BUSY = new Set(['analyze-request', 'recipe-change', 'samples', 'recipe-save', 'regions', 'suggest']);
 
   function busyEnd(key) {
     state.busy.delete(key);
@@ -750,6 +784,7 @@
       }
     }
     renderParts();               // 부분 영역 칸의 단추 잠금도 같은 규칙으로 다시 그립니다(Phase 6)
+    syncNoticeActions();         // 알림 안 단추(Phase 11)의 잠금도 맞춥니다
     restoreFocus();
   }
 
@@ -1033,6 +1068,201 @@
       body);
   }
 
+  // -- Phase 11: 알림 안의 보조 단추(P11-D·E·F, DESIGN 2.4·6장) -----------------------------------------------
+  // 세 단추는 그 알림이 보일 때만 알림 안에 있습니다. 채운 주 버튼이 아니라 보조 단추(.btn)입니다. 잠금과 개수는
+  // syncNoticeActions 가 알림을 다시 그리지 않고 맞춥니다(표에서 빼거나 분석이 시작될 때 등).
+  const SUGGEST_RECIPE_ID = 'seed_shape_samples';      // 서버 engine.SUGGEST_RECIPE_ID('종자 형태(표본색)')
+  const SAMPLE_ORIGIN_AUTO = '자동 제안';               // 서버 engine.SAMPLE_ORIGIN_SUGGESTED(자동으로 찍은 표본 점)
+  const NOTICE_ACTION_IDS = ['notice-suggest-button', 'notice-min-area-button', 'notice-midtone-button'];
+
+  /** 알림 칸 안의 단추 하나(그 알림이 보일 때만 있고 index.html 에는 없습니다). 없으면 null */
+  function noticeAction(id) {
+    return $('notice-list').querySelector('#' + id);
+  }
+
+  /** [표본 자동 찍기]를 둘 사진인지: 지금 사진의 레시피가 종자 레시피(엔진 '종자')이고 부분 영역 레시피도 색 범주
+      레시피(with_color)도 아님(P11-D). 잎·줄기 단면·배 면적비·종자 색 비율 레시피에는 두지 않습니다(색 범주 레시피는
+      재수정 1차 V11UI-05: 누르면 색 범주·평균색 열이 사라졌음. 서버도 400 suggest_not_seed). */
+  function suggestRecipeOk() {
+    const r = photoRecipe();
+    return Boolean(r) && r.engine_recipe === '종자' && !r.parts && !r.with_color;
+  }
+
+  /** [표본 자동 찍기]를 잠글 때: 표본색 칸의 잠금(분석 중·내보내는 중·모두 분석 중·레시피 바꾸는 중 등)과 같고,
+      표본색 요청·자동 찍기 요청을 보내는 중이거나 사진이 메모리에 없을 때도 잠급니다. */
+  function suggestLocked() {
+    return !state.info || !state.info.loaded || samplesLocked() || isBusy('samples') || isBusy('suggest');
+  }
+
+  /** 중간색 알림의 근거 물체 가운데 아직 빼지 않은 번호(표 순서. Phase 10 [표시로 고르기]처럼 뺀 물체는 세지 않음) */
+  function midtoneLabels(w) {
+    const d = (w && w.details) || {};
+    const wanted = new Set(Array.isArray(d.evidence_labels) ? d.evidence_labels : []);
+    if (!state.result || !wanted.size) {
+      return [];
+    }
+    return state.order.filter((label) => {
+      const row = state.rowByLabel.get(label);
+      return wanted.has(label) && row && !row.user_excluded;
+    });
+  }
+
+  /** 최소 면적 제안 값의 글(축척이 있으면 mm², 없으면 px) */
+  function minAreaSuggestValue(d) {
+    if (d.suggested_min_area_mm2 !== null && d.suggested_min_area_mm2 !== undefined) {
+      return d.suggested_min_area_mm2 + ' mm²';
+    }
+    return d.suggested_min_area_px + ' px';
+  }
+
+  /** 경고 하나의 알림 안 단추 묶음(없으면 null). */
+  function noticeExtra(w) {
+    const d = w.details || {};
+    const action = (button, before) => el('div', {class: 'notice-action'}, before || null, button);
+    const make = (id, text, run, extra) => el('button', Object.assign({
+      type: 'button', class: 'btn', id: id, text: text,
+      onclick: (e) => {
+        keepFocus(e.currentTarget, ['object-table']);
+        run();
+      }}, extra || {}));
+    // 이 사진에서 자동으로 찍은 점으로 낸 결과에 남은 큰 물체(서버가 own_suggested 를 붙임)에는 다시 두지 않습니다. 같은 점이
+    // 다시 찍혀 되풀이되기 때문입니다. 권고가 [구멍 메우기]를 끄라고 적습니다(재수정 1차 V11UI-02)
+    if (w.code === 'large_object' && state.result && suggestRecipeOk() && !w.own_suggested) {
+      return action(make('notice-suggest-button', TEXT.suggestButton, suggestSamples, {title: TEXT.suggestTitle}));
+    }
+    if (w.code === 'many_small_objects' && d.suggested_min_area_px !== null && d.suggested_min_area_px !== undefined
+        && state.result) {
+      return action(make('notice-min-area-button', TEXT.minAreaSuggestButton, reanalyzeWithSuggestedMinArea),
+        el('span', {class: 'note', id: 'notice-min-area-text', text: TEXT.minAreaSuggestText(minAreaSuggestValue(d))}));
+    }
+    if (w.code === 'background_midtone_category' && Array.isArray(d.evidence_labels) && d.evidence_labels.length
+        && state.result) {
+      return action(make('notice-midtone-button', TEXT.midtonePickName(midtoneLabels(w).length),
+        () => selectMidtone(w), {dataset: {evidence: d.evidence_labels.join(',')}}));
+    }
+    return null;
+  }
+
+  /** 알림 안 단추의 잠금·개수를 지금 상태에 맞춥니다(알림을 다시 그리지 않음). */
+  function syncNoticeActions() {
+    const suggest = noticeAction('notice-suggest-button');
+    if (suggest) {
+      setDisabled(suggest, suggestLocked(), ['object-table']);
+      suggest.textContent = isBusy('suggest') ? TEXT.suggestBusy : TEXT.suggestButton;
+    }
+    const minArea = noticeAction('notice-min-area-button');
+    if (minArea) {
+      const info = state.info;
+      const result = state.result;
+      // 결과를 낸 뒤 축척이 바뀌었으면 서버가 받지 않습니다(제안 값의 뜻이 달라짐)
+      const sameScale = Boolean(info && result && info.scale && result.scale)
+        && info.scale.mm_per_px === result.scale.mm_per_px;
+      setDisabled(minArea, !info || !info.loaded || !sameScale || analysisRunning() || isBusy('analyze-request')
+        || frozenBy() !== '' || isBusy('suggest') || isBusy('regions') || regionDraining, ['object-table']);
+    }
+    const midtone = noticeAction('notice-midtone-button');
+    if (midtone) {
+      const labels = midtoneLabels({details: {evidence_labels: midtone.dataset.evidence.split(',').map(Number)}});
+      const n = labels.length;
+      const name = TEXT.midtonePickName(n);
+      if (midtone.textContent !== name) {
+        midtone.textContent = name;
+      }
+      midtone.title = n ? TEXT.midtonePickTitle : TEXT.midtonePickNone;
+      // [빼기]와 같은 잠금(Phase 10 [표시로 고르기]와 같은 규칙), 0개이면 잠금
+      const locked = analysisRunning() || isBusy('edit') || frozenBy() !== '' || isBusy('regions') || regionDraining
+        || isBusy('suggest');
+      setDisabled(midtone, n === 0 || locked, ['object-table']);
+    }
+  }
+
+  /** [사이에 낀 물체 n개 고르기](P11-F): 근거 물체 가운데 빼지 않은 것만 고릅니다(지금 고른 것을 바꿈). 빼지는 않습니다. */
+  function selectMidtone(w) {
+    const button = noticeAction('notice-midtone-button');
+    if (!button || button.disabled) {
+      return;
+    }
+    const labels = midtoneLabels(w);
+    if (!labels.length) {
+      return;
+    }
+    applySelection(new Set(labels), {cursor: labels[0], anchor: labels[0], reveal: true});
+    announce(TEXT.midtonePicked(labels.length));
+  }
+
+  /** [제안 값으로 다시 분석](P11-E): 지금 결과의 최소 면적 제안 값으로 다시 분석합니다. 서버가 값을 넣고 기록을 남깁니다
+      (분석 요청에 'min_area_suggestion': true). 화면에 고쳐 두고 보내지 않은 다른 설정은 함께 보냅니다. */
+  function reanalyzeWithSuggestedMinArea() {
+    const id = state.currentId;
+    const button = noticeAction('notice-min-area-button');
+    if (!id || !button || button.disabled || exportLocked()) {
+      return;
+    }
+    // 화면에 쳐 둔 최소 면적(보내지 않은 값)은 제안 값이 대신합니다
+    const overlay = state.overlay.get(id);
+    if (overlay && overlay.settings) {
+      delete overlay.settings.min_area_mm2;
+      delete overlay.settings.min_area_px;
+    }
+    state.minAreaSuggestion = id;
+    clearNote('suggest', true);
+    startAnalysis(id).finally(() => {
+      state.minAreaSuggestion = null;       // 보내지 못하고 돌아왔어도 다음 분석에 실리지 않게 합니다
+    });
+  }
+
+  /** [표본 자동 찍기](P11-D): 서버가 지금 사진에서 점을 고르고, 레시피를 '종자 형태(표본색)'로 바꿔 점을 넣고 다시
+      분석합니다(기록 한 건). 고르지 못하면 상태는 그대로이고 까닭과 '손으로 찍어 주십시오'를 알림 칸에 보입니다. */
+  async function suggestSamples() {
+    const id = state.currentId;
+    if (!id || suggestLocked() || exportLocked()) {
+      return;
+    }
+    leaveDraw();
+    leaveBox(true);
+    leavePick(false);
+    if (dropUnsentForRecipe(id)) {
+      toast(TEXT.recipeDropped);
+      announce(TEXT.recipeDropped);
+    }
+    clearNote('suggest', true);
+    clearError('suggest', true);
+    clearError('recipe', true);
+    const recipeBefore = photoRecipe().id;
+    busyBegin('suggest');
+    announce(TEXT.suggestBusy);
+    renderAll();
+    let answer = null;
+    try {
+      answer = await request('POST', '/api/images/' + encodeURIComponent(id) + '/suggest-samples',
+        {base_version: state.version});
+    } catch (e) {
+      busyEnd('suggest');
+      if (e instanceof ApiError && e.code === 'version_conflict') {
+        await adoptConflict(e);
+      }
+      reportError('suggest', e, {imageId: id});
+      renderAll();
+      return;
+    }
+    busyEnd('suggest');
+    if (!answer.ok) {
+      setNote('suggest', {imageId: id, kind: '주의', title: TEXT.suggestFailedTitle, message: answer.message || '',
+                          advice: answer.advice || ''});
+      announce(TEXT.suggestFailedTitle + ' ' + (answer.message || '') + ' ' + (answer.advice || ''));
+      renderAll();
+      return;
+    }
+    const n = (answer.points || []).length;
+    const done = recipeBefore !== SUGGEST_RECIPE_ID ? TEXT.suggestDoneRecipe(n) : TEXT.suggestDone(n);
+    toast(done);
+    announce(done);
+    await adoptRecipeAnswer({recipe: answer.recipe, recipe_id: answer.recipe_id, recipes: answer.recipes,
+                             changed_images: answer.changed_images, image: answer.image}, id);
+    // 점 없이 빠지는 낟알다운 무리(재수정 3.1 V3a-R11-3-E3)는 재수정 3.2(R113-N6)부터 서버가 결과의 화면 '주의'
+    // (code 'suggest_lost')로 냅니다. 자동 점을 쓰는 동안 다음 분석 뒤에도 남고 QA 그림 주의 줄에도 적힙니다
+  }
+
   /** 글을 문장으로 나눕니다(마침표 뒤의 빈칸에서. '0.5 px' 처럼 빈칸 없는 마침표에서는 나누지 않습니다). */
   function sentencesOf(text) {
     return String(text).trim().split(/(?<=\.)\s+/).filter((part) => part !== '');
@@ -1126,6 +1356,9 @@
   }
 
   function renderNotices() {
+    // 알림 안 단추(Phase 11)에 초점이 있었으면 다시 그린 뒤 같은 단추로 돌려줍니다(알림 칸은 통째로 다시 그림)
+    const active = document.activeElement;
+    const focusedAction = active && NOTICE_ACTION_IDS.indexOf(active.id) >= 0 ? active.id : '';
     const list = clear($('notice-list'));
     let errors = 0;
     for (const item of state.errors) {
@@ -1141,7 +1374,12 @@
       }
     }
     for (const w of currentWarnings()) {
-      list.append(warningNode(w));
+      const node = warningNode(w);
+      const extra = noticeExtra(w);                  // Phase 11: 그 알림이 권하는 일을 하는 보조 단추(알림 칸에서만)
+      if (extra) {
+        node.querySelector('.notice-body').append(extra);
+      }
+      list.append(node);
     }
     for (const item of state.notes) {
       if (item.imageId === null || item.imageId === state.currentId) {
@@ -1150,6 +1388,16 @@
     }
     $('notice-section').hidden = list.childElementCount === 0;
     renderNoticeCounter(errors, list.childElementCount - errors);
+    syncNoticeActions();
+    if (focusedAction) {
+      const again = noticeAction(focusedAction);
+      if (canFocus(again)) {
+        again.focus();
+      } else {
+        // 단추가 사라졌거나 잠겼으면 일이 끝난 뒤 표 등으로 돌려줍니다(restoreFocus)
+        focusKeeper = {node: active, fallback: ['object-table']};
+      }
+    }
   }
 
   /** 도구 막대의 '주의 N'(검증 D-03). '주의·알림' 칸에 지금 보이는 항목 수를 글자로만 알립니다. 0이면 숨깁니다.
@@ -1285,7 +1533,8 @@
   /** 레시피를 바꿀 수 없는 때: 분석 중, 내보내는 중, 레시피·표본색 요청을 보내는 중 */
   function recipeLocked() {
     return analysisRunning() || isBusy('analyze-request') || frozenBy() !== '' || isBusy('recipe-change')
-      || isBusy('samples') || isBusy('recipe-save') || isBusy('regions') || regionDraining || Boolean(state.loadingId);
+      || isBusy('samples') || isBusy('recipe-save') || isBusy('regions') || regionDraining || Boolean(state.loadingId)
+      || isBusy('suggest');
   }
 
   function renderRecipeList() {
@@ -1450,6 +1699,7 @@
       announce(TEXT.recipeDropped);
     }
     clearError('recipe');
+    clearNote('suggest', true);
     const body = {recipe: recipeId};
     if (id) {
       body.image_id = id;
@@ -1567,6 +1817,9 @@
         if (STATUS_TEXT[status]) {
           words.push(STATUS_TEXT[status]);
         }
+        if (img.suggest_failed) {
+          words.push(TEXT.suggestFailedMark);       // 모두 분석에서 표본을 자동으로 찍지 못한 사진(Phase 11 P11-G)
+        }
         // data-status 는 서버 상태 그대로, data-shown-status 는 목록에 보이는 상태입니다(보내지 않은 설정이 있으면 stale).
         const item = el('div', {
           // is-failed-pick: 방금 골랐지만 읽지 못한 사진(지금 사진은 아님). 고른 줄과 같은 바탕으로 보입니다(P8-09)
@@ -1581,6 +1834,7 @@
         el('span', {class: 'file-dot', 'aria-hidden': 'true'}),
         el('span', {class: 'file-name', text: img.name}),
         el('span', {class: 'file-gap', 'aria-hidden': 'true'}),
+        img.suggest_failed ? el('span', {class: 'file-caution', 'aria-hidden': 'true', text: '주의'}) : null,
         STATUS_ICON[status]
           ? el('span', {class: 'file-mark icon ' + STATUS_ICON[status], 'aria-hidden': 'true'})
           : el('span', {class: 'file-mark', 'aria-hidden': 'true'}),
@@ -2981,10 +3235,13 @@
     }
     // 내보내는 동안에는 빼기·되살리기를 잠급니다. 내보낸 파일과 화면이 달라지지 않게 합니다(검증 P-03).
     // 영역 요청이 가는 동안에도 잠급니다(빼기가 옛 판 번호로 나가지 않게, Phase 6 설계 4.6)
-    const locked = analysisRunning() || isBusy('edit') || frozenBy() !== '' || isBusy('regions') || regionDraining;
+    // [표본 자동 찍기] 요청이 가는 동안에도 잠급니다. 그 사이 빼기는 서버가 409 로 거절했습니다(재수정 1차 V11UI-03)
+    const locked = analysisRunning() || isBusy('edit') || frozenBy() !== '' || isBusy('regions') || regionDraining
+      || isBusy('suggest');
     setDisabled($('exclude-button'), !canExclude || locked, ['object-table']);
     setDisabled($('include-button'), !canInclude || locked, ['object-table']);
     syncMarkPick(locked);
+    syncNoticeActions();
     const parts = [];
     if (result) {
       if ((state.info && state.info.status === 'stale') || settingsWaiting()) {
@@ -3366,12 +3623,12 @@
     // 잠급니다(그 사진이 말없이 빠진 채 내보내지지 않게, 검증 U-03).
     // 영역 요청이 가는 동안에도 잠급니다. 분석이 옛 판 번호로 나가지 않게 합니다(Phase 6 설계 4.6, C-07)
     setDisabled($('analyze-button'), !loaded || running || isBusy('analyze-request') || exporting || isBusy('regions')
-      || regionDraining, ['object-table']);
+      || regionDraining || isBusy('suggest'), ['object-table']);
     setDisabled($('export-button'),
       exporting || running || !state.images.some((img) => img.status === 'analyzed'), ['reveal-button']);
 
     const history = state.history || {};
-    const locked = !loaded || running || isBusy('edit') || exporting;
+    const locked = !loaded || running || isBusy('edit') || exporting || isBusy('suggest');
     const undo = $('undo-button');
     const redo = $('redo-button');
     setDisabled(undo, locked || !history.can_undo, ['redo-button', 'object-table']);
@@ -3999,7 +4256,7 @@
   /** 표본색 칸의 단추를 잠글 때: 분석 중, 내보내는 중, 레시피를 바꾸는 중 */
   function samplesLocked() {
     return analysisRunning() || isBusy('analyze-request') || frozenBy() !== '' || isBusy('recipe-change')
-      || isBusy('regions') || regionDraining || Boolean(state.loadingId);
+      || isBusy('regions') || regionDraining || Boolean(state.loadingId) || isBusy('suggest');
   }
 
   function setText(node, text) {
@@ -4065,6 +4322,23 @@
     button.setAttribute('aria-pressed', pick.active ? 'true' : 'false');
     button.textContent = pick.active ? TEXT.pickOn : TEXT.pickOff;
     setDisabled(button, !pick.active && (locked || !viewer), ['sample-category-list']);
+    // [표본 자동 찍기](Phase 11 P11-D): '종자 형태(표본색)' 레시피의 사진에서만 보입니다
+    const suggest = $('samples-suggest-button');
+    const suggestShown = photoRecipe().id === SUGGEST_RECIPE_ID;
+    if (!suggestShown) {
+      keepFocus(suggest, ['sample-pick-button']);
+    }
+    suggest.hidden = !suggestShown;
+    suggest.title = TEXT.suggestTitle;
+    const suggestText = isBusy('suggest') ? TEXT.suggestBusy : TEXT.suggestButton;
+    if (suggest.textContent !== suggestText) {
+      suggest.textContent = suggestText;
+    }
+    setDisabled(suggest, pick.active || suggestLocked(), ['sample-pick-button']);
+    // 이 사진에서 자동으로 찍은 점이 있으면 사진 위에서 확인하라고 알립니다(점을 사용자가 확인하게)
+    const autoHere = samples.some((c) => (c.points || []).some((p) => p.origin === SAMPLE_ORIGIN_AUTO
+      && p.image_id === state.currentId));
+    setText($('samples-suggest-note'), autoHere && !pick.active ? TEXT.suggestCheck : '');
 
     // 범주 줄. 초점을 가진 단추는 다시 그린 뒤 같은 자리의 새 단추로 돌려줍니다.
     const list = $('sample-category-list');
@@ -4097,7 +4371,13 @@
         selected && points.length ? el('ul', {class: 'sample-points'}, points.map((p, k) => el('li',
           {class: 'sample-point'},
           colorChip(p.rgb),
-          el('span', {class: 'point-text', text: 'R ' + p.rgb[0] + ' · G ' + p.rgb[1] + ' · B ' + p.rgb[2]}),
+          // 자동으로 찍은 점(Phase 11)은 색 글 아래 줄에 '자동 · 배경 1'처럼 적습니다(색이 아니라 글자로 가름). 한 줄에
+          // 두면 좁은 인스펙터에서 색 글이 'B' 와 숫자 사이에서 꺾입니다. 손으로 찍은 점은 예전 모습 그대로입니다
+          p.origin === SAMPLE_ORIGIN_AUTO
+            ? el('span', {class: 'point-body'},
+              el('span', {class: 'point-text', text: 'R ' + p.rgb[0] + ' · G ' + p.rgb[1] + ' · B ' + p.rgb[2]}),
+              el('span', {class: 'point-origin', text: TEXT.pointAuto + (p.role ? ' · ' + p.role : '')}))
+            : el('span', {class: 'point-text', text: 'R ' + p.rgb[0] + ' · G ' + p.rgb[1] + ' · B ' + p.rgb[2]}),
           el('button', {type: 'button', class: 'btn btn-quiet', dataset: {act: 'remove-point', index: String(k)},
                         'aria-label': TEXT.pointRemoveLabel(cat.name, k + 1),
                         title: (p.image ? "'" + p.image + "' " : '') + 'x ' + p.x + ', y ' + p.y, text: '표본 지우기'}))))
@@ -4167,6 +4447,7 @@
       return null;
     }
     state.samplesError = null;
+    clearNote('suggest');            // 손으로 표본을 찍으면 표본 자동 찍기 실패 알림을 거둡니다(Phase 11)
     busyBegin('samples');
     let answer = null;
     try {
@@ -5100,6 +5381,9 @@
     if (overlay.reset) {
       body.reset_settings = true;
     }
+    if (state.minAreaSuggestion === id) {
+      body.min_area_suggestion = true;      // [제안 값으로 다시 분석](Phase 11 P11-E): 서버가 제안 값을 넣고 기록을 남깁니다
+    }
     return body;
   }
 
@@ -5116,6 +5400,7 @@
     leaveBox(true);                  // 사각형 고르기도 끕니다(다시 분석하면 물체 번호가 바뀜, Phase 10 P10-5)
     adoptManualDraft();
     cancelDebounce('settings');
+    clearNote('suggest', true);      // 표본 자동 찍기 실패 알림은 다음 분석을 시작하면 거둡니다(Phase 11)
     clearError('analyze');
     clearError('export-unsent', true);      // 보내지 않은 설정 때문에 막혔던 내보내기의 글은 분석을 시작하면 지웁니다
     clearError('export-chain');
@@ -5147,6 +5432,7 @@
         }
       }
     } finally {
+      state.minAreaSuggestion = null;       // 제안 값 요청은 한 번만 보냅니다(P11-E)
       busyEnd('analyze-request');
     }
     if (id === state.currentId) {
@@ -5596,7 +5882,7 @@
     }
     const busy = analysisRunning() || isBusy('analyze-request') || frozenBy() !== '' || isBusy('batch-plan')
       || isBusy('batch-start') || isBusy('recipe-change') || isBusy('samples') || isBusy('regions') || regionDraining
-      || isBusy('edit');
+      || isBusy('edit') || isBusy('suggest');
     return {locked: busy, why: ''};
   }
 
@@ -5618,8 +5904,24 @@
     return !(p.targets || []).length && !(p.cannot || []).length;
   }
 
+  /** 확인 상자의 '사진마다 표본 자동 찍기'(Phase 11 P11-G)가 켜졌는지. 계획에 그 선택이 없으면 null 입니다(종자 형태
+      (표본색) 레시피가 아닌 사진). 사용자가 고르기 전에는 서버가 정한 기본값(틀 사진의 표본이 자동으로 찍은 것이면 켬)입니다. */
+  function batchSuggestOn(p) {
+    if (!p || !p.suggest_each) {
+      return null;
+    }
+    return state.batchSuggest === null ? Boolean(p.suggest_each.default) : state.batchSuggest;
+  }
+
+  /** 지금 고른 선택에 맞는 계획(켰으면 서버가 켰을 때로 따로 센 targets·already·cannot·busy·recipe_change). */
+  function effectiveBatchPlan(p) {
+    return batchSuggestOn(p) ? Object.assign({}, p, p.suggest_each.plan) : p;
+  }
+
   /** 확인 상자의 글 줄(DESIGN_P7 6.3 의 3). */
-  function batchPlanLines(p) {
+  function batchPlanLines(plan) {
+    const p = effectiveBatchPlan(plan);
+    const suggestOn = batchSuggestOn(plan);
     const lines = [];
     const img = imageBrief(p.image_id);
     const name = img ? img.name : '';
@@ -5649,6 +5951,9 @@
     }
     if (p.part_source === 'color' || p.part_source === 'draw') {
       lines.push({text: TEXT.batchPlanParts(p.part_source === 'draw' ? TEXT.batchPartsDraw : TEXT.batchPartsColor)});
+    }
+    if (suggestOn !== null) {
+      lines.push({text: suggestOn ? TEXT.batchSuggestOn : TEXT.batchSuggestOff});
     }
     lines.push({text: TEXT.batchPlanScale});
     return {none: false, lines: lines};
@@ -5687,6 +5992,12 @@
       if (notDone > 0) {
         model.lines.push({cls: 'batch-sub', text: TEXT.batchNotDone(notDone)});
       }
+      // 사진마다 표본 자동 찍기에서 찍지 못한 사진 수(Phase 11 P11-G). 사진마다의 알림은 그 사진의 '주의·알림' 칸에 있습니다
+      const suggestFailed = b.data && b.data.suggest && Array.isArray(b.data.suggest.failed)
+        ? b.data.suggest.failed.length : 0;
+      if (suggestFailed > 0) {
+        model.lines.push({cls: 'batch-sub', text: TEXT.batchSuggestFailed(suggestFailed)});
+      }
     }
     const frozen = frozenBy() !== '' || isBusy('batch-start');
     if (failures.length) {
@@ -5699,7 +6010,10 @@
     }
     if (state.batchPlan) {
       const shown = batchPlanLines(state.batchPlan.plan);
-      model.plan = {none: shown.none, lines: shown.lines, busy: isBusy('batch-start')};
+      const suggestOn = batchSuggestOn(state.batchPlan.plan);
+      model.plan = {none: shown.none, lines: shown.lines, busy: isBusy('batch-start'),
+                    suggest: suggestOn === null || shown.none && !state.batchPlan.plan.suggest_each ? null
+                      : {on: suggestOn}};
       return model;
     }
     const lock = batchStartLock();
@@ -5756,6 +6070,17 @@
     }
     if (model.plan) {
       const plan = el('div', {class: 'batch-plan'});
+      if (model.plan.suggest) {
+        // '사진마다 표본 자동 찍기'(Phase 11 P11-G). 켜고 끄면 아래 글 줄의 장수도 그 선택에 맞게 바뀝니다
+        const on = model.plan.suggest.on;
+        plan.append(el('div', {class: 'toggle-row batch-suggest-row'},
+          el('span', {class: 'toggle-name', id: 'batch-suggest-name', text: TEXT.batchSuggestName}),
+          el('span', {class: 'toggle-state', 'aria-hidden': 'true', text: on ? '켬' : '끔'}),
+          el('button', {type: 'button', class: 'toggle', id: 'batch-suggest-toggle', role: 'switch',
+                        'aria-checked': on ? 'true' : 'false', 'aria-labelledby': 'batch-suggest-name',
+                        disabled: Boolean(model.plan.busy), dataset: {batchKey: 'suggest'},
+                        onclick: toggleBatchSuggest}, el('span', {class: 'toggle-knob'}))));
+      }
       for (const line of model.plan.lines) {
         plan.append(line.caution
           ? el('p', {class: 'note'}, el('span', {class: 'batch-caution', text: TEXT.batchCaution}), ' ' + line.text)
@@ -5957,6 +6282,7 @@
         return;
       }
       state.batchPlan = {plan: plan, imageId: id, version: state.version, gen: overlayGenOf(id)};
+      state.batchSuggest = null;          // 새 계획은 서버의 기본값으로 시작합니다(Phase 11 P11-G)
       batchFocus = 'begin';
       const shown = batchPlanLines(plan);
       announce(shown.lines.map((line) => line.text).join(' '));
@@ -5971,9 +6297,23 @@
     }
   }
 
+  /** 확인 상자의 '사진마다 표본 자동 찍기'를 켜고 끕니다(Phase 11 P11-G). 계획은 다시 받지 않습니다(서버가 켰을 때의
+      계획도 함께 보냈습니다). */
+  function toggleBatchSuggest() {
+    const held = state.batchPlan;
+    if (!held || isBusy('batch-start') || batchSuggestOn(held.plan) === null) {
+      return;
+    }
+    state.batchSuggest = !batchSuggestOn(held.plan);
+    batchFocus = 'suggest';
+    renderBatch();
+    announce(batchPlanLines(held.plan).lines.map((line) => line.text).join(' '));
+  }
+
   /** 확인 상자를 닫습니다([그만두기]·[닫기]). 초점은 [모두 분석]으로 돌려줍니다. */
   function closeBatchPlan() {
     state.batchPlan = null;
+    state.batchSuggest = null;
     batchFocus = 'start';
     renderBatch();
   }
@@ -5986,13 +6326,18 @@
       return;
     }
     batchRetryFocus = [];
-    const plan = held.plan;
+    const plan = effectiveBatchPlan(held.plan);
+    const suggestOn = batchSuggestOn(held.plan);
     const ids = (plan.targets || []).concat(plan.cannot || []).map((item) => item.id);
+    const body = {image_id: held.imageId, base_version: state.version, image_ids: ids};
+    if (suggestOn !== null) {
+      body.suggest_each = suggestOn;      // 종자 형태(표본색) 사진에서만 보냅니다(Phase 11 P11-G)
+    }
     busyBegin('batch-start');
     renderBatch();
     let answer = null;
     try {
-      answer = await request('POST', '/api/batch', {image_id: held.imageId, base_version: state.version, image_ids: ids});
+      answer = await request('POST', '/api/batch', body);
     } catch (e) {
       state.batchPlan = null;
       if (e instanceof ApiError && e.code === 'version_conflict') {
@@ -6038,6 +6383,7 @@
   function beginBatch(answer) {
     const id = answer.batch_id || answer.job_id;
     state.batchPlan = null;
+    state.batchSuggest = null;
     state.batchFailOpen = false;
     state.batchStopSent = null;
     clearError('batch', true);
@@ -6238,7 +6584,8 @@
 
   /** 고른 물체를 뺍니다(Delete, [빼기]). 이미 뺀 것은 건너뜁니다. */
   async function excludeSelected() {
-    if (!state.result || analysisRunning()) {
+    // [빼기] 단추와 같은 잠금(Delete 키도 여기로 옴). 표본 자동 찍기 요청 중에는 보내지 않습니다(재수정 1차 V11UI-03)
+    if (!state.result || analysisRunning() || isBusy('suggest')) {
       return;
     }
     const labels = selectedLabels().filter((label) => {
@@ -6255,7 +6602,7 @@
   }
 
   async function includeSelected() {
-    if (!state.result || analysisRunning()) {
+    if (!state.result || analysisRunning() || isBusy('suggest')) {
       return;
     }
     const labels = selectedLabels().filter((label) => {
@@ -7673,6 +8020,7 @@
 
     // 표본색(Phase 5)
     on('sample-pick-button', 'click', enterPick);
+    on('samples-suggest-button', 'click', suggestSamples);      // Phase 11 P11-D
     // 부분 영역(Phase 6 설계 6.2·6.3). 붓 단추는 늘 꺼 두므로 잇지 않습니다(6.7)
     buildPartSourceControl();
     wireSegmented($('part-source-control'), setPartSource);
@@ -7892,6 +8240,10 @@
         } : null,
         batchPlan: Boolean(state.batchPlan),
         frozenBy: frozenBy(),
+        // Phase 11: 확인 상자의 '사진마다 표본 자동 찍기'(없으면 null), 알림 안 단추들(보이면 글과 잠금)
+        batchSuggest: state.batchPlan ? batchSuggestOn(state.batchPlan.plan) : null,
+        noticeActions: NOTICE_ACTION_IDS.filter((id) => $(id)).map((id) => ({
+          id: id, text: $(id).textContent, disabled: $(id).disabled})),
       };
     },
     /** viewer.js 가 만든 사진 보기(없으면 null). 시험에서 좌표를 물을 때 씁니다. */

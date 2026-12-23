@@ -1769,11 +1769,13 @@ body.is-resizing {
   letter-spacing: 0.06em;
   color: var(--text-secondary);
 }
+/* 줄 높이 28 px(Phase 11: 기본 레시피 '종자 형태(표본색)'이 더해져 목록이 한 줄 길어졌습니다. 32 px 그대로면 목록 칸
+   288 px 안에 내 레시피까지 다 보이지 않고, 낮은 창에서 사진 목록·[모두 분석]이 밀립니다. docs/DECISIONS.md 갈래 S11) */
 .recipe-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
+  height: 28px;
   padding: 0 8px;
   border-radius: 8px;
   cursor: pointer;
@@ -2104,4 +2106,33 @@ body.is-resizing {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* -- Phase 11: 자동으로 찍은 표본 점. 색 글 아래 줄에 '자동 · 배경 1'(색이 아니라 글자로 가름, DESIGN 2.4) ------------ */
+.point-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.point-origin {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.category-row.is-selected .point-origin {
+  color: var(--text);
+}
+/* 사진 목록: 모두 분석에서 표본을 자동으로 찍지 못한 사진(Phase 11 P11-G). '주의' 글자 라벨(DESIGN 6장, 색 없음) */
+.file-caution {
+  flex: none;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+/* 모두 분석 확인 상자 안의 토글 줄(Phase 11 P11-G) */
+.batch-plan .batch-suggest-row {
+  margin: 0 0 8px;
 }

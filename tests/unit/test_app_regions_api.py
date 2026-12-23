@@ -207,7 +207,7 @@ def expected_values(labels, mask, label, mm):
 def test_상태의_레시피_순서와_parts_와_영역_폴더(api, tmp_path):
     st = api.get("/api/state").get_json()
     assert [r["id"] for r in st["recipes"]] == ["seed_shape", "seed_color", "leaf_shape", "leaf_lesion",
-                                                 "embryo_area", "stem_section"]
+                                                 "seed_shape_samples", "embryo_area", "stem_section"]   # Phase 11 P11-C
     views = {r["id"]: r for r in st["recipes"]}
     assert views["embryo_area"]["parts"]["kind"] == "embryo" and views["embryo_area"]["parts"]["category"] == "배"
     assert views["stem_section"]["parts"]["kind"] == "lumen"

@@ -215,6 +215,13 @@ __all__ = [
     "MANY_SMALL_RATIO",
     "MANY_SMALL_MIN_COUNT",
     "MANY_SMALL_SHARE",
+    "MIN_AREA_SUGGEST_RATIO",
+    "MIN_AREA_SUGGEST_DIGITS",
+    "MIN_AREA_ORIGIN_SUGGESTED",
+    "MIN_AREA_SUGGEST_DEFINITION",
+    "floor_significant",
+    "suggested_min_area",
+    "min_area_suggestion_record",
     "LARGE_OBJECT_SHARE",
     "LARGE_OBJECT_MIN_MM2",
     "LARGE_OBJECT_MIN_PX",
@@ -331,10 +338,20 @@ MANY_SMALL_REF_RANK = 10
 MANY_SMALL_RATIO = 0.1
 MANY_SMALL_MIN_COUNT = 100
 MANY_SMALL_SHARE = 0.5
+#     Phase 11(2026-12-22, 결정 P11-E): details 에 최소 면적 제안 값을 더합니다. 제안 값 = MIN_AREA_SUGGEST_RATIO × 기준 넓이
+#     (규칙 R1. '작은 물체'의 경계와 같은 값)를 유효숫자 MIN_AREA_SUGGEST_DIGITS 자리로 내린 값입니다. 축척이 있으면 mm² 에서
+#     내리고(suggested_min_area_mm2) 그 값을 이 사진의 px 로 바꾼 값을 suggested_min_area_px 에 적습니다. 축척이 없으면 px 에서
+#     내립니다. 내린 값은 기준 넓이의 0.1배 이하이므로 '작은 물체'가 아닌 물체(기준 물체)는 이 값으로 다시 분석해도 남습니다.
+#     기본값(DEFAULT_MIN_AREA_MM2, 결정 D4/SG-01)은 바꾸지 않습니다. 제안 값은 화면 알림 안의 단추로만 씁니다.
+MIN_AREA_SUGGEST_RATIO = MANY_SMALL_RATIO
+MIN_AREA_SUGGEST_DIGITS = 2
+MIN_AREA_ORIGIN_SUGGESTED = "제안(10번째 물체 넓이의 0.1배)"
 # (2) large_object(LARGE_OBJECT_RECIPES 만): 남은 물체 하나가 사진 넓이의 LARGE_OBJECT_SHARE 이상이고 넓이가
 #     LARGE_OBJECT_MIN_MM2 이상이면 '배경을 잘못 잡았을 수 있음'. 낟알을 세는 종자 레시피에서만 냅니다. 잎·줄기 단면은
-#     물체 하나가 사진의 큰 몫을 차지하는 것이 정상이라 내지 않습니다. 가장자리 제외로 빠진 물체(스캐너 여백 틀 등)는
-#     보지 않습니다. 넓이 하한을 둔 까닭: 낟알 몇 알만 담은 작은 사진(잘라 낸 사진, 시험용 합성 장면)에서는 낟알 하나도
+#     물체 하나가 사진의 큰 몫을 차지하는 것이 정상이라 내지 않습니다. Phase 11(2026-12-22, 결정 P11-A)부터 가장자리
+#     제외로 빠진 물체('excluded' 의 reason 'edge')도 같은 문턱으로 봅니다(details['edge_excluded']). 종이가 봉투·그림자
+#     띠를 거쳐 사진 테두리에 닿아 통째로 빠지면 남은 쓰레기 물체만 결과에 남고 알림이 하나도 없었기 때문입니다(저장소 밖
+#     실제 스캔). 짙은 종이 사진의 테두리 띠는 사진의 20 % 에 못 미쳐 뜨지 않음을 확인했습니다. 넓이 하한을 둔 까닭: 낟알 몇 알만 담은 작은 사진(잘라 낸 사진, 시험용 합성 장면)에서는 낟알 하나도
 #     사진의 20 % 를 넘을 수 있습니다. 10 cm²(1000 mm²)는 종자 하나로는 나올 수 없는 넓이(콩·옥수수 낟알도 1 cm² 안팎)이고
 #     종이 한 장(A6 도 약 155 cm²)보다는 훨씬 작습니다. 축척이 없으면 최소 면적 기본값(DEFAULT_MIN_AREA_MM2)처럼 600 dpi 로
 #     보고 px 로 바꾼 LARGE_OBJECT_MIN_PX 를 씁니다.
@@ -3126,11 +3143,61 @@ MANY_SMALL_DEFINITION = (
     % (MANY_SMALL_REF_RANK, MANY_SMALL_RATIO, MANY_SMALL_MIN_COUNT, MANY_SMALL_SHARE))
 
 
-def _many_small_warning(objects, min_used):
+MIN_AREA_SUGGEST_DEFINITION = (
+    "제안 최소 면적 = %g × %d번째로 큰 물체 넓이(기준 넓이)를 유효숫자 %d자리로 내린 값. 축척이 있으면 mm² 에서 내리고 그 값을 "
+    "이 사진의 px 로 바꿔 함께 적음. 축척이 없으면 px 에서 내림. 기준 넓이의 %g배 이상인 물체는 이 값으로 다시 분석해도 남음"
+    % (MIN_AREA_SUGGEST_RATIO, MANY_SMALL_REF_RANK, MIN_AREA_SUGGEST_DIGITS, MIN_AREA_SUGGEST_RATIO))
+
+
+def floor_significant(value, digits=MIN_AREA_SUGGEST_DIGITS):
+    """value(0 이상)를 유효숫자 digits 자리로 내립니다. 예: 1.3456 → 1.3, 0.08961 → 0.089, 24.7 → 24, 123 → 120.
+    0 이하이면 0.0. 1 이상의 자리에서 내리면 int, 소수 자리에서 내리면 float 를 돌려줍니다(10 의 거듭제곱으로 나눠 만든
+    값이라 2.4 같은 값이 2.4000000000000004 가 되지 않습니다)."""
+    v = float(value)
+    if not math.isfinite(v):
+        raise ValueError("유한한 수여야 합니다. 받은 값: %r" % (value,))
+    if v <= 0.0:
+        return 0.0
+    e = math.floor(math.log10(v)) - (digits - 1)
+    m = math.floor(round(v / 10.0 ** e, 9)) if e < 0 else math.floor(round(v / 10 ** e, 9))
+    if m >= 10 ** digits:                      # log10 의 마지막 자리 때문에 자리가 하나 밀린 경우
+        m, e = m // 10, e + 1
+    elif m < 10 ** (digits - 1):
+        m, e = math.floor(round(v / 10.0 ** (e - 1), 9)), e - 1
+    return m * 10 ** e if e >= 0 else m / 10 ** (-e)
+
+
+def suggested_min_area(reference_area_px, mm_per_px=None):
+    """최소 면적 제안 값(Phase 11 결정 P11-E, 규칙 R1). reference_area_px 는 many_small_objects 의 기준 넓이
+    (details['reference_area_px'], 넓이 순 MANY_SMALL_REF_RANK 번째 물체의 픽셀 수)입니다.
+    돌려주는 값: {'px': 이 사진의 px 문턱(float 또는 int), 'mm2': mm² 값 또는 None(축척 없음)}."""
+    scale = _check_scale(mm_per_px)
+    raw_px = MIN_AREA_SUGGEST_RATIO * float(reference_area_px)
+    if scale is None:
+        return {"px": floor_significant(raw_px), "mm2": None}
+    mm2 = floor_significant((raw_px * scale) * scale)
+    return {"px": mm2 / (scale * scale), "mm2": mm2}
+
+
+def min_area_suggestion_record(details):
+    """제안 단추로 최소 면적을 정했을 때 분석 조건에 남길 키(P11-H). details 는 many_small_objects 경고의 details 입니다.
+    돌려주는 값: 새 dict {'min_area_origin': MIN_AREA_ORIGIN_SUGGESTED, 'reference_rank', 'reference_area_px',
+    'suggested_min_area_px', 'suggested_min_area_mm2'}."""
+    if not isinstance(details, dict) or "suggested_min_area_px" not in details:
+        raise ValueError("many_small_objects 경고의 details(제안 값이 든 것)를 주십시오.")
+    return {"min_area_origin": MIN_AREA_ORIGIN_SUGGESTED, "reference_rank": int(details["reference_rank"]),
+            "reference_area_px": int(details["reference_area_px"]),
+            "suggested_min_area_px": details["suggested_min_area_px"],
+            "suggested_min_area_mm2": details["suggested_min_area_mm2"]}
+
+
+def _many_small_warning(objects, min_used, scale=None):
     """(1) 물체가 아주 많고 대부분이 작을 때의 경고. 조건이 맞지 않으면 None. 값은 바꾸지 않습니다.
 
     message 는 (1) 몇 개가 작은지 (2) 무엇일 수 있는지 두 문장, advice 는 (1) 지금 최소 면적 (2) 할 일 (3) 값을
-    어떻게 두었는지 세 문장입니다. 축척이 없으면 최소 면적을 px 로만 적습니다.
+    어떻게 두었는지 세 문장입니다. 축척이 없으면 최소 면적을 px 로만 적습니다. Phase 11(P11-E)부터 details 에 최소 면적
+    제안 값(suggested_min_area_px·suggested_min_area_mm2, suggested_min_area 참고)을 더합니다. 글은 그대로입니다(제안 값
+    문장과 단추는 화면이 알림 안에만 붙입니다).
     """
     areas = np.array([o["area_px"] for o in objects], dtype=np.int64)
     n = int(areas.size)
@@ -3142,6 +3209,7 @@ def _many_small_warning(objects, min_used):
     if n_small < MANY_SMALL_MIN_COUNT or n_small < MANY_SMALL_SHARE * n:
         return None
     share = n_small / n
+    suggested = suggested_min_area(ref, scale)
     current = _min_area_text(min_used)
     if current is None:
         advice = ("지금은 최소 면적을 쓰지 않습니다. 최소 면적을 정해 작은 물체를 빼 보십시오. "
@@ -3169,6 +3237,9 @@ def _many_small_warning(objects, min_used):
             "min_share": MANY_SMALL_SHARE,
             "min_area_used": dict(min_used),
             "definition": MANY_SMALL_DEFINITION,
+            "suggested_min_area_px": suggested["px"],
+            "suggested_min_area_mm2": suggested["mm2"],
+            "suggested_min_area_definition": MIN_AREA_SUGGEST_DEFINITION,
         },
     }
 
@@ -3379,20 +3450,24 @@ def _short_piece_warning(marks, unit, objects):
 
 
 LARGE_OBJECT_DEFINITION = (
-    "남은 물체(가장자리 제외로 빠진 물체는 보지 않음)의 넓이(픽셀 수, 메운 구멍 포함) ÷ 사진 넓이(가로 × 세로 px)가 "
-    "%g 이상이고, 넓이가 %g mm² 이상(축척이 없으면 600 dpi 로 보아 %.0f px 이상)인 물체. 레시피 %s 에서만 냄"
+    "남은 물체와 가장자리 물체 제외로 빠진 물체(Phase 11 부터)의 넓이(픽셀 수, 메운 구멍 포함) ÷ 사진 넓이(가로 × 세로 px)가 "
+    "%g 이상이고, 넓이가 %g mm² 이상(축척이 없으면 600 dpi 로 보아 %.0f px 이상)인 물체. 레시피 %s 에서만 냄. 가장자리 "
+    "제외로 빠진 물체는 번호가 없어 details['edge_excluded'] 에 넓이·몫·경계 상자·첫 픽셀로 적음"
     % (LARGE_OBJECT_SHARE, LARGE_OBJECT_MIN_MM2, LARGE_OBJECT_MIN_PX, "·".join(LARGE_OBJECT_RECIPES)))
 
 
-def _large_object_warning(objects, shape, recipe, by_samples, scale):
+def _large_object_warning(objects, shape, recipe, by_samples, scale, excluded=()):
     """(2) 남은 물체 하나가 사진 넓이의 LARGE_OBJECT_SHARE 이상이고 LARGE_OBJECT_MIN_MM2 이상일 때의 경고(종자
-    레시피만). 없으면 None.
+    레시피만). Phase 11(결정 P11-A)부터 가장자리 물체 제외로 빠진 물체(excluded 의 reason 'edge')도 같은 문턱으로 봅니다.
+    없으면 None.
 
     message 는 (1) 어느 물체가 얼마나 큰지 (2) 무엇일 수 있는지 두 문장, advice 는 (1) 할 일 (2) 볼 곳 (3) 값을
     어떻게 두었는지 세 문장입니다. 할 일은 분리 방법에 따라 다릅니다(자동 임계값이면 표본색 방법으로 배경 한 점,
-    표본색이면 배경 표본을 다시 확인).
+    표본색이면 배경 표본을 다시 확인). 남은 큰 물체가 있으면 글은 Phase 10 까지와 같습니다(남은 물체의 번호와 몫). 남은 큰
+    물체가 없고 가장자리 제외로 빠진 큰 물체만 있으면 첫 문장만 '가장자리 물체 제외로 빠진 물체'로 바뀝니다(번호가 없음).
+    details 의 'labels'·'area_share'·'area_px' 는 남은 물체만, 'edge_excluded' 는 빠진 물체만 적습니다.
     """
-    if recipe not in LARGE_OBJECT_RECIPES or not objects:
+    if recipe not in LARGE_OBJECT_RECIPES or (not objects and not excluded):
         return None
     total = float(shape[0]) * float(shape[1])
     if total <= 0:
@@ -3403,15 +3478,25 @@ def _large_object_warning(objects, shape, recipe, by_samples, scale):
         min_px = LARGE_OBJECT_MIN_PX
     big = [(int(o["label"]), o["area_px"] / total) for o in objects
            if o["area_px"] / total >= LARGE_OBJECT_SHARE and o["area_px"] >= min_px]
-    if not big:
+    edge_big = [e for e in excluded or () if e.get("reason") == "edge"
+                and e["area_px"] / total >= LARGE_OBJECT_SHARE and e["area_px"] >= min_px]
+    if not big and not edge_big:
         return None
     labels = [k for k, _ in big]
-    top = max(s for _, s in big)
-    if len(labels) == 1:
-        first_msg = "번호 %d 물체가 사진 넓이의 %.0f %%를 차지합니다." % (labels[0], 100.0 * top)
+    if big:
+        top = max(s for _, s in big)
+        if len(labels) == 1:
+            first_msg = "번호 %d 물체가 사진 넓이의 %.0f %%를 차지합니다." % (labels[0], 100.0 * top)
+        else:
+            first_msg = ("번호 %s 물체가 각각 사진 넓이의 %.0f %% 이상을 차지합니다."
+                         % (_number_list(labels), 100.0 * LARGE_OBJECT_SHARE))
     else:
-        first_msg = ("번호 %s 물체가 각각 사진 넓이의 %.0f %% 이상을 차지합니다."
-                     % (_number_list(labels), 100.0 * LARGE_OBJECT_SHARE))
+        top = max(e["area_px"] / total for e in edge_big)
+        if len(edge_big) == 1:
+            first_msg = "가장자리 물체 제외로 빠진 물체 하나가 사진 넓이의 %.0f %%를 차지합니다." % (100.0 * top)
+        else:
+            first_msg = ("가장자리 물체 제외로 빠진 물체 %d개가 각각 사진 넓이의 %.0f %% 이상을 차지합니다."
+                         % (len(edge_big), 100.0 * LARGE_OBJECT_SHARE))
     if by_samples:
         first = "배경 표본에 물체 둘레의 종이 색을 찍었는지 확인해 주십시오. "
     else:
@@ -3433,6 +3518,9 @@ def _large_object_warning(objects, shape, recipe, by_samples, scale):
             "image_area_px": int(total),
             "recipes": list(LARGE_OBJECT_RECIPES),
             "definition": LARGE_OBJECT_DEFINITION,
+            "edge_excluded": [{"area_px": int(e["area_px"]), "area_share": float(e["area_px"] / total),
+                               "bbox": [int(v) for v in e["bbox"]], "first_pixel": [int(v) for v in e["first_pixel"]]}
+                              for e in edge_big],
         },
     }
 
@@ -3670,6 +3758,16 @@ def _background_pair_evidence(rgb, cat, labels, names, bg_names, samples, spans)
     return sorted(found)
 
 
+# (4) 의 짧은 글(banner). analyze_image 의 알림과 내보내기(plantimg.export: 사용자가 뺀 근거 물체를 빼고 QA 그림 주의 줄을
+# 다시 셈, Phase 11 재수정 2차 R11-1-N2)가 함께 씁니다. 그래서 뺀 근거가 없으면 두 곳의 글이 같습니다.
+MIDTONE_BANNER = "배경 두 색 사이의 물체 %d개는 배경일 수 있습니다"
+
+
+def midtone_banner(n):
+    """background_midtone_category 의 banner(근거 물체 n개, n ≥ 1). n 이 0 이면 None(그 줄을 쓰지 않음)."""
+    return _shorten(MIDTONE_BANNER % n, BANNER_MAX_CHARS) if n > 0 else None
+
+
 def _background_midtone_warning(spans, evidence, names):
     """(4) 배경 표본 두 색 사이의 중간색 경고 하나(사진마다 하나). 근거가 없으면 level 'info'·banner ''.
 
@@ -3684,7 +3782,7 @@ def _background_midtone_warning(spans, evidence, names):
         third = "이 사진에서는 두 배경 색 사이에 낀 물체가 %d개(번호 %s) 있습니다." % (n_ev, _number_list(evidence))
         advice = ("QA 그림에서 그 물체가 재야 할 물체인지 확인해 주십시오. 재야 할 물체가 아니면 화면에서 빼 주십시오. "
                   "값은 보정하지 않았습니다.")
-        banner = _shorten("배경 두 색 사이의 물체 %d개는 배경일 수 있습니다" % n_ev, BANNER_MAX_CHARS)
+        banner = midtone_banner(n_ev)
         level = "warning"
     else:
         third = "이 사진에서는 두 배경 색 사이에 낀 물체가 없습니다."
@@ -3835,7 +3933,8 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
                        - 'auto_threshold_disagree'(자동 임계값 Triangle 일 때만): 같은 히스토그램의 Otsu 임계값의
                          AUTO_DISAGREE_RATIO 배 이상. Otsu 값은 details 에만 둡니다(segmentation 기록은 그대로).
                        - 'large_object'(LARGE_OBJECT_RECIPES 만): 남은 물체가 사진 넓이의 LARGE_OBJECT_SHARE 이상이고
-                         LARGE_OBJECT_MIN_MM2 이상(축척이 없으면 LARGE_OBJECT_MIN_PX).
+                         LARGE_OBJECT_MIN_MM2 이상(축척이 없으면 LARGE_OBJECT_MIN_PX). Phase 11 부터 가장자리 물체 제외로
+                         빠진 물체도 같은 문턱으로 봄(details['edge_excluded']).
                        - 'background_midtone_category'(표본색 분류에서 배경 표본색이 둘 이상일 때만, 사진마다 하나):
                          배경 표본 두 색을 섞은 색이 물체 범주로 감. 근거(두 배경 색 사이에 낀 물체)가 0 이면 level
                          'info', banner ''(흐린 테두리와 같은 규칙).
@@ -3942,10 +4041,11 @@ def analyze_image(rgb, samples=None, auto=None, mm_per_px=None, recipe="종자",
     if w is not None:
         warnings_out.append(w)
     del histogram
-    w = _large_object_warning(seg["objects"], labels.shape, recipe, samples is not None, scale)    # (2)
+    w = _large_object_warning(seg["objects"], labels.shape, recipe, samples is not None, scale,    # (2)
+                              seg["excluded"])
     if w is not None:
         warnings_out.append(w)
-    w = _many_small_warning(seg["objects"], seg["conditions"]["min_area_used"])     # (1)
+    w = _many_small_warning(seg["objects"], seg["conditions"]["min_area_used"], scale)     # (1)
     if w is not None:
         warnings_out.append(w)
     timings["scan_warnings"] = time.perf_counter() - t

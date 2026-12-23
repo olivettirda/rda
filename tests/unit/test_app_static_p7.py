@@ -62,6 +62,8 @@ LOCKED = {
     # 모두 분석 자신: 내보내는 중이거나 이미 도는 중이면 시작·다시 시도를 보내지 않습니다
     "startBatch": "exportLocked()",
     "retryBatch": "exportLocked()",
+    # Phase 11 [표본 자동 찍기](P11-D): 레시피·표본·분석을 함께 바꾸는 요청
+    "suggestSamples": "exportLocked()",
 }
 # 표본색 요청은 postSamples 가 보내고, 부르는 쪽(addSamplePoint·enterPick·openCategoryAdd 등)과 postSamples 가 막습니다
 LOCKED_BY_CALLERS = {"postSamples": ["addSamplePoint", "enterPick", "openCategoryAdd"]}

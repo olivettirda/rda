@@ -84,8 +84,9 @@ def test_새_레시피_세_파일(rid):
 
 
 def test_목록과_순서():
-    assert list_recipes() == ["leaf_lesion", "leaf_shape", "seed_color", "seed_shape"]
-    assert BUILTIN_ORDER == ("seed_shape", "seed_color", "leaf_shape", "leaf_lesion")
+    # Phase 11(결정 P11-C): 다섯째 기본 레시피 seed_shape_samples('종자 형태(표본색)')를 맨 끝에 더함(docs/DECISIONS.md)
+    assert list_recipes() == ["leaf_lesion", "leaf_shape", "seed_color", "seed_shape", "seed_shape_samples"]
+    assert BUILTIN_ORDER == ("seed_shape", "seed_color", "leaf_shape", "leaf_lesion", "seed_shape_samples")
     assert BUILTIN_NAMES == tuple(load_recipe(r)["name"] for r in BUILTIN_ORDER)
 
 

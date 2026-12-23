@@ -35,9 +35,10 @@ def test_two_part_recipes():
 
 
 def test_builtin_list_unchanged():
-    assert recipes.list_recipes() == ["leaf_lesion", "leaf_shape", "seed_color", "seed_shape"]
-    assert recipes.BUILTIN_ORDER == ("seed_shape", "seed_color", "leaf_shape", "leaf_lesion")
-    assert recipes.BUILTIN_NAMES == ("종자 형태", "종자 색 비율", "잎 면적·형태", "잎 변색·병반")
+    # 부분 영역 레시피는 기본 목록에 들지 않습니다. Phase 11(결정 P11-C)에 '종자 형태(표본색)'만 맨 끝에 더했습니다.
+    assert recipes.list_recipes() == ["leaf_lesion", "leaf_shape", "seed_color", "seed_shape", "seed_shape_samples"]
+    assert recipes.BUILTIN_ORDER == ("seed_shape", "seed_color", "leaf_shape", "leaf_lesion", "seed_shape_samples")
+    assert recipes.BUILTIN_NAMES == ("종자 형태", "종자 색 비율", "잎 면적·형태", "잎 변색·병반", "종자 형태(표본색)")
     for rid in recipes.list_recipes():
         assert "parts" not in load_recipe(rid)
 
