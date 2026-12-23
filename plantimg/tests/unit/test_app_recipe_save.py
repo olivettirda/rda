@@ -279,7 +279,7 @@ def test_망가진_내_레시피_파일은_건너뛰고_알린다(tmp_path):
         assert [x["file"] for x in st["recipes_skipped"]] == ["망가짐.json"]
         assert st["recipes_skipped"][0]["message"]
         assert [x["id"] for x in st["recipes"]] == ["seed_shape", "seed_color", "leaf_shape", "leaf_lesion",
-                                                   "user:좋은 것"]
+                                                   "seed_shape_samples", "user:좋은 것"]   # Phase 11(P11-C) 다섯째
         assert st["recipes"][-1]["group"] == "내 레시피"
     finally:
         api.session.close()
@@ -290,7 +290,7 @@ def test_내_레시피_폴더가_없으면_목록에_없고_저장은_409(tmp_pa
     try:
         st = api.get("/api/state").get_json()
         assert st["my_recipes_dir"] is None
-        assert [x["group"] for x in st["recipes"]] == ["기본"] * 4
+        assert [x["group"] for x in st["recipes"]] == ["기본"] * 5            # Phase 11(P11-C): 기본 다섯
         fail(save(api, "아무거나"), 409, "recipe_save_unavailable")
         fail(api.post("/api/recipes", {"name": ""}), 409, "recipe_save_unavailable")
     finally:

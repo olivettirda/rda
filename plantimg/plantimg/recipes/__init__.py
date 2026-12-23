@@ -1,7 +1,9 @@
 """레시피 파일(docs/SPEC.md 9장, docs/PHASE4_PLAN.md 1장 '레시피 기본값').
 
 레시피 파일은 이 폴더의 <이름>.json 입니다. 기본 레시피는 넷입니다(Phase 5, 2026-12-20): seed_shape.json('종자 형태'),
-seed_color.json('종자 색 비율'), leaf_shape.json('잎 면적·형태'), leaf_lesion.json('잎 변색·병반'). 화면의 고르기 상자
+seed_color.json('종자 색 비율'), leaf_shape.json('잎 면적·형태'), leaf_lesion.json('잎 변색·병반'). Phase 11(2026-12-22)에
+다섯째 seed_shape_samples.json('종자 형태(표본색)': 범주 배경 + 낟알, with_color 거짓, 열은 '종자 형태'와 같음)을 더했습니다.
+화면의 고르기 상자
 순서는 BUILTIN_ORDER 입니다. 화면의 [레시피로 저장]이 만드는 '내 레시피' 파일도 같은 형식이고 경로로 읽습니다.
 
 레시피 파일에는 화면 쪽 설정만 둡니다.
@@ -44,7 +46,7 @@ __all__ = ["DEFINITIONS", "SG_DEFINITION", "THRESHOLD_METHODS", "RECIPE_DIR", "R
            "load_recipe", "BUILTIN_ORDER", "SEGMENTATION_KINDS", "MAX_CATEGORIES", "MAX_POINTS", "CATEGORY_NAME_MAX",
            "RECIPE_NAME_MAX", "SAMPLE_DIAMETER", "BACKGROUND_NAME", "BUILTIN_NAMES", "category_name_problem",
            "recipe_name_problem", "PART_KINDS", "PART_RECIPE_DIR", "PART_RECIPE_ORDER", "PART_RECIPE_NAMES",
-           "PART_SOURCES", "load_part_recipe"]
+           "PART_SOURCES", "load_part_recipe", "SUGGEST_RECIPE_ID"]
 
 # 길이·폭·장폭비의 네 정의(docs/SPEC.md 4.1). 결과표 열 이름에 쓰는 이름 그대로입니다(장폭비_Feret, 장폭비_SG 등).
 # 처음 셋은 ImageJ 정의 값(rows)으로 재고, 'SG' 는 SmartGrain 논문 정의(plantimg.sg, sg_rows)로 잽니다.
@@ -56,9 +58,13 @@ THRESHOLD_METHODS = ("otsu", "triangle", "manual")
 RECIPE_DIR = os.path.dirname(os.path.abspath(__file__))
 _FORMAT = "plantimg.recipe/1"
 # 화면 고르기 상자의 기본 레시피 순서(Phase 5). 이 목록에 없는 파일은 그 뒤에 이름순으로 둡니다.
-BUILTIN_ORDER = ("seed_shape", "seed_color", "leaf_shape", "leaf_lesion")
+# Phase 11(2026-12-22, 결정 P11-C): '종자 형태(표본색)'(seed_shape_samples.json)을 맨 끝에 더했습니다(앞 넷의 차례는 그대로).
+BUILTIN_ORDER = ("seed_shape", "seed_color", "leaf_shape", "leaf_lesion", "seed_shape_samples")
 # 기본 레시피의 이름(내 레시피 이름으로 쓰지 못함). BUILTIN_ORDER 와 같은 순서입니다.
-BUILTIN_NAMES = ("종자 형태", "종자 색 비율", "잎 면적·형태", "잎 변색·병반")
+BUILTIN_NAMES = ("종자 형태", "종자 색 비율", "잎 면적·형태", "잎 변색·병반", "종자 형태(표본색)")
+# 표본 자동 제안(plantimg.segment.suggest_samples)이 쓰는 레시피(Phase 11 결정 P11-C·P11-D). 범주는 '배경' + '낟알'이고
+# 제안 점의 범주 이름(segment.SUGGEST_BACKGROUND·SUGGEST_GRAIN)과 같습니다.
+SUGGEST_RECIPE_ID = "seed_shape_samples"
 # 부분 영역 레시피(Phase 6 설계 1.3): 하위 폴더 parts/ 에 두어 list_recipes()·BUILTIN_ORDER 는 그대로입니다.
 # 화면 서버는 Session(part_recipes=True)일 때만 기본 넷 다음에 이 둘을 '기본' 묶음으로 넣습니다.
 PART_RECIPE_DIR = os.path.join(RECIPE_DIR, "parts")

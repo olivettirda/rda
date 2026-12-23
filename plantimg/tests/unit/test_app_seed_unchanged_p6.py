@@ -57,7 +57,8 @@ def test_부분_영역을_켠_세션의_상태(tmp_path):
     try:
         st = api.get("/api/state").get_json()
         assert [r["id"] for r in st["recipes"]] == ["seed_shape", "seed_color", "leaf_shape", "leaf_lesion",
-                                                     "embryo_area", "stem_section"]
+                                                     "seed_shape_samples", "embryo_area",
+                                                     "stem_section"]          # Phase 11(P11-C): 기본 다섯째
         assert st["regions_dir"] == os.path.join(str(tmp_path), "영역")
         assert set(st["recipe"]) == SG.BASE_RECIPE_KEYS | {"sg", "thin_limits"}
     finally:

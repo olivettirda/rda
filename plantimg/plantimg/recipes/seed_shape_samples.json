@@ -1,0 +1,16 @@
+{
+  "format": "plantimg.recipe/1",
+  "name": "종자 형태(표본색)",
+  "engine_recipe": "종자",
+  "definition": "Feret",
+  "segmentation": {
+    "kind": "samples"
+  },
+  "categories": [
+    {"name": "배경", "background": true},
+    {"name": "낟알", "background": false}
+  ],
+  "with_color": false,
+  "settings": {},
+  "note": "표본색 분류(docs/SPEC.md 5.1)로 낟알을 나누고 '종자 형태'와 같은 열(형태 열과 결과표 맨 끝 SG 여섯 열)을 냅니다. 색 범주 비율과 평균 색 열은 내지 않습니다(with_color 거짓). 종이와 흰 여백처럼 배경 색이 여럿인 스캔에서 씁니다. '배경'에는 종이·여백마다 한 점씩, '낟알'에는 낟알 속 한 점을 찍습니다. [표본 자동 찍기](docs/SPEC.md 5.7, 규칙 S3)가 이 점들을 골라 줍니다(처음에는 비어 있음). 붙은 물체 분리 등 기본값은 엔진 레시피(plantimg.pipeline.RECIPE_DEFAULTS['종자'])에서 옵니다."
+}

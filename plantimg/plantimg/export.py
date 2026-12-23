@@ -61,7 +61,7 @@ from scipy import ndimage
 from . import __version__
 from .api import read_image, write_image
 from .parts import measure_lumen, rasterize_polygon
-from .pipeline import OBJECT_MARK_CODES, object_mark_banner
+from .pipeline import OBJECT_MARK_CODES, midtone_banner, object_mark_banner
 from .qa import draw_qa
 from .ratio import category_ratios
 from .recipes import DEFINITIONS, SAMPLE_DIAMETER, SG_DEFINITION
@@ -245,6 +245,16 @@ SAMPLE_DIAMETER_ROW = "표본색 지름"
 SAMPLE_DIAMETER_NOTE = "찍은 점 둘레 지름 %d px 원 안의 채널별 중앙값입니다(docs/SPEC.md 5.1)." % SAMPLE_DIAMETER
 SAMPLE_ROW = "표본색: %s"
 SAMPLE_POINT_TEXT = "R, G, B = %d, %d, %d ('%s' x %d, y %d)"
+# Phase 11 기록(P11-H). 점에 출처('origin')가 있는 사진만 점 글 뒤에 ' · <출처>' 를 붙이고, 자동 제안 점이 있으면 그 규칙 줄을
+# 더합니다. 최소 면적을 제안 값으로 정한 사진, 모두 분석에서 사진마다 표본을 찍은 사진에만 줄을 더합니다(그 밖은 예전과 같음).
+SAMPLE_ORIGIN_TEXT = " · %s"
+SUGGEST_RULE_ROW = "표본 자동 찍기"
+SUGGEST_RULE_TEXT = "규칙 %s, 시작색 R, G, B = %s, 임계값(ΔE*ab) %.2f, 배경 색 %d개"
+MIN_AREA_ORIGIN_ROW = "최소 면적 정한 방법"
+MIN_AREA_ORIGIN_TEXT = "%s · '%s'의 %d번째로 큰 물체 넓이 %d px 에서 셈"
+SAMPLE_SUGGESTION_ROW = "모두 분석의 사진마다 표본 자동 찍기"
+SAMPLE_SUGGESTION_OK = "이 사진에서 찍음"
+SAMPLE_SUGGESTION_FAILED = "찍지 못해 '%s' 사진의 표본으로 분석함(%s)"
 COLOR_JSON = {"ratio_denominator": "물체 면적(면적 열을 센 픽셀)", "ratio_kind": "2차원 면적비(무게비 아님)",
               "mean_color": "픽셀별 L*a*b*(D65) 평균, RGB 산술 평균",
               "mean_color_pixels": "면적 열을 센 픽셀과 같음(구멍 메우기를 켜면 메운 구멍 포함)",
@@ -959,6 +969,11 @@ def _prepare_color(item, img, result, i):
     item["category_colors"] = dict(img["category_colors"]) if samples is not None else None
     item["category_background"] = list(img["category_background"]) if samples is not None else None
     item["samples"] = img.get("samples")
+    for key in ("min_area_origin", "sample_suggestion"):         # Phase 11 기록(P11-H, 선택)
+        value = img.get(key)
+        if value is not None and not isinstance(value, dict):
+            raise ValueError("images[%d] 의 %s 는 dict 여야 합니다. 받은 값: %r" % (i, key, value))
+        item[key] = value
     item["recipe_name"] = img.get("recipe_name")
     item["recipe_id"] = img.get("recipe_id")
 
@@ -1401,13 +1416,26 @@ def _definition_text(definition, recipes):
 
 
 def _sample_lines(samples):
-    """사진마다 '표본색: <범주>' 줄(범주 순서, 배경 포함). 점마다 'R, G, B = r, g, b ('사진' x, y)' 를 '; ' 로 이음."""
+    """사진마다 '표본색: <범주>' 줄(범주 순서, 배경 포함). 점마다 'R, G, B = r, g, b ('사진' x, y)' 를 '; ' 로 이음.
+    Phase 11(P11-H): 점에 'origin' 이 있으면 뒤에 ' · 자동 제안'·' · 사용자' 를 붙이고, 자동 제안 점이 있으면 마지막에
+    '표본 자동 찍기' 줄(규칙·시작색·임계값·배경 색 수, 첫 자동 제안 점의 기록)을 더합니다. origin 이 없으면 예전과 같습니다."""
     out = []
+    rule = None
     for c in samples or []:
-        pts = ["%s" % (SAMPLE_POINT_TEXT % (int(p["rgb"][0]), int(p["rgb"][1]), int(p["rgb"][2]),
-                                            str(p.get("image", "")), int(p["x"]), int(p["y"])))
-               for p in c.get("points") or []]
+        pts = []
+        for p in c.get("points") or []:
+            text = SAMPLE_POINT_TEXT % (int(p["rgb"][0]), int(p["rgb"][1]), int(p["rgb"][2]),
+                                        str(p.get("image", "")), int(p["x"]), int(p["y"]))
+            if p.get("origin"):
+                text += SAMPLE_ORIGIN_TEXT % p["origin"]
+            if rule is None and p.get("rule") is not None:
+                rule = p
+            pts.append(text)
         out.append((SAMPLE_ROW % c["name"], "; ".join(pts) if pts else "없음"))
+    if rule is not None:
+        start = ", ".join(str(int(v)) for v in rule.get("start_color") or [])
+        out.append((SUGGEST_RULE_ROW, SUGGEST_RULE_TEXT % (rule["rule"], start, float(rule.get("threshold") or 0.0),
+                                                           int(rule.get("n_backgrounds") or 0))))
     return out
 
 
@@ -1540,6 +1568,15 @@ def _condition_rows(items, unit, recipe_name, definition, exported_at, libs, qa_
             lines.append(("최소 면적 단위", str(used.get("unit"))))
             lines.append(("최소 면적(이 사진의 px)", used.get("px_equivalent")))
             lines.append(("최소 면적 출처", str(used.get("source"))))
+        origin = it.get("min_area_origin")
+        if origin:                                      # Phase 11 P11-H: [제안 값으로 다시 분석]으로 정한 사진만
+            lines.append((MIN_AREA_ORIGIN_ROW, MIN_AREA_ORIGIN_TEXT % (
+                origin.get("min_area_origin"), origin.get("image", ""), int(origin.get("reference_rank", 0)),
+                int(origin.get("reference_area_px", 0)))))
+        sug = it.get("sample_suggestion")
+        if sug:                                         # Phase 11 P11-G: 사진마다 표본 자동 찍기를 켠 모두 분석의 사진만
+            lines.append((SAMPLE_SUGGESTION_ROW, SAMPLE_SUGGESTION_OK if sug.get("ok") else SAMPLE_SUGGESTION_FAILED
+                          % (sug.get("template_image", ""), sug.get("reason", ""))))
         lines.append(("구멍 규칙", str(obj.get("hole_rule", ""))))
         lines.append(("구멍 안 물체를 바깥 물체에 넣은 수", int(counts.get("absorbed_objects", 0))))
         lines.append(("테두리 물체의 구멍 안에서 풀려 따로 센 물체 수", int(counts.get("released_kept", 0))))
@@ -1677,6 +1714,30 @@ SCALE_QA_BANNERS = {
 EXIF_QA_BANNERS = {
     "exif_dpi_camera": "카메라가 적은 dpi를 축척으로 썼습니다",
 }
+# 모두 분석의 '사진마다 표본 자동 찍기'(Phase 11 P11-G)에서 이 사진의 점을 찍지 못해 틀 사진의 표본으로 분석했을 때의 QA 그림
+# 주의 줄(재수정 1차, 독립 검증 V11UI-04: 화면에만 있고 QA 그림에 없었음). 화면 주의의 짧은 글(plantimg.app.session.
+# SUGGEST_BATCH_FAILED_BANNER)과 같은 글입니다(40자 이하, cp949, 느낌표 없음). 기록(it['sample_suggestion'])의 'ok' 가 거짓일
+# 때만 씁니다. 결과표·분석조건.json 의 warnings 에는 넣지 않습니다(분석조건.json 에는 sample_suggestion 으로 남음).
+SUGGEST_FAILED_QA_BANNER = "표본 자동 찍기 실패: 틀 사진의 표본으로 분석했습니다"
+# [표본 자동 찍기]가 점 없이 둔 낟알다운 물체 무리가 있을 때(재수정 3.2, 독립 재확인 R113-N6)의 QA 그림 주의 줄. 표본 점이
+# 모두 이 사진에서 자동으로 찍은 점이고 그 기록에 'lost' 가 있을 때만 씁니다(화면 주의 suggest_lost 의 짧은 글과 같음).
+SUGGEST_LOST_QA_BANNER = "자동 찍기가 낟알 점을 찍지 않은 물체 무리가 있습니다"
+
+
+def suggest_lost_groups(samples, image_name):
+    """표본(사진 설정의 samples 꼴) 점이 모두 image_name 사진에서 자동으로 찍은 점이면 그 기록의 'lost'(점 없이 빠지는
+    낟알다운 무리 [{'n', 'color', 'length_px'}]) 를, 아니면 [] 를 돌려줍니다(재수정 3.2, R113-N6). 손으로 점을 더하거나
+    다른 사진의 점이면 사용자가 이미 고른 표본이라 알리지 않습니다."""
+    from .segment import SAMPLE_ORIGIN_SUGGESTED
+
+    points = [p for c in samples or () for p in c.get("points") or ()]
+    if not points or not all(p.get("origin") == SAMPLE_ORIGIN_SUGGESTED and p.get("image") == image_name
+                             for p in points):
+        return []
+    for p in points:
+        if p.get("lost"):
+            return [dict(g) for g in p["lost"]]
+    return []
 
 
 def _scale_banner_lines(scale):
@@ -1692,16 +1753,22 @@ def _scale_banner_lines(scale):
     return out
 
 
+MIDTONE_CODE = "background_midtone_category"
+
+
 def _result_for_qa(it):
     """QA 그림 주의 줄에 쓸 결과 dict. 뺄 물체 후보 알림 둘(pipeline.OBJECT_MARK_CODES, Phase 10)의 banner 만 사용자가
     빼지 않은 물체로 다시 셉니다(Phase 10 재수정, 독립 검증 V1-V1-03: 표시가 붙은 물체를 모두 빼고 내보내도 '(번호 옆 △)'
-    줄이 남았음). 남은 물체에 그 표시가 없으면 그 줄을 쓰지 않습니다. 뺀 물체가 없으면 결과 그대로입니다(분석 때의 banner 와
-    같은 함수라 글도 같음). 결과 dict·분석조건.json 의 알림은 바꾸지 않습니다(분석 기록). 분리 의심 등 다른 주의는 예전대로
+    줄이 남았음). 남은 물체에 그 표시가 없으면 그 줄을 쓰지 않습니다. 배경 두 색 사이의 중간색 알림(background_midtone_
+    category)도 근거 물체(details 'evidence_labels') 가운데 사용자가 빼지 않은 것으로 다시 세고, 모두 뺐으면 그 줄을 쓰지
+    않습니다(Phase 11 재수정 2차, 독립 재확인 R11-1-N2: 화면 알림은 다시 세는데 QA 그림은 분석 때 수였음. 화면 규칙
+    plantimg.app.session.screen_midtone_warning 과 같은 수). 뺀 물체가 없으면 결과 그대로입니다(분석 때의 banner 와 같은
+    함수라 글도 같음). 결과 dict·분석조건.json 의 알림은 바꾸지 않습니다(분석 기록). 분리 의심 등 다른 주의는 예전대로
     분석 때의 줄입니다."""
     result = it["result"]
     gone = set(it.get("user_excluded") or ())
-    if not gone or not any(isinstance(w, dict) and w.get("code") in OBJECT_MARK_CODES
-                            for w in result.get("warnings") or ()):
+    recount = set(OBJECT_MARK_CODES) | {MIDTONE_CODE}
+    if not gone or not any(isinstance(w, dict) and w.get("code") in recount for w in result.get("warnings") or ()):
         return result
     remaining = [o for o in result["objects"] if int(o["label"]) not in gone]
     warnings_out = []
@@ -1711,6 +1778,13 @@ def _result_for_qa(it):
             if banner is None:
                 continue
             w = dict(w, banner=banner)
+        elif isinstance(w, dict) and w.get("code") == MIDTONE_CODE:
+            evidence = (w.get("details") or {}).get("evidence_labels")
+            if isinstance(evidence, list) and evidence and any(int(k) in gone for k in evidence):
+                banner = midtone_banner(sum(1 for k in evidence if int(k) not in gone))
+                if banner is None:
+                    continue
+                w = dict(w, banner=banner)
         warnings_out.append(w)
     return dict(result, warnings=warnings_out)
 
@@ -1719,14 +1793,20 @@ def _qa_banner(it):
     """QA 그림의 주의 줄(Phase 6 설계 5.10): 결과 경고 banner 다음에 그 사진 parts.warnings 의 banner 를 같은 규칙
     (빈 글 건너뜀, 같은 글 한 번)으로 잇습니다. 부분 영역 사진이 아니면 _banner_lines(result) 그대로입니다.
     용지 축척의 주의(재수정 V1-03)는 맨 앞에 둡니다(축척에 관한 주의를 먼저 적는 결과 경고의 규칙과 같음). 그 주의가
-    없는 사진은 예전과 같은 줄입니다. 뺄 물체 후보 알림 둘은 사용자가 빼지 않은 물체로 다시 셉니다(_result_for_qa)."""
+    없는 사진은 예전과 같은 줄입니다. 뺄 물체 후보 알림 둘은 사용자가 빼지 않은 물체로 다시 셉니다(_result_for_qa).
+    모두 분석에서 표본 자동 찍기에 실패한 사진(it['sample_suggestion'] 의 'ok' 거짓)은 결과 경고 줄 뒤에
+    SUGGEST_FAILED_QA_BANNER 한 줄을 더합니다(Phase 11 재수정 1차)."""
     lines = _banner_lines(_result_for_qa(it))
     scale_lines = _scale_banner_lines(it.get("scale"))
+    sug = it.get("sample_suggestion")
+    suggest_lines = [SUGGEST_FAILED_QA_BANNER] if isinstance(sug, dict) and sug.get("ok") is False else []
+    if suggest_lost_groups(it.get("samples"), it.get("name")):
+        suggest_lines.append(SUGGEST_LOST_QA_BANNER)
     parts = it.get("parts")
-    if parts is None and not scale_lines:
+    if parts is None and not scale_lines and not suggest_lines:
         return lines
     out = list(scale_lines)
-    for text in lines or ():
+    for text in list(lines or ()) + suggest_lines:
         if text not in out:
             out.append(text)
     for w in (parts or {}).get("warnings") or ():
@@ -1771,9 +1851,12 @@ def _qa_image(it, rgb, labels=None, in_place=False):
     if labels is None:
         labels = _labels_of(it)
     category_args = {}
-    if it.get("category_samples") is not None:
+    if it.get("category_samples") is not None and result.get("ratios") is not None:
         # 표본색 레시피 사진(DESIGN_P5 4.6): 범주 지도를 원본에서 다시 세고, 분석 때와 같은지 확인한 뒤 그립니다.
         # 사용자 제외로 라벨을 지우기 전에 확인합니다. 다르면 값을 고쳐 쓰지 않고 내보내기를 멈춥니다.
+        # Phase 11(결정 P11-C): 분석 때 범주 비율을 세지 않은 사진(with_color 거짓 표본색 레시피, 예: '종자 형태(표본색)')은
+        # 견줄 값이 없으므로 범주를 칠하지 않습니다(그림은 '종자 형태'처럼 윤곽만). 예전에는 다시 센 범주를 빈 비율과
+        # 견주어 늘 'category_mismatch' 로 멈췄습니다.
         category_args = _category_qa_args(it, rgb, labels)
     user = it["user_excluded"]
     lab = labels
@@ -2002,10 +2085,18 @@ def export_results(images, out_root, recipe_name="종자 형태", definition="Fe
                             넣습니다(결과 값으로 짐작하지 않음).
             'color_columns' bool. 참이면 이 사진의 result['colors'] 로 평균색 여섯 열을 채웁니다(위와 같은 규칙).
             'category_samples' {범주 이름: [(r, g, b), ...]}(범주 순서). 주면 QA 그림의 범주 지도를 원본에서 다시 세어
-                            분석 때와 같은지 확인한 뒤 칠합니다(다르면 'category_mismatch'). 줄 때 'category_names'(분석
+                            분석 때와 같은지 확인한 뒤 칠합니다(다르면 'category_mismatch'). 결과에 범주 비율(ratios)이
+                            없으면(with_color 거짓 표본색 레시피, Phase 11) 칠하지 않습니다. 줄 때 'category_names'(분석
                             결과의 범주 이름 목록), 'category_colors'({이름: (r, g, b)} 첫 표본색),
                             'category_background'(배경 범주 이름 목록)도 함께 줍니다.
             'samples'       표본색 기록(사진 설정의 samples 꼴). 시트 3 의 '표본색: <범주>' 줄과 분석조건.json 에 남깁니다.
+                            Phase 11: 점에 'origin'(자동 제안·사용자)과 자동 제안 기록 키('rule', 'start_color',
+                            'threshold', 'n_backgrounds', 'role')가 있으면 json 에 그대로, 시트 3 에는 점 글 뒤 출처와
+                            '표본 자동 찍기' 줄로 남깁니다.
+            'min_area_origin' (선택, Phase 11) 최소 면적을 제안 값으로 정한 기록 dict(pipeline.min_area_suggestion_record
+                            + 'image'). 시트 3 '최소 면적 정한 방법' 줄과 json images[].min_area_origin.
+            'sample_suggestion' (선택, Phase 11) 모두 분석의 사진마다 표본 자동 찍기 기록 dict({'mode', 'ok', 'code',
+                            'reason', 'template_image'}). 시트 3 한 줄과 json images[].sample_suggestion.
             'recipe_name', 'recipe_id' 레시피가 섞였을 때 사진마다의 레시피(시트 3 '레시피' 줄, json images[].recipe).
         out_root    : 결과 폴더를 만들 상위 폴더(보통 프로젝트의 results). 없으면 만듭니다.
         recipe_name : 레시피 이름. 결과 폴더 이름과 분석 조건에 씁니다(빈칸은 폴더 이름에서 _).
@@ -2305,6 +2396,9 @@ def _json_record(items, unit, recipe_name, definition, exported_at, libs, qa_nam
                 for c in it["samples"]]
         if recipes:
             images[-1]["recipe"] = {"id": it.get("recipe_id"), "name": it.get("recipe_name")}
+        for key in ("min_area_origin", "sample_suggestion"):     # Phase 11 P11-H: 기능을 쓴 사진만
+            if it.get(key) is not None:
+                images[-1][key] = _json_value(it[key])
         parts = it.get("parts")
         if parts is not None:                    # Phase 6 설계 5.6: 부분 영역 레시피 사진만
             ws = parts.get("warnings_summary") or {}
