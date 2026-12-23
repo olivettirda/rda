@@ -256,7 +256,58 @@ TEXT = {
     "bad_batch_body": ("모두 분석 요청을 읽지 못했습니다.", "화면을 새로 고쳐 주십시오."),
     "batch_no_images": ("분석할 사진이 없습니다.", "모두 지금 설정으로 분석했습니다."),
     "unknown_job": ("이 작업 번호를 찾지 못했습니다.", "화면을 새로 고쳐 주십시오."),
+    # Phase 11 화면(P11-D·E·G): 표본 자동 찍기, 최소 면적 제안 값, 모두 분석의 사진마다 찍기
+    "suggest_not_seed": ("표본 자동 찍기는 색 범주가 없는 종자 레시피(종자 형태 등)의 사진에서만 쓸 수 있습니다.",
+                         "종자 형태 레시피로 분석한 사진에서 다시 해 주십시오. 색 비율 레시피의 표본은 손으로 찍어 주십시오."),
+    "suggest_no_recipe": ("'종자 형태(표본색)' 레시피가 없어 표본을 찍지 않았습니다.", "프로그램을 다시 시작해 주십시오."),
+    "no_min_area_suggestion": ("이 결과에는 최소 면적 제안 값이 없습니다.", "다시 분석한 뒤 해 주십시오."),
+    "batch_suggest_unavailable": ("사진마다 표본 자동 찍기는 '종자 형태(표본색)' 레시피에서만 쓸 수 있습니다.",
+                                  "그 레시피를 고른 뒤 다시 해 주십시오."),
 }
+# Phase 11 화면(P11-D, docs/DECISIONS.md 2026-12-22 Phase 11 갈래 S11)
+SUGGEST_HISTORY_TEXT = "표본 자동 찍기"          # 기록 kind 'suggest'(점 넣기와 다시 분석을 한 건으로)
+SUGGEST_MANUAL_ADVICE = "손으로 찍어 주십시오."   # 실패 글 뒤에 붙이는 할 일(조용한 실패 금지)
+# 모두 분석의 '사진마다 표본 자동 찍기'(P11-G)에서 한 사진의 제안이 실패했을 때 그 사진 결과에 붙이는 화면 '주의'.
+# 결과표·분석조건.json 의 warnings 에는 넣지 않습니다(엔진 경고가 아님. 분석조건.json 에는 sample_suggestion 으로 남김)
+# QA 그림 주의 줄에도 같은 글을 씁니다(plantimg.export.SUGGEST_FAILED_QA_BANNER, 재수정 1차 V11UI-04)
+SUGGEST_BATCH_FAILED_BANNER = engine.SUGGEST_FAILED_QA_BANNER
+SUGGEST_BATCH_FAILED_MESSAGE = "모두 분석에서 이 사진의 표본을 자동으로 찍지 못했습니다. %s"
+SUGGEST_BATCH_FAILED_ADVICE = ("이 사진은 '%s' 사진의 표본으로 분석했습니다. 결과가 이상하면 이 사진에서 [표본 자동 찍기]를 "
+                               "누르거나 표본을 손으로 찍어 주십시오.")
+# [표본 자동 찍기]가 점 없이 둔 낟알다운 물체 무리(재수정 3.1 V3a-R11-3-E3, 재수정 3.2 R113-N6). 표본 점이 모두 이 사진에서
+# 자동으로 찍은 점인 동안 결과마다 화면 '주의'로 보이고(다음 분석 뒤에도), QA 그림 주의 줄에도 같은 짧은 글을 적습니다
+# (plantimg.export.SUGGEST_LOST_QA_BANNER). 무리를 뺀 까닭(크기·모양·색)은 하나로 말할 수 없어 적지 않습니다.
+SUGGEST_LOST_BANNER = engine.SUGGEST_LOST_QA_BANNER
+SUGGEST_LOST_GROUP = "같은 색 물체 %d개(길이 중앙값 약 %s)"
+SUGGEST_LOST_MESSAGE = "%s에는 자동 찍기가 낟알 점을 찍지 않아 결과에 들지 않았습니다."
+# 재수정 5차(C1, 독립 재확인 R1132-N3): 색이 다른 낟알이 여럿 빠지면 한 점만 더해서는 다른 색 낟알이 계속 빠지므로 '색이 다른
+# 낟알마다 점을 하나씩'을 적습니다
+SUGGEST_LOST_ADVICE = ("이 물체가 낟알이면 그 위에 '낟알' 표본을 한 점 더 찍어 주십시오. 색이 다른 낟알이 여럿이면 색이 다른 "
+                       "낟알마다 점을 하나씩 찍어 주십시오. 그때 낟알 점이 낟알 아닌 물체(라벨 막대·글자 등) 위에 있으면 그 "
+                       "점은 지워 주십시오. 낟알이 아니면 그대로 두십시오.")
+# 가장자리 물체 제외로 빠진 큰 물체만 있는 large_object(엔진 E11-1)의 화면 권고. 빠진 물체는 윤곽선이 없고
+# [뺀 물체 보기]를 켜면 '테두리' 표시와 함께 보입니다(viewer.js). 엔진 권고의 첫 문장(할 일)은 그대로 씁니다.
+# 재수정 1차(독립 검증 V11a-P11V-E3): 짙은·회색 종이가 스캐너를 다 덮지 않아 흰 띠가 테두리에 닿는 사진은 결과가 맞는데도
+# 이 알림이 뜹니다(종이가 테두리로 빠진 사진과 한 사진만 보고는 가를 수 없어 알림은 그대로 냄). 그래서 둘째 문장에 넘겨도
+# 되는 때를 적습니다.
+LARGE_EDGE_ONLY_SENTENCE = ("[뺀 물체 보기]를 켜고 '테두리' 표시가 붙은 큰 물체를 확인해 주십시오. 그 물체가 스캐너 유리나 "
+                            "종이 밖 여백 같은 배경 띠이고 번호가 붙은 물체가 낟알이면 결과는 맞으니 이 알림은 넘겨도 "
+                            "됩니다.")
+# 재수정 1차(독립 검증 V11UI-02): 이 사진에서 자동으로 찍은 점으로 분석했는데도 large_object 가 남으면, 표본을 다시 찍으라는
+# 엔진 권고의 첫 문장(표본색: '배경 표본에 물체 둘레의 종이 색을 찍었는지 확인해 주십시오.') 대신 이 글을 씁니다. 백미처럼
+# 낟알 색이 흰 여백에 가까우면 종이·여백 경계의 중간색 고리가 낟알 범주로 닫혀 [구멍 메우기]가 종이를 채웁니다(SPEC 5.7
+# 알려진 한계). 화면은 이때 [표본 자동 찍기]를 다시 두지 않습니다(같은 점이 다시 찍혀 되풀이됨).
+LARGE_AFTER_SUGGEST_ADVICE = ("자동으로 찍은 점이 배경과 낟알 위에 있는지 확인해 주십시오. 점이 맞으면 [구멍 메우기]를 끄고 "
+                              "다시 분석해 보십시오. 종이와 여백의 경계가 닫힌 고리로 잡혀 구멍 메우기로 종이가 채워졌을 "
+                              "수 있습니다. ")
+LARGE_SAMPLES_FIRST_SENTENCE = "배경 표본에 물체 둘레의 종이 색을 찍었는지 확인해 주십시오. "
+# 재수정 1차(독립 검증 V11UI-06): 중간색 알림(background_midtone_category)의 글을 사용자가 뺀 물체를 빼고 다시 셉니다.
+# 엔진 글(분석 기록·QA 그림)은 그대로이고 화면 사본만 바꿉니다. details['evidence_labels'] 는 분석 때 그대로 두고(단추가 뺀
+# 물체를 빼고 셈) 'excluded_labels'(뺀 근거 번호)를 더합니다.
+MIDTONE_ENGINE_THIRD = "이 사진에서는 두 배경 색 사이에 낀 물체가 %d개(번호 %s) 있습니다."
+MIDTONE_ENGINE_BANNER = "배경 두 색 사이의 물체 %d개는 배경일 수 있습니다"
+MIDTONE_SOME_EXCLUDED = "뺀 물체 %d개(번호 %s)는 세지 않았습니다."
+MIDTONE_ALL_EXCLUDED = "두 배경 색 사이에 낀 물체 %d개(번호 %s)를 모두 뺐습니다."
 # Phase 7 모두 분석(DESIGN_P7 2.4 (라)). 진행 글은 서버가 만들고 화면은 그대로 한 줄로 보입니다(C-14).
 BATCH_PROGRESS_TEXT = "%d장 중 %d장 분석함"
 BATCH_FAILED_TEXT = " · 실패 %d장"
@@ -489,6 +540,43 @@ def screen_mark_warning(item, objects, excluded):
                        excluded_labels=gone)
         out.update(banner=object_mark_banner(code, remaining), details=details,
                    message=screen_message(code, object_mark_message(code, remaining), details))
+    out["kind"] = notice_kind(out)
+    return out
+
+
+def screen_midtone_warning(item, excluded):
+    """중간색 알림(background_midtone_category) 화면 사본 하나를 사용자가 뺀 근거 물체를 빼고 다시 씁니다(재수정 1차, 독립
+    검증 V11UI-06: [사이에 낀 물체 n개 고르기] 단추는 뺀 물체를 빼고 세는데 알림 글은 분석 때 개수 그대로였음).
+    item 은 화면 사본(screen_message 로 번호를 모두 적은 것). 뺀 근거가 없으면 item 그대로, 있으면 새 dict 를 돌려줍니다.
+    - 일부를 뺐으면: banner 와 셋째 문장을 남은 수·번호로 쓰고 '뺀 물체 n개(번호 …)는 세지 않았습니다.'를 붙입니다.
+    - 모두 뺐으면: banner 를 비우고 level 'info'(라벨 '알림'), 셋째 문장은 '… 모두 뺐습니다.', 권고는 [되살리기].
+    details 의 'evidence_labels' 는 그대로(분석 때 근거) 두고 'excluded_labels'(뺀 근거 번호)를 더합니다. 엔진 글(분석 기록·
+    QA 그림 주의 줄)은 바꾸지 않습니다."""
+    if item.get("code") != "background_midtone_category" or not excluded:
+        return item
+    details = item.get("details") if isinstance(item.get("details"), dict) else {}
+    evidence = details.get("evidence_labels")
+    message = item.get("message")
+    if not isinstance(evidence, list) or not evidence or not isinstance(message, str):
+        return item
+    gone = [k for k in evidence if k in excluded]
+    if not gone:
+        return item
+    left = [k for k in evidence if k not in excluded]
+
+    def full(labels):
+        return ", ".join(str(k) for k in labels)
+    third = MIDTONE_ENGINE_THIRD % (len(evidence), full(evidence))
+    if third not in message:
+        return item
+    out = dict(item)
+    out["details"] = dict(copy.deepcopy(details), excluded_labels=gone)
+    if left:
+        new_third = "%s %s" % (MIDTONE_ENGINE_THIRD % (len(left), full(left)), MIDTONE_SOME_EXCLUDED % (len(gone), full(gone)))
+        out.update(message=message.replace(third, new_third, 1), banner=MIDTONE_ENGINE_BANNER % len(left))
+    else:
+        out.update(message=message.replace(third, MIDTONE_ALL_EXCLUDED % (len(gone), full(gone)), 1), banner="",
+                   level="info", advice=MARK_ALL_EXCLUDED_ADVICE)
     out["kind"] = notice_kind(out)
     return out
 
@@ -810,6 +898,28 @@ def _region_view(region, owner=None):
             "object": owner.get("object") if owner else None,
             "overlap_px": int(owner.get("overlap_px", 0)) if owner else 0,
             "drawn_at": region["drawn_at"]}
+
+
+def _without_samples(settings):
+    """설정 dict 에서 'samples' 만 뺀 얕은 사본(모두 분석의 사진마다 표본 찍기 판정, Phase 11 P11-G)."""
+    return {k: v for k, v in settings.items() if k != "samples"}
+
+
+def template_suggest_threshold(samples):
+    """모두 분석 틀 대조(engine.suggest_template_check)의 틀 임계값 T': 틀 표본 가운데 [표본 자동 찍기]로 찍은 점('origin'
+    '자동 제안')에 남은 'threshold'(그 틀 사진의 규칙 임계값). 자동 점이 없거나 값이 하나로 모이지 않으면 None 입니다
+    (재수정 2차, 독립 재확인 R11-1-N1·V11c-P11V-04). 손으로 더 찍은 점은 보지 않습니다. None 이면 일괄 작업이 틀 사진에서
+    규칙을 돌려 T' 를 셉니다(Session._batch_template_suggestion, 재수정 3차 R11-2-N2). 그것도 못 얻으면 대조는 T' 를 0 으로
+    봅니다(더 엄격한 쪽)."""
+    values = set()
+    for c in samples or ():
+        for p in (c.get("points") or ()) if isinstance(c, dict) else ():
+            if isinstance(p, dict) and p.get("origin") == engine.SAMPLE_ORIGIN_SUGGESTED:
+                t = p.get("threshold")
+                if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or t <= 0:
+                    return None
+                values.add(float(t))
+    return values.pop() if len(values) == 1 else None
 
 
 def _settings_for_file(settings):
@@ -1455,7 +1565,16 @@ class ImageState:
                "error": dict(self.error) if self.error else None}
         if self.batch_failed is not None:
             out["batch_error"] = self.batch_error()          # 모두 분석에서 실패한 사진만(DESIGN_P7 2.4 (마))
+        if self.suggest_failed():
+            out["suggest_failed"] = True                     # Phase 11 P11-G: 지금 결과가 표본 자동 찍기 실패로 낸 것만
         return out
+
+    def suggest_failed(self):
+        """지금 결과(보관본)가 모두 분석의 '사진마다 표본 자동 찍기'에서 점을 고르지 못해 틀 표본으로 낸 것인지(P11-G)."""
+        if self.analysis is None:
+            return False
+        sug = self.archives[self.analysis].get("suggest")
+        return sug is not None and not sug.get("ok")
 
     def batch_error(self):
         """화면에 보낼 모두 분석 실패 꼴 {'batch_id','code','message','advice'}(DESIGN_P7 2.4 (마))."""
@@ -1466,6 +1585,9 @@ class ImageState:
                 "can_redo": bool(self.redo), "redo_text": self.redo[-1]["text"] if self.redo else ""}
 
 
+_UNSET = object()
+
+
 class _Batch:
     """모두 분석(일괄) 하나의 기록(DESIGN_P7 2.2). Session 의 잠금 안에서만 고칩니다.
 
@@ -1474,7 +1596,8 @@ class _Batch:
 
     __slots__ = ("id", "template", "templates", "template_from", "retry_from", "before_photo", "targets", "remaining",
                  "analyzed", "failed", "skipped", "current", "stop_requested", "stopped", "status", "error",
-                 "warnings", "started", "finished", "cond", "total", "seq", "not_done", "done_order", "photo_info")
+                 "warnings", "started", "finished", "cond", "total", "seq", "not_done", "done_order", "photo_info",
+                 "suggest_each", "suggest_failed", "template_suggestion")
 
     def __init__(self, batch_id, templates, targets, lock):
         self.id = batch_id
@@ -1482,6 +1605,9 @@ class _Batch:
         firsts = list({id(t): t for t in self.templates.values()}.values())
         self.template = firsts[0] if len(firsts) == 1 else None
         self.template_from = None
+        # 틀 대조의 T'(사진마다 표본 자동 찍기). 틀 점에 자동 기록이 없을 때 틀 사진에서 규칙으로 한 번만 셉니다
+        # (재수정 3차, 독립 재확인 R11-2-N2). _UNSET = 아직 세지 않음
+        self.template_suggestion = _UNSET
         self.retry_from = []
         self.before_photo = None
         self.targets = list(targets)
@@ -1504,6 +1630,9 @@ class _Batch:
         # 명령줄 콘솔 줄(4.7)에만 씁니다(화면 응답에는 넣지 않음): 끝난 차례의 사진 번호, 사진마다 {'seconds', 'n_rows'}
         self.done_order = []
         self.photo_info = {}
+        # Phase 11 P11-G: 사진마다 표본 자동 찍기를 켰는지(틀의 'suggest_each'), 찍지 못한 사진 [{'id','name','code','reason'}]
+        self.suggest_each = any(t.get("suggest_each") for t in self.templates.values())
+        self.suggest_failed = []
 
     def add_warning(self, text):
         if text and text not in self.warnings:
@@ -2539,16 +2668,60 @@ class Session:
             reset = body.get("reset_settings", False)
             if not isinstance(reset, bool):
                 raise _err("bad_settings", detail="reset_settings: %r" % (reset,))
-            given = self._parse_settings(body.get("settings"), current, reset=reset)
+            raw = body.get("settings")
+            origin = None
+            if "min_area_suggestion" in body:
+                # [제안 값으로 다시 분석](Phase 11 P11-E): 지금 결과의 many_small_objects 제안 값을 최소 면적으로 씁니다
+                raw, origin = self._min_area_suggestion(img, body, raw)
+            given = self._parse_settings(raw, current, reset=reset)
             scale = copy.deepcopy(pend["scale"] if pend else img.scale)
             # 지금 설정의 깊은 사본 위에 method·value·given 만 덮어씁니다(recipe·samples 이어받기, DESIGN_P5 2.2.1)
             settings = copy.deepcopy(current)
             settings.update({"method": method, "value": value, "given": given})
+            if origin is not None:
+                settings["min_area_origin"] = origin
+            elif reset or (isinstance(raw, dict) and ("min_area_px" in raw or "min_area_mm2" in raw)):
+                # 최소 면적을 사용자가 다시 정했거나 기본값으로 되돌렸으면 제안 기록을 지웁니다(P11-H: 쓴 값의 출처만 남김)
+                settings.pop("min_area_origin", None)
             self._validate_settings(settings, scale["mm_per_px"])
             kind = "scale" if not _same_scale(scale, img.scale) else "analysis"
             job_id = self._submit_analysis(img, kind, scale, settings)
             return {"job_id": job_id, "image_id": img.id, "version": img.version,
                     "warnings": self._memory_warnings(img)}
+
+    def _min_area_suggestion(self, img, body, raw):
+        """잠금 안. 분석 요청의 'min_area_suggestion': true(P11-E) → (settings 원본에 제안 값을 넣은 새 dict, 기록 dict).
+
+        제안 값은 지금 결과(img.analysis)의 many_small_objects 알림 details 에 있는 값입니다(엔진 suggested_min_area).
+        축척이 있으면 mm² 값, 없으면 px 값을 씁니다. 그 결과를 낸 뒤 축척이 바뀌었거나 기다리는 분석이 있으면(값의 뜻이
+        달라짐) 400 'no_min_area_suggestion' 입니다. 함께 보낸 settings 의 다른 키는 그대로 쓰고 최소 면적 키는 이 값으로
+        바꿉니다. 기록은 engine.min_area_suggestion_record 에 값을 낸 사진 이름('image')을 더한 것입니다."""
+        flag = body.get("min_area_suggestion")
+        if flag is not True:
+            raise _err("bad_settings", detail="min_area_suggestion: %r" % (flag,))
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict):
+            raise _err("bad_settings", detail="settings: %r" % (raw,))
+        details = None
+        if img.pending is None and img.analysis is not None:
+            arch = img.archives[img.analysis]
+            if _same_scale(arch["scale"], img.scale):
+                for w in arch["result"].get("warnings") or []:
+                    d = w.get("details") or {}
+                    if w.get("code") == "many_small_objects" and d.get("suggested_min_area_px") is not None:
+                        details = d
+                        break
+        if details is None:
+            raise _err("no_min_area_suggestion")
+        raw = {k: v for k, v in raw.items() if k not in ("min_area_px", "min_area_mm2")}
+        if details.get("suggested_min_area_mm2") is not None:
+            raw["min_area_mm2"] = details["suggested_min_area_mm2"]
+        else:
+            raw["min_area_px"] = details["suggested_min_area_px"]
+        record = engine.min_area_suggestion_record(details)
+        record["image"] = img.name
+        return raw, record
 
     def _submit_analysis(self, img, kind, scale, settings):
         """잠금 안에서 부릅니다. 기다리는 분석이 있으면 이 작업이 밀어냅니다."""
@@ -2623,6 +2796,48 @@ class Session:
                      "shape": (int(rgb.shape[0]), int(rgb.shape[1]))}
         with self.lock:
             self._still_mine(img, job_id)
+        suggest = None
+        if pend.get("suggest_each"):
+            # 모두 분석의 '사진마다 표본 자동 찍기'(Phase 11 P11-G): 이 사진에서 점을 고릅니다. 고르면 이 사진의 표본으로,
+            # 못 고르면 틀 표본 그대로 분석하고 실패를 보관본에 적습니다(화면 '주의', 분석조건.json 의 sample_suggestion)
+            found = engine.suggest_samples(rgb)
+            if found["ok"]:
+                # 틀 사진의 표본색과 대조합니다(재수정 1차, 독립 검증 V11a-P11V-E1·E2). 낟알 아닌 물체(글자·카드·티끌)나
+                # 다른 색 낟알에 점이 놓인 사진은 '찍지 못함'(grain_mismatch)으로 보고 틀 표본으로 분석합니다.
+                # 재수정 2차(독립 재확인 R11-1-N1·V11c-P11V-04): 틀 사진에서 자동으로 찍은 점의 임계값 T' 도 넘깁니다.
+                # 흰·파란 바탕 틀의 글자·티끌·카드·흑미와 낟알 없이 라벨만 찍힌 사진을 이것으로 가릅니다.
+                # 재수정 3차(독립 재확인 R11-2-N2): 틀의 점을 손으로 찍었으면(자동 기록 없음) T' 를 틀 사진에서 규칙을 돌려
+                # 얻은 임계값으로 채웁니다(일괄마다 한 번). 예전에는 T' = 0 으로 보아 짙은 종이 틀에서 같은 낟알의 회색 종이
+                # 사진을 '찍지 못함'으로 돌렸습니다.
+                tpl = pend["settings"].get("samples") or []
+                bg_tpl = [p["rgb"] for c in tpl if c.get("background") for p in c.get("points") or []]
+                gr_tpl = [p["rgb"] for c in tpl if not c.get("background") for p in c.get("points") or []]
+                # 재수정 3.1(독립 검증 V3b-F2): 손으로 찍은 틀이면 틀 사진의 규칙 점 색 가운데 손 표본으로 분류해 같은 쪽에
+                # 드는 것도 대조 기준색에 더합니다(engine.suggest_template_reference). 손 점이 낟알 가장자리에 놓이면 그 색
+                # 하나와만 견줘 같은 낟알 사진이 많이 '찍지 못함'이 됐습니다.
+                t_tpl = template_suggest_threshold(tpl)
+                if t_tpl is None and bg_tpl and gr_tpl:
+                    tpl_found = self._batch_template_suggestion(pend.get("batch_id"), img.id, rgb)
+                    if tpl_found is not None:
+                        t_tpl = tpl_found["threshold"]
+                        bg_tpl, gr_tpl = engine.suggest_template_reference(tpl_found, bg_tpl, gr_tpl)
+                check = engine.suggest_template_check(found, bg_tpl, gr_tpl, template_threshold=t_tpl)
+                if not check["ok"]:
+                    found = dict(found, ok=False, reason_code=check["code"],
+                                 reason=engine.SUGGEST_FAIL_TEXT[check["code"]])
+            if found["ok"]:
+                pend["settings"]["samples"] = self._suggested_samples(recipe, found, img.name, img.id)
+                eng_samples = self._engine_samples_of(recipe, pend["settings"])
+                suggest = {"mode": "each", "ok": True}
+            else:
+                suggest = {"mode": "each", "ok": False, "code": found["reason_code"],
+                           "reason": engine.SUGGEST_FAIL_TEXT.get(found["reason_code"], found["reason"])}
+                with self.lock:
+                    b = self.batches.get(pend.get("batch_id"))
+                    tf = b.template_from if b is not None else None
+                suggest["template_image"] = tf["name"] if tf else ""
+            with self.lock:
+                self._still_mine(img, job_id)
         report(2)
         settings = pend["settings"]
         eng = recipe["engine_recipe"]
@@ -2702,6 +2917,8 @@ class Session:
                 if overlay is not None:
                     img.archives[aid]["overlay_png"] = overlay["png"]
                     img.archives[aid]["overlay"] = dict(overlay["info"])
+            if suggest is not None:
+                img.archives[aid]["suggest"] = dict(suggest)       # P11-G 를 켠 모두 분석의 사진만
             released = []
             if not same and img.user_excluded:
                 released = sorted(img.user_excluded)
@@ -2730,16 +2947,21 @@ class Session:
                 text = HISTORY_TEXT_RECIPE
             elif pend["kind"] == "batch":
                 text = BATCH_HISTORY_TEXT        # 모두 분석이 넣은 사진 작업(DESIGN_P7 2.5)
+            elif pend["kind"] == "suggest":
+                text = SUGGEST_HISTORY_TEXT      # [표본 자동 찍기](P11-D): 점 넣기·레시피·다시 분석을 한 건으로
             else:
                 text = "다시 분석" if before["analysis"] is not None else "분석"
             self._push(img, {"kind": pend["kind"], "text": text, "before": before, "after": img.snapshot()})
             img.version += 1
             # 새 라벨(int32, 픽셀당 4바이트)은 캐시(_cache['labels'])에 두지 않습니다. 읽는 곳이 없고, 내보낼 때는
             # 압축본에서 사진마다 한 번씩 풀어 쓰므로 두면 같은 라벨이 두 벌이 됩니다(검증 R-05).
-            return {"image_id": img.id, "version": img.version, "status": img.status(),
-                    "n_rows": len(res["rows"]), "released": released,
-                    "notice": RELEASED_NOTICE % len(released) if released else "",
-                    "kept_exclusions": bool(same and img.user_excluded), "history": img.history()}
+            out = {"image_id": img.id, "version": img.version, "status": img.status(),
+                   "n_rows": len(res["rows"]), "released": released,
+                   "notice": RELEASED_NOTICE % len(released) if released else "",
+                   "kept_exclusions": bool(same and img.user_excluded), "history": img.history()}
+            if suggest is not None:
+                out["suggest"] = dict(suggest)
+            return out
 
     # -- 레시피·표본색 요청(DESIGN_P5 3장) ---------------------------------------
 
@@ -2953,6 +3175,172 @@ class Session:
                     "settings": self._settings_view(img.settings, img.scale.get("mm_per_px"),
                                                     source=self._img_source(img, img.settings)),
                     "warnings": []}
+
+    def _batch_template_suggestion(self, batch_id, image_id, rgb):
+        """잠금 밖(일괄 작업 안). 틀의 점을 손으로 찍었을 때 틀 사진에서 규칙(engine.suggest_samples)을 돌린 결과
+        {'ok': True, 'threshold', 'points'} 를 냅니다(재수정 3차 R11-2-N2 의 T', 재수정 3.1 V3b-F2 의 대조 기준색).
+        일괄마다 한 번만 세어 _Batch 에 둡니다. 틀 사진(일괄의 template_from)이 지금 사진이면 그 영상을, 아니면 메모리에
+        있는 영상이나 파일을 읽습니다. 틀 사진을 알 수 없거나 읽지 못하거나 규칙이 점을 고르지 못하거나 임계값이 0 보다 큰
+        유한한 수가 아니면 None(T' = 0 으로 보고 손 표본색만으로 대조, 예전과 같음)."""
+        with self.lock:
+            b = self.batches.get(batch_id)
+            if b is None:
+                return None
+            if b.template_suggestion is not _UNSET:
+                return b.template_suggestion
+            tf = b.template_from
+            tpl_img = self.images.get(tf["id"]) if tf else None
+            if tpl_img is None:
+                b.template_suggestion = None
+                return None
+            if tpl_img.id == image_id:
+                tpl_rgb = rgb
+            elif self._is_current(tpl_img) and self._cache.get("rgb") is not None:
+                tpl_rgb = self._cache["rgb"]
+            else:
+                tpl_rgb = None
+            path, name = tpl_img.path, tpl_img.name
+        value = None
+        try:
+            if tpl_rgb is None:
+                tpl_rgb, _ = self._read_rgb(path, name)
+            found = engine.suggest_samples(tpl_rgb)
+            t = found.get("threshold")
+            if found.get("ok") and t is not None and math.isfinite(t) and t > 0:
+                value = {"ok": True, "threshold": float(t),
+                         "points": [{"category": p["category"], "rgb": [int(v) for v in p["rgb"]]}
+                                    for p in found["points"]],
+                         # 낟알 점마다 그 무리 색과 무리 색 목록(재수정 3.2 R113-N2: 손 낟알 표본과 같은 무리의 점만 더함)
+                         "grain_colors": [[int(v) for v in c] for c in found.get("grain_colors") or ()],
+                         "clusters": [{"color": [int(v) for v in cl["color"]]} for cl in found.get("clusters") or ()]}
+        except (JobError, MemoryError):
+            # 틀 사진을 읽지 못하면 T' 없이(0 으로 보아 더 엄격하게) 손 표본색만으로 대조합니다. 이 사진의 분석은 이어 갑니다.
+            value = None
+        del tpl_rgb
+        with self.lock:
+            b = self.batches.get(batch_id)
+            if b is not None:
+                b.template_suggestion = value
+        return value
+
+    @staticmethod
+    def _suggested_samples(recipe, found, image_name, image_id):
+        """suggest_samples 의 결과('ok' 참) → 사진 설정의 samples 꼴(레시피 범주 차례). 점마다 손으로 찍은 점과 같은 키
+        ('rgb', 'x', 'y', 'image', 'image_id')에 기록 키(P11-H: 'origin' '자동 제안', 'rule', 'start_color', 'threshold',
+        'n_backgrounds', 'n_grains', engine.suggestion_record)와 'role'(배경 1·배경 2·배경 3·낟알, 낟알 점이 여럿이면
+        낟알 1·낟알 2·낟알 3)을 더합니다. rgb 는 엔진이 지름 9 px 원으로 잰
+        값(손으로 찍은 점과 같은 sample_color)입니다."""
+        record = engine.suggestion_record(found)
+        out = [{"name": c["name"], "background": bool(c.get("background")), "points": []}
+               for c in recipe.get("categories") or []]
+        by_name = {c["name"]: c for c in out}
+        for p in found["points"]:
+            cat = by_name.get(p["category"])
+            if cat is None:
+                raise ValueError("제안 점의 범주 '%s' 가 레시피에 없습니다." % p["category"])
+            point = {"rgb": [int(v) for v in p["rgb"]], "x": int(p["x"]), "y": int(p["y"]), "image": image_name,
+                     "image_id": image_id}
+            point.update(copy.deepcopy(record))
+            point["role"] = p.get("role")
+            cat["points"].append(point)
+        return out
+
+    def _suggest_check(self, image_id, body):
+        """잠금 안. [표본 자동 찍기] 요청을 받을 수 있는지 봅니다(상태를 바꾸지 않음). 돌려주는 값: 사진."""
+        self._check_no_batch()
+        img = self._img(image_id)
+        self._check_version(img, body.get("base_version"))
+        self._check_idle(img)
+        recipe = self._recipe_of(img.settings)
+        # 색 범주 레시피(with_color: 종자 색 비율과 그렇게 만든 내 레시피)도 받지 않습니다. 바꾸면 색 범주·평균색 열이 말없이
+        # 사라집니다(재수정 1차, 독립 검증 V11UI-05. 계획 '잎·색 레시피에서는 두지 않음')
+        if (recipe.get("engine_recipe") not in engine.SG_RECIPES or _parts_of(recipe) is not None
+                or recipe.get("with_color")):
+            raise _err("suggest_not_seed")
+        if engine.SUGGEST_RECIPE_ID not in self.recipes:
+            raise _err("suggest_no_recipe", 409)
+        return img
+
+    def suggest_samples(self, image_id, body):
+        """POST /api/images/<id>/suggest-samples(Phase 11 P11-D [표본 자동 찍기]). body: {'base_version'}.
+
+        지금 보는 사진(메모리에 있는 원본)에서 engine.suggest_samples(규칙 S3)로 배경·낟알 점을 고릅니다. 고르는 셈은
+        잠금 밖에서 하고, 끝나면 판 번호·기다리는 분석을 다시 봅니다(그 사이에 바뀌었으면 409, 아무것도 바뀌지 않음).
+        - 고르지 못하면 상태를 바꾸지 않고 ({'ok': False, 'reason_code', 'message'(까닭), 'advice'('손으로 찍어
+          주십시오.'), 'image_id', 'version', 'job_id': None}, 200) 입니다.
+        - 고르면 세션 지금 레시피와 이 사진의 레시피를 '종자 형태(표본색)'(engine.SUGGEST_RECIPE_ID)로 바꾸고(이미 그
+          레시피면 설정 그대로 표본만), 점을 한꺼번에 넣어 다시 분석하는 작업을 넣습니다. 작업이 끝날 때 기록 한 건
+          ('표본 자동 찍기')이 남아 Ctrl+Z 한 번으로 앞 상태(레시피·표본·결과)로 돌아갑니다. 세션 지금 레시피는 레시피
+          바꾸기의 되돌리기처럼 되돌리지 않습니다. 지금 표본색(current_samples)과 분석 전 사진도 표본색 찍기처럼 따라갑니다.
+          ({'ok': True, 'image_id', 'version', 'job_id', 'points'([{'category', 'role', 'x', 'y', 'rgb'}]),
+            'lost'(점 없이 빠지는 낟알다운 무리가 있을 때만 [{'n', 'color', 'length_px', 'length_mm'(축척 없으면 None)}],
+            재수정 3.1),
+            'suggestion'({'rule', 'start_color', 'threshold', 'n_backgrounds', 'n_grains'}), 'recipe', 'recipe_id', 'recipes',
+            'changed_images', 'image'(사진 레시피 바꾸기 답 꼴)}, 202) 입니다.
+        종자 레시피(엔진 레시피 '종자', 부분 영역 없음)의 사진만 받습니다(400 suggest_not_seed). 메모리에 없는 사진은
+        409 not_loaded 입니다."""
+        if not isinstance(body, dict):
+            body = {}
+        with self.lock:
+            img = self._suggest_check(image_id, body)
+            if not self._is_current(img):
+                raise _err("not_loaded", 409)
+            rgb = self._cache["rgb"]
+        found = engine.suggest_samples(rgb)
+        del rgb
+        with self.lock:
+            img2 = self._suggest_check(image_id, body)
+            if img2 is not img:
+                raise _err("version_conflict", 409, extra={"state": self._info(img2)})
+            if not found["ok"]:
+                code = found["reason_code"]
+                return ({"ok": False, "image_id": img.id, "version": img.version, "status": img.status(),
+                         "job_id": None, "reason_code": code,
+                         "message": engine.SUGGEST_FAIL_TEXT.get(code, found["reason"]),
+                         "advice": SUGGEST_MANUAL_ADVICE}, 200)
+            rid = engine.SUGGEST_RECIPE_ID
+            recipe = self.recipes[rid]
+            samples = self._suggested_samples(recipe, found, img.name, img.id)
+            if img.settings.get("recipe") == rid:
+                new = copy.deepcopy(img.settings)
+            else:
+                new = self.default_settings(recipe)
+                # 사용자가 고친 설정(최소 면적·분리·구멍 메우기 등, 내 레시피의 설정 포함)과 최소 면적을 정한 기록은 그대로
+                # 둡니다. 엔진 레시피가 같은 '종자'라 같은 키입니다(재수정 1차, 독립 검증 V11UI-01·V11c-P11V-01: 예전에는
+                # 새 레시피 기본값으로 말없이 돌아가 [제안 값으로 다시 분석]으로 정한 최소 면적을 잃었음)
+                new["given"] = dict(img.settings.get("given") or {})
+                if img.settings.get("min_area_origin") is not None:
+                    new["min_area_origin"] = copy.deepcopy(img.settings["min_area_origin"])
+            new["samples"] = samples
+            self._validate_settings(new, img.scale["mm_per_px"])
+            # 1) 세션 지금 레시피와 지금 표본색(표본색 찍기·레시피 고르기와 같은 규칙), 2) 분석 전 다른 사진이 따라감
+            self.recipe = recipe
+            self.engine_recipe = recipe["engine_recipe"]
+            self.current_samples[rid] = copy.deepcopy(samples)
+            changed = [o.id for o in self.images.values() if o.id != img.id and self._follow_current_recipe(o)]
+            self._sync_unanalyzed(rid, except_id=img.id)
+            # 3) 이 사진: 점을 넣고 다시 분석(작업이 끝날 때 기록 한 건)
+            job_id = self._submit_analysis(img, "suggest", copy.deepcopy(img.scale), new)
+            if img.id not in changed:
+                changed.append(img.id)
+            record = engine.suggestion_record(found)
+            # 점 없이 빠지는 낟알다운 무리(재수정 3.1, 독립 검증 V3a-R11-3-E3): 화면이 주의로 알립니다(점은 그대로)
+            mpp = img.scale.get("mm_per_px")
+            lost = [{"n": int(c["n"]), "color": [int(v) for v in c["color"]],
+                     "length_px": round(float(c["feret_median_px"]), 1),
+                     "length_mm": (round(float(c["feret_median_px"]) * float(mpp), 1) if mpp else None)}
+                    for c in found.get("lost") or ()]
+            answer = {"ok": True, "image_id": img.id, "version": img.version, "status": img.status(),
+                      "job_id": job_id,
+                     "points": [{"category": p["category"], "role": p.get("role"), "x": int(p["x"]), "y": int(p["y"]),
+                                 "rgb": [int(v) for v in p["rgb"]]} for p in found["points"]],
+                     "suggestion": {k: record[k] for k in ("rule", "start_color", "threshold", "n_backgrounds",
+                                                           "n_grains")},
+                      "recipe": self._recipe_view(), "recipe_id": rid, "recipes": self._recipes_view(),
+                      "changed_images": changed, "image": self._recipe_change_view(img, job_id, new)}
+            if lost:
+                answer["lost"] = lost         # 있을 때만(새 키는 그 경우에만 생김)
+            return answer, 202
 
     def _check_part_category(self, img, name):
         """배 레시피의 parts.category·parts.rest_category 범주는 이름 바꾸기·지우기를 막습니다(Phase 6 설계 3.7,
@@ -3678,15 +4066,28 @@ class Session:
         return self._changed_parts(before, img.snapshot())
 
     @staticmethod
-    def _screen_warning(w, res, excluded):
+    def _screen_warning(w, res, excluded, own_suggested=False):
         """엔진 경고 하나 → 화면 사본(권고·message 를 화면 글로, 라벨 kind). 뺄 물체 후보 알림 둘은 사용자가 뺀 물체를
-        빼고 다시 셉니다(screen_mark_warning, 재수정 2차 R-01)."""
+        빼고 다시 셉니다(screen_mark_warning, 재수정 2차 R-01). 중간색 알림도 같습니다(screen_midtone_warning, Phase 11
+        재수정 1차). own_suggested: 그 결과를 이 사진에서 자동으로 찍은 점만으로 냈는지(_own_suggested). 참이면 large_object
+        사본에 'own_suggested': True 를 붙이고 표본을 다시 찍으라는 첫 문장을 LARGE_AFTER_SUGGEST_ADVICE 로 바꿉니다(화면은
+        이때 [표본 자동 찍기]를 두지 않음. 재수정 1차 V11UI-02)."""
         item = {k: copy.deepcopy(w.get(k)) for k in ("code", "level", "banner", "message", "advice", "details")}
+        details = item["details"] if isinstance(item["details"], dict) else {}
+        if (item["code"] == "large_object" and not details.get("labels") and details.get("edge_excluded")
+                and isinstance(item["advice"], str)):
+            # 빠진 큰 물체만 있으면 '사진에서 큰 물체의 윤곽선을' 볼 수 없습니다(윤곽선 없음, 갈래 E11 넘김 (1))
+            item["advice"] = item["advice"].replace(SCREEN_SENTENCES["large_object"][0][0], LARGE_EDGE_ONLY_SENTENCE)
+        if item["code"] == "large_object" and own_suggested:
+            item["own_suggested"] = True
+            if isinstance(item["advice"], str):
+                item["advice"] = item["advice"].replace(LARGE_SAMPLES_FIRST_SENTENCE, LARGE_AFTER_SUGGEST_ADVICE, 1)
         item["advice"] = screen_advice(item["code"], item["advice"])
         item["message"] = screen_message(item["code"], item["message"], item["details"])
         item["kind"] = notice_kind(item)
         if item["code"] in OBJECT_MARK_CODES:
             item = screen_mark_warning(item, res.get("objects") or [], excluded)
+        item = screen_midtone_warning(item, excluded)
         return item
 
     def _mark_warnings(self, img):
@@ -3695,8 +4096,9 @@ class Session:
         if img.analysis is None:
             return []
         res = img.archives[img.analysis]["result"]
+        # 중간색 알림도 뺀 물체로 다시 셉니다(Phase 11 재수정 1차 V11UI-06. 화면 app.js 는 같은 code 의 알림을 바꿈)
         return [self._screen_warning(w, res, img.user_excluded) for w in res.get("warnings") or []
-                if w.get("code") in OBJECT_MARK_CODES]
+                if w.get("code") in OBJECT_MARK_CODES or w.get("code") == "background_midtone_category"]
 
     def _edit_view(self, img, changed, done_text=""):
         out = {"image_id": img.id, "version": img.version, "status": img.status(),
@@ -4009,7 +4411,20 @@ class Session:
                               "bbox": e.get("bbox"), "area_px": e.get("area_px"), "area_mm2": e.get("area_mm2"),
                               "centroid": e.get("centroid"), "first_pixel": e.get("first_pixel")}
                              for e in res.get("excluded") or []]
-            warnings_out = [self._screen_warning(w, res, img.user_excluded) for w in res.get("warnings") or []]
+            own = self._own_suggested(arch.get("settings") or {}, img)
+            warnings_out = [self._screen_warning(w, res, img.user_excluded, own) for w in res.get("warnings") or []]
+            lost = engine.suggest_lost_groups((arch.get("settings") or {}).get("samples"), img.name) if own else []
+            if lost:
+                warnings_out.append(self._suggest_lost_notice(lost, arch.get("mm_per_px")))
+            sug = arch.get("suggest")
+            if sug is not None and not sug.get("ok"):
+                # 모두 분석의 사진마다 표본 자동 찍기 실패(P11-G). 엔진 경고가 아니라 화면 '주의'이고 결과표·warnings 에는
+                # 넣지 않습니다. QA 그림 주의 줄에는 내보내기가 기록(sample_suggestion)을 보고 같은 짧은 글을 적습니다
+                # (export.SUGGEST_FAILED_QA_BANNER, 재수정 1차 F11-8. 재수정 2차 R11-1-N3 에서 주석을 바로잡음)
+                warnings_out.append(_notice(
+                    "suggest_failed", "warning", SUGGEST_BATCH_FAILED_MESSAGE % (sug.get("reason") or ""),
+                    SUGGEST_BATCH_FAILED_ADVICE % (sug.get("template_image") or ""),
+                    banner=SUGGEST_BATCH_FAILED_BANNER, details={"code": sug.get("code")}))
             warnings_out += self._hole_notices(res.get("counts") or {})
             warnings_out += self._read_note_notices(img.read_notes)
             parts_screen = self._parts_screen(img, arch, now) if now is not None else None
@@ -4167,6 +4582,7 @@ class Session:
                 "recipe_id": arch["settings"].get("recipe", self._recipe_id(self.recipe)),
                 "settings": copy.deepcopy(arch["settings"]),
                 "categories": copy.deepcopy(arch.get("categories")),
+                "suggest": copy.deepcopy(arch.get("suggest")),      # Phase 11 P11-G(모두 분석의 사진마다 찍기만)
                 **self._export_parts_input(img, arch)}
 
     def _export_parts_input(self, img, arch):
@@ -4264,6 +4680,7 @@ class Session:
                 entry["rgb"] = it["rgb"]
             self._export_color_entry(entry, it)
             self._export_parts_entry(entry, it)      # Phase 6: 부분 영역 레시피 사진만 'parts'
+            self._export_suggest_entry(entry, it)    # Phase 11 P11-H: 기능을 쓴 사진만
             images.append(entry)
         recipes = self._export_recipes(items)
         if recipes is not None:
@@ -4347,6 +4764,25 @@ class Session:
             entry["category_hidden"] = _fixed_part_categories(parts)
 
     @staticmethod
+    def _export_suggest_entry(entry, it):
+        """Phase 11 기록(P11-H). 기능을 쓴 사진에만 키를 넣습니다(쓰지 않은 사진의 내보내기는 예전과 같음).
+        - 자동 제안 점이 하나라도 있으면 다른 점(손으로 찍은 점)에 'origin': '사용자' 를 붙입니다(점마다 출처).
+        - 최소 면적을 [제안 값으로 다시 분석]으로 정했으면 'min_area_origin'(engine.min_area_suggestion_record + 'image').
+        - 모두 분석의 '사진마다 표본 자동 찍기'로 분석했으면 'sample_suggestion'({'mode': 'each', 'ok', 'code', 'reason',
+          'template_image'})."""
+        samples = entry.get("samples")
+        if samples:
+            points = [p for c in samples for p in c["points"]]
+            if any(p.get("origin") == engine.SAMPLE_ORIGIN_SUGGESTED for p in points):
+                for p in points:
+                    p.setdefault("origin", engine.SAMPLE_ORIGIN_USER)
+        origin = it["settings"].get("min_area_origin")
+        if origin is not None:
+            entry["min_area_origin"] = copy.deepcopy(origin)
+        if it.get("suggest") is not None:
+            entry["sample_suggestion"] = copy.deepcopy(it["suggest"])
+
+    @staticmethod
     def _export_recipes(items):
         """레시피 섞임(보관본 레시피 id 가 둘 이상)이면 [{'id', 'name', 'count', 'recipe'}](처음 나온 순서), 아니면 None."""
         out = {}
@@ -4382,9 +4818,11 @@ class Session:
         if self.batch_active is not None:
             raise _err("batch_running", 409, extra={"batch_id": self.batch_active})
 
-    def _batch_template(self, img):
+    def _batch_template(self, img, suggest_each=False):
         """잠금 안. 지금 사진의 설정으로 틀을 만듭니다(2.1). 레시피가 세션의 지금 레시피와 다르면 409, 분석할 수 없는
-        틀이면 한 장 분석과 같은 400(no_category·samples_missing)."""
+        틀이면 한 장 분석과 같은 400(no_category·samples_missing).
+        suggest_each(Phase 11 P11-G): 참이면 틀에 'suggest_each': True 를 둡니다(사진마다 표본 자동 찍기). 틀 레시피가
+        '종자 형태(표본색)'이 아니면 400 batch_suggest_unavailable 입니다. 거짓이면 틀에 키를 두지 않습니다(예전과 같은 틀)."""
         self._check_idle(img)
         settings = copy.deepcopy(img.settings)
         rid_now = self._recipe_id(self.recipe)
@@ -4394,8 +4832,36 @@ class Session:
                        extra={"state": self._info(img)})
         source = self._img_source(img, settings)
         template = {"settings": settings, "part_source": source}
+        if suggest_each:
+            if settings.get("recipe") != engine.SUGGEST_RECIPE_ID:
+                raise _err("batch_suggest_unavailable")
+            template["suggest_each"] = True
         self._check_template(template)
         return template
+
+    @staticmethod
+    def _suggest_lost_notice(groups, mm_per_px):
+        """점 없이 빠지는 낟알다운 무리의 화면 '주의'(재수정 3.2, R113-N6). 결과표·warnings 에는 넣지 않습니다."""
+        parts = []
+        for g in groups:
+            px = float(g.get("length_px") or 0.0)
+            size = ("%.1f mm" % (px * float(mm_per_px))) if mm_per_px else ("%.1f px" % px)
+            parts.append(SUGGEST_LOST_GROUP % (int(g.get("n") or 0), size))
+        return _notice("suggest_lost", "warning", SUGGEST_LOST_MESSAGE % ", ".join(parts), SUGGEST_LOST_ADVICE,
+                       banner=SUGGEST_LOST_BANNER, details={"groups": copy.deepcopy(groups)})
+
+    @staticmethod
+    def _suggest_each_default(settings):
+        """모두 분석 확인 상자의 '사진마다 표본 자동 찍기' 기본값(P11-G): 틀 표본의 점이 모두 자동 제안에서 왔으면 켬."""
+        points = [p for c in settings.get("samples") or [] for p in c.get("points") or []]
+        return bool(points) and all(p.get("origin") == engine.SAMPLE_ORIGIN_SUGGESTED for p in points)
+
+    @staticmethod
+    def _own_suggested(settings, img):
+        """그 사진의 설정 표본이 모두 그 사진에서 자동으로 찍은 점인지(사진마다 찍기의 '이미 분석함' 판정)."""
+        points = [p for c in settings.get("samples") or [] for p in c.get("points") or []]
+        return bool(points) and all(p.get("origin") == engine.SAMPLE_ORIGIN_SUGGESTED and p.get("image_id") == img.id
+                                    for p in points)
 
     def _check_template(self, template):
         settings, source = template["settings"], template["part_source"]
@@ -4432,8 +4898,18 @@ class Session:
             return "busy", None
         if img.analysis is not None and img.status() == "analyzed":
             arch = img.archives[img.analysis]
-            if arch.get("settings") == template["settings"] and (
-                    template["part_source"] is None or self._img_source(img) == template["part_source"]):
+            done = arch.get("settings")
+            if template.get("suggest_each"):
+                # 사진마다 찍기(P11-G): 표본 밖의 설정이 같고 표본이 그 사진에서 자동으로 찍은 점이면 이미 분석함.
+                # 앞 일괄에서 이 사진의 점을 찍지 못해 틀의 점으로 분석했고 그 점이 지금 틀의 점과 같아도 이미 분석함
+                # (다시 해도 같은 사진·같은 규칙이라 또 찍지 못하고 같은 점으로 분석합니다)
+                rest = done is not None and _without_samples(done) == _without_samples(template["settings"])
+                failed_same = (rest and (arch.get("suggest") or {}).get("ok") is False
+                               and done.get("samples") == template["settings"].get("samples"))
+                same = rest and (self._own_suggested(done, img) or failed_same)
+            else:
+                same = done == template["settings"]
+            if same and (template["part_source"] is None or self._img_source(img) == template["part_source"]):
                 return "already", None
         try:
             self._validate_settings(template["settings"], img.scale.get("mm_per_px"))
@@ -4530,7 +5006,21 @@ class Session:
                     "method_text": self._method_text(template["settings"]), "part_source": template["part_source"],
                     "targets": plan["targets"], "already": plan["already"], "cannot": plan["cannot"],
                     "busy": plan["busy"], "recipe_change": plan["recipe_change"], "no_scale": plan["no_scale"],
-                    "unit_mixed": plan["unit_mixed"], "warnings": plan["warnings"]}
+                    "unit_mixed": plan["unit_mixed"], "warnings": plan["warnings"],
+                    # Phase 11 P11-G: 틀 레시피가 '종자 형태(표본색)'일 때만 키를 둡니다(그 밖의 계획은 예전과 같음).
+                    # 'plan' 은 켰을 때의 판정(이미 분석한 사진이 다를 수 있음)입니다.
+                    **self._suggest_plan(img, template)}
+
+    def _suggest_plan(self, img, template):
+        """잠금 안. batch_plan 의 'suggest_each' 키(해당할 때만): {'default', 'plan'(켰을 때의 targets·already·cannot·busy·
+        recipe_change)}. 틀 레시피가 '종자 형태(표본색)'이 아니면 빈 dict."""
+        if template["settings"].get("recipe") != engine.SUGGEST_RECIPE_ID:
+            return {}
+        on = dict(template, suggest_each=True)
+        plan = self._batch_plan(self._suggest_templates(on, img.id, self.images), None, memory=False)
+        return {"suggest_each": {"default": self._suggest_each_default(template["settings"]),
+                                 "plan": {k: plan[k] for k in ("targets", "already", "cannot", "busy",
+                                                               "recipe_change")}}}
 
     def start_batch(self, body):
         """POST /api/batch(2.4 (나)). 새 일괄 {'image_id','base_version','image_ids'} 또는 다시 시도 {'retry': true,
@@ -4564,9 +5054,22 @@ class Session:
                                          retry_from=sorted(used, key=lambda x: int(x[1:])), pre_skipped=pre)
             img = self._img(body.get("image_id"))
             self._check_version(img, body.get("base_version"))
-            template = self._batch_template(img)
-            return self._start_batch({i: template for i in ids}, ids,
+            each = body.get("suggest_each", False)
+            if not isinstance(each, bool):
+                raise _err("bad_batch_body", detail="suggest_each: %r" % (each,))
+            template = self._batch_template(img, suggest_each=each)
+            return self._start_batch(self._suggest_templates(template, img.id, ids), ids,
                                      template_from={"id": img.id, "name": img.name})
+
+    @staticmethod
+    def _suggest_templates(template, template_id, ids):
+        """사진마다 쓸 틀 {id: 틀}. 틀이 '사진마다 표본 자동 찍기'(suggest_each)이면 틀 사진 자신에게는 그 키를 뺀 틀(틀 표본
+        그대로)을 씁니다(재수정 3.2, 독립 재확인 R113-N2): 틀 사진의 표본은 사용자가 그 사진에서 고른 것이라(손으로 고친
+        점이면 더욱) 규칙으로 다시 찍어 덮어쓰지 않습니다. 자동으로 찍은 틀이면 다시 찍어도 같은 점이라 결과는 같습니다."""
+        if not template.get("suggest_each"):
+            return {i: template for i in ids}
+        plain = {k: v for k, v in template.items() if k != "suggest_each"}
+        return {i: (plain if i == template_id else template) for i in ids}
 
     def _start_batch(self, templates_by_id, image_ids, retry_from=(), template_from=None, before_photo=None,
                      pre_skipped=()):
@@ -4664,6 +5167,8 @@ class Session:
         holder["id"] = job_id
         img.pending = {"job_id": job_id, "kind": "batch", "batch_id": bid, "scale": copy.deepcopy(scale),
                        "settings": copy.deepcopy(settings)}
+        if (b.templates.get(img.id) or {}).get("suggest_each"):
+            img.pending["suggest_each"] = True          # Phase 11 P11-G(_analysis_steps 가 이 사진에서 점을 고름)
         return job_id
 
     def _batch_photo_work(self, bid, iid, holder, report):
@@ -4705,6 +5210,10 @@ class Session:
                 b.done_order.append(iid)
                 b.photo_info[iid] = {"seconds": seconds, "n_rows": (out or {}).get("n_rows")}
                 img = self.images.get(iid)
+                sug = (out or {}).get("suggest")
+                if sug is not None and not sug.get("ok"):
+                    b.suggest_failed.append({"id": iid, "name": img.name if img is not None else "",
+                                             "code": sug.get("code"), "reason": sug.get("reason")})
                 t = b.templates.get(iid) or {}
                 want = t.get("part_source")
                 if img is not None and want is not None and self._img_source(img) != want:
@@ -4788,7 +5297,9 @@ class Session:
                 "analyzed_ids": list(b.analyzed), "failures": copy.deepcopy(b.failed),
                 "not_done": copy.deepcopy(b.not_done),
                 "stop_requested": b.stop_requested, "stopped": b.stopped,
-                "warnings": list(b.warnings), "retry_from": list(b.retry_from)}
+                "warnings": list(b.warnings), "retry_from": list(b.retry_from),
+                # Phase 11 P11-G: 사진마다 표본 자동 찍기를 켠 일괄에만(엄격 키 시험 보호)
+                **({"suggest": {"each": True, "failed": copy.deepcopy(b.suggest_failed)}} if b.suggest_each else {})}
 
     def _batch_view(self, b):
         """GET /api/jobs/b<n>(2.4 (라)). 기존 작업 꼴의 키를 모두 가집니다."""

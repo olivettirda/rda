@@ -210,7 +210,8 @@ class _Stop(Exception):
 
 
 def _builtin_recipes():
-    """여섯 기본 레시피 [(id, dict)](화면 목록 순서: 기본 넷 → 부분 영역 둘)."""
+    """기본 레시피 일곱 [(id, dict)](화면 목록 순서: 기본 다섯 → 부분 영역 둘). Phase 11 에 '종자 형태(표본색)'가 더해져
+    여섯에서 일곱이 되었습니다(결정 P11-C)."""
     from .app import engine
     out = []
     names = engine.list_recipes()

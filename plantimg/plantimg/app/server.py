@@ -23,7 +23,8 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
     POST /api/images/<id>/scale/apply-folder   {'base_version'} → 같은 폴더의 열린 사진에 축척 적용(판 번호 필수)
     POST /api/images/<id>/analyze              {'method', 'value', 'settings'(보낸 키만 지금 값 위에. 까락·지경 제거
                                                'thin_iterations' 정수 0~15, 'thin_kernel' 'disk'|'rect' 포함),
-                                               'reset_settings', 'base_version'} → 분석 작업 {'job_id'}
+                                               'reset_settings', 'base_version', 'min_area_suggestion'(true 이면
+                                               지금 결과의 최소 면적 제안 값을 씀, Phase 11 P11-E)} → 분석 작업 {'job_id'}
     GET  /api/images/<id>/result?v=            열 정의, 행, 요약, 주의·알림, 뺀 물체, 기록 상태. 물체마다 번호 자리
                                                ('anchor')와 경계 상자('bbox')는 여기 rows 에 있습니다
     GET  /api/images/<id>/outlines?v=          윤곽 2진 꼴(application/octet-stream). 윤곽만 담습니다. 계획 5장 표는
@@ -32,6 +33,9 @@ create_app(...) 이 Flask 앱을 만듭니다. 띄우기(포트 고르기, 브�
     POST /api/images/<id>/recipe               {'recipe', 'base_version'} → 사진 레시피 바꾸기(3.2). 작업이면 202
     POST /api/images/<id>/samples              {'action', 'base_version', ...} → 표본색 바꾸기(3.3). 작업을 만들지
                                                않습니다('job_id' 는 늘 null)
+    POST /api/images/<id>/suggest-samples      {'base_version'} → [표본 자동 찍기](Phase 11 P11-D). 고르면 레시피를
+                                               '종자 형태(표본색)'로 바꾸고 점을 넣어 다시 분석(202), 못 고르면 'ok':
+                                               false 와 까닭(200, 상태 그대로)
     GET  /api/images/<id>/category-overlay?analysis=<aid>  색 범주 겹쳐 보기 PNG(image/png, 3.6). 머리글
                                                X-Plantimg-Version·X-Plantimg-Analysis
     POST /api/images/<id>/regions              {'action', 'base_version', ...} → 부분 영역(배 영역 그리기·지우기, 배
@@ -109,6 +113,7 @@ BATCH_BLOCKED_ROUTES = (
     ("POST", "/api/images/<image_id>/scale/apply-folder"),
     ("POST", "/api/images/<image_id>/analyze"),
     ("POST", "/api/images/<image_id>/samples"),
+    ("POST", "/api/images/<image_id>/suggest-samples"),
     ("POST", "/api/images/<image_id>/regions"),
     ("POST", "/api/images/<image_id>/recipe"),
     ("POST", "/api/images/<image_id>/edit"),
@@ -489,6 +494,11 @@ def create_app(token=None, cookie=None, port=8765, session=None, results_dir=Non
     @app.route("/api/images/<image_id>/samples", methods=["POST"])
     def samples(image_id):
         return ok(session.samples(image_id, body_json()))
+
+    @app.route("/api/images/<image_id>/suggest-samples", methods=["POST"])
+    def suggest_samples(image_id):
+        body, status = session.suggest_samples(image_id, body_json())
+        return ok(body, status)
 
     @app.route("/api/images/<image_id>/regions", methods=["POST"])
     def regions(image_id):

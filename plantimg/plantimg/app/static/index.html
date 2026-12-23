@@ -288,7 +288,11 @@
         <p class="note" id="samples-guide" role="status"></p>
         <div class="button-row">
           <button type="button" class="btn" id="sample-pick-button" aria-pressed="false">표본 찍기</button>
+          <!-- Phase 11 P11-D: '종자 형태(표본색)' 레시피에서만 보입니다(보조 단추. 주 버튼은 [분석] 하나) -->
+          <button type="button" class="btn" id="samples-suggest-button" hidden>표본 자동 찍기</button>
         </div>
+        <!-- 자동으로 찍은 점이 있을 때 사진 위 점을 확인하라는 안내(Phase 11) -->
+        <p class="note" id="samples-suggest-note" hidden></p>
         <div class="category-list" id="sample-category-list" role="group" aria-labelledby="samples-head"></div>
         <p class="note" id="samples-missing" hidden></p>
         <div class="samples-current" id="samples-current-box" hidden>

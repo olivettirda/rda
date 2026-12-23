@@ -168,9 +168,10 @@ def test_모르는_레시피와_표본_없는_레시피(tmp_path):
     assert rc == 3, text
     lines = text.splitlines()
     assert lines[0] == "레시피 'abc'를 찾지 못했습니다."
+    # Phase 11(결정 P11-C): 기본 레시피 넷 뒤에 seed_shape_samples(종자 형태(표본색))가 듦
     assert lines[1] == ("쓸 수 있는 레시피: seed_shape(종자 형태), seed_color(종자 색 비율), leaf_shape(잎 면적·형태), "
-                        "leaf_lesion(잎 변색·병반), embryo_area(배 면적비), stem_section(줄기 단면) 또는 내 레시피 "
-                        ".json 파일 경로를 주십시오.")
+                        "leaf_lesion(잎 변색·병반), seed_shape_samples(종자 형태(표본색)), embryo_area(배 면적비), "
+                        "stem_section(줄기 단면) 또는 내 레시피 .json 파일 경로를 주십시오.")
     rc, text = S.run_cli([info["folder"], "--recipe", "seed_color", "--out", out])
     assert rc == 3, text
     assert text.splitlines()[-2:] == ["'종자 색 비율' 레시피는 표본색이 있어야 분석할 수 있습니다.",
@@ -240,8 +241,10 @@ def test_레시피를_이름으로_고른다(tmp_path):
     assert rc == 3 and "'배 면적비' 레시피는 표본색이 있어야 분석할 수 있습니다." in text      # 이름으로 찾음
     rc, text = S.run_cli([info["folder"], "--recipe", "배 면적", "--out", tmp_path / "다"])
     assert rc == 3 and "레시피 '배 면적'를 찾지 못했습니다." in text and "embryo_area(배 면적비)" in text
+    rc, text = S.run_cli([info["folder"], "--recipe", "종자 형태(표본색)", "--out", tmp_path / "라"])
+    assert rc == 3 and "'종자 형태(표본색)' 레시피는 표본색이 있어야 분석할 수 있습니다." in text   # 표본이 비어 있음
     names = [r.get("name") for _rid, r in B._builtin_recipes()]
-    assert len(names) == 6 and len(set(names)) == 6
+    assert len(names) == 7 and len(set(names)) == 7        # Phase 11: 기본 다섯 + 부분 영역 둘
 
 
 def test_dpi_와_단위_섞임(tmp_path):

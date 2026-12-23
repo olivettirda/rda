@@ -12,6 +12,10 @@
   BACKGROUND_NAME(plantimg.recipes).
 - Phase 6(부분 영역, 2026-12-20)에 옮긴 이름: plantimg.parts 의 함수·상수(설계 2.9), PART_RECIPE_DIR·PART_RECIPE_ORDER·
   PART_RECIPE_NAMES·PART_SOURCES·load_part_recipe(plantimg.recipes), part_column_specs(plantimg.export).
+- Phase 11(표본 자동 제안, 2026-12-22)에 옮긴 이름: suggest_samples·suggestion_record·SUGGEST_RULE·SUGGEST_FAIL_TEXT·
+  SAMPLE_ORIGIN_SUGGESTED·SAMPLE_ORIGIN_USER(plantimg.segment), SUGGEST_RECIPE_ID(plantimg.recipes),
+  MIN_AREA_ORIGIN_SUGGESTED·min_area_suggestion_record·suggested_min_area(plantimg.pipeline). 화면 단추와 API 는 화면 단계가
+  더합니다(docs/SPEC.md 5.7). 재수정 1차에 suggest_template_check(plantimg.segment, 모두 분석의 틀 대조)를 더했습니다.
 """
 
 import importlib.metadata
@@ -24,10 +28,13 @@ from ..api import analyze_image, read_image, write_image
 from ..export import (
     COLUMN_SPECS,
     MIXED_RECIPES_NAME,
+    SUGGEST_FAILED_QA_BANNER,
+    SUGGEST_LOST_QA_BANNER,
     ExportError,
     column_definitions,
     export_results,
     part_column_specs,
+    suggest_lost_groups,
     sheet1_columns,
     source_out_relation,
 )
@@ -55,12 +62,15 @@ from ..parts import (
 )
 from ..pipeline import (
     DEFAULT_MIN_AREA_MM2,
+    MIN_AREA_ORIGIN_SUGGESTED,
     NO_SCALE_BANNER,
     RECIPE_DEFAULTS,
     SETTING_KEYS,
     SG_RECIPES,
+    min_area_suggestion_record,
     resolve_settings,
     separate_objects,
+    suggested_min_area,
 )
 from ..qa import EXCLUDED_TAGS
 from ..recipes import (
@@ -77,6 +87,7 @@ from ..recipes import (
     RECIPE_DIR,
     SAMPLE_DIAMETER,
     SG_DEFINITION,
+    SUGGEST_RECIPE_ID,
     THRESHOLD_METHODS,
     RecipeError,
     category_name_problem,
@@ -94,7 +105,18 @@ from ..scale import (
     read_resolution,
 )
 from ..ratio import category_ratios
-from ..segment import classify_by_samples, sample_color
+from ..segment import (
+    SAMPLE_ORIGIN_SUGGESTED,
+    SAMPLE_ORIGIN_USER,
+    SUGGEST_FAIL_TEXT,
+    SUGGEST_RULE,
+    classify_by_samples,
+    sample_color,
+    suggest_samples,
+    suggest_template_check,
+    suggest_template_reference,
+    suggestion_record,
+)
 from ..sg import THIN_DEFAULT_KERNEL, THIN_KERNELS, THIN_MAX_ITERATIONS
 
 __all__ = [
@@ -176,6 +198,22 @@ __all__ = [
     "load_part_recipe",
     "part_column_specs",
     "source_out_relation",
+    # Phase 11 표본 자동 제안·최소 면적 제안
+    "suggest_samples",
+    "suggest_template_check",
+    "suggest_template_reference",
+    "suggestion_record",
+    "SUGGEST_FAILED_QA_BANNER",
+    "SUGGEST_LOST_QA_BANNER",
+    "suggest_lost_groups",
+    "SUGGEST_RULE",
+    "SUGGEST_FAIL_TEXT",
+    "SAMPLE_ORIGIN_SUGGESTED",
+    "SAMPLE_ORIGIN_USER",
+    "SUGGEST_RECIPE_ID",
+    "MIN_AREA_ORIGIN_SUGGESTED",
+    "min_area_suggestion_record",
+    "suggested_min_area",
 ]
 
 VERSION = __version__

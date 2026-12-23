@@ -132,7 +132,8 @@ RECIPE_VIEW_KEYS = {"id", "name", "engine_recipe", "definition", "definitions", 
 def test_state_의_레시피_목록과_꼴(api):
     st = api.get("/api/state").get_json()
     assert st["recipe_id"] == "seed_shape"
-    assert [r["id"] for r in st["recipes"]] == ["seed_shape", "seed_color", "leaf_shape", "leaf_lesion"]
+    assert [r["id"] for r in st["recipes"]] == ["seed_shape", "seed_color", "leaf_shape", "leaf_lesion",
+                                                "seed_shape_samples"]         # Phase 11(결정 P11-C)에 다섯째
     assert st["my_recipes_dir"] == api.session.my_recipes_dir and os.path.isabs(st["my_recipes_dir"])
     assert st["recipes_skipped"] == []
     for r in st["recipes"]:
@@ -942,7 +943,7 @@ def test_ㅂ_목록에_없는_id_의_생성자_레시피(tmp_path, scenes):
         st = api.get("/api/state").get_json()
         assert st["recipe_id"] == "분리 켬"
         assert [x["id"] for x in st["recipes"]] == ["분리 켬", "seed_shape", "seed_color", "leaf_shape",
-                                                   "leaf_lesion"]
+                                                   "leaf_lesion", "seed_shape_samples"]   # Phase 11(P11-C) 다섯째
         assert st["recipes"][0]["group"] == "기본" and st["recipes"][0]["settings"] == {"split": True}
         (a,) = api.open(scenes["seed"]["path"])
         assert api.info(a)["settings"]["recipe"] == "분리 켬"
